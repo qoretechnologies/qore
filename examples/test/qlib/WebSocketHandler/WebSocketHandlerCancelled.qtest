@@ -1,0 +1,455 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the end of WebSocket messages on HTTP/1.1, HTTP/2 and HTTP/3 connections in a cancelled thread
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A thread that is cancelled while it processes a client's message gets no lock any more: the connection must go on
+# or end all the same.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ../../TestCertificates.qm
+
+%exec-class WebSocketHandlerCancelledTest
+
+#! a hang guard only
+const HangGuard = 20s;
+
+#! Returns a serialized HTTP/2 frame
+binary sub h2_frame(int type, int flags, int sid, binary payload) {
+    return parse_hex_string(sprintf("%06x%02x%02x%08x", payload.size(), type, flags, sid)) + payload;
+}
+
+#! Cancels the calling thread, which only another thread can do
+sub cancel_this_thread() {
+    int tid = gettid();
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        cancel_thread(tid);
+    }();
+    # the thread that waits is cancelled when this returns
+    defer_thread_cancel(sub () { done.waitForZero(); });
+}
+
+#! Returns one byte
+binary sub b1(int b) {
+    return parse_hex_string(sprintf("%02x", b));
+}
+
+#! An HTTP/2 client with WebSockets on the streams 1 and 3 of one connection
+class RawH2Client {
+    private {
+        Socket s();
+    }
+
+    constructor(int port) {
+        s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+        s.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + h2_frame(4, 0, 0, binary()));
+        map open($1), (1, 3);
+    }
+
+    #! opens a WebSocket on a stream and waits for the server's answer
+    private open(int stream) {
+        # an extended CONNECT for a WebSocket (RFC 8441); literals without indexing, no Huffman coding
+        binary block = <02> + b1(7) + binary("CONNECT")
+            + <00> + b1(9) + binary(":protocol") + b1(9) + binary("websocket")
+            + <86>
+            + <04> + b1(1) + binary("/")
+            + <01> + b1(9) + binary("127.0.0.1")
+            + <00> + b1(21) + binary("sec-websocket-version") + b1(2) + binary("13");
+        s.send(h2_frame(1, 0x4, stream, block));
+        assertType(1, stream, readFrame());
+    }
+
+    private assertType(int type, int stream, hash<auto> f) {
+        if (f.type != type || f.stream != stream) {
+            throw "RAW-H2-ERROR", sprintf("expected a frame of type %d on stream %d; got: %y", type, stream, f);
+        }
+    }
+
+    #! sends a masked text message (the mask key is 0)
+    sendText(int stream, string msg) {
+        s.send(h2_frame(0, 0, stream, <81> + b1(0x80 | msg.size()) + <00000000> + binary(msg)));
+    }
+
+    #! sends a masked close frame with the code 4000
+    sendClose(int stream) {
+        s.send(h2_frame(0, 0, stream, <8882000000000fa0>));
+    }
+
+    #! reads a text message
+    string readText(int stream) {
+        hash<auto> f = readFrame();
+        assertType(0, stream, f);
+        return f.payload.substr(2).toString("UTF-8");
+    }
+
+    #! returns the next frame that is not SETTINGS, PING or WINDOW_UPDATE
+    private hash<auto> readFrame() {
+        while (True) {
+            if (!s.isDataAvailable(HangGuard)) {
+                throw "RAW-H2-ERROR", "no frame received";
+            }
+            binary hdr = s.recvBinary(9, HangGuard);
+            int len = (hdr[0] << 16) | (hdr[1] << 8) | hdr[2];
+            hash<auto> f = {
+                "type": hdr[3],
+                "flags": hdr[4],
+                "stream": hdr[8],
+                "payload": len ? s.recvBinary(len, HangGuard) : binary(),
+            };
+            if (f.type == 4 || f.type == 6 || f.type == 8) {
+                if (f.type != 8 && !(f.flags & 0x1)) {
+                    s.send(h2_frame(f.type, 0x1, 0, f.type == 6 ? f.payload : binary()));
+                }
+                continue;
+            }
+            return f;
+        }
+    }
+
+    #! ends the TCP connection
+    close() {
+        s.close();
+    }
+}
+
+class CancelledConnection inherits WebSocketConnection {
+    public {
+        #! gets the close code when the connection has ended
+        Queue ended();
+    }
+
+    private {
+        CancelledHandler test_handler;
+        bool cancel_at_end = False;
+        bool cancelled = False;
+    }
+
+    constructor(CancelledHandler handler) : WebSocketConnection(handler) {
+        test_handler = handler;
+    }
+
+    registered() {
+        test_handler.registered.push(self);
+    }
+
+    gotMessage(string msg) {
+        switch (msg) {
+            case "wait":
+                waitForCancel();
+                break;
+
+            case "wait and return":
+                try {
+                    waitForCancel();
+                } catch (hash<ExceptionInfo> ex) {
+                    remove ex;
+                }
+                break;
+
+            default:
+                send(msg);
+                break;
+        }
+    }
+
+    #! the test cancels this thread
+    private waitForCancel() {
+        test_handler.waiting.push(gettid());
+        test_handler.never.get(HangGuard);
+    }
+
+    connectionClosed() {
+        ended.push(getCloseCode());
+    }
+
+    #! cancels the thread that processes the end of the stream
+    cancelAtEnd() {
+        cancel_at_end = True;
+    }
+
+    #! returns True once the thread that processed the end of the stream was cancelled
+    bool isCancelled() {
+        return cancelled;
+    }
+
+    *AsyncSocketIo::AbstractStreamContext getStreamContext() {
+        *AsyncSocketIo::AbstractStreamContext ctx = WebSocketConnection::getStreamContext();
+        if (cancel_at_end && ctx && !ctx.isOpen()) {
+            cancel_at_end = False;
+            cancel_this_thread();
+            cancelled = thread_cancelled();
+        }
+        return ctx;
+    }
+}
+
+class CancelledHandler inherits WebSocketHandler {
+    public {
+        #! gets each connection when it is registered
+        Queue registered();
+        #! gets the ID of the thread that waits to be cancelled
+        Queue waiting();
+        #! gets nothing
+        Queue never();
+    }
+
+    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new CancelledConnection(self);
+    }
+}
+
+#! Cancels the thread that logs the end of an HTTP/2 connection
+class CancelAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! True if the next message cancels its thread
+        bool cancel = False;
+        #! gets True when the thread is cancelled
+        Queue cancelled();
+    }
+
+    constructor() : LoggerAppenderWithLayout("cancel", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (cancel && type == EVENT_LOG && params =~ /^HTTP.2 connection closed/) {
+            cancel = False;
+            cancel_this_thread();
+            defer_thread_cancel(sub () { cancelled.push(thread_cancelled()); });
+        }
+    }
+}
+
+class WebSocketHandlerCancelledTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        CancelledHandler handler;
+        CancelAppender appender;
+        int port;
+        int h2c_port;
+    }
+
+    constructor() : QUnit::Test("WebSocketHandlerCancelled", "1.0") {
+        foreach string msg in ("wait", "wait and return") {
+            string how = msg == "wait" ? "raises the error" : "handles the error";
+            addTestCase(sprintf("HTTP/1.1: the messages that follow are processed, the handler %s", how),
+                \testNextMessages(), msg);
+            addTestCase(sprintf("HTTP/1.1: the client leaves meanwhile, the handler %s", how), \testLeave(),
+                ("1.1", msg));
+            foreach string ver in ("2.0", "3.0") {
+                map addTestCase(sprintf("HTTP/%s: the connection ends%s, the handler %s", ver[0],
+                    $1 ? " with a message that waits" : "", how), \testEnd(), (ver, msg, $1)), (False, True);
+                addTestCase(sprintf("HTTP/%s: the client leaves meanwhile, the handler %s", ver[0], how),
+                    \testLeave(), (ver, msg));
+            }
+        }
+        foreach string msg in ("wait", "wait and return") {
+            string how = msg == "wait" ? "raises the error" : "handles the error";
+            addTestCase(sprintf("HTTP/2: the client's close code is kept, the handler %s", how), \testCloseCode(), msg);
+            addTestCase(sprintf("HTTP/2: the TCP connection ends meanwhile, the handler %s", how), \testLost(), msg);
+        }
+        addTestCase("HTTP/2: the thread that ends the streams of a connection is cancelled in the first one",
+            \testLostInListener());
+        addTestCase("HTTP/2: the thread that ends a connection is cancelled before the streams learn of the end",
+            \testLostInLog());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("cancelled", LoggerLevel::getLevelDebug());
+        appender = new CancelAppender();
+        logger.addAppender(appender);
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        handler = new CancelledHandler(logger);
+        # one handler thread: the one that is cancelled serves the next connection, too
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "max_handler_threads": 1,
+        });
+        server.setDefaultHandler("ws", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "auto",
+        }).port;
+        h2c_port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "http_version": "h2c",
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    setUp() {
+        map $1.clear(), (handler.registered, handler.waiting);
+    }
+
+    private WebSocketClient connect(string ver, Queue msgs) {
+        WebSocketClient client(sub (*data msg) {
+            msgs.push(msg);
+        }, {
+            "url": sprintf("wss://127.0.0.1:%d/", port),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+        });
+        client.connect();
+        assertEq((ver == "2.0", ver == "3.0"), (client.isHttp2(), client.isHttp3()), "the HTTP version");
+        return client;
+    }
+
+    #! checks that another client is served
+    private checkOtherClient() {
+        Queue msgs();
+        WebSocketClient other = connect("1.1", msgs);
+        other.send("other");
+        assertEq("other", msgs.get(HangGuard), "another client is served");
+        other.disconnect();
+        CancelledConnection conn = handler.registered.get(HangGuard);
+        conn.ended.get(HangGuard);
+    }
+
+    testNextMessages(string msg) {
+        Queue msgs();
+        WebSocketClient client = connect("1.1", msgs);
+        CancelledConnection conn = handler.registered.get(HangGuard);
+        client.send(msg);
+        int tid = handler.waiting.get(HangGuard);
+        # messages that can arrive before the thread is cancelled, and one that is sent once they were processed
+        list<string> next = map "next " + $1, xrange(5);
+        map client.send($1), next;
+        cancel_thread(tid);
+        assertEq(next, (map msgs.get(HangGuard), next), "the messages that waited were processed in their order");
+        client.send("last");
+        assertEq("last", msgs.get(HangGuard), "the connection goes on");
+        client.disconnect(WSCC_NormalClosure);
+        assertEq(WSCC_NormalClosure, conn.ended.get(HangGuard), "the connection ended with the client's close");
+        checkOtherClient();
+    }
+
+    testEnd(string ver, string msg, bool next) {
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs);
+        CancelledConnection conn = handler.registered.get(HangGuard);
+        client.send(msg);
+        int tid = handler.waiting.get(HangGuard);
+        if (next) {
+            client.send("next");
+        }
+        cancel_thread(tid);
+        assertEq(Type::Int, conn.ended.get(HangGuard).type(), "the connection ended in the server");
+        assertEq(NOTHING, msgs.get(HangGuard), "the client was told");
+        client.disconnect();
+        checkOtherClient();
+    }
+
+    testLeave(string ver, string msg) {
+        Queue msgs();
+        WebSocketClient client = connect(ver, msgs);
+        CancelledConnection conn = handler.registered.get(HangGuard);
+        client.send(msg);
+        int tid = handler.waiting.get(HangGuard);
+        # the server answers the close only once the handler has returned
+        Counter closing(1);
+        background sub () {
+            on_exit closing.dec();
+            client.disconnect(WSCC_NormalClosure);
+        }();
+        cancel_thread(tid);
+        assertEq(Type::Int, conn.ended.get(HangGuard).type(), "the connection ended in the server");
+        assertEq(0, closing.waitForZero(HangGuard), "the client's close returned");
+        checkOtherClient();
+    }
+
+    #! opens two streams on one connection; the thread of the first one waits; returns the client, both connections and
+    #! the ID of the thread
+    private list<auto> startTwoStreams(string msg) {
+        RawH2Client client(h2c_port);
+        list<CancelledConnection> conns = map handler.registered.get(HangGuard), (1, 3);
+        client.sendText(1, msg);
+        return (client, conns, handler.waiting.get(HangGuard));
+    }
+
+    testCloseCode(string msg) {
+        (RawH2Client client, list<CancelledConnection> conns, int tid) = startTwoStreams(msg);
+        client.sendClose(1);
+        # the frames of the connection are read in their order: the close frame is there with the answer
+        client.sendText(3, "echo");
+        assertEq("echo", client.readText(3), "the other stream is served");
+        cancel_thread(tid);
+        assertEq(4000, conns[0].ended.get(HangGuard), "the close code is the client's");
+        client.close();
+        assertEq(Type::Int, conns[1].ended.get(HangGuard).type(), "the other stream ended with its connection");
+        checkOtherClient();
+    }
+
+    testLost(string msg) {
+        (RawH2Client client, list<CancelledConnection> conns, int tid) = startTwoStreams(msg);
+        client.close();
+        # the server has ended the connection's streams
+        assertEq(Type::Int, conns[1].ended.get(HangGuard).type(), "the other stream ended with its connection");
+        cancel_thread(tid);
+        assertEq(Type::Int, conns[0].ended.get(HangGuard).type(), "the stream with the cancelled thread ended");
+        checkOtherClient();
+    }
+
+    #! the connection ends while no message is processed: code of the first stream cancels the thread that tells the
+    #! streams of the end
+    testLostInListener() {
+        RawH2Client client(h2c_port);
+        list<CancelledConnection> conns = map handler.registered.get(HangGuard), (1, 3);
+        # both listeners are registered once their messages are answered
+        foreach int stream in (1, 3) {
+            client.sendText(stream, "echo");
+            assertEq("echo", client.readText(stream), "the stream is served");
+        }
+        conns[0].cancelAtEnd();
+        client.close();
+        map assertEq(Type::Int, $1.ended.get(HangGuard).type(), "the stream ended"), conns;
+        assertTrue(conns[0].isCancelled(), "the thread was cancelled");
+        checkOtherClient();
+    }
+
+    #! the thread is cancelled as it logs the end: both streams end all the same
+    testLostInLog() {
+        RawH2Client client(h2c_port);
+        list<CancelledConnection> conns = map handler.registered.get(HangGuard), (1, 3);
+        foreach int stream in (1, 3) {
+            client.sendText(stream, "echo");
+            assertEq("echo", client.readText(stream), "the stream is served");
+        }
+        appender.cancel = True;
+        client.close();
+        assertTrue(appender.cancelled.get(HangGuard), "the thread was cancelled");
+        map assertEq(Type::Int, $1.ended.get(HangGuard).type(), "the stream ended"), conns;
+        checkOtherClient();
+    }
+}

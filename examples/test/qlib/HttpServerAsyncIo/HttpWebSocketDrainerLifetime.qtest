@@ -20,6 +20,18 @@ const HangTimeout = 30s;
 # keep it alive until it has returned: otherwise the operation is destroyed under it, the drainer fails with
 # OBJECT-ALREADY-DELETED on the handler-pool thread, and the operation is never finished.
 
+#! Cancels the calling thread, which only another thread can do
+sub cancel_this_thread() {
+    int tid = gettid();
+    Counter done(1);
+    background sub () {
+        on_exit done.dec();
+        cancel_thread(tid);
+    }();
+    # the thread that waits is cancelled when this returns
+    defer_thread_cancel(sub () { done.waitForZero(); });
+}
+
 #! The events of a test, in the order in which they happen, from any thread
 class EventLog {
     private {
@@ -146,6 +158,25 @@ class RecordingController inherits HttpAsyncSocketIoController {
     }
 }
 
+#! A controller whose next submission cancels the thread that makes it
+class CancelledSubmitController inherits RecordingController {
+    public {
+        #! True if the next submission cancels the thread
+        bool cancel_on_submit;
+    }
+
+    constructor(AsyncSocketIoController io_ctrl) : RecordingController(io_ctrl) {
+    }
+
+    submitToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
+        if (cancel_on_submit) {
+            cancel_on_submit = False;
+            cancel_this_thread();
+        }
+        RecordingController::submitToHandlerPool(target, body);
+    }
+}
+
 #! A controller that is deleted by its next submission, before the submission is made (qore#8484)
 /** The hold point of the window between an operation's check of its completion context and the submission of its
     drainer: the deletion is the same as one by another thread in that window
@@ -233,6 +264,8 @@ class TestConnection {
     public {
         #! called after each notification is recorded, if set
         *code on_notify;
+        #! called with each message after it is recorded, if set
+        *code<nothing()> on_message;
     }
 
     private {
@@ -261,6 +294,9 @@ class TestConnection {
 
     gotMessage(auto msg) {
         log.add("message " + msg);
+        if (on_message) {
+            on_message();
+        }
         if (message_gate) {
             message_gate.pass();
         }
@@ -363,6 +399,12 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
             \testStoppedPool(), True);
         addTestCase("a connection that a drainer whose task cannot run it failed is not failed again by a frame "
             "notification after the controller was deleted", \testFailedOnceAcrossPaths());
+        addTestCase("an operation whose last message cancels the thread ends", \testCancelledAtEnd());
+        addTestCase("a cancelled thread ends an operation by force", \testCancelledForceClose());
+        addTestCase("a cancelled thread whose drainer cannot be submitted fails the connection",
+            \testCancelledSubmit(), False);
+        addTestCase("a cancelled thread whose drainer cannot be submitted ends the operation",
+            \testCancelledSubmit(), True);
         set_return_value(main());
     }
 
@@ -1027,6 +1069,94 @@ class HttpWebSocketDrainerLifetimeTest inherits QUnit::Test {
         op = NOTHING;
         assertEq(("notified", "error WebSocket connection failed: its received frames could not be processed",
             "notified", "operation destroyed"), log.get(), "no message is processed");
+    }
+
+    #! The end of the operation processes a message that waits, whose code cancels the thread: the operation ends all
+    #! the same, as nothing else ends it
+    testCancelledAtEnd() {
+        EventLog log();
+        Socket client;
+        Socket server = connect(\client);
+        TestConnection conn(log);
+        *TestPollOperation op = new TestPollOperation(server, log);
+        op.setConnection(conn, new TestHandler(log));
+        Counter done(1);
+        op.setDone(done);
+        Queue done_callback();
+        op.setDoneCallback(sub () {
+            done_callback.push("done");
+        });
+        receiveHello(client, op);
+        conn.on_message = sub () { cancel_this_thread(); };
+
+        Queue ended();
+        background sub () {
+            on_exit defer_thread_cancel(sub () { ended.push(thread_cancelled()); });
+            op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+        }();
+        assertTrue(ended.get(HangTimeout), "the thread was cancelled");
+        assertEq(0, done.getCount(), "the operation ends");
+        assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+        assertFalse(op.hasReceivedFrames(), "no frame is left");
+    }
+
+    #! A cancelled thread ends the operation without the I/O thread
+    testCancelledForceClose() {
+        EventLog log();
+        Socket client;
+        *TestPollOperation op = createOperation(connect(\client), log, new TestConnection(log));
+        Counter done(1);
+        op.setDone(done);
+        Queue done_callback();
+        op.setDoneCallback(sub () {
+            done_callback.push("done");
+        });
+
+        Queue ended();
+        background sub () {
+            on_exit defer_thread_cancel(sub () { ended.push(thread_cancelled()); });
+            cancel_this_thread();
+            op.forceClose();
+        }();
+        assertTrue(ended.get(HangTimeout), "the thread was cancelled");
+        assertEq(0, done.getCount(), "the operation ends");
+        assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+    }
+
+    #! The thread is cancelled as it submits a drainer to a handler pool that rejects it: the connection fails, or with
+    #! \a complete, the operation ends
+    testCancelledSubmit(bool complete) {
+        CancelledSubmitController ctrl2(io_ctrl);
+        on_exit delete ctrl2;
+        EventLog log();
+        Socket client;
+        Socket server;
+        Counter done(1);
+        Queue done_callback();
+        *TestPollOperation op = createReceivingOperation(ctrl2, log, \client, \server, done, done_callback);
+        ctrl2.stop();
+        ctrl2.cancel_on_submit = True;
+
+        Queue ended();
+        background sub () {
+            on_exit defer_thread_cancel(sub () { ended.push(thread_cancelled()); });
+            if (complete) {
+                op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+            } else {
+                op.onPollComplete();
+            }
+        }();
+        assertTrue(ended.get(HangTimeout), "the thread was cancelled");
+        assertFalse(op.hasReceivedFrames(), "the received frame is dropped");
+        if (!complete) {
+            string reason;
+            assertEq(1011, receiveServerClose(client, op, \reason),
+                "the client receives the close code of the failure");
+            op.onComplete(<SocketPollResultInfo>{"sock": server, "spop": op});
+        }
+        assertEq(0, done.getCount(), "the operation ends");
+        assertEq("done", done_callback.get(HangTimeout), "the done callback runs");
+        assertEq((Uh + " " + State,), ctrl2.getResults(), "the result is reported to the controller once");
     }
 
     #! A drainer whose dispatch context cannot be saved fails the connection (qore#7011); a frame notification once
