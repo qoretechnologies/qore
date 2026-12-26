@@ -1,0 +1,396 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# WebSocketClientCancelled.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires WebSocketHandler
+%requires WebSocketClient
+
+%exec-class WebSocketClientCancelledTest
+
+#! a client that waits, once, for the close handshake until the thread is cancelled
+class WaitingClient inherits WebSocketClient {
+    public {
+        #! gets the thread that waits
+        Queue waiting();
+        #! wait in the next close handshake
+        bool wait_handshake;
+        #! wait in the next closed event
+        bool wait_closed;
+        #! wait in the next message
+        bool wait_message;
+        #! wait when the next connection has been made
+        bool wait_published;
+        #! wait before the next automatic reconnect
+        bool wait_reconnect;
+        #! gets a value for each delivery that is scheduled, if set
+        *Queue scheduled;
+        #! gets the open and closed events and the messages
+        Queue events();
+        #! the time limit of the test
+        const HangGuard = 30s;
+    }
+
+    constructor(string url, *hash<auto> opts)
+            : WebSocketClient(sub (*data msg) {}, {"url": url, "connect_timeout": HangGuard} + opts) {
+    }
+
+    private int handleEvent(string buf) {
+        events.push("message");
+        if (wait_message) {
+            wait_message = False;
+            waitCancelled();
+        }
+        return 0;
+    }
+
+    private waitCloseHandshake(hash<WscAsyncIoResources> res) {
+        if (wait_handshake) {
+            wait_handshake = False;
+            waitCancelled();
+        }
+        WebSocketClient::waitCloseHandshake(res);
+    }
+
+    private closingConnection() {
+        events.push("closed");
+        if (wait_closed) {
+            wait_closed = False;
+            waitCancelled();
+        }
+    }
+
+    private WscConnection publishConnectionUnlocked() {
+        WscConnection c = WebSocketClient::publishConnectionUnlocked();
+        if (wait_published) {
+            wait_published = False;
+            waitCancelled();
+        }
+        return c;
+    }
+
+    private reconnectPreamble() {
+        if (wait_reconnect) {
+            wait_reconnect = False;
+            waitCancelled();
+        }
+        WebSocketClient::reconnectPreamble();
+    }
+
+    private scheduleDelivery(WscConnection c) {
+        WebSocketClient::scheduleDelivery(c);
+        if (scheduled) {
+            scheduled.push(True);
+        }
+    }
+
+    #! runs code in an action, with the lock released
+    runInAction() {
+        runInReconnectAction(sub () { waitCancelled(); });
+    }
+
+    private waitCancelled() {
+        waiting.push(gettid());
+        Counter never(1);
+        never.waitForZero(HangGuard * 2);
+    }
+
+    #! returns the notes of a handshake in progress
+    hash<auto> getHandshakeState() {
+        return {"stream": exists handshake_stream, "mgr": exists handshake_mgr};
+    }
+
+    #! returns the number of threads that make a reconnect
+    int getReconnectThreads() {
+        AutoLock al(m);
+        return reconnect_tokens.size();
+    }
+
+    #! waits until the tasks that deliver messages have ended
+    waitForDelivery() {
+        if (delivery_thread_counter.waitForZero(HangGuard)) {
+            throw "TEST-ERROR", "a task that delivers messages has not ended";
+        }
+    }
+
+    #! returns the notes of the threads that run events
+    hash<auto> getEventState() {
+        AutoLock al(delivery_mutex);
+        return {"cids": event_cids.size(), "closing": closing_info.size(), "delivery": delivery_tids.size()};
+    }
+}
+
+class EchoConnection inherits WebSocketConnection {
+    public {
+        Queue events;
+    }
+
+    constructor(WebSocketHandler handler, Queue events) : WebSocketConnection(handler) {
+        self.events = events;
+    }
+
+    gotMessage(string msg) {
+        send(msg);
+    }
+
+    connectionClosed() {
+        events.push("closed");
+    }
+}
+
+class EchoHandler inherits WebSocketHandler {
+    public {
+        #! gets the open and closed events of the server
+        Queue events();
+    }
+
+    EchoConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        events.push("open");
+        return new EchoConnection(self, events);
+    }
+}
+
+#! A client is usable after the thread of a call was cancelled, and its connection is reported closed
+class WebSocketClientCancelledTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        EchoHandler handler();
+        string url;
+        const HangGuard = WaitingClient::HangGuard;
+    }
+
+    constructor() : Test("WebSocketClientCancelled", "1.0") {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelFatal()),
+        });
+        server.setHandler("ws", "/", NOTHING, handler);
+        server.setDefaultHandler("ws", handler);
+        url = "ws://127.0.0.1:"
+            + server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+
+        hash<string, code<nothing(WaitingClient)>> calls = {
+            "disconnect()": nothing sub (WaitingClient c) { c.disconnect(); },
+            "reconnect()": nothing sub (WaitingClient c) { c.reconnect(); },
+            "connect()": nothing sub (WaitingClient c) { c.connect(); },
+            "startPollConnect()": nothing sub (WaitingClient c) { c.startPollConnect(); },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            addTestCase(i.key + " is cancelled while it waits for the close handshake", \handshakeTest(), i.value);
+        }
+        foreach string key in (("disconnect()", "reconnect()", "connect()")) {
+            addTestCase(key + " is cancelled in the closed event", \closedEventTest(), (key, calls{key}));
+        }
+        addTestCase("a reconnect can be made after one that was cancelled in the close handshake", \reconnectTest(),
+            False);
+        addTestCase("a reconnect can be made after one that was cancelled in the closed event", \reconnectTest(),
+            True);
+        addTestCase("the thread of an automatic reconnect is cancelled", \reconnectThreadTest());
+        foreach string key in (("connect()", "startPollConnect()")) {
+            addTestCase(key + " is cancelled when the connection has been made", \publishedTest(), calls{key});
+        }
+        addTestCase("code in an action of the client is cancelled", \actionTest());
+        addTestCase("a connect is cancelled while it waits for the server", \silentServerTest());
+        addTestCase("the thread that delivers a message is cancelled", \messageTest());
+        addTestCase("the thread that delivers a message is cancelled when another one waits", \waitingMessageTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! the connection is the client's no longer when the thread is cancelled: nobody else reports it closed
+    handshakeTest(code<nothing(WaitingClient)> call) {
+        WaitingClient c = getOpenClient();
+        c.wait_handshake = True;
+        assertEq(("THREAD-CANCELLED",), callCancelled(c, call), "no other exception is raised");
+        assertEq("closed", c.events.get(HangGuard), "the connection is reported closed");
+        assertEq("closed", handler.events.get(HangGuard), "it is closed");
+        assertFalse(c.isOpen());
+        checkUsable(c);
+    }
+
+    #! the call has closed the connection when the event is delivered
+    closedEventTest(string key, code<nothing(WaitingClient)> call) {
+        WaitingClient c = getOpenClient();
+        c.wait_closed = True;
+        list<string> errs = callCancelled(c, call);
+        # the error of an event is logged, and the cancellation is raised by the next step that waits
+        if (key != "disconnect()") {
+            assertEq("THREAD-CANCELLED", errs[0]);
+        }
+        assertEq("closed", c.events.get(HangGuard));
+        assertEq({"cids": 0, "closing": 0, "delivery": 0}, c.getEventState(), "no event is in progress");
+        assertEq("closed", handler.events.get(HangGuard));
+        if (key == "connect()" && c.isOpen()) {
+            # the new connection was made before the event of the old one
+            assertEq("open", handler.events.get(HangGuard));
+            c.disconnect();
+            assertEq("closed", c.events.get(HangGuard));
+            assertEq("closed", handler.events.get(HangGuard));
+        }
+        checkUsable(c);
+    }
+
+    reconnectTest(bool in_event) {
+        WaitingClient c = getOpenClient();
+        on_exit delete c;
+        c.wait_handshake = !in_event;
+        c.wait_closed = in_event;
+        assertEq("THREAD-CANCELLED",
+            callCancelled(c, nothing sub (WaitingClient c0) { c0.reconnect(); })[0]);
+        assertEq("closed", handler.events.get(HangGuard));
+        assertTrue(c.reconnect());
+        assertEq("open", handler.events.get(HangGuard), "the next reconnect is made");
+        c.disconnect();
+        assertEq("closed", handler.events.get(HangGuard));
+    }
+
+    #! the client is not left with a reconnect that nobody makes
+    reconnectThreadTest() {
+        WaitingClient c = getOpenClient();
+        on_exit delete c;
+        c.wait_reconnect = True;
+        assertTrue(c.reconnect());
+        assertEq("closed", handler.events.get(HangGuard));
+        int tid = c.waiting.get(HangGuard);
+        assertEq(1, c.getReconnectThreads());
+        cancel_thread(tid);
+        thread_join(tid);
+        assertEq(0, c.getReconnectThreads());
+        assertTrue(c.reconnect());
+        assertEq("open", handler.events.get(HangGuard), "the next reconnect is made");
+        c.disconnect();
+        assertEq("closed", handler.events.get(HangGuard));
+    }
+
+    #! nobody else knows the connection
+    publishedTest(code<nothing(WaitingClient)> call) {
+        WaitingClient c(url);
+        c.wait_published = True;
+        assertEq(("THREAD-CANCELLED",), callCancelled(c, call));
+        assertEq("open", handler.events.get(HangGuard));
+        assertEq("closed", handler.events.get(HangGuard), "the connection is closed");
+        assertFalse(c.isOpen());
+        checkUsable(c);
+    }
+
+    #! the lock is taken again
+    actionTest() {
+        WaitingClient c = getOpenClient();
+        assertEq(("THREAD-CANCELLED",), callCancelled(c, nothing sub (WaitingClient c0) { c0.runInAction(); }));
+        c.disconnect();
+        assertEq("closed", c.events.get(HangGuard));
+        assertEq("closed", handler.events.get(HangGuard));
+        checkUsable(c);
+    }
+
+    #! the server accepts the connection and does not answer
+    silentServerTest() {
+        Socket s();
+        s.bind("127.0.0.1:0");
+        s.listen();
+        WaitingClient c("ws://127.0.0.1:" + s.getSocketInfo().port, {"http_version": "1.1"});
+        on_exit delete c;
+        Queue result();
+        int tid = background sub () { result.push(getErrors(sub () { c.connect(); })); }();
+        # the request is sent: the client waits for the answer
+        Socket conn = s.accept(HangGuard);
+        assertEq("GET", conn.readHTTPHeader(HangGuard).method);
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(HangGuard)[0]);
+        assertEq({"stream": False, "mgr": False}, c.getHandshakeState(), "no handshake is in progress");
+        # the connection of the failed connect is closed
+        assertThrows("SOCKET-CLOSED", sub () { conn.recv(1, HangGuard); });
+        # no action is in progress
+        c.disconnect();
+    }
+
+    #! the cancellation ends the callback of one message only
+    messageTest() {
+        WaitingClient c = getOpenClient();
+        c.wait_message = True;
+        c.send("1");
+        assertEq("message", c.events.get(HangGuard));
+        cancel_thread(c.waiting.get(HangGuard));
+        c.send("2");
+        assertEq("message", c.events.get(HangGuard), "the next message is delivered");
+        # waits until no thread delivers events of the connection
+        c.disconnect();
+        assertEq("closed", c.events.get(HangGuard));
+        assertEq("closed", handler.events.get(HangGuard));
+        checkUsable(c);
+    }
+
+    #! nothing else schedules the delivery of a message that came before the cancellation
+    waitingMessageTest() {
+        WaitingClient c = getOpenClient();
+        c.wait_message = True;
+        c.send("1");
+        assertEq("message", c.events.get(HangGuard));
+        int tid = c.waiting.get(HangGuard);
+        c.scheduled = new Queue();
+        c.send("2");
+        assertTrue(c.scheduled.get(HangGuard), "the client has the next message");
+        cancel_thread(tid);
+        assertEq("message", c.events.get(HangGuard), "the next message is delivered");
+        c.waitForDelivery();
+        assertEq({"cids": 0, "closing": 0, "delivery": 0}, c.getEventState(), "no event is in progress");
+        c.disconnect();
+        assertEq("closed", c.events.get(HangGuard));
+        assertEq("closed", handler.events.get(HangGuard));
+        checkUsable(c);
+    }
+
+    private WaitingClient getOpenClient() {
+        WaitingClient c(url);
+        c.connect();
+        assertEq("open", handler.events.get(HangGuard));
+        return c;
+    }
+
+    #! runs the call in a thread that is cancelled when the client waits; returns the errors
+    private list<string> callCancelled(WaitingClient c, code<nothing(WaitingClient)> call) {
+        Queue result();
+        int tid = background sub () { result.push(getErrors(sub () { call(c); })); }();
+        assertEq(tid, c.waiting.get(HangGuard));
+        cancel_thread(tid);
+        return result.get(HangGuard);
+    }
+
+    #! returns the codes of the exceptions raised by the call
+    private list<string> getErrors(code<nothing()> call) {
+        list<string> rv = ();
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            # each loop is a cancellation point
+            clear_thread_cancel();
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                push rv, e.err;
+                e = e.next;
+            }
+        }
+        return rv;
+    }
+
+    #! the client can connect, exchange a message and disconnect, and has reported nothing else
+    private checkUsable(WaitingClient c) {
+        on_exit delete c;
+        assertEq(0, c.events.size(), "each event is reported once");
+        c.connect();
+        assertEq("open", handler.events.get(HangGuard), "the next connect is made");
+        c.send("x");
+        assertEq("message", c.events.get(HangGuard));
+        c.disconnect();
+        assertEq("closed", c.events.get(HangGuard));
+        assertEq("closed", handler.events.get(HangGuard));
+        assertEq(0, c.events.size());
+    }
+}
