@@ -456,7 +456,7 @@ private:
     }
 
     //! the result of dbgFlushReturnedFrames()
-    struct DbgAttachFlushResult {
+    struct DLLLOCAL DbgAttachFlushResult {
         //! the number of the recorded frames that are still on the call stack
         size_t live = 0;
         //! true if the innermost of them is the location asked about
