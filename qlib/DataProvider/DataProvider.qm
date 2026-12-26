@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.49";
+    version = "3.50";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1135,7 +1135,8 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - \c >= - greater than or equal
     - \c between - range comparison (\c \@age \c between \c 18 \c and \c 65)
     - \c in - set membership (\c \@status \c in <tt>(&quot;active&quot;, &quot;pending&quot;)</tt>)
-    - \c =~ - regex match (\c \@email \c =~ <tt>/example.com$/i</tt>)
+    - \c =~ - regex match (\c \@email \c =~ <tt>/example.com$/i</tt>); the regular expression follows the rules of the
+      engine that evaluates it, such as the database (see @ref DataProvider::dp_op_regex() "dp_op_regex()")
 
     @anchor dpql_word_operators
     A comparison operator with a name (\c contains, \c containsAny, \c listContainsAny, \c like ...) is written between
@@ -2367,6 +2368,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_50 DataProvider v3.50
+    - \c "in" and \c "not in" in hash conditions that are evaluated in memory find the records that they find in SQL: each
+      value of the list is compared as \c "=" compares it, and a record without a value in the field is found by neither
+      of them.  A condition with \c "not in" that is meant to find such records too needs
+      <tt>|| \@field == null</tt> in DPQL
+    - \c "like" in hash conditions matches the whole text, as in SQL: a line end after the matched text is no longer
+      ignored
+    - regular expressions in conditions have the option @ref Qore::RE_DollarEndOnly "RE_DollarEndOnly" (\c "D" in DPQL)
 
     @section dataprovider_v3_49 DataProvider v3.49
     - the checks of a value in the alternatives of unions have a limit; a check that reaches it ends with

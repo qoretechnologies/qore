@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.17";
+    version = "2.18";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,10 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_18 RestSchemaValidator v2.18
+    - the compositions \c oneOf and \c anyOf pass on an error that ended the check of a value, instead of taking it as a
+      value that does not match
 
     @subsection restschemavalidator_2_17 RestSchemaValidator v2.17
     - the error for an external reference that needs the \c def_path option says that the schema is built with it and

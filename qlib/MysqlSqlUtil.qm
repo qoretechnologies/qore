@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.5
+%requires SqlUtil >= 3.32
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -205,6 +205,11 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv111 MysqlSqlUtil v1.11
+    - regular expressions in conditions use the options \c "s" (@ref Qore::RE_DotAll "RE_DotAll"), which was ignored, so
+      that \c "." did not match line ends, and \c "D" (@ref Qore::RE_DollarEndOnly "RE_DollarEndOnly") with MySQL 8.0.4
+      and later and MariaDB
 
     @section mysqlsqlutilv110 MysqlSqlUtil v1.10
     - the regular expression operators also take \c RE_Caseless as the option for a comparison without regard to upper
@@ -1275,6 +1280,28 @@ auto v = c.name;
             return version >= (mode == "skip_locked" ? 100600 : 100300);
         }
         return mode != "wait" && version >= 80000;
+    }
+
+    # returns the SQL of a comparison with a regular expression; "." matches a line end only with the "s" option, and
+    # with RE_DollarEndOnly, "$" at the end of the pattern matches only at the end of the text.  MySQL before 8.0.4 has
+    # another regular expression library without these forms, where both are always so; the version is asked for only if
+    # one of the options is given
+    string sub mysql_get_regex_sql(reference<hash<QueryInfo>> info, int role, list<auto> args, string op) {
+        string exp0 = info.table.getExpressionArg(\info, role, args[0], AbstractDataProviderTypeMap."string");
+        bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
+        bool dot_all = exists args[2] && (inlist("s", args[2]) || inlist("RE_DotAll", args[2]));
+        bool end_only = exists args[2] && (inlist("D", args[2]) || inlist("RE_DollarEndOnly", args[2]));
+        bool new_regex = (dot_all || end_only)
+            && info.table.getDatasource().getServerVersion().toInt() >= 80004;
+        string exp1 = info.table.getExpressionArg(\info, role,
+            new_regex ? sqlutil_get_regex_pattern(args[1], args[2], True) : args[1],
+            AbstractDataProviderTypeMap."string");
+        if (new_regex && dot_all) {
+            exp1 = sprintf("concat('(?s)', %s)", exp1);
+        }
+        return case_insensitive
+            ? sprintf("%s %s %s", exp0, op, exp1)
+            : sprintf("convert(%s using utf8mb4) collate utf8mb4_bin %s %s", exp0, op, exp1);
     }
 
     # returns True if the exception is MySQL's or MariaDB's error for a lock that is not available: 3572 (MySQL:
@@ -2650,26 +2677,12 @@ end";
                 # Inherit metadata from DefaultExpressionMap; provide MySQL-native code only.
                 DP_OP_REGEX_MATCH: DefaultExpressionMap{DP_OP_REGEX_MATCH} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."string");
-                        string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                            AbstractDataProviderTypeMap."string");
-                        bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
-                        return case_insensitive
-                            ? sprintf("%s REGEXP %s", exp0, exp1)
-                            : sprintf("convert(%s using utf8mb4) collate utf8mb4_bin REGEXP %s", exp0, exp1);
+                        return mysql_get_regex_sql(\info, role, args, "REGEXP");
                     },
                 },
                 DP_OP_REGEX_NMATCH: DefaultExpressionMap{DP_OP_REGEX_NMATCH} + {
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                        string exp0 = info.table.getExpressionArg(\info, role, args[0],
-                            AbstractDataProviderTypeMap."string");
-                        string exp1 = info.table.getExpressionArg(\info, role, args[1],
-                            AbstractDataProviderTypeMap."string");
-                        bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
-                        return case_insensitive
-                            ? sprintf("%s NOT REGEXP %s", exp0, exp1)
-                            : sprintf("convert(%s using utf8mb4) collate utf8mb4_bin NOT REGEXP %s", exp0, exp1);
+                        return mysql_get_regex_sql(\info, role, args, "NOT REGEXP");
                     },
                 },
                 DP_OP_REGEX_SUBST: DefaultExpressionMap{DP_OP_REGEX_SUBST} + {

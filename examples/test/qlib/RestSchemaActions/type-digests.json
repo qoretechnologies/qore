@@ -52,11 +52,11 @@
     "customer-subscription-created": "metadata:2dcc4cdaded7d22a output:fffe9037284288f1 options:-",
     "customer-subscription-updated": "metadata:dc087624be265a33 output:fffe9037284288f1 options:-",
     "customer-subscription-deleted": "metadata:dbdf0f55a772ad6a output:fffe9037284288f1 options:-",
-    "search": "metadata:1df670cbe9ad7cfc output:- options:-",
-    "search-single": "metadata:01e8d104b9040026 output:- options:-",
-    "create": "metadata:036796738704aed1 output:- options:-",
-    "update": "metadata:2ab3b86f35c5d846 output:- options:-",
-    "delete": "metadata:6392c122a6aa0ea6 output:- options:-"
+    "search": "metadata:54b3ea570e87defd output:- options:-",
+    "search-single": "metadata:988cbb33603696cf output:- options:-",
+    "create": "metadata:80586d74a828433c output:- options:-",
+    "update": "metadata:2c0e8fcb66306fff output:- options:-",
+    "delete": "metadata:e6d7c8a129be7a6a output:- options:-"
   },
   "GenericRest": {
     "call": "metadata:60e32d4b7320c0ad output:342adca2d8a7478d options:fdb405fff7eb0f59"

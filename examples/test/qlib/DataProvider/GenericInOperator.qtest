@@ -1,0 +1,357 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+# The "in" operator in the hash conditions of a provider without search expressions, whose records are compared in
+# memory: the operator never found a record by its values, and "in" in "not" found every record.
+
+%exec-class GenericInOperatorTest
+
+#! a provider without search expressions whose updates and deletes find the records like a search
+class MemoryProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "MemoryProvider",
+            "supports_read": True,
+            "supports_update": True,
+            "supports_delete": True,
+            "has_record": True,
+        };
+
+        hash<string, hash<auto>> data;
+    }
+
+    constructor(hash<string, hash<auto>> data) {
+        self.data = data;
+    }
+
+    string getName() {
+        return "memory";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            "id": new QoreDataField("id", "the key", AbstractDataProviderTypeMap."string"),
+            "v": new QoreDataField("v", "the value", AbstractDataProviderTypeMap."any"),
+            "int": new QoreDataField("int", "a number", AbstractDataProviderTypeMap."int"),
+            "float": new QoreDataField("float", "a float", AbstractDataProviderTypeMap."float"),
+            "number": new QoreDataField("number", "a decimal number", AbstractDataProviderTypeMap."number"),
+            "date": new QoreDataField("date", "a date", AbstractDataProviderTypeMap."date"),
+            "bool": new QoreDataField("bool", "true or false", AbstractDataProviderTypeMap."bool"),
+            "text": new QoreDataField("text", "a text", AbstractDataProviderTypeMap."string"),
+        };
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return new DefaultRecordIterator(new ListIterator(map $1, data.iterator()), where_cond, search_options);
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        list<string> found = find(where_cond);
+        map data{$1} += set, found;
+        return found.size();
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        list<string> found = find(where_cond);
+        map remove data{$1}, found;
+        return found.size();
+    }
+
+    #! returns the keys of the records that match the condition
+    list<string> find(*hash<auto> where_cond) {
+        AbstractDataProviderRecordIterator i = searchRecordsImpl(where_cond);
+        list<string> rv = ();
+        while (i.next()) {
+            rv += i.getValue().id;
+        }
+        return rv;
+    }
+}
+
+public enum GenericInOperatorKind {
+    ONE = 1,
+}
+
+public enum GenericInOperatorText {
+    TEXT = "1",
+}
+
+public class GenericInOperatorTest inherits QUnit::Test {
+    public {
+        const Data = {
+            "one": {"id": "one", "v": 1},
+            "two": {"id": "two", "v": 2},
+            "float": {"id": "float", "v": 2.0},
+            "number": {"id": "number", "v": 2n},
+            "digit": {"id": "digit", "v": "2"},
+            "text": {"id": "text", "v": "abc"},
+            "date": {"id": "date", "v": 2026-01-02},
+            "zero": {"id": "zero", "v": 0},
+            "empty": {"id": "empty", "v": ""},
+            "null": {"id": "null", "v": NULL},
+            "nothing": {"id": "nothing", "v": NOTHING},
+            "missing": {"id": "missing"},
+        };
+
+        #! the records without a value
+        const NoValue = ("null", "nothing", "missing");
+    }
+
+    constructor() : Test("GenericInOperator", "1.0", \ARGV) {
+        addTestCase("values", \valueTest());
+        addTestCase("the same as =", \sameAsEqualTest());
+        addTestCase("floats and numbers", \floatNumberTest());
+        addTestCase("no value", \noValueTest());
+        addTestCase("updates and deletes", \changeTest());
+        set_return_value(main());
+    }
+
+    #! checks the records that searches, updates and deletes with a condition find, and with the condition in "not"
+    /** @param expected the records that the condition finds
+        @param op the condition
+        @param unknown the records that neither the condition nor its negation finds
+    */
+    private check(list<string> expected, hash<auto> op, list<string> unknown = NoValue) {
+        list<string> others = select keys Data, !inlist($1, expected) && !inlist($1, unknown);
+        foreach hash<auto> i in ({"": {"op": op, "ids": expected}, "not ": {"op": dp_op_not(op), "ids": others},
+                "not not ": {"op": dp_op_not(dp_op_not(op)), "ids": expected}}.pairIterator()) {
+            string label = sprintf("%s%y", i.key, op.arg);
+            hash<auto> cond = {"v": i.value.op};
+            MemoryProvider dp(Data);
+            assertEq(i.value.ids, (map $1.id, dp.searchRecords(cond)), label);
+            assertEq(i.value.ids.size(), dp.updateRecords({"text": "hit"}, cond), label);
+            assertEq(i.value.ids, (map $1.id, dp.data.iterator(), $1.text === "hit"), label);
+            dp = new MemoryProvider(Data);
+            assertEq(i.value.ids.size(), dp.deleteRecords(cond), label);
+            assertEq((select keys Data, !inlist($1, i.value.ids)), keys dp.data, label);
+        }
+    }
+
+    private valueTest() {
+        # each value is compared as with "="
+        check(("one",), dp_op_in(1, 7));
+        check(("two", "float", "number", "digit"), dp_op_in((2, 3)));
+        check(("one", "two", "float", "number", "digit"), dp_op_in(1, 2));
+        check(("text",), dp_op_in("abc", "x"));
+        check(("date",), dp_op_in(2026-01-02, 2026-01-03));
+        check((), dp_op_in(7, 8));
+        # one value that is not in a list
+        check(("text",), dp_make_op(DP_SEARCH_OP_IN, "abc"));
+        # the keys of a hash
+        check(("text",), dp_make_op(DP_SEARCH_OP_IN, {"abc": True}));
+        foreach auto val in (1, 2, "abc", 2026-01-02) {
+            MemoryProvider dp(Data);
+            assertEq(dp.find({"v": dp_op_eq(val)}), dp.find({"v": dp_op_in((val,))}), sprintf("%y", val));
+        }
+    }
+
+    # "in" with one value finds the records that "=" finds, for every pair of kinds of values, or raises the same error
+    private sameAsEqualTest() {
+        hash<string, auto> kinds = {
+            "true": True,
+            "false": False,
+            "int 0": 0,
+            "int 1": 1,
+            "int 2": 2,
+            "large int": 9007199254740993,
+            "float 0.1": 0.1,
+            "float 0.5": 0.5,
+            "float 1": 1.0,
+            "large float": 9007199254740992.0,
+            "number 0.1": 0.1n,
+            "number 0.5": 0.5n,
+            "number 1": 1n,
+            "large number": 9007199254740993n,
+            "text 0.1": "0.1",
+            "text 0.5": "0.50",
+            "text 1": "1",
+            "text true": "true",
+            "empty text": "",
+            "text": "\xc3\xa4bc",
+            "text in another encoding": convert_encoding("\xc3\xa4bc", "ISO-8859-1"),
+            "text of a date": "2026-01-02",
+            "date": 2026-01-02,
+            "date in another time zone": 2026-01-02T00:00:00.000000Z,
+            "duration": 24h,
+            "duration in days": 1D,
+            "binary": <616263>,
+            "empty binary": binary(),
+            "binary of the text": binary("\xc3\xa4bc"),
+            "enum": GenericInOperatorKind::ONE,
+            "text enum": GenericInOperatorText::TEXT,
+            "list": (1, 2),
+            "empty list": (),
+            "hash": {"a": 1},
+            "empty hash": {},
+            "object": new Mutex(),
+        };
+        hash<string, hash<auto>> data = map {$1.key: {"id": $1.key, "v": $1.value}}, kinds.pairIterator();
+        MemoryProvider dp(data);
+        int cells = 0;
+        int equal = 0;
+        foreach hash<auto> kind in (kinds.pairIterator()) {
+            # the list is not made with dp_op_in(), which takes a single list as the list of values
+            hash<auto> op_in = dp_make_op(DP_SEARCH_OP_IN, (kind.value,));
+            hash<auto> op_eq = dp_op_eq(kind.value);
+            foreach string field in (keys kinds) {
+                foreach bool negate in (False, True) {
+                    auto expected = result(data{field}, negate ? dp_op_not(op_eq) : op_eq);
+                    assertEq(expected, result(data{field}, negate ? dp_op_not(op_in) : op_in),
+                        sprintf("%s%s: %s", negate ? "not " : "", kind.key, field));
+                    ++cells;
+                    if (!negate && expected === True) {
+                        ++equal;
+                    }
+                }
+            }
+        }
+        assertEq(2 * kinds.size() * kinds.size(), cells);
+        # more pairs are equal than those of a value with itself
+        assertGt(kinds.size(), equal);
+    }
+
+    #! returns if the record matches the condition, or the error
+    private auto result(hash<auto> rec, hash<auto> op) {
+        try {
+            return AbstractDataProviderRecordIterator::matchGeneric(rec, {"v": op});
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    # a float and a number are compared as the documentation says ("Numbers and Floats" in the DataProvider module, and
+    # dp_cmp_operand()); searches, updates and deletes with "=" and "in" find the same records
+    private floatNumberTest() {
+        # floats and numbers, and if they are equal; the last value is True if only searches are checked
+        foreach list<auto> row in (
+            (0.5, 0.5n, True),
+            # the float is the number that its digits give
+            (0.1, 0.1n, True),
+            (0.1, number(0.1), True),
+            # the exact value of the float has other digits than the float with 15, 16 and 17 digits
+            (0.1, 0.1000000000000000055511151231257827021181583404541015625n, False, True),
+            # 0.30000000000000004 has these 15 digits
+            (0.1 + 0.2, 0.3n, True, True),
+            # a float with 16 digits, and the number with its first 15 digits
+            (1234567890123456.0, 1234567890123456n, True),
+            (1234567890123456.0, 1234567890123460n, False),
+        ) {
+            hash<string, hash<auto>> data = {
+                "float": {"id": "float", "float": row[0], "v": row[0]},
+                "number": {"id": "number", "number": row[1], "v": row[1]},
+                "other": {"id": "other", "float": 7.5, "number": 7.5n, "v": 7.5},
+            };
+            list<string> both = ("float", "number");
+            # fields of any type have both records, and the typed fields only the one of their type
+            bool search = row[3] ?? False;
+            checkChanges(data, "v", row[0], row[2] ? both : ("float",), search);
+            checkChanges(data, "v", row[1], row[2] ? both : ("number",), search);
+            checkChanges(data, "number", row[0], row[2] ? ("number",) : (), search);
+            checkChanges(data, "float", row[1], row[2] ? ("float",) : (), search);
+        }
+    }
+
+    #! searches, updates and deletes with "=", "in", and both in "not"; only searches if \a search is True
+    private checkChanges(hash<string, hash<auto>> data, string field, auto val, list<string> equal,
+            bool search = False) {
+        foreach hash<auto> op in (dp_op_eq(val), dp_op_in((val,)), dp_op_in(val, "x")) {
+            foreach bool negate in (False, True) {
+                hash<auto> cond = {field: negate ? dp_op_not(op) : op};
+                string label = sprintf("%y", cond);
+                # "not in" does not find a record without the field, but "=" in "not" does
+                list<string> found = negate
+                    ? (select keys data, !inlist($1, equal)
+                        && (op.op == DP_SEARCH_OP_EQ || exists data{$1}{field}))
+                    : equal;
+                MemoryProvider dp(data);
+                assertEq(found, (map $1.id, dp.searchRecords(cond)), label);
+                if (search) {
+                    continue;
+                }
+                assertEq(found.size(), dp.updateRecords({"int": 5}, cond), label);
+                assertEq(found, (map $1.id, dp.data.iterator(), $1.int == 5), label);
+                dp = new MemoryProvider(data);
+                assertEq(found.size(), dp.deleteRecords(cond), label);
+                assertEq((select keys data, !inlist($1, found)), keys dp.data, label);
+            }
+        }
+    }
+
+    # as in SQL, neither "in" nor "not in" finds a record without a value, and a list element without a value is equal
+    # to nothing, so that "not in" with such a list finds no record
+    private noValueTest() {
+        list<string> twos = ("two", "float", "number", "digit");
+        list<string> no_twos = select keys Data, !inlist($1, twos);
+        check(twos, dp_op_in((2,)));
+        check(twos, dp_op_in(2, NULL), no_twos);
+        check(twos, dp_op_in(2, NOTHING), no_twos);
+        check(twos, dp_op_in(NULL, NOTHING, 2), no_twos);
+        check((), dp_op_in(NULL, NULL), keys Data);
+        check((), dp_op_in((NULL,)), keys Data);
+        # an empty list finds no record, and "not" finds every record
+        check((), dp_op_in(()), ());
+        check((), dp_make_op(DP_SEARCH_OP_IN, {}), ());
+        # without a list, neither finds a record
+        check((), dp_op_in(), keys Data);
+        check((), dp_make_op(DP_SEARCH_OP_IN), keys Data);
+        check((), dp_make_op(DP_SEARCH_OP_IN, NULL), keys Data);
+        # a false value is a value, in a list and without one
+        check(("zero",), dp_op_in((0,)));
+        check(("zero",), dp_make_op(DP_SEARCH_OP_IN, 0));
+        check(("empty",), dp_op_in(("",)));
+    }
+
+    private changeTest() {
+        list<string> twos = ("two", "float", "number", "digit");
+        MemoryProvider dp(Data);
+        assertEq(4, dp.updateRecords({"v": "new"}, {"v": dp_op_in(2, 3)}));
+        assertEq(twos, dp.find({"v": "new"}));
+        dp = new MemoryProvider(Data);
+        assertEq(4, dp.deleteRecords({"v": dp_op_in(2, 3)}));
+        assertEq((select keys Data, !inlist($1, twos)), keys dp.data);
+
+        # only the other records with a value are changed; all records were
+        list<string> others = select keys Data, !inlist($1, twos) && !inlist($1, NoValue);
+        dp = new MemoryProvider(Data);
+        assertEq(5, dp.updateRecords({"v": "new"}, {"v": dp_op_not(dp_op_in(2, 3))}));
+        assertEq(others, dp.find({"v": "new"}));
+        dp = new MemoryProvider(Data);
+        assertEq(5, dp.deleteRecords({"v": dp_op_not(dp_op_in(2, 3))}));
+        assertEq((select keys Data, !inlist($1, others)), keys dp.data);
+
+        # an empty text in the list is refused for a field that takes no text
+        hash<string, hash<auto>> data = {
+            "a": {"id": "a", "int": 0, "date": 1970-01-01Z, "bool": False, "text": ""},
+            "b": {"id": "b", "int": 5, "date": 2026-01-02, "bool": True, "text": "x"},
+        };
+        hash<auto> values = {"int": 5, "date": 2026-01-02, "bool": True};
+        dp = new MemoryProvider(data);
+        foreach string field in (keys values) {
+            foreach hash<auto> op in (dp_op_in("", values{field}), dp_op_in((values{field}, " "))) {
+                foreach hash<auto> cond in ({field: op}, {field: dp_op_not(op)}) {
+                    string label = sprintf("%y", cond);
+                    assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateRecords(), ({"v": 1}, cond),
+                        label);
+                    assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.deleteRecords(), cond, label);
+                }
+            }
+        }
+        assertEq(data, dp.data);
+        assertEq(1, dp.updateRecords({"v": 1}, {"text": dp_op_in("", "y")}));
+        assertEq(("a",), dp.find({"v": 1}));
+        assertEq(1, dp.deleteRecords({"text": dp_op_not(dp_op_in("", "y"))}));
+        assertEq(("a",), keys dp.data);
+    }
+}

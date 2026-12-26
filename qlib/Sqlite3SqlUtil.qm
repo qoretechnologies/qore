@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.31
+%requires SqlUtil >= 3.32
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.8";
+    version = "1.9";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -260,6 +260,9 @@ hash<auto> desc = {
     See @subpage sqlite3_relnotes "Release Notes" for the changes in each version.
 */
 /** @page sqlite3_relnotes Release Notes
+
+    @section sqlite3sqlutilv19 Sqlite3SqlUtil_1_9 Sqlite3SqlUtil Module v1.9
+    - regular expressions in conditions use the option \c "D" (@ref Qore::RE_DollarEndOnly "RE_DollarEndOnly")
 
     @section sqlite3sqlutilv18 Sqlite3SqlUtil_1_8 Sqlite3SqlUtil Module v1.8
     - @ref sqlutilv3_31_0 "DPQL substr()" accepts expressions for the zero-based start and length.
@@ -1717,7 +1720,8 @@ string sql = pk.getTableConstraintSql();
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                         string exp0 = info.table.getExpressionArg(\info, role, args[0],
                             AbstractDataProviderTypeMap."string");
-                        string exp1 = info.table.getExpressionArg(\info, role, args[1],
+                        string exp1 = info.table.getExpressionArg(\info, role,
+                            sqlutil_get_regex_pattern(args[1], args[2], True),
                             AbstractDataProviderTypeMap."string");
                         bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
                         bool dot_all = exists args[2] && (inlist("s", args[2]) || inlist("RE_DotAll", args[2]));
@@ -1732,7 +1736,8 @@ string sql = pk.getTableConstraintSql();
                     "code": string sub (reference<hash<QueryInfo>> info, int role, list<auto> args) {
                         string exp0 = info.table.getExpressionArg(\info, role, args[0],
                             AbstractDataProviderTypeMap."string");
-                        string exp1 = info.table.getExpressionArg(\info, role, args[1],
+                        string exp1 = info.table.getExpressionArg(\info, role,
+                            sqlutil_get_regex_pattern(args[1], args[2], True),
                             AbstractDataProviderTypeMap."string");
                         bool case_insensitive = exists args[2] && (inlist("i", args[2]) || inlist("RE_Caseless", args[2]));
                         bool dot_all = exists args[2] && (inlist("s", args[2]) || inlist("RE_DotAll", args[2]));

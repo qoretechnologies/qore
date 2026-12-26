@@ -255,6 +255,18 @@
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "Permet au début de ligne `^` ou à la fin de ligne `$` de correspondre après ou avant tout saut de ligne dans la chaîne cible"
         },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "Fin du texte uniquement ?"
+        },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "'$' correspond uniquement à la toute fin du texte, pas avant un saut de ligne final"
+        },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "La fin de ligne `$` correspond uniquement à la toute fin du texte, pas avant un saut de ligne final ; sans effet avec `RE_MultiLine`.  En SQL, cela s'applique uniquement à un `$` qui est le dernier caractère du motif"
+        },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
           "message": "Global ?"
@@ -2287,6 +2299,18 @@
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "Permet au début de ligne `^` ou à la fin de ligne `$` de correspondre après ou avant tout saut de ligne dans la chaîne cible"
         },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "Fin du texte uniquement ?"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "'$' correspond uniquement à la toute fin du texte, pas avant un saut de ligne final"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "La fin de ligne `$` correspond uniquement à la toute fin du texte, pas avant un saut de ligne final ; sans effet avec `RE_MultiLine`.  En SQL, cela s'applique uniquement à un `$` qui est le dernier caractère du motif"
+        },
         "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
           "message": "Global ?"
@@ -2414,6 +2438,18 @@
         "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX011bHRpTGluZQ.desc": {
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "Permet au début de ligne `^` ou à la fin de ligne `$` de correspondre après ou avant tout saut de ligne dans la chaîne cible"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "Fin du texte uniquement ?"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "'$' correspond uniquement à la toute fin du texte, pas avant un saut de ligne final"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "La fin de ligne `$` correspond uniquement à la toute fin du texte, pas avant un saut de ligne final ; sans effet avec `RE_MultiLine`.  En SQL, cela s'applique uniquement à un `$` qui est le dernier caractère du motif"
         },
         "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
@@ -5890,6 +5926,18 @@
         "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX011bHRpTGluZQ.desc": {
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "Permet au début de ligne `^` ou à la fin de ligne `$` de correspondre après ou avant tout saut de ligne dans la chaîne cible"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "Fin du texte uniquement ?"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "'$' correspond uniquement à la toute fin du texte, pas avant un saut de ligne final"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "La fin de ligne `$` correspond uniquement à la toute fin du texte, pas avant un saut de ligne final ; sans effet avec `RE_MultiLine`.  En SQL, cela s'applique uniquement à un `$` qui est le dernier caractère du motif"
         },
         "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
