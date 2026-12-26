@@ -16894,6 +16894,43 @@ bool QoreIRToLLVM::fastEntryOperandsNeedLiveGuard(const BatchCalleeInfo& info,
 }
 
 // documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::shortcutTakesArguments(const BatchCalleeInfo* info, const AbstractQoreFunctionVariant* variant,
+        const QoreValue& expr, const std::vector<QoreIRValue>& operands, int arg_start, int nargs,
+        bool call_gives_args, const std::vector<QoreIRValueFacts>* lowered_facts) const {
+    if (!qore_ir_fast_entry_operands_need_no_binding(call_gives_args, variant, expr, current_ir_func, operands,
+            arg_start, nargs, false, nullptr, lowered_facts)) {
+        return false;
+    }
+    BatchCalleeInfo signature_info;
+    if (!info || info->param_rejects_nothing.size() != info->num_params) {
+        const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+        const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
+        if (!sig) {
+            return false;
+        }
+        signature_info.num_params = sig->numParams();
+        signature_info.param_kinds = qore_ir_get_signature_param_kinds(sig);
+        signature_info.param_rejects_nothing = qore_ir_get_fast_entry_param_rejects_nothing(sig);
+        signature_info.param_dead_value_checks = qore_ir_get_fast_entry_param_dead_value_checks(sig);
+        info = &signature_info;
+    }
+    for (int i = 0; i < nargs && static_cast<unsigned>(i) < info->num_params; ++i) {
+        if (i && !(i % 100) && qore_check_cancel(nullptr, "LLVM call shortcut argument analysis")) {
+            return false;
+        }
+        if (static_cast<size_t>(arg_start + i) >= operands.size()) {
+            return false;
+        }
+        const uint32_t id = operands[arg_start + i].id;
+        if (fastEntryArgumentNeedsNothingGuard(*info, static_cast<unsigned>(i), id)
+                || fastEntryArgumentNeedsLiveGuard(*info, static_cast<unsigned>(i), id)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::fastEntryArgumentNeedsNothingGuard(const BatchCalleeInfo& callee_info, unsigned index,
         uint32_t value_id) const {
     if (!fastEntryParamRejectsNothing(callee_info, index)) {
@@ -20597,6 +20634,13 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
                     llvm::FunctionType::get(i32_type, {ptr_type, i32_type, i32_type, i64_type}, false));
                 available = builder->CreateIsNotNull(guard.getCallee());
             }
+            // an argument that the checks of the fast entry refuse takes the ordinary call, which binds it: the
+            // parameters of the overrides have the type of the method's parameter
+            if (date_kind_guards && !date_kind_guards->empty()) {
+                available = emitFastEntryDateKindGuards(module, available, *date_kind_guards, raw_args, raw_arg_ids,
+                    boxed_args);
+            }
+            available = emitFastEntryLiveGuards(module, available, callee_info, raw_args, raw_arg_ids, boxed_args);
             llvm::BasicBlock* overrides_bb = llvm::BasicBlock::Create(ctx, "scalar_override_guard", llvm_func);
             llvm::BasicBlock* overrides_done_bb = llvm::BasicBlock::Create(ctx, "scalar_override_done", llvm_func);
             builder->CreateCondBr(available, overrides_bb, overrides_done_bb);
@@ -39743,9 +39787,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && (object_target_non_overridable
                             || !QORE_ENV_IS_SET(
                                 "QORE_DISABLE_AOT_SPECULATIVE_OBJECT_METHOD_FAST_ENTRY"))
-                        && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
-                            direct_inst->variant, direct_inst->expr,
-                            current_ir_func, inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1))) {
+                        && shortcutTakesArguments(&it->second, direct_inst->variant, direct_inst->expr,
+                            inst->operands, 1, nargs, call_gives_args, callOperandFacts(inst, 1))) {
                     aot_object_set_get = &it->second;
                     const QoreTypeInfo* return_type =
                         qore_ir_get_concrete_call_return_type(
@@ -39777,9 +39820,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && (object_target_non_overridable
                             || !QORE_ENV_IS_SET(
                                 "QORE_DISABLE_AOT_SPECULATIVE_OBJECT_METHOD_FAST_ENTRY"))
-                        && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
-                            direct_inst->variant, direct_inst->expr,
-                            current_ir_func, inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1))) {
+                        && shortcutTakesArguments(&it->second, direct_inst->variant, direct_inst->expr,
+                            inst->operands, 1, nargs, call_gives_args, callOperandFacts(inst, 1))) {
                     aot_object_compound_get = &it->second;
                     aot_object_compound_get_variant = direct_inst->variant;
                     const QoreTypeInfo* return_type =
@@ -39811,10 +39853,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 && it->second.float_expression))
                         && isFastMethodCallEligible(direct_inst->variant,
                             generic_specialization_matches)
-                        && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
-                            direct_inst->variant, direct_inst->expr,
-                            current_ir_func, inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1))
-                        && !fastEntryOperandsNeedLiveGuard(it->second, inst->operands, 1, nargs)
+                        && shortcutTakesArguments(&it->second, direct_inst->variant, direct_inst->expr,
+                            inst->operands, 1, nargs, call_gives_args, callOperandFacts(inst, 1))
                         && aot_debugger_checks != AOTDebuggerChecks::All
                         && !QORE_ENV_IS_SET(
                             "QORE_DISABLE_AOT_OBJECT_METHOD_SUMMARY_IMPORT")) {
@@ -40853,9 +40893,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && (object_target_non_overridable
                             || !QORE_ENV_IS_SET(
                                 "QORE_DISABLE_AOT_SPECULATIVE_OBJECT_METHOD_FAST_ENTRY"))
-                        && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
-                            invoke_inst->variant, invoke_inst->expr,
-                            current_ir_func, inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1))) {
+                        && shortcutTakesArguments(&it->second, invoke_inst->variant, invoke_inst->expr,
+                            inst->operands, 1, nargs, call_gives_args, callOperandFacts(inst, 1))) {
                     aot_object_set_get = &it->second;
                     const QoreTypeInfo* return_type =
                         qore_ir_get_concrete_call_return_type(
@@ -40887,9 +40926,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         && (object_target_non_overridable
                             || !QORE_ENV_IS_SET(
                                 "QORE_DISABLE_AOT_SPECULATIVE_OBJECT_METHOD_FAST_ENTRY"))
-                        && qore_ir_fast_entry_operands_need_no_binding(call_gives_args,
-                            invoke_inst->variant, invoke_inst->expr,
-                            current_ir_func, inst->operands, 1, nargs, false, nullptr, callOperandFacts(inst, 1))) {
+                        && shortcutTakesArguments(&it->second, invoke_inst->variant, invoke_inst->expr,
+                            inst->operands, 1, nargs, call_gives_args, callOperandFacts(inst, 1))) {
                     aot_object_compound_get = &it->second;
                     aot_object_compound_get_variant = invoke_inst->variant;
                     const QoreTypeInfo* return_type =
@@ -44147,6 +44185,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 if (callee != batch_callees->end()
                         && !batchCalleeNeedsProgramEntry(callee->second)
                         && callee->second.approach_b_eligible
+                        && shortcutTakesArguments(&callee->second, immediate_variant, closure_call->expr,
+                            inst->operands, 1, native_nargs, call_gives_args, &lowered_facts)
                         && qore_ir_native_closure_call_eligible(call_gives_args, immediate_variant,
                             closure_call->expr, current_ir_func, inst->operands,
                             1, native_nargs, callee->second.param_kinds, &lowered_facts)) {
@@ -44461,6 +44501,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 getLoweredNativeOperandFacts(inst, 1, lowered_facts);
                 if (closure && !closure->isInMethod()
                         && captures_supported && variant
+                        && shortcutTakesArguments(immediate_closure_info, variant, closure_call->expr,
+                            inst->operands, 1, native_nargs, call_gives_args, &lowered_facts)
                         && qore_ir_native_closure_call_eligible(call_gives_args, variant,
                             closure_call->expr, current_ir_func, inst->operands,
                             1, native_nargs, closure_param_kinds, &lowered_facts)) {
@@ -44821,9 +44863,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                                 && current_ir_func && closure && !closure->isInMethod()
                                 && (!captures || captures->empty()) && variant
                                 && !QORE_ENV_IS_SET("QORE_DISABLE_AOT_DIRECT_CLOSURE_FAST_ENTRY")
-                                && qore_ir_fast_entry_operands_need_no_binding(call_gives_args, variant,
-                                    closure_call->expr, current_ir_func, inst->operands,
-                                    1, nargs)) {
+                                && shortcutTakesArguments(immediate_closure_info, variant, closure_call->expr,
+                                    inst->operands, 1, nargs, call_gives_args)) {
                             std::string dispatch_name = getAOTSymbolOwner()
                                 + "_closure_dispatch_" + std::to_string(slot);
                             helper = module.getOrInsertFunction(dispatch_name, ft);

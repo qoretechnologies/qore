@@ -24027,6 +24027,22 @@ static void compileNamespaceFunctions(qore_ns_private* ns, QoreProgram* pgm, boo
                                     call->operands.size() - 1), true)) {
                         return false;
                     }
+                    // the call is removed: every argument whose parameter refuses NOTHING must have a value, not only
+                    // the one that is measured
+                    for (size_t i = 0; i < info->second.num_params; ++i) {
+                        if (i && !(i % 100) && qore_check_cancel(nullptr,
+                                "AOT object string measure argument validation")) {
+                            return false;
+                        }
+                        if (!info->second.param_rejects_nothing[i]) {
+                            continue;
+                        }
+                        const QoreIRValueFacts* facts = func.getValueFacts(call->operands[i + 1]);
+                        if (!facts || facts->assigned_state != QoreIRAssignedState::Assigned
+                                || !facts->never_nothing) {
+                            return false;
+                        }
+                    }
                     param = info->second.string_op.base_param;
                     return param >= 0
                         && static_cast<size_t>(param)

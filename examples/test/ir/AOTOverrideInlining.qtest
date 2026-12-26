@@ -40,6 +40,12 @@ class AOTOverrideInliningTest inherits QUnit::Test {
             "wide:108/109/107,109/110/108,110/111/109,111/112/110,100/50/DIVISION-BY-ZERO:OiD::wide\n"
             "fwide:3.0/5.0/7.0,4.5/7.5/10.5,6.0/10.0/14.0,7.5/12.5/17.5,1.0/2.0/3.0\n"
             "throwing:DIVISION-BY-ZERO:OiThrow::div:50\n"
+            "no-int:8/RUNTIME-OVERLOAD-ERROR/8,9/RUNTIME-OVERLOAD-ERROR/9,21/RUNTIME-OVERLOAD-ERROR/21,"
+            "2/RUNTIME-OVERLOAD-ERROR/2,8/RUNTIME-OVERLOAD-ERROR/8\n"
+            "no-float:4.0/RUNTIME-OVERLOAD-ERROR/4.0,2.0/RUNTIME-OVERLOAD-ERROR/2.0,"
+            "4.0/RUNTIME-OVERLOAD-ERROR/4.0,2.0/RUNTIME-OVERLOAD-ERROR/2.0,"
+            "4.0/RUNTIME-OVERLOAD-ERROR/4.0\n"
+            "int-for-float:4.0,2.0,4.0,2.0,4.0\n"
             "final:OBJECT-ALREADY-DELETED:OBJECT-ALREADY-DELETED\nchild:9\nchild-loop:27\n"
             "override-inlining: ok\n";
 
@@ -125,7 +131,7 @@ printf(\"%d %d %d %d %d %d\\n\", before, c1 - c0, attached, c2 - c1, after, c3 -
 
         #! the functions whose calls have the guard of the overrides
         const Guarded = ("oiParam", "oiLocal", "oiTernary", "oiFloat", "oiLoop", "oiDeleted", "oiThrowing",
-            "oiRebind", "oiDeleteInLoop");
+            "oiRebind", "oiDeleteInLoop", "oiNoInt", "oiNoFloat", "oiIntForFloat");
         #! the functions with a loop, whose override branches read the overrides' classes once per invocation (#5578
         #! step 5a-3); the others check each override with the combined guard
         const Looped = {"oiLoop": True, "oiRebind": True, "oiDeleteInLoop": True};

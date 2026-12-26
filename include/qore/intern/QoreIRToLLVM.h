@@ -2975,6 +2975,19 @@ private:
     //! true if an argument of a call, given as IR operands, needs the check of fastEntryArgumentNeedsLiveGuard()
     bool fastEntryOperandsNeedLiveGuard(const BatchCalleeInfo& info, const std::vector<QoreIRValue>& operands,
             int arg_start, int nargs) const;
+    //! true if a call can be replaced by code that uses its arguments as they are and checks none of them
+    /** For every shortcut that takes the place of a call and emits no check of its own (the summary of a method's body,
+        a member that is set and returned, the native code of a closure): the arguments need no binding
+        (qore_ir_fast_entry_operands_need_no_binding(), which proves the type of an argument, not that it has a value),
+        and none needs the check for NOTHING or for a value that is not live.  Otherwise the ordinary call is made,
+        which binds the arguments.  Only a call that emits the checks uses the rule for the binding alone.
+
+        @param info the facts of the callee's parameters; if nullptr or without them, they are taken from its signature
+        @param lowered_facts see qore_ir_fast_entry_operands_need_no_binding()
+    */
+    bool shortcutTakesArguments(const BatchCalleeInfo* info, const AbstractQoreFunctionVariant* variant,
+            const QoreValue& expr, const std::vector<QoreIRValue>& operands, int arg_start, int nargs,
+            bool call_gives_args, const std::vector<QoreIRValueFacts>* lowered_facts = nullptr) const;
     BatchCalleeParamKind getFastEntryArgKind(const void* key) const;
     llvm::Value* getFastEntryCallArgument(const BatchCalleeInfo& info,
             unsigned index, const std::vector<llvm::Value*>& raw_args,

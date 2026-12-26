@@ -1,0 +1,103 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation and linking of the fixture, and the native closure calls of the JIT
+# Copyright (c) 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class CallShortcutArgumentsTest
+
+#! The arguments of calls that compiled code replaces with the body of the callee
+/** A summary of a method's body, a member that is set or changed and returned, the size of a string made of an argument
+    and the native code of a closure use the arguments as they are.  An argument that the call must refuse (a variable
+    without a value, a deleted object, a hash or list freed under a weak reference) takes the ordinary call, which
+    raises the same error as the interpreter, in every mode and compiled.
+*/
+class CallShortcutArgumentsTest inherits QUnit::Test {
+    private {
+        const Env = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 ";
+
+        #! the results of the calls with good values
+        const Good = {
+            "summary-int": "7",
+            "summary-float": "7.0",
+            "set-int": "3",
+            "set-float": "3.5",
+            "add-int": "13",
+            "set-object": "3",
+            "set-hash": "3",
+            "set-list": "4",
+            "caught-set": "\"3\"",
+            "caught-add": "\"13\"",
+            "measure": "5",
+            "immediate-int": "4",
+            "immediate-object": "5",
+            "immediate-hash": "1",
+            "immediate-list": "2",
+            "stored-int": "4",
+            "stored-object": "5",
+            "stored-hash": "1",
+        };
+
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string source = get_script_dir() + "/call-shortcut-arguments.qr";
+    }
+
+    constructor() : Test("call shortcut arguments", "1.0", \ARGV) {
+        addTestCase("refused arguments in every mode and compiled", \resultsTest());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string loaderEnv() {
+        return (PlatformOS == "Darwin" ? "DYLD_LIBRARY_PATH=" : "LD_LIBRARY_PATH=") + quote(libdir) + " ";
+    }
+
+    #! runs a program, which must succeed and write nothing to stderr, and returns its output
+    private string run(string label, string env, list<string> args) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(env + loaderEnv()
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, label + ": exit status: " + r.out);
+        assertEq("", r.stderr, label + ": stderr");
+        return r.stdout;
+    }
+
+    private resultsTest() {
+        string expected = run("ast", "", (qore, "--exec-mode=ast", source));
+        # the interpreter refuses the second argument of each case
+        hash<string, bool> seen;
+        foreach string line in (expected.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            int i = line.find("=");
+            string name = line.substr(0, i);
+            list<string> results = line.substr(i + 1).split("|");
+            seen{name} = True;
+            assertEq(3, results.size(), name);
+            assertEq(Good{name}, results[0], name + ": good value");
+            assertRegex("^\"?[A-Z-]+-(ERROR|DELETED)( 10\")?$", results[1], name + ": refused value");
+            assertEq(Good{name}, results[2], name + ": good value after the refused one");
+        }
+        assertEq(keys Good, keys seen, "cases");
+        foreach string mode in (("ir", "jit", "tiered")) {
+            assertEq(expected, run(mode, Env, (qore, "--exec-mode=" + mode, source)), mode);
+        }
+        TmpDir dir("qore-call-shortcut-arguments-");
+        foreach string level in (("-O0", "-O3")) {
+            string executable = dir.path + "/fixture" + level;
+            hash<ExecModeHarness::ModeRunResult> c = ExecModeHarness::run_command(loaderEnv()
+                + sprintf("%s %s --strip-source -o %s %s", quote(TestInterpreter::require_qcc_compiler()), level,
+                    quote(executable), quote(source)), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, c.rc, c.out);
+            assertEq(expected, run("qcc " + level, "", (executable,)), "qcc " + level);
+        }
+    }
+}

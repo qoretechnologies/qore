@@ -150,6 +150,39 @@ string sub oiFinalLocal(OiFinal f, int v) {
     }
 }
 
+# arguments whose values do not have the types of their expressions: the sum of variables without a value is NOTHING,
+# which the call refuses, and the sum of an int and a float variable without a value is an int, which the call converts
+string sub oiNoInt(OiBase receiver, bool set) {
+    int a;
+    int b;
+    if (set) {
+        a = 3;
+        b = 4;
+    }
+    try {
+        return sprintf("%d", receiver.next(a + b));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub oiNoFloat(OiBase receiver, bool set) {
+    float a;
+    float b;
+    if (set) {
+        a = 3.0;
+        b = 5.0;
+    }
+    try {
+        return sprintf("%y", receiver.half(a + b));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub oiIntForFloat(OiBase receiver) {
+    float a;
+    return sprintf("%y", receiver.half(8 + a));
+}
+
 list<OiBase> receivers = (new OiBase(), new OiA(), new OiB(), new OiC(), new OiD());
 list<string> out = ();
 foreach OiBase r in (receivers) {
@@ -169,6 +202,12 @@ out += sprintf("wide:%s", (map (oiWide($1, 8) + "/" + oiWide($1, 9) + "/" + oiWi
 out += sprintf("fwide:%s", (map (oiFWide($1, 1.5) + "/" + oiFWide($1, 2.5) + "/" + oiFWide($1, 3.5)), receivers)
     .join(","));
 out += sprintf("throwing:%s:%s", oiThrowing(new OiThrow(), 7), oiThrowing(new OiThrow(), 9));
+# each receiver with a value of the type of the parameter before and after the one that the call refuses
+out += sprintf("no-int:%s", (map (oiNoInt($1, True) + "/" + oiNoInt($1, False) + "/" + oiNoInt($1, True)), receivers)
+    .join(","));
+out += sprintf("no-float:%s", (map (oiNoFloat($1, True) + "/" + oiNoFloat($1, False) + "/" + oiNoFloat($1, True)),
+    receivers).join(","));
+out += sprintf("int-for-float:%s", (map oiIntForFloat($1), receivers).join(","));
 OiFinal fo();
 out += sprintf("final:%s:%s", oiFinalParam(fo, fo, 7), oiFinalLocal(new OiFinal(), 7));
 # an object of a class of another Program (a child Program's copy of a class with the same ID) takes the ordinary
