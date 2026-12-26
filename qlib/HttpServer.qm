@@ -547,6 +547,10 @@ log("started listener on %s", lh.desc);
       \c HTTPSERVER-ADDLISTENER-ERROR before a socket is opened, and \c "h2c" (HTTP/2 without TLS by prior knowledge)
       is documented alongside \c "auto", \c "1.0", \c "1.1", \c "2.0", and \c "3.0"
       (<a href="https://github.com/qoretechnologies/qore/issues/10211">issue 10211</a>)
+    - a stop tells the other dedicated socket handlers, such as those of WebSockets, to close their connections if one
+      of the handlers was deleted while its connection was open; before, the stop of the server raised an exception,
+      and that of a listener could wait for the connections of these handlers for good
+      (<a href="https://github.com/qoretechnologies/qore/issues/10149">issue 10149</a>)
 
     @section http1_27 HttpServer 1.27
     - a TLS listener refuses verification flags without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER", with which the
@@ -4665,7 +4669,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
                     continue;
                 }
                 try {
-                    handlers += l.getDedicatedSocketHandlers();
+                    # one by one, by key: a merge of the hashes and a pair iterator raise an exception if a handler
+                    # was deleted meanwhile
+                    hash<string, AbstractHttpSocketHandlerInterface> lh = l.getDedicatedSocketHandlers();
+                    foreach string key in (keys lh) {
+                        HttpListener::addDedicatedSocketHandler(\handlers, key, lh{key});
+                    }
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err != "OBJECT-ALREADY-DELETED") {
                         rethrow;
@@ -13814,7 +13823,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 HttpListener::closeHandlerConnections(handlers, st.id);
             } catch (hash<ExceptionInfo> ex) {
             }
-            foreach AbstractHttpSocketHandlerInterface handler in (handlers.iterator()) {
+            foreach *AbstractHttpSocketHandlerInterface handler in (handlers.iterator()) {
+                if (!handler) {
+                    continue;
+                }
                 try {
                     handler.stop(st.id);
                 } catch (hash<ExceptionInfo> ex) {
@@ -13965,7 +13977,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 shh_copy = remove shh;
             }
 
-            foreach AbstractHttpSocketHandlerInterface handler in (shh_copy.iterator()) {
+            foreach *AbstractHttpSocketHandlerInterface handler in (shh_copy.iterator()) {
+                if (!handler) {
+                    continue;
+                }
                 try {
                     handler.stop(id);
                 } catch (hash<ExceptionInfo> ex) {
@@ -14501,20 +14516,43 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Returns the dedicated socket handlers of the listener's connections, keyed by their unique hashes
+    /** A handler that was deleted is no value (qore#7760), and is left out, also one that is deleted meanwhile
+    */
     hash<string, AbstractHttpSocketHandlerInterface> getDedicatedSocketHandlers() {
         hash<string, AbstractHttpSocketHandlerInterface> rv = {};
         # pinned for the scope: see @ref httpserver_lock_pin
         Mutex m_pin = m;
         AutoLock al(m_pin);
-        foreach AbstractHttpSocketHandlerInterface h in (shh.iterator()) {
-            rv{get_object_unique_hash(h)} = h;
+        foreach *AbstractHttpSocketHandlerInterface h in (shh.iterator()) {
+            HttpListener::addDedicatedSocketHandler(\rv, NOTHING, h);
         }
         return rv;
     }
 
+    #! Adds a dedicated socket handler to the given handlers, unless it was deleted
+    /** @param handlers the handlers, keyed by their unique hashes
+        @param key the unique hash of the handler, if known
+        @param h the handler; also one that is deleted during the call is left out
+    */
+    static addDedicatedSocketHandler(reference<hash<string, AbstractHttpSocketHandlerInterface>> handlers, *string key,
+            *AbstractHttpSocketHandlerInterface h) {
+        if (!h) {
+            return;
+        }
+        try {
+            handlers{key ?? get_object_unique_hash(h)} = h;
+        } catch (hash<ExceptionInfo> ex) {
+            # a handler that is deleted here, after the check, is no value for the call or for the hash either
+            if (ex.err != "RUNTIME-TYPE-ERROR" && ex.err != "RUNTIME-OVERLOAD-ERROR") {
+                rethrow;
+            }
+        }
+    }
+
     #! Closes the connections of dedicated socket handlers with their protocol's closing handshake
     /** All the handlers start the handshake on their connections, then the latest of their deadlines is waited for,
-        so the wait is at most one handshake timeout in total.
+        so the wait is at most one handshake timeout in total.  A handler that was deleted, also one that is deleted
+        while this method runs, is left out.
 
         @param handlers the handlers, keyed by their unique hashes
         @param lid the listener ID, or @ref nothing for all listeners
@@ -14523,7 +14561,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     static closeHandlerConnections(hash<string, AbstractHttpSocketHandlerInterface> handlers, *softstring lid,
             *code log_error) {
         *date deadline;
-        foreach AbstractHttpSocketHandlerInterface h in (handlers.iterator()) {
+        foreach *AbstractHttpSocketHandlerInterface h in (handlers.iterator()) {
+            if (!h) {
+                continue;
+            }
             try {
                 *date d = h.startClosingConnections(lid);
                 if (d && (!deadline || d > deadline)) {
@@ -14538,7 +14579,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (!deadline) {
             return;
         }
-        foreach AbstractHttpSocketHandlerInterface h in (handlers.iterator()) {
+        foreach *AbstractHttpSocketHandlerInterface h in (handlers.iterator()) {
+            if (!h) {
+                continue;
+            }
             try {
                 h.waitForConnectionsClosed(deadline, lid);
             } catch (hash<ExceptionInfo> ex) {
@@ -14668,7 +14712,10 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             no_new_dedicated = True;
             shh_copy = shh;
         }
-        foreach AbstractHttpSocketHandlerInterface handler in (shh_copy.iterator()) {
+        foreach *AbstractHttpSocketHandlerInterface handler in (shh_copy.iterator()) {
+            if (!handler) {
+                continue;
+            }
             try {
                 handler.stop(id);
             } catch (hash<ExceptionInfo> ex) {
