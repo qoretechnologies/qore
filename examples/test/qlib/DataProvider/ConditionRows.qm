@@ -113,12 +113,13 @@ public class ConditionTable {
 
     #! Returns the row with the operator inside "not" too
     private static list<hash<ConditionRow>> withNot(string label, string field, code get_op, int refs = 0,
-            *int expect) {
+            *int expect, string error = "WHERE-ERROR") {
         *int not_expect = exists expect ? (expect ? 0 : 1) : NOTHING;
         return (
-            <ConditionRow>{"label": label, "cond": {field: get_op()}, "refs": refs, "expect": expect},
+            <ConditionRow>{"label": label, "cond": {field: get_op()}, "refs": refs, "expect": expect,
+                "error": error},
             <ConditionRow>{"label": "not " + label, "cond": {field: ConditionTable::op(DP_SEARCH_OP_NOT, get_op())},
-                "refs": refs, "expect": not_expect},
+                "refs": refs, "expect": not_expect, "error": error},
         );
     }
 
@@ -136,16 +137,20 @@ public class ConditionTable {
         );
         map (bad += {"l": sprintf("wrong type %y", $1), "v": $1}), f.wrong;
         list<hash<auto!>> none = ({"l": "NOTHING", "v": NOTHING}, {"l": "NULL", "v": NULL});
-        list<hash<auto!>> blank = ({"l": "empty text", "v": ""},);
+        # empty text in a comparison with a field that does not take text is refused before the condition is prepared, but
+        # not the empty text of a template reference, which is resolved later
+        list<hash<auto!>> empty = ({"l": "empty text", "v": ""},);
+        list<hash<auto!>> blank = ({"l": "empty text", "v": "",
+            "error": text ? "WHERE-ERROR" : "FIELD-VALUE-ERROR: missing value for field \""},);
 
-        code add = sub (string o, string l, code get_arg, int refs = 0) {
+        code add = sub (string o, string l, code get_arg, int refs = 0, *string error) {
             rv += ConditionTable::withNot(sprintf("%s: %s %s", f.name, o, l), f.name,
-                hash<auto> sub () { return ConditionTable::op(o, get_arg()); }, refs);
+                hash<auto> sub () { return ConditionTable::op(o, get_arg()); }, refs, NOTHING, error ?? "WHERE-ERROR");
         };
         # each argument directly and as the value of a typed and of an untyped template reference
         code add_all = sub (string o, list<hash<auto>> args) {
             foreach hash<auto> a in (args) {
-                add(o, a.l, auto sub () { return a.v; });
+                add(o, a.l, auto sub () { return a.v; }, 0, a.error);
                 add(o, "reference to " + a.l, auto sub () { return ConditionTable::ref(a.v); }, 1);
                 add(o, "untyped reference to " + a.l, auto sub () { return ConditionTable::ref(a.v, False); }, 1);
             }
@@ -168,8 +173,8 @@ public class ConditionTable {
 
         string o = DP_SEARCH_OP_BETWEEN;
         foreach hash<auto> a in (bad + none + blank) {
-            add(o, sprintf("(%s, high)", a.l), auto sub () { return (a.v, f.high); });
-            add(o, sprintf("(low, %s)", a.l), auto sub () { return (f.low, a.v); });
+            add(o, sprintf("(%s, high)", a.l), auto sub () { return (a.v, f.high); }, 0, a.error);
+            add(o, sprintf("(low, %s)", a.l), auto sub () { return (f.low, a.v); }, 0, a.error);
             add(o, sprintf("(reference to %s, high)", a.l), auto sub () { return (ConditionTable::ref(a.v), f.high); },
                 1);
         }
@@ -188,7 +193,7 @@ public class ConditionTable {
 
         o = DP_SEARCH_OP_IN;
         foreach hash<auto> a in (bad + none + (text ? () : blank)) {
-            add(o, sprintf("(hit, %s)", a.l), auto sub () { return (f.hit, a.v); });
+            add(o, sprintf("(hit, %s)", a.l), auto sub () { return (f.hit, a.v); }, 0, a.error);
             add(o, sprintf("(reference to %s)", a.l), auto sub () { return (ConditionTable::ref(a.v),); }, 1);
         }
         add_all(o, none + blank + (
@@ -201,7 +206,7 @@ public class ConditionTable {
         add(o, "reference to a list with a reference", ref_list, 1);
 
         o = DP_SEARCH_OP_REGEX;
-        add_all(o, none + blank + (
+        add_all(o, none + empty + (
             {"l": "{}", "v": {}},
             {"l": "()", "v": ()},
             {"l": "5", "v": 5},
@@ -215,7 +220,7 @@ public class ConditionTable {
             add(o, "a pattern", auto sub () { return "."; });
         }
 
-        add_all(DP_SEARCH_OP_NOT, none + blank + (
+        add_all(DP_SEARCH_OP_NOT, none + empty + (
             {"l": "a value", "v": f.hit},
             {"l": "{}", "v": {}},
             {"l": "()", "v": ()},

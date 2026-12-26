@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.44
+%requires(reexport) DataProvider >= 3.46
 %requires(reexport) SalesforceRestClient >= 2.2
 # all Salesforce REST I/O runs on the async socket I/O controller
 %requires RestClientIo
@@ -293,9 +293,9 @@ module SalesforceRestDataProvider {
 
     @subsection salesforcerestdataprovider_v2_8 SalesforceRestDataProvider v2.8
     - an update or a delete addresses a record directly by its ID only if the ID is the whole condition
-    - a condition with a value that does not have the type of the field, such as text or a list for a number, no value,
-      or a template reference, which is not resolved, is refused with \c WHERE-ERROR before the query is sent; the
-      query was sent with \c 0 or \c true in place of the value
+    - a condition with a value that does not have the type of the field, such as a text that is not empty or a list for
+      a number, no value, or a template reference, which is not resolved, is refused with \c WHERE-ERROR before the
+      query is sent; the query was sent with \c 0 or \c true in place of the value
     - numbers are written in a query with all the digits that they need and without an exponent; numbers with more than
       nine significant digits, such as \c 123456789.12 and \c 123456789.13, were written as the same number.  A number
       that is not finite is refused with \c WHERE-ERROR
@@ -318,9 +318,10 @@ module SalesforceRestDataProvider {
       \c "_" or another backslash still makes the next character stand for itself (see
       @ref SalesforceRestDataProvider::soql_escape_string() "soql_escape_string()" and
       @ref SalesforceRestDataProvider::soql_escape_like() "soql_escape_like()")
-    - an update or a delete with an empty text for a field that does not take text, such as a date, is also refused in
-      the conditions of @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" and
-      @ref SalesforceRestDataProvider::soql_op_not() "soql_op_not()"
+    - an update or a delete with an empty text for a field that does not take text, such as a date, is also refused with
+      \c FIELD-VALUE-ERROR in the conditions of @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" and
+      @ref SalesforceRestDataProvider::soql_op_not() "soql_op_not()"; a search with an empty text for a number is
+      refused with \c WHERE-ERROR
     - names, IDs and the values of external IDs are encoded in the URI path of a request, so that each one is always
       one segment of the path; one that is empty, \c "." or \c ".." is refused with \c PATH-ERROR, and an upsert with
       an external ID field that the object does not have is refused with \c UPSERT-ERROR
