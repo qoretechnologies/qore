@@ -3330,8 +3330,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         try {
             DataProviderActionCatalog::launchLazyWorker();
         } catch (hash<ExceptionInfo> ex) {
-            # Keep the job, but let the next change try to start a worker (qore#10027).
-            lazy_delivery_requests = 0;
+            # The delivery stays queued for the next worker.
         }
     }
 
@@ -10527,7 +10526,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     */
     private:internal static int launchLazyWorker() {
         ++lazy_workers_starting;
-        on_error --lazy_workers_starting;
+        on_error {
+            --lazy_workers_starting;
+            # A delivery can rely on this reservation even when a reader requested the worker (qore#10027).
+            lazy_delivery_requests = 0;
+        }
         code start = lazy_worker_start;
         *int tid = start();
         if (!tid || tid < 0) {
