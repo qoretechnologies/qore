@@ -24,6 +24,12 @@ our *code on_convert;
 #! an operation that a default value calls
 our code nested_operation;
 
+#! set when a part-B callback's body runs (qore#9751)
+our bool body_ran;
+
+#! the content a part-B callback saw in its converted argument (qore#9751)
+our *string seen_content;
+
 string sub get_input_path() {
     return input_path;
 }
@@ -65,6 +71,23 @@ hashdecl CallbackRecord {
         on_convert();
     }
     return NOTHING;
+}
+
+#! a hashdecl whose member initializer reads the file and lets a refusal propagate (qore#9751 part B)
+/** unlike @ref Record, whose initializer catches the refusal and records it, this initializer throws
+    @ref FILESYSTEM-ACCESS-DENIED when the policy in force does not allow the file, so the conversion of an
+    argument that lacks the member fails and the body of the call does not run
+*/
+hashdecl ThrowingRecord {
+    string content = ReadOnlyFile::readTextFile(get_input_path());
+    int id = 0;
+}
+
+#! records that its body ran and the content of its converted argument; see @ref ThrowingRecord (qore#9751)
+int sub read_throwing(list<hash<ThrowingRecord>> l) {
+    body_ran = True;
+    seen_content = l[0].content;
+    return l.size();
 }
 
 int sub count_records(list<hash<Record>> l) {
@@ -368,6 +391,11 @@ auto sub call_expression(code c, string path) { return c((ReadOnlyFile::readText
         addTestCase("a Program with thread handlers", \testThreadHandlers());
         addTestCase("a Program that is deleted", \testDeletedProgram());
         addTestCase("a build keeps an argument", \testKeptArgument());
+        addTestCase("a kept-policy build refuses the host's conversion", \testKeptPolicyHostCall());
+        addTestCase("a kept-policy build refuses a named call and an operator", \testKeptPolicyNamedAndOperator());
+        addTestCase("a system-policy call does not hide a kept policy", \testKeptPolicyUnderSystemPolicyCall());
+        addTestCase("a system-policy call masks the caller for a build that keeps none",
+                \testMaskedBuildKeepsNoPolicy());
         addTestCase("memory", \testMemory());
         addTestCase("call stack", \testCallStack());
         set_return_value(main());
@@ -386,6 +414,8 @@ auto sub call_expression(code c, string path) { return c((ReadOnlyFile::readText
     setUp() {
         events = ();
         delete on_convert;
+        body_ran = False;
+        remove seen_content;
     }
 
     globalTearDown() {
@@ -1034,6 +1064,95 @@ code sub get_run() { return \\run(); }
         assertEq(3, kept[1].id);
         delete kept;
         assertEq("allowed", probe("host"));
+    }
+
+    #! as getTenant(), but the policy ALLOWS the file; used to keep an allowing policy in a build (qore#9751)
+    private Program getAllowingTenant() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.importFunction("get_input_path");
+        p.parse(Tenant, "allowing tenant");
+        return p;
+    }
+
+    #! returns a trusted build with caller_policy that the given Program creates, so it keeps that Program's
+    #! filesystem policy for every later call, whoever makes it (qore#9751 part B)
+    private code makeKeptBuild(Program p) {
+        # the host creates an outer build with caller_policy; when @p p calls it, the host callback runs under
+        # p's kept policy and creates the inner build, which therefore keeps p's policy
+        code outer = SandboxManager::createTrustedBuildCall(
+            auto sub (auto ignore) { return SandboxManager::createTrustedBuildCall(\read_throwing(), True); },
+            True);
+        return p.callFunction("call", outer, NOTHING);
+    }
+
+    # qore#9751 part B: the arguments of an elevated call are converted under the policy the capability KEPT
+    # (kept_policy), not only the caller's; a build with caller_policy that a refusing sandbox creates keeps
+    # that refusal for the conversion of every later call, including a call the host makes itself. Each row is
+    # a case of its own so that a mutant of the kept-policy conversion shows which rows it turns red.
+
+    #! ROW 1: the host calls the kept-policy build with a value whose conversion runs the throwing initializer
+    testKeptPolicyHostCall() {
+        code refusing = makeKeptBuild(getTenant());
+        assertThrows("FILESYSTEM-ACCESS-DENIED", refusing, (({"id": 1},),), "row 1: refused");
+        assertFalse(body_ran, "row 1: the body did not run");
+
+        # control (a): the same build kept from a caller whose policy allows the file -> succeeds, member set
+        code allowing = makeKeptBuild(getAllowingTenant());
+        assertEq(1, allowing(({"id": 1},)), "row 1 control a: allowed");
+        assertTrue(body_ran, "row 1 control a: body ran");
+        assertEq("input", seen_content, "row 1 control a: member has content");
+
+        # control (b): the member is given -> no initializer runs -> the refusing build still succeeds
+        body_ran = False;
+        assertEq(1, refusing(({"id": 1, "content": "x"},)), "row 1 control b: member given");
+        assertTrue(body_ran, "row 1 control b: body ran");
+    }
+
+    #! ROW 2: the same refusal when the host calls the kept-policy build with argument names and through an operator
+    testKeptPolicyNamedAndOperator() {
+        code refusing = makeKeptBuild(getTenant());
+        assertThrows("FILESYSTEM-ACCESS-DENIED", sub () { refusing(l: ({"id": 1},)); }, (), "row 2 named: refused");
+        assertFalse(body_ran, "row 2 named: the body did not run");
+        body_ran = False;
+        assertThrows("FILESYSTEM-ACCESS-DENIED", sub () { map refusing($1), (({"id": 1},),); },
+                (), "row 2 operator: refused");
+        assertFalse(body_ran, "row 2 operator: the body did not run");
+    }
+
+    #! ROW 3a: a system-policy call whose callback is a trampoline closure OF THE HOST (this test Program) that
+    #! calls the kept-policy build; the host calls it. The system-policy call masks the host's (absent) policy,
+    #! but the build re-applies the policy it kept when its own arguments are converted, so the conversion is
+    #! refused and the body does not run. A closure of the refusing sandbox cannot be used here:
+    #! createSystemPolicyCall() refuses a callback with restricted provenance.
+    testKeptPolicyUnderSystemPolicyCall() {
+        code refusing = makeKeptBuild(getTenant());
+        code s_kept = SandboxManager::createSystemPolicyCall(auto sub (auto a) { return refusing(a); });
+        assertThrows("FILESYSTEM-ACCESS-DENIED", s_kept, (({"id": 1},),), "row 3a: refused through the mask");
+        assertFalse(body_ran, "row 3a: the body did not run");
+    }
+
+    #! ROW 3b: a system-policy call whose callback is a trampoline closure OF THE HOST that calls a build the
+    #! host made with caller_policy; the build keeps no policy, because the host has none. The refusing sandbox
+    #! calls it: the system-policy call masks the sandbox's policy, so the build's caller is the trusted closure
+    #! of the system-policy call, which has no policy -> the conversion is allowed and the initializer and the
+    #! body both run (the masking rule of qore#9806). The control, a direct call with no mask, is refused.
+    testMaskedBuildKeepsNoPolicy() {
+        Program refuser = getTenant();
+        code host_build = SandboxManager::createTrustedBuildCall(\read_throwing(), True);
+        code s_host = SandboxManager::createSystemPolicyCall(auto sub (auto a) { return host_build(a); });
+        assertEq(1, refuser.callFunction("call", s_host, ({"id": 1},)), "row 3b: allowed through the mask");
+        assertTrue(body_ran, "row 3b: the body ran");
+        assertEq("input", seen_content, "row 3b: the initializer read the file");
+        # control: the refusing sandbox calls the host's build directly, with no system-policy call to mask its
+        # policy; the build keeps none, so the caller's refusing policy applies and the conversion is refused
+        body_ran = False;
+        assertThrows("FILESYSTEM-ACCESS-DENIED", sub () {
+            refuser.callFunction("call", host_build, ({"id": 1},));
+        }, (), "row 3b control: direct call refused");
+        assertFalse(body_ran, "row 3b control: the body did not run");
     }
 
     testMemory() {
