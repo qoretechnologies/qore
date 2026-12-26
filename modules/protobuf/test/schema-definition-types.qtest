@@ -33,6 +33,7 @@ class ProtobufSchemaDefinitionTypesTest inherits QUnit::Test {
         addTestCase("hashes", \testHashes());
         addTestCase("lists", \testLists());
         addTestCase("numbers", \testNumbers());
+        addTestCase("enum field types", \testEnumFieldTypes());
         addTestCase("descriptors", \testDescriptors());
         addTestCase("missing values", \testMissing());
         addTestCase("valid definition", \testValid());
@@ -336,6 +337,176 @@ class ProtobufSchemaDefinitionTypesTest inherits QUnit::Test {
         assertEq({"ZERO": 0, "NEG": -1, "MIN": -2147483648, "MAX": 2147483647}, s.enumValues("E"));
         assertEq(536870911, s.messageSchema("M").fields.b.number);
         assertEq(2, s.messageSchema("M").fields.c.number);
+    }
+
+    testEnumFieldTypes() {
+        # top-level enum (unqualified and leading-dot qualified), without package
+        ProtobufSchema s1({
+            "syntax": "proto3",
+            "enums": {"E": {"values": {"ZERO": 0, "ONE": 1}}},
+            "messages": {
+                "M": {
+                    "fields": (
+                        {"name": "x", "number": 1, "type": "E"},
+                        {"name": "y", "number": 2, "type": ".E"},
+                    ),
+                },
+            },
+        });
+        assertEq("enum", s1.messageSchema("M").fields.x.type);
+        assertEq("E", s1.messageSchema("M").fields.x.enum_type);
+        assertEq("enum", s1.messageSchema("M").fields.y.type);
+        assertEq("E", s1.messageSchema("M").fields.y.enum_type);
+        assertEq({"x": 1, "y": 1}, s1.decode("M", s1.encode("M", {"x": 1, "y": 1})));
+
+        # package-qualified, enclosing-message, nested/shadowed, oneof, and map_value_type enum fields
+        ProtobufSchema s2({
+            "syntax": "proto3",
+            "package": "pkg",
+            "enums": {
+                "TopE": {"values": {"T0": 0, "T1": 1}},
+                "Shadow": {"values": {"S0": 0, "TOP": 2}},
+            },
+            "messages": {
+                "Outer": {
+                    "enums": {
+                        "OE": {"values": {"O0": 0, "O1": 3}},
+                        "Shadow": {"values": {"S0": 0, "LOCAL": 4}},
+                    },
+                    "fields": (
+                        {"name": "top_unqual", "number": 1, "type": "TopE"},
+                        {"name": "top_qual", "number": 2, "type": ".pkg.TopE"},
+                        {"name": "shadow_local", "number": 3, "type": "Shadow"},
+                        {"name": "shadow_top", "number": 4, "type": ".pkg.Shadow"},
+                        {"name": "map_top", "number": 5, "type": "map", "map_key_type": "string",
+                            "map_value_type": "TopE"},
+                        {"name": "map_qual", "number": 6, "type": "map", "map_key_type": "string",
+                            "map_value_type": ".pkg.TopE"},
+                        {"name": "map_nested", "number": 7, "type": "map", "map_key_type": "string",
+                            "map_value_type": "OE"},
+                    ),
+                    "oneofs": {
+                        "choice": {
+                            "fields": (
+                                {"name": "o_top", "number": 8, "type": "TopE"},
+                                {"name": "o_qual", "number": 9, "type": ".pkg.TopE"},
+                                {"name": "o_nested", "number": 10, "type": "OE"},
+                            ),
+                        },
+                    },
+                    "nested_messages": {
+                        "Inner": {
+                            "fields": (
+                                {"name": "from_enclosing", "number": 1, "type": "OE"},
+                                {"name": "from_enclosing_qual", "number": 2, "type": "Outer.OE"},
+                                {"name": "from_top", "number": 3, "type": ".pkg.TopE"},
+                                {"name": "map_enclosing", "number": 4, "type": "map", "map_key_type": "string",
+                                    "map_value_type": "OE"},
+                            ),
+                            "oneofs": {
+                                "inner_choice": {
+                                    "fields": (
+                                        {"name": "io_enclosing", "number": 5, "type": "OE"},
+                                        {"name": "io_top", "number": 6, "type": "TopE"},
+                                    ),
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        });
+        hash<auto> outer_fields = s2.messageSchema("pkg.Outer").fields;
+        assertEq("enum", outer_fields.top_unqual.type);
+        assertEq("pkg.TopE", outer_fields.top_unqual.enum_type);
+        assertEq("enum", outer_fields.top_qual.type);
+        assertEq("pkg.TopE", outer_fields.top_qual.enum_type);
+        assertEq("pkg.Outer.Shadow", outer_fields.shadow_local.enum_type);
+        assertEq("pkg.Shadow", outer_fields.shadow_top.enum_type);
+        assertEq("enum", outer_fields.o_top.type);
+        assertEq("pkg.TopE", outer_fields.o_top.enum_type);
+        assertEq("enum", outer_fields.o_qual.type);
+        assertEq("pkg.TopE", outer_fields.o_qual.enum_type);
+        assertEq("enum", outer_fields.o_nested.type);
+        assertEq("pkg.Outer.OE", outer_fields.o_nested.enum_type);
+        assertEq("enum", s2.messageSchema("pkg.Outer.map_topEntry").fields.value.type);
+        assertEq("pkg.TopE", s2.messageSchema("pkg.Outer.map_topEntry").fields.value.enum_type);
+        assertEq("enum", s2.messageSchema("pkg.Outer.map_qualEntry").fields.value.type);
+        assertEq("pkg.TopE", s2.messageSchema("pkg.Outer.map_qualEntry").fields.value.enum_type);
+        assertEq("enum", s2.messageSchema("pkg.Outer.map_nestedEntry").fields.value.type);
+        assertEq("pkg.Outer.OE", s2.messageSchema("pkg.Outer.map_nestedEntry").fields.value.enum_type);
+
+        hash<auto> outer_val = {
+            "top_unqual": 1,
+            "top_qual": 1,
+            "shadow_local": 4,
+            "shadow_top": 2,
+            "map_top": ({"key": "a", "value": 1},),
+            "map_qual": ({"key": "b", "value": 1},),
+            "map_nested": ({"key": "c", "value": 3},),
+            "o_top": 1,
+        };
+        assertEq(outer_val, s2.decode("pkg.Outer", s2.encode("pkg.Outer", outer_val)));
+
+        hash<auto> inner_fields = s2.messageSchema("pkg.Outer.Inner").fields;
+        assertEq("enum", inner_fields.from_enclosing.type);
+        assertEq("pkg.Outer.OE", inner_fields.from_enclosing.enum_type);
+        assertEq("enum", inner_fields.from_enclosing_qual.type);
+        assertEq("pkg.Outer.OE", inner_fields.from_enclosing_qual.enum_type);
+        assertEq("enum", inner_fields.from_top.type);
+        assertEq("pkg.TopE", inner_fields.from_top.enum_type);
+        assertEq("enum", inner_fields.io_enclosing.type);
+        assertEq("pkg.Outer.OE", inner_fields.io_enclosing.enum_type);
+        assertEq("enum", inner_fields.io_top.type);
+        assertEq("pkg.TopE", inner_fields.io_top.enum_type);
+        assertEq("enum", s2.messageSchema("pkg.Outer.Inner.map_enclosingEntry").fields.value.type);
+        assertEq("pkg.Outer.OE", s2.messageSchema("pkg.Outer.Inner.map_enclosingEntry").fields.value.enum_type);
+
+        hash<auto> inner_val = {
+            "from_enclosing": 3,
+            "from_enclosing_qual": 3,
+            "from_top": 1,
+            "map_enclosing": ({"key": "d", "value": 3},),
+            "io_enclosing": 3,
+        };
+        assertEq(inner_val, s2.decode("pkg.Outer.Inner", s2.encode("pkg.Outer.Inner", inner_val)));
+
+        # unknown type names (including literal "enum") still fail with PROTOBUF-SCHEMA-ERROR
+        foreach string bad_type in ("enum", "NoSuchEnum") {
+            assertThrows("PROTOBUF-SCHEMA-ERROR", "is not defined", sub () {
+                ProtobufSchema s({
+                    "enums": {"E": {"values": {"ZERO": 0}}},
+                    "messages": {"M": {"fields": ({"name": "x", "number": 1, "type": bad_type},)}},
+                });
+            }, NOTHING, bad_type);
+        }
+        assertThrows("PROTOBUF-SCHEMA-ERROR", "is not defined", sub () {
+            ProtobufSchema s({
+                "messages": {"M": {"oneofs": {"o": {"fields": ({"name": "x", "number": 1, "type": "NoSuchEnum"},)}}}},
+            });
+        });
+        assertThrows("PROTOBUF-SCHEMA-ERROR", "is not defined", sub () {
+            ProtobufSchema s({
+                "messages": {"M": {"fields": ({"name": "m", "number": 1, "type": "map", "map_key_type": "string",
+                    "map_value_type": "NoSuchEnum"},)}},
+            });
+        });
+
+        # map keys cannot be enum, message, float, double, bytes, or unknown types
+        foreach string bad_key in ("E", ".E", "N", "float", "double", "bytes", "NoSuchType") {
+            string desc = sprintf("'messages.M.fields[0].map_key_type' cannot be '%s': key in map fields must be an "
+                "integral, bool, or string type", bad_key);
+            assertThrows("PROTOBUF-SCHEMA-ERROR", exact(desc), sub () {
+                ProtobufSchema s({
+                    "enums": {"E": {"values": {"ZERO": 0, "ONE": 1}}},
+                    "messages": {
+                        "N": {"fields": ()},
+                        "M": {"fields": ({"name": "x", "number": 1, "type": "map", "map_key_type": bad_key,
+                            "map_value_type": "int32"},)},
+                    },
+                });
+            }, NOTHING, "map_key_type: " + bad_key);
+        }
     }
 
     testDescriptors() {

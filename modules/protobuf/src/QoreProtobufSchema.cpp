@@ -4633,14 +4633,6 @@ static int check_definition_options(const QoreHashNode* def, const DefinitionPat
     return 0;
 }
 
-// Check if a type name matches a defined enum in the message or top-level schema
-static bool isEnumType(const QoreHashNode* msg_def, const char* type_name) {
-    // Check nested enums in this message
-    QoreValue enums_val = msg_def->getKeyValue("enums");
-    // a value of another type is reported when the enums are processed
-    return enums_val.getType() == NT_HASH && enums_val.get<const QoreHashNode>()->existsKey(type_name);
-}
-
 //! Adds the enums of a schema definition to a message or a file
 /** @param enums_val the value of the "enums" key
     @param path the location of the value in the definition
@@ -4770,13 +4762,11 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
             }
             bool is_reference = false;
             auto ftype = resolveFieldType(type_str->c_str(), is_reference);
-            if (is_reference && isEnumType(msg_def, type_str->c_str())) {
-                ftype = google::protobuf::FieldDescriptorProto::TYPE_ENUM;
-            }
-            fdp->set_type(ftype);
             if (is_reference) {
-                // Message or enum reference — set type_name for protobuf to resolve
+                // Message or enum reference — leave type unset so DescriptorPool resolves it across all scopes
                 fdp->set_type_name(type_str->c_str());
+            } else {
+                fdp->set_type(ftype);
             }
 
             // label (optional, defaults to "optional")
@@ -4804,6 +4794,19 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
                     return;
                 }
 
+                // Key field (always field number 1): protobuf only allows integral, bool, or string map keys
+                bool key_is_ref = false;
+                auto key_type = resolveFieldType(map_key_str->c_str(), key_is_ref);
+                if (key_is_ref
+                        || key_type == google::protobuf::FieldDescriptorProto::TYPE_FLOAT
+                        || key_type == google::protobuf::FieldDescriptorProto::TYPE_DOUBLE
+                        || key_type == google::protobuf::FieldDescriptorProto::TYPE_BYTES) {
+                    xsink->raiseException("PROTOBUF-SCHEMA-ERROR",
+                        "'%s' cannot be '%s': key in map fields must be an integral, bool, or string type",
+                        DefinitionPath(field_path, "map_key_type").toString().c_str(), map_key_str->c_str());
+                    return;
+                }
+
                 // Build the synthetic MapEntry nested message
                 std::string entry_name = std::string(name_str->c_str()) + "Entry";
                 google::protobuf::DescriptorProto* entry = msg->add_nested_type();
@@ -4814,8 +4817,7 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
                 key_fdp->set_name("key");
                 key_fdp->set_number(1);
                 key_fdp->set_label(google::protobuf::FieldDescriptorProto::LABEL_OPTIONAL);
-                bool key_is_ref = false;
-                key_fdp->set_type(resolveFieldType(map_key_str->c_str(), key_is_ref));
+                key_fdp->set_type(key_type);
 
                 // Value field (always field number 2)
                 google::protobuf::FieldDescriptorProto* val_fdp = entry->add_field();
@@ -4823,9 +4825,11 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
                 val_fdp->set_number(2);
                 val_fdp->set_label(google::protobuf::FieldDescriptorProto::LABEL_OPTIONAL);
                 bool val_is_ref = false;
-                val_fdp->set_type(resolveFieldType(map_val_str->c_str(), val_is_ref));
+                auto val_type = resolveFieldType(map_val_str->c_str(), val_is_ref);
                 if (val_is_ref) {
                     val_fdp->set_type_name(map_val_str->c_str());
+                } else {
+                    val_fdp->set_type(val_type);
                 }
 
                 // The map field itself is a repeated field of the entry type
@@ -4945,9 +4949,10 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
                     }
                     bool ois_ref = false;
                     auto oftype = resolveFieldType(otype_str->c_str(), ois_ref);
-                    ofdp->set_type(oftype);
                     if (ois_ref) {
                         ofdp->set_type_name(otype_str->c_str());
+                    } else {
+                        ofdp->set_type(oftype);
                     }
                 }
 
