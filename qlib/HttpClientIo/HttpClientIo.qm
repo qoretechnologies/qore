@@ -338,6 +338,15 @@ if (state == HttpClientConnectionState::Draining) {
     @section httpclientio_relnotes Release Notes
 
     @subsection httpclientio_v1_30 Version 1.30
+    - HTTP/1.x responses without \c Content-Length or chunked \c Transfer-Encoding now read until connection close per
+      RFC 9112 section 6.3 (except \c HEAD, \c 1xx, \c 204, \c 304, and \c 2xx responses to \c CONNECT), and a timeout
+      while waiting for the server to close the connection notes that the response header arrived without a body length
+      (<a href="https://github.com/qoretechnologies/qore/issues/10081">issue 10081</a>)
+    - in \c "auto" protocol mode without HTTP/3 (such as through an HTTP proxy or with \c enable_http3 disabled),
+      establishing a new HTTP/2 connection now waits for its TLS/ALPN handshake so it falls back to HTTP/1.1 without
+      using a retry (raising \c HTTPCLIENT-NOT-READY if called from a poll operation's \c continuePoll()), and a fixed
+      \c "h2" protocol is no longer retried after a definitive ALPN refusal
+      (<a href="https://github.com/qoretechnologies/qore/issues/10094">issue 10094</a>)
     - added @ref HttpClientIo::AbstractOwnedObjects::getForOwner() "AbstractOwnedObjects::getForOwner()": an object
       that is lent to sandboxed code can get a value that only its owner may get, such as an access token, and
       @ref HttpClientIo::AbstractOwnedObjects::dropOwnedValues() "AbstractOwnedObjects::dropOwnedValues()", with

@@ -115,7 +115,8 @@ DLLLOCAL inline int64 qore_http_parse_content_length(const char* value, size_t v
     - more than one \c Content-Length field, or one that is not a length as the clients parse it (digits only, at
       most @ref QORE_HTTP_MAX_CONTENT_LENGTH): refused;
     - a 204 response with a \c Content-Length other than \c "0": refused;
-    - a response to HEAD, or with status 204 or 304, has no content: a body given for it is not sent;
+    - a response to HEAD, or with status 1xx, 204, or 304, has no content: a body given for it is not sent
+      (a 2xx response to CONNECT carries tunnel payload in DATA frames and is not suppressed);
     - otherwise the content sent must have the declared length: a complete body of another length is refused, and a
       streamed body that turns out longer or shorter ends the stream with a reset (a stream error) instead of a
       normal end.
@@ -124,23 +125,31 @@ DLLLOCAL inline int64 qore_http_parse_content_length(const char* value, size_t v
 */
 class QoreHttpResponseBodyRule {
 public:
-    //! Returns true if a response with the given status to a request with the given method has no body
+    //! Returns true if an HTTP/2 or HTTP/3 server response has no DATA payload (HEAD, 1xx, 204, or 304)
+    /** A 2xx response to CONNECT is not included: in HTTP/2 and HTTP/3 (RFC 9113 section 8.5, RFC 8441 section 5,
+        RFC 9220 section 3), the tunnel payload travels in DATA frames on the CONNECT stream.
+    */
+    DLLLOCAL static bool serverResponseHasNoBody(int status, const char* method) {
+        return (method && !qore_ascii_strcasecmp(method, "HEAD"))
+            || (status >= 100 && status < 200)
+            || status == 204
+            || status == 304;
+    }
+
+    //! Returns true if an HTTP/1.x response with the given status to a request with the given method has no body
     /** Per RFC 9110 section 6.4.1 and RFC 9112 section 6.3 (rules 1 and 2):
         - any response to a HEAD request;
         - any 1xx (Informational), 204 (No Content), or 304 (Not Modified) response;
         - any 2xx (Successful) response to a CONNECT request (the connection becomes a tunnel after the header).
     */
     DLLLOCAL static bool responseHasNoBody(int status, const char* method) {
-        return (method && !qore_ascii_strcasecmp(method, "HEAD"))
-            || (status >= 100 && status < 200)
-            || status == 204
-            || status == 304
+        return serverResponseHasNoBody(status, method)
             || (status >= 200 && status < 300 && method && !qore_ascii_strcasecmp(method, "CONNECT"));
     }
 
-    //! Creates the object for a response with the given status to a request with the given method
+    //! Creates the object for an HTTP/2 or HTTP/3 server response with the given status and request method
     DLLLOCAL QoreHttpResponseBodyRule(int status, const char* method)
-            : status(status), no_body(responseHasNoBody(status, method)) {
+            : status(status), no_body(serverResponseHasNoBody(status, method)) {
     }
 
     //! Adds a header field; the name is compared case-insensitively
@@ -179,7 +188,7 @@ public:
         return std::string();
     }
 
-    //! Returns true if no content may be sent with the response (a response to HEAD, or with status 204 or 304)
+    //! Returns true if no content may be sent with the response (a response to HEAD, or with status 1xx, 204, or 304)
     DLLLOCAL bool noBody() const {
         return no_body;
     }

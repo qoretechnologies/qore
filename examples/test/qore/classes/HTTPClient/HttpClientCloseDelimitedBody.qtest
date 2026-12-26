@@ -516,6 +516,8 @@ class HttpClientCloseDelimitedBodyTest inherits QUnit::Test {
             ex = e;
         }
         assertTrue(exists ex, "reset mid-body must raise an error, not return partial body");
+        assertTrue(ex.err == "SOCKET-RECV-ERROR" || ex.err == "SOCKET-SSL-ERROR" || ex.err == "SOCKET-CLOSED",
+            sprintf("expected socket recv/ssl/closed error on mid-body reset, got %y: %s", ex.err, ex.desc));
     }
 
     pollPipelineUndelimitedTest(bool tls, string ver) {
