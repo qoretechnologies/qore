@@ -1,0 +1,53 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Qore module definition
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# constants of a class whose initializers need the private access of the class; loaded by constant-init-module.q
+
+%modern
+
+module ConstantInitClass {
+    version = "1.0";
+    desc = "constants whose initializers need the private access of their class";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+class CicPart {
+    int value() {
+        return 6;
+    }
+}
+
+int sub cic_apply(code c, int i) {
+    return c(i);
+}
+
+public class CicOwn {
+    private {
+        CicPart part();
+    }
+
+    static CicOwn make() {
+        return new CicOwn();
+    }
+
+    private static int hidden(int i) {
+        return i + 1;
+    }
+
+    private int secret() {
+        return part.value();
+    }
+
+    # the call reference keeps the class of the code that creates it for its calls
+    const ByRef = cic_apply(\CicOwn::hidden(), 4);
+    const ByMethod = make().secret();
+    const ByMember = make().part.value();
+}
+
+public list<auto> sub cic_values() {
+    return (CicOwn::ByRef, CicOwn::ByMethod, CicOwn::ByMember);
+}

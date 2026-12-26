@@ -1,0 +1,31 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# a module whose constants use a constant of another module; run by aot-constant-conversion.qtest
+
+%modern
+
+%requires AotConstantProvider
+
+module AotConstantUser {
+    version = "1.0";
+    desc = "test of constants whose values are converted to their declared types";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+}
+
+public namespace AotConstantUser {
+int sub get() {
+    return AotConstantProvider::Provided.v + 1;
+}
+
+hash<auto> sub own() {
+    return {"x": 1};
+}
+
+# the initializer reads the other constant
+public const int Read = get();
+# the value refers to it
+public const hash<string, hash<auto>> Referred = {"ref": AotConstantProvider::Provided, "own": own()};
+}

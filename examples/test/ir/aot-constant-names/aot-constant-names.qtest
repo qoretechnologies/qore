@@ -38,6 +38,7 @@ no path, function: [1, 2, 3, 4, 5]
 no path, static method: [1, 2, 3, 4, 5]
 no path, method: [1, 2, 3, 4, 5]
 no path, declared type: [{y: 7}], list<hash<Item>>
+no path, namespace: 11, True
 no path, module: [301, 302]
 builtin: True, True, True
 builtin, no path: True, True

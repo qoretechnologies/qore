@@ -6126,7 +6126,7 @@ static uint64_t qore_rt_load_static_var_by_path_impl(QoreProgram* pgm, const cha
         found_ns = nullptr;
         if (const ConstantEntry* ce = qore_root_ns_private::runtimeFindNamespaceConstant(
                 *pp->RootNS, full_path.c_str(), found_ns, LexicalSemanticPolicy{})) {
-            return toBits(ce->getReferencedValue());
+            return toBits(ce->getReferencedValue(xsink));
         }
     }
 
@@ -6181,7 +6181,7 @@ static uint64_t qore_rt_load_static_var_by_path_impl(QoreProgram* pgm, const cha
             }
         }
         if (c) {
-            return toBits(c->getReferencedValue());
+            return toBits(reinterpret_cast<const ConstantEntry*>(c)->getReferencedValue(xsink));
         }
         xsink->raiseException("STATIC-VAR-ERROR", "cannot resolve static variable '%s::%s'",
             class_path, var_name);
