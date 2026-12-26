@@ -26,6 +26,10 @@
     The script cancels a thread blocked in Counter::waitForZero(), and the thread then calls a function of more than
     a hundred IR instructions for the first time and runs a loop, in every execution mode, on the IR tier of tiered
     execution and as a qcc executable (see ExecModeOutputTest).
+
+    While the cancellation is pending, the optimization of such a function is not made to its end, so its IR is not
+    kept and it is not compiled to native code (qore#9787).  The main thread therefore calls it again when the other
+    thread has ended, which also checks that the call with the pending cancellation did not leave it in a wrong state.
 */
 class PendingCancellationFirstCallTest inherits ExecModeOutputTest {
     public {
@@ -188,11 +192,14 @@ ready.waitForZero();
 cancel_thread(tid, "test");
 done.waitForZero();
 printf("%s\n", r);
+# a thread without a pending cancellation: the function gets its final IR here and is compiled to native code
+printf("%d\n", big(2));
 ';
 
         #! the AST interpreter's output
         const Expected = (
             "THREAD-CANCELLED | 358 THREAD-CANCELLED",
+            "359",
         );
     }
 
