@@ -6994,6 +6994,9 @@ static constexpr const char* QORE_SHORTENED_TYPE_NAME = "...#";
 //! if QoreTypeBeyondLimitException is thrown for a type beyond a limit; see QoreTypeLimitRefusalHelper
 static thread_local constinit bool refuse_types_beyond_limit = false;
 
+// the thread-local value below can be used by code that runs while a thread ends
+static_assert(std::is_trivially_destructible_v<QoreTypeTextState>);
+
 //! why the last text of a type was not resolved at run time in this thread
 static thread_local constinit QoreTypeTextState type_text_failure = QoreTypeTextState::Ok;
 
