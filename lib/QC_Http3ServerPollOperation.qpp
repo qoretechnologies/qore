@@ -602,6 +602,9 @@ QoreHashNode* Http3ServerPollOperationPriv::handleReading(ExceptionSink* xsink) 
         setError(*err_str ? err_str->c_str() : "HTTP3-READ-ERROR",
             *desc_str ? desc_str->c_str() : "QUIC read error", xsink);
         poll_xsink.clear();
+        // the operation has ended: it gives up its claim on the socket and its sessions here, before the error is
+        // reported, so that the listener's next operation can be made while this one is still referenced
+        read_op->abort(xsink);
         return nullptr;
     }
 

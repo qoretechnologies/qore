@@ -128,6 +128,9 @@ public class HttpAsyncSocketIoController {
         */
         const DefaultAcceptOps = 2;
 
+        #! The most errors of an HTTP/3 listener's operation that are logged as errors in one series
+        const MaxH3LoggedErrors = 16;
+
         #! Timeout for synchronous poll loops (e.g., HTTP/2 response send on handler thread)
         const SyncPollTimeout = 30s;
     }
@@ -435,6 +438,11 @@ public class HttpAsyncSocketIoController {
         /** Protected by #m; see handleAcceptResult() (qore#8029)
         */
         HttpAcceptErrorBackoff accept_backoff();
+
+        #! The errors of the operation of each HTTP/3 listener that were logged in the current series of errors
+        /** Protected by #m; at most #MaxH3LoggedErrors for a listener; see handleH3OperationError()
+        */
+        hash<string, hash<string, bool>> h3_logged_errors;
 
         #! The failed TLS handshakes of each listener, for the level at which each one is logged
         /** Protected by #m; see handleSslResult() (qore#9470)
@@ -2162,6 +2170,7 @@ public class HttpAsyncSocketIoController {
                 accept_timer_ids += takeAcceptTimers(owner);
             }
             accept_backoff.clear();
+            h3_logged_errors = {};
             handshake_failures.clear();
         }
         # cancelled outside the lock, before the repeated stop returns
@@ -4117,6 +4126,7 @@ public class HttpAsyncSocketIoController {
                 # the delayed accept operations of the listener and its series of errors end with its stop
                 retry_timers = takeAcceptTimers(lhash);
                 accept_backoff.forget(lhash);
+                remove h3_logged_errors{lhash};
                 handshake_failures.forget(lhash);
                 # the operation of an HTTP/3 listener ends when its sessions have been drained: it is counted for the
                 # drain of the listener from here on, before the operation can end (qore#7692)
@@ -4704,6 +4714,8 @@ public class HttpAsyncSocketIoController {
                 AutoWriteLock al(m_pin);
                 if (listeners{lhash}) {
                     stopped_accepting{lhash} = True;
+                    # the operation of an HTTP/3 listener can have been replaced since; no other one follows
+                    linfo.h3op = listeners{lhash}.h3op;
                 }
             }
             controller.cancelByOwner(lhash);
@@ -4774,6 +4786,7 @@ public class HttpAsyncSocketIoController {
             remove accept_counts{lhash};
             remove stopped_accepting{lhash};
             accept_backoff.forget(lhash);
+            remove h3_logged_errors{lhash};
             handshake_failures.forget(lhash);
             retry_timers = takeAcceptTimers(lhash);
         }
@@ -4823,15 +4836,26 @@ public class HttpAsyncSocketIoController {
         @assert(http_listener, "http_listener cannot be null");
         @assert(cert && key, "cert and key cannot be null");
         string target_lhash;
-        *Http3ServerPollOperation target_h3op;
+        bool staged;
         {
             AutoWriteLock al(m_pin);
             foreach string lhash in (keys listeners) {
                 if (listeners{lhash}.http_listener === http_listener) {
                     listeners{lhash}.cert = cert;
                     listeners{lhash}.key = key;
+                    listeners{lhash}.h3_cert_reloaded = True;
                     target_lhash = lhash;
-                    target_h3op = listeners{lhash}.h3op;
+                    # Stage the cert/key swap on the H3 server poll op.  The op picks it up
+                    # at the top of its next continuePoll() iteration on the I/O thread and
+                    # applies setCertificateAndPrivateKey + freeQuicServerSslCtx without
+                    # contending with itself for the udp_sock's mutex.  In-flight
+                    # QuicSessions hold their own SSL_CTX_up_ref and continue with the cert
+                    # they handshook against; new handshakes pick up the new material.
+                    # Without an operation (it failed, and the next one is not submitted yet),
+                    # the next one is given the new material (see submitQuicAcceptOp()).
+                    if (*Http3ServerPollOperation h3op = listeners{lhash}.h3op) {
+                        staged = stageH3Certificate(h3op, listeners{lhash});
+                    }
                     break;
                 }
             }
@@ -4839,14 +4863,7 @@ public class HttpAsyncSocketIoController {
         if (!target_lhash) {
             return False;
         }
-        # Stage the cert/key swap on the H3 server poll op.  The op picks it up
-        # at the top of its next continuePoll() iteration on the I/O thread and
-        # applies setCertificateAndPrivateKey + freeQuicServerSslCtx without
-        # contending with itself for the udp_sock's mutex.  In-flight
-        # QuicSessions hold their own SSL_CTX_up_ref and continue with the cert
-        # they handshook against; new handshakes pick up the new material.
-        if (target_h3op && cert instanceof SSLCertificate && key instanceof SSLPrivateKey) {
-            target_h3op.reloadCertificate(cert, key);
+        if (staged) {
             logIntern(LoggerLevel::INFO, "Staged QUIC certificate reload for listener %y", target_lhash);
         } else {
             logIntern(LoggerLevel::INFO, "Reloaded listeners-map certificate for listener %y "
@@ -4897,6 +4914,7 @@ public class HttpAsyncSocketIoController {
         }
         listeners{lhash}.cert = cert;
         listeners{lhash}.key = key;
+        listeners{lhash}.h3_cert_reloaded = True;
         # Also push onto the listener socket itself.  For TCP listeners the
         # HttpListener Socket has already been updated by
         # HttpListener::reloadCertificate via setCertificateAndPrivateKey; this
@@ -6122,16 +6140,67 @@ public class HttpAsyncSocketIoController {
         deletes before the operation's completion context is set, is accepted there (qore#8067): the listener's
         requests take the target from the listener's connection entry (see handleHttp3Request())
         @param owner the hash that the listener is registered with
+        @param registration the registration of the listener that the operation is for; \c 0 for the current one
+
+        @return the number of the operation (see HttpListenerInfo::h3op_seq), or \c 0 if none was submitted, as the
+        listener was removed or stopped accepting, or the controller stops; no drain waits for the listener's
+        operation then
     */
-    private submitQuicAcceptOp(Socket listener, *HttpAsyncTarget target, string owner) {
+    private int submitQuicAcceptOp(Socket listener, *HttpAsyncTarget target, string owner, int registration = 0) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        Mutex asm_pin = accept_submit_m;
+        *HttpServer::HttpListenerInterface http_listener;
+        {
+            AutoReadLock al(m_pin);
+            http_listener = listeners{owner}.http_listener;
+        }
+        # the listener's code is not called with the lock below held
+        hash<auto> send_settings = getStreamSendSettings(http_listener);
+        int seq;
+        {
+            # serialized with stopAccepting() and removeListener(): no operation is submitted for a listener whose stop
+            # or removal has started (see submitAcceptOp())
+            AutoLock asm_al(asm_pin);
+            seq = submitQuicAcceptOpIntern(listener, target, owner, registration, send_settings);
+        }
+        if (seq > 0) {
+            logIntern(LoggerLevel::DEBUG, "submitted HTTP/3 operation %d of listener %s", seq, owner);
+            return seq;
+        }
+        if (!seq) {
+            endH3Operation(owner);
+        }
+        return 0;
+    }
+
+    #! Submits a QUIC accept operation on a UDP listener; called with \c accept_submit_m held
+    /** @return the number of the operation, \c 0 if the listener accepts no more, or \c -1 if the registration is not
+        that of the listener any more
+    */
+    private:internal int submitQuicAcceptOpIntern(Socket listener, *HttpAsyncTarget target, string owner,
+            int registration, hash<auto> send_settings) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         int seq;
+        # the listener's limit, as for HTTP/1.x and HTTP/2 connections; a controller option applies to listeners
+        # registered without one
+        int max_request_body_size;
         {
             AutoWriteLock al(m_pin);
+            *hash<HttpListenerInfo> li = listeners{owner};
+            if (li && registration && li.registration != registration) {
+                return -1;
+            }
+            if (!li || stopping || stopped_accepting{owner}) {
+                return 0;
+            }
             seq = ++accept_seq;
+            max_request_body_size = li.max_request_body_size ?? 0;
         }
-        string op_key = sprintf("quic-accept:%s:%d", owner, seq);
+        if (!max_request_body_size) {
+            max_request_body_size = pool_opts.max_request_body_size ?? 0;
+        }
 
         # quic_headers_only defaults to True for parity with the H2 server
         # (HttpServerAsyncIo always-on at :1257/1949) and to match enterprise
@@ -6145,35 +6214,24 @@ public class HttpAsyncSocketIoController {
         # handler waiting on body data would block HttpServer.stop() for the
         # full body-read timeout in the future graceful-drain or per-stream-
         # cancel scenarios that keep the session alive across an H3 op cancel.
-        # the listener's limit, as for HTTP/1.x and HTTP/2 connections; a controller option applies to listeners
-        # registered without one
-        int max_request_body_size;
-        {
-            AutoReadLock al(m_pin);
-            max_request_body_size = listeners{owner}.max_request_body_size ?? 0;
-        }
-        if (!max_request_body_size) {
-            max_request_body_size = pool_opts.max_request_body_size ?? 0;
-        }
         Http3ServerPollOperation h3op(listener, pool_opts.quic_drain_timeout
             ?? Http3ServerPollOperation::DefaultDrainTimeout,
             pool_opts.quic_headers_only ?? True,
             max_request_body_size);
+        # an operation that is not submitted gives up its claim on the socket, which the next one needs, and is not the
+        # listener's
+        on_error {
+            h3op.abort();
+            AutoWriteLock al(m_pin);
+            if (listeners{owner}.h3op === h3op) {
+                remove listeners{owner}.h3op;
+                remove listeners{owner}.h3_conn.stream_op;
+            }
+        }
         # the bounds of the response bodies of the listener's connections: a body is charged to its client until the
         # client has acknowledged it (qore#7653)
-        {
-            *HttpServer::HttpListenerInterface http_listener;
-            {
-                AutoReadLock al(m_pin);
-                http_listener = listeners{owner}.http_listener;
-            }
-            hash<auto> send_settings = getStreamSendSettings(http_listener);
-            h3op.setStreamSendBound(send_settings.stream_send_min_rate, send_settings.stream_send_min_rate_window,
-                HttpServer::StreamStallTimeout);
-        }
-
-        logIntern(LoggerLevel::DEBUG, "submitQuicAcceptOp: key=%s listener=%s", op_key, owner);
-
+        h3op.setStreamSendBound(send_settings.stream_send_min_rate, send_settings.stream_send_min_rate_window,
+            HttpServer::StreamStallTimeout);
         h3op.setCompletionContext(self, listener, target, owner);
         # Record the live h3op on the listener entry so reloadCertificate can
         # reach it without scanning the controller's ops cache.
@@ -6181,17 +6239,342 @@ public class HttpAsyncSocketIoController {
             AutoWriteLock al(m_pin);
             if (listeners{owner}) {
                 listeners{owner}.h3op = h3op;
+                listeners{owner}.h3op_seq = seq;
                 # the operation of the listener's requests (see handleHttp3Request())
                 listeners{owner}.h3_conn.stream_op = h3op;
+                # a certificate that was replaced while no operation ran, or while one ran that failed before it took it
+                # over
+                if (listeners{owner}.h3_cert_reloaded) {
+                    stageH3Certificate(h3op, listeners{owner});
+                }
             }
         }
         controller.submit(<SocketPollOperationInfo>{
             "sock": listener,
             "spop": h3op,
-            "key": op_key,
+            "key": sprintf("quic-accept:%s:%d", owner, seq),
             "owner": owner,
             "to": -1s,  # no timeout for QUIC accept
         });
+        return seq;
+    }
+
+    #! Gives the certificate of an HTTP/3 listener to its operation, which takes it over in the I/O thread
+    /** Called with #m held, so that the last certificate given is the current one of the listener; the call only stores
+        the objects.
+
+        @return @ref False if the listener's certificate and key are not objects, in which case nothing is done
+    */
+    private:internal static bool stageH3Certificate(Http3ServerPollOperation h3op, hash<HttpListenerInfo> li) {
+        auto cert = li.cert;
+        auto key = li.key;
+        if (cert instanceof SSLCertificate && key instanceof SSLPrivateKey) {
+            h3op.reloadCertificate(cert, key);
+            return True;
+        }
+        return False;
+    }
+
+    #! Goes on with a new operation for an HTTP/3 listener after its operation failed
+    /** The failed operation gives up its claim on the listener's UDP socket and its sessions, and the threads that wait
+        for its streams are woken.  The new operation is submitted at once after the first error of a series, and
+        after a delay that grows up to @ref HttpAcceptErrorBackoff::MaxDelay after each further one, so that an error
+        that stays keeps no thread busy.  A request that arrives, or an operation that runs for
+        @ref HttpAcceptErrorBackoff::MaxDelay, ends a series.  Each cause is logged once in a series.
+
+        From the second error of a series on, the listener's target is told that the listener is not available (see
+        @ref HttpAsyncTarget::onHttp3Available()), so that the server does not announce HTTP/3 until the series ends.
+        The target's @ref HttpAsyncTarget::onError() is not called, as the socket is the listener's.
+
+        @param owner the hash that the listener is registered with
+        @param h3op the operation that failed, or @ref nothing if none could be made
+        @param err the error code
+        @param desc the description of the error
+        @param uh the key of the connection entry of the operation, if it has one
+    */
+    private handleH3OperationError(string owner, *Http3ServerPollOperation h3op, string err, string desc,
+            *string uh) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        *hash<HttpListenerInfo> li;
+        int delay;
+        bool log_error;
+        {
+            AutoWriteLock al(m_pin);
+            li = listeners{owner};
+            # the end of this operation was handled already: a handler thread can submit an operation again after it
+            # failed (see resumeMultiplexedReading())
+            if (li && li.h3op !== h3op) {
+                return;
+            }
+            if (uh && connections{uh}.stream_op === h3op) {
+                remove connections{uh};
+            }
+            if (li) {
+                # the listener has no operation until the next one is submitted
+                remove listeners{owner}.h3op;
+                remove listeners{owner}.h3_conn.stream_op;
+                listeners{owner}.h3op_seq = 0;
+                if (!stopping) {
+                    delay = accept_backoff.error(owner);
+                    string cause = err + ": " + desc;
+                    # descriptions that differ each time do not make the list grow without a limit
+                    if (!h3_logged_errors{owner}{cause} && h3_logged_errors{owner}.size() < MaxH3LoggedErrors) {
+                        log_error = True;
+                        h3_logged_errors{owner}{cause} = True;
+                    }
+                }
+            }
+        }
+        # no error here keeps the listener from its next operation
+        if (h3op) {
+            # nothing is left to give up if the operation did so itself when it failed
+            try {
+                h3op.abort();
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::DEBUG, "HTTP/3 listener %y: abort: %s: %s", owner, ex.err,
+                    log_get_masked_exception_desc(ex));
+            }
+            try {
+                h3op.notifyStreamListenersClosed();
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::ERROR, "HTTP/3 listener %y: error notifying the streams of the ended "
+                    "operation: %s: %s", owner, ex.err, log_get_masked_exception_desc(ex));
+            }
+        }
+        if (uh) {
+            try {
+                recordConnectionClose(uh, "h3", "the HTTP/3 listener's operation failed", {"err": err, "desc": desc});
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::ERROR, "HTTP/3 listener %y: error recording the end of the operation: %s: %s",
+                    owner, ex.err, log_get_masked_exception_desc(ex));
+            }
+            try {
+                signalPersistentQueuesForPrefix(uh + ":");
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::ERROR, "HTTP/3 listener %y: error ending the persistent sessions of the ended "
+                    "operation: %s: %s", owner, ex.err, log_get_masked_exception_desc(ex));
+            }
+        }
+        if (!li || stopping) {
+            endH3Operation(owner);
+            return;
+        }
+        # a draining listener's operation ends when its sessions are drained (qore#5899), also that of a listener
+        # whose stop has started (qore#7690)
+        if (endH3AcceptOperation(owner)) {
+            logIntern(log_error ? LoggerLevel::ERROR : LoggerLevel::DEBUG, "HTTP/3 listener %y: the operation failed: "
+                "%s: %s; its connections have ended, and it is stopping", owner, err, desc);
+            return;
+        }
+        # a listener without an open socket accepts nothing: no operation can be made for it
+        *Socket listener = getH3ListenerSocket(li);
+        logIntern(log_error || !listener ? LoggerLevel::ERROR : LoggerLevel::DEBUG,
+            "HTTP/3 listener %y: the operation failed: %s: "
+            "%s; its connections have ended, and it accepts %s", owner, err, desc,
+            !listener ? "no more, as its socket is not open"
+                : (delay ? sprintf("connections again in %d ms", delay) : "connections again now"));
+        if (!listener) {
+            endH3Operation(owner);
+            setH3Available(owner, li.registration, False);
+            return;
+        }
+        if (delay) {
+            setH3Available(owner, li.registration, False);
+            submitQuicAcceptOpLater(owner, li.registration, delay);
+            return;
+        }
+        restartH3Operation(listener, li, owner);
+    }
+
+    #! Submits a new operation for an HTTP/3 listener whose operation failed
+    /** An error is handled as one of the operation (see handleH3OperationError())
+    */
+    private restartH3Operation(Socket listener, hash<HttpListenerInfo> li, string owner) {
+        # a target that was deleted is no value for its class type (qore#7760): the operation needs none, and the
+        # listener's requests are refused (see handleHttp3Request())
+        *HttpAsyncTarget target;
+        try {
+            target = li.target;
+        } catch () {
+        }
+        int seq;
+        try {
+            seq = submitQuicAcceptOp(listener, target, owner, li.registration);
+        } catch (hash<ExceptionInfo> ex) {
+            handleH3OperationError(owner, NOTHING, ex.err, log_get_masked_exception_desc(ex));
+            return;
+        }
+        if (seq) {
+            endH3ErrorsLater(owner, seq);
+        }
+    }
+
+    #! Submits a new operation for an HTTP/3 listener after a delay, on a timer of the async I/O controller
+    /** The timer is one of the listener's accept timers, which its stop and its removal cancel (see
+        submitAcceptOpLater()).  No operation runs until then, so a drain that starts meanwhile does not wait for one
+        (see markH3OperationEnded())
+
+        @param owner the hash that the listener is registered with
+        @param registration the registration of the listener that the operation is for
+        @param delay the delay in milliseconds
+    */
+    private submitQuicAcceptOpLater(string owner, int registration, int delay) {
+        HttpAsyncSocketIoController ctrl @= self;
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        {
+            AutoWriteLock al(m_pin);
+            *hash<HttpListenerInfo> li = listeners{owner};
+            if (li && li.registration != registration) {
+                return;
+            }
+            if (li && !stopping && !server_draining && !stopped_accepting{owner}) {
+                hash<string, int> timer;
+                timer.id = controller.addTimerDelay(delay, sub () {
+                    # pinned for the callback: see @ref httpasyncio_lock_pin
+                    RWLock ctrl_m_pin = ctrl.m;
+                    *hash<HttpListenerInfo> cur;
+                    {
+                        AutoWriteLock cal(ctrl_m_pin);
+                        ctrl.forgetAcceptTimer(owner, timer.id);
+                        cur = ctrl.listeners{owner};
+                        if (ctrl.stopping || ctrl.server_draining || !cur || cur.registration != registration
+                                || ctrl.stopped_accepting{owner}) {
+                            return;
+                        }
+                        # a drain that starts from here on waits for the new operation
+                        if (*HttpListenerDrainState lds = ctrl.listener_states{owner}) {
+                            lds.h3_op_ended = False;
+                        }
+                    }
+                    *Socket listener = HttpAsyncSocketIoController::getH3ListenerSocket(cur);
+                    if (!listener) {
+                        ctrl.logIntern(LoggerLevel::ERROR, "HTTP/3 listener %y: accepts no more connections, as its "
+                            "socket is not open", owner);
+                        ctrl.endH3Operation(owner);
+                        return;
+                    }
+                    ctrl.restartH3Operation(listener, cur, owner);
+                }, owner);
+                accept_timers{owner}{timer.id.toString()} = True;
+                if (*HttpListenerDrainState lds = listener_states{owner}) {
+                    lds.h3_op_ended = True;
+                }
+                return;
+            }
+        }
+        # a drain or a stop that started meanwhile waits for the operation, which has ended
+        endH3Operation(owner);
+    }
+
+    #! Ends the series of errors of an HTTP/3 listener if its new operation runs for a while
+    /** @param owner the hash that the listener is registered with
+        @param seq the number of the operation
+    */
+    private endH3ErrorsLater(string owner, int seq) {
+        HttpAsyncSocketIoController ctrl @= self;
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        AutoWriteLock al(m_pin);
+        if (stopping || listeners{owner}.h3op_seq != seq || stopped_accepting{owner}) {
+            return;
+        }
+        hash<string, int> timer;
+        timer.id = controller.addTimerDelay(HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds(), sub () {
+            # pinned for the callback: see @ref httpasyncio_lock_pin
+            RWLock ctrl_m_pin = ctrl.m;
+            int registration;
+            {
+                AutoWriteLock cal(ctrl_m_pin);
+                ctrl.forgetAcceptTimer(owner, timer.id);
+                if (ctrl.stopping || ctrl.listeners{owner}.h3op_seq != seq) {
+                    return;
+                }
+                registration = ctrl.listeners{owner}.registration;
+                ctrl.endH3Errors(owner);
+            }
+            ctrl.setH3Available(owner, registration, True);
+        }, owner);
+        accept_timers{owner}{timer.id.toString()} = True;
+    }
+
+    #! Ends the series of errors of the operations of an HTTP/3 listener; called with #m held
+    private:internal endH3Errors(string owner) {
+        remove h3_logged_errors{owner};
+        accept_backoff.success(owner);
+    }
+
+    #! Returns the socket of an HTTP/3 listener if it is open; a socket that was deleted is not
+    private static *Socket getH3ListenerSocket(hash<HttpListenerInfo> li) {
+        try {
+            *Socket sock = li.listener;
+            if (sock && sock.isOpen()) {
+                return sock;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "OBJECT-ALREADY-DELETED" && ex.err != "RUNTIME-TYPE-ERROR") {
+                rethrow;
+            }
+        }
+        return NOTHING;
+    }
+
+    #! Returns @ref True if the given operation is not that of its HTTP/3 listener any more: it failed and was replaced
+    private bool isReplacedH3Operation(string owner, Http3ServerPollOperation h3op) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        AutoReadLock al(m_pin);
+        *hash<HttpListenerInfo> li = listeners{owner};
+        return li && li.h3op !== h3op;
+    }
+
+    #! Records whether an HTTP/3 listener is available, and tells its target if that has changed
+    /** The target is told of the changes in their order, and always of the last one: one thread at a time tells it, and
+        goes on until the target knows the current state.  No lock is held while the target's code runs.
+
+        @param owner the hash that the listener is registered with
+        @param registration the registration of the listener
+        @param available @ref True if the listener serves connections
+    */
+    private setH3Available(string owner, int registration, bool available) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        RWLock m_pin = m;
+        {
+            AutoWriteLock al(m_pin);
+            if (listeners{owner}.registration != registration) {
+                return;
+            }
+            listeners{owner}.h3_available = available;
+            if (listeners{owner}.h3_notifying || listeners{owner}.h3_notified == available) {
+                return;
+            }
+            listeners{owner}.h3_notifying = True;
+        }
+        while (True) {
+            hash<HttpListenerInfo> li;
+            {
+                AutoWriteLock al(m_pin);
+                if (listeners{owner}.registration != registration) {
+                    return;
+                }
+                if (listeners{owner}.h3_notified == listeners{owner}.h3_available) {
+                    listeners{owner}.h3_notifying = False;
+                    return;
+                }
+                listeners{owner}.h3_notified = listeners{owner}.h3_available;
+                li = listeners{owner};
+            }
+            try {
+                # a target that was deleted is no value for its class type (qore#7760): there is nobody to tell
+                if (li.target && li.http_listener) {
+                    li.target.onHttp3Available(li.http_listener, li.h3_notified);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::ERROR, "error in the notification that an HTTP/3 listener is %savailable: %s: "
+                    "%s", li.h3_notified ? "" : "not ", ex.err, log_get_masked_exception_desc(ex));
+            }
+        }
     }
 
     #! Handles QUIC accept result
@@ -6217,40 +6600,14 @@ public class HttpAsyncSocketIoController {
             callH3TargetHook("accept", owner);
         }
 
-        if (result.ex) {
-            logIntern(LoggerLevel::ERROR, "QUIC accept error on %s: %s: %s", owner,
-                result.ex.err, log_get_masked_exception_desc(result.ex));
-            # Replenish accept op
-            {
-                AutoReadLock al(m_pin);
-                if (stopping || !listeners{owner}) {
-                    return;
-                }
-            }
-            # a draining listener's operation ends when its sessions are drained (qore#5899), also that of a listener
-            # whose stop has started (qore#7690)
-            if (endH3AcceptOperation(owner)) {
-                return;
-            }
-            submitQuicAcceptOp(listener, target, owner);
+        # a result of an operation that was replaced
+        if (isReplacedH3Operation(owner, h3op)) {
             return;
         }
-
-        if (h3op.hasError()) {
-            logIntern(LoggerLevel::ERROR, "QUIC accept poll operation error on %s: %y", owner,
-                h3op.getError());
-            {
-                AutoReadLock al(m_pin);
-                if (stopping || !listeners{owner}) {
-                    return;
-                }
-            }
-            # a draining listener's operation ends when its sessions are drained (qore#5899), also that of a listener
-            # whose stop has started (qore#7690)
-            if (endH3AcceptOperation(owner)) {
-                return;
-            }
-            submitQuicAcceptOp(listener, target, owner);
+        # the operation failed: the listener goes on with a new one
+        if (result.ex || h3op.hasError()) {
+            hash<auto> err = result.ex ?? h3op.getError() ?? {};
+            handleH3OperationError(owner, h3op, err.err ?? "HTTP3-ERROR", log_get_masked_exception_desc(err));
             return;
         }
 
@@ -6267,7 +6624,8 @@ public class HttpAsyncSocketIoController {
             if (endH3AcceptOperation(owner)) {
                 return;
             }
-            submitQuicAcceptOp(listener, target, owner);
+            # its sessions have ended with it: a new one takes its place
+            handleH3OperationError(owner, h3op, "HTTP3-ERROR", "the operation ended without a request");
             return;
         }
 
@@ -6404,6 +6762,7 @@ public class HttpAsyncSocketIoController {
             cx{"peer-info-future"} = peer_info_future;
         }
 
+        bool errors_ended;
         {
             AutoWriteLock al(m_pin);
             # First call: old_uh is the listener key (no-op remove); subsequent
@@ -6412,6 +6771,14 @@ public class HttpAsyncSocketIoController {
                 remove connections{old_uh};
             }
             (connections{uh} @= (draining ? withDrainToken(uh, new_cinfo) : new_cinfo));
+            # a request that arrives ends a series of errors of the listener's operation
+            if (h3_logged_errors{base_uh}) {
+                endH3Errors(base_uh);
+                errors_ended = True;
+            }
+        }
+        if (errors_ended) {
+            setH3Available(base_uh, linfo.registration, True);
         }
         submitConnectionOp(uh, new_cinfo);
 
@@ -7297,7 +7664,10 @@ public class HttpAsyncSocketIoController {
         hash<HttpActiveConnectionInfo> resumed_cinfo;
         {
             AutoWriteLock al(m_pin);
-            if (connections.hasKey(uh)) {
+            # the connection entry of an HTTP/3 listener is that of its current operation: one that failed meanwhile and
+            # was replaced is not submitted again
+            if (connections.hasKey(uh)
+                    && (state != HttpConnectionState::Http3 || connections{uh}.stream_op === stream_op)) {
                 hash<HttpActiveConnectionInfo> conn_info_upd =
                     cast<hash<HttpActiveConnectionInfo>>(connections{uh});
                 conn_info_upd.stream_op = stream_op;
@@ -7977,6 +8347,12 @@ public class HttpAsyncSocketIoController {
         } catch (hash<ExceptionInfo> ex) {
             logIntern(LoggerLevel::ERROR, "Failed to submit connection op for %s (state=%y): %s: %s",
                 uh, cinfo.state, ex.err, log_get_masked_exception_desc(ex));
+            # the operation of an HTTP/3 listener is that of all its sessions: the listener goes on with a new one
+            if (cinfo.stream_op instanceof Http3ServerPollOperation) {
+                handleH3OperationError(get_object_unique_hash(cinfo.sock), cinfo.stream_op, ex.err,
+                    log_get_masked_exception_desc(ex), uh);
+                return;
+            }
             {
                 AutoWriteLock al(m_pin);
                 remove connections{uh};
@@ -8058,6 +8434,21 @@ public class HttpAsyncSocketIoController {
         if (!cinfo) {
             logIntern(LoggerLevel::DEBUG, "connection gone for %s during %y callback", uh, orig_state);
             return;
+        }
+
+        # the operation of an HTTP/3 listener failed: it is that of all the sessions of the listener, which goes on with
+        # a new one; for HTTP/3, cinfo.sock is the listener's UDP socket, which stays open
+        if (result.spop instanceof Http3ServerPollOperation) {
+            Http3ServerPollOperation h3op = result.spop;
+            if (isReplacedH3Operation(get_object_unique_hash(cinfo.sock), h3op)) {
+                return;
+            }
+            if (result.ex || h3op.hasError()) {
+                hash<auto> err = result.ex ?? h3op.getError() ?? {};
+                handleH3OperationError(get_object_unique_hash(cinfo.sock), h3op, err.err ?? "HTTP3-ERROR",
+                    log_get_masked_exception_desc(err), uh);
+                return;
+            }
         }
 
         if (result.ex) {
@@ -8216,7 +8607,7 @@ public class HttpAsyncSocketIoController {
                         }
                         submitConnectionOp(uh, new_cinfo);
                     }
-                } else if (h3op.isClosed() || h3op.hasError()) {
+                } else if (h3op.isClosed()) {
                     # why the listener's operation ended (qore#7443)
                     *hash<auto> h3err = h3op.getError();
                     logIntern(LoggerLevel::DEBUG, "HTTP/3 connection closed: %y%s", uh,
@@ -13316,6 +13707,25 @@ hashdecl HttpListenerInfo {
         udp_sock's mutex.
     */
     *Http3ServerPollOperation h3op;
+
+    #! The number of the listener's current operation, or \c 0 if none runs (QUIC listeners only)
+    int h3op_seq = 0;
+
+    #! @ref True if the certificate was replaced since the listener was added (QUIC listeners only)
+    /** The listener's next operation is given the current certificate then, as the operation that the new one was given
+        to can end before it takes it over
+    */
+    bool h3_cert_reloaded = False;
+
+    #! @ref False if the listener's operation fails repeatedly, so that HTTP/3 is not to be announced (QUIC listeners
+    #! only); see HttpAsyncSocketIoController::setH3Available()
+    bool h3_available = True;
+
+    #! The last state of #h3_available that the listener's target was told
+    bool h3_notified = True;
+
+    #! @ref True while a thread tells the listener's target the state of #h3_available
+    bool h3_notifying = False;
 
     #! The connection entry of the requests of a QUIC listener, which each request copies (QUIC listeners only)
     /** It holds the listener's target, so that a request does not assign the target to its entry: a copy of an entry

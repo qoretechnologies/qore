@@ -437,7 +437,31 @@ DLLLOCAL void qore_quic_test_take_back_sent(int fd, const struct sockaddr* addr,
 //! Debug-only: the error that a test makes the next send of datagrams on a socket fail with, or 0
 /** See qore_quic_test_set_send_hook(); called before each send system call of sendQuicPacketsBatch()
 */
-DLLLOCAL int qore_quic_test_send_error(int fd);
+DLLLOCAL int qore_quic_test_send_error(int fd, const struct sockaddr* addr);
+
+//! Debug-only: returns true if a test makes the server's session with the given client fail when it writes
+/** See qore_quic_test_set_server_errors(); true once for each time that it was set
+*/
+DLLLOCAL bool qore_quic_test_session_error(const struct sockaddr* addr);
+
+//! Debug-only: the error that a test makes the next receive call of an HTTP/3 server on a socket fail with, or 0
+/** See qore_quic_test_set_server_errors()
+*/
+DLLLOCAL int qore_quic_test_receive_error(int fd);
+
+//! Debug-only: sets the errors of qore_quic_test_session_error() and qore_quic_test_receive_error()
+/** @param client_port the port of the client whose session fails once, or 0
+    @param server_port the port of the server's socket whose receive calls fail, or 0
+    @param receives how many receive calls fail
+    @param err the error that they fail with
+*/
+DLLLOCAL void qore_quic_test_set_server_errors(int client_port, int server_port, int receives, int err);
+
+//! Debug-only: a server's session of which no datagram can be sent ends after its idle timeout divided by this number
+/** With 1, the default, as in a release build; a larger number makes sure in a test that the session does not end with
+    the idle timer of its client, which gets nothing in that time either
+*/
+DLLLOCAL void qore_quic_test_set_send_limit_divisor(int divisor);
 
 //! Debug-only: true while the current thread sends the datagrams of Socket::flushQuicPendingData()
 /** So that a test can fail the sends of that operation alone (dbg_quic_fail_sends(), qore#7414)
@@ -633,7 +657,7 @@ inline int sendQuicPacketsRange(int fd, const QuicPacketBatch& batch, int begin,
         // datagram of a batch on every platform
         int test_error = 0;
         for (int i = 0; i < batch_size; ++i) {
-            test_error = qore_quic_test_send_error(fd);
+            test_error = qore_quic_test_send_error(fd, addr);
             if (test_error) {
                 sendable = i;
                 break;
@@ -678,7 +702,7 @@ inline int sendQuicPacketsRange(int fd, const QuicPacketBatch& batch, int begin,
     while (offset < total) {
         ssize_t sent;
 #ifdef DEBUG
-        int test_error = qore_quic_test_send_error(fd);
+        int test_error = qore_quic_test_send_error(fd, addr);
         if (test_error) {
             errno = test_error;
             sent = -1;
@@ -875,6 +899,23 @@ enum class QuicSendResult {
     //! the send failed with another error, in errno; the batch is unchanged
     Error,
 };
+
+//! Returns true if an error of a send or receive call on a UDP socket is an error of the socket itself
+/** Such an error is the same for every address: the descriptor is not open (EBADF) or no socket (ENOTSOCK), the socket
+    does not support the call (EOPNOTSUPP), or it was shut down (EPIPE, on Linux and macOS).
+
+    Every other error belongs to one datagram, its address, or the state of the system at the time, and the next
+    datagram, to the same address or to another one, can be sent: no route or an unreachable or refused address
+    (ENETUNREACH, EHOSTUNREACH, EHOSTDOWN, ENETDOWN, ECONNREFUSED), a packet filter (EPERM, EACCES), an address that the
+    system does not take, as the destination or as the source (EINVAL, EADDRNOTAVAIL, EAFNOSUPPORT), a datagram larger
+    than the path takes (EMSGSIZE), or a shortage (ENOMEM, ENOBUFS).  A socket shared by the connections of a server
+    must not end for them.
+
+    @since %Qore 3.0
+*/
+inline bool isQuicSocketError(int err) {
+    return err == EBADF || err == ENOTSOCK || err == EOPNOTSUPP || err == EPIPE;
+}
 
 //! Sends the datagrams of a batch, removes those sent from it, and returns how to send the others
 /** ngtcp2 counts a datagram as sent when it writes it, so a datagram that is not sent is lost to the connection,

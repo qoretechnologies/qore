@@ -2795,6 +2795,9 @@ int SocketQuicServerPollOperation::processTimersAndSendAll(
     min_expiry = UINT64_MAX;
     int result = 0;
 
+    // an error of one session ends that session only: raised to the caller, it would end the listener's operation, and
+    // so every connection of the listener
+    ExceptionSink session_xsink;
     for (auto& entry : sessions_) {
         auto& session = entry.second;
         if (session->isClosed()) {
@@ -2811,9 +2814,29 @@ int SocketQuicServerPollOperation::processTimersAndSendAll(
         // Coalesced: timer check + packet generation + next expiry (1 lock per session); the datagrams that earlier
         // sends of the session did not send come first (qore#7414)
         pkt_batch_.clear();
-        auto tw = session->processTimerAndWrite(pkt_batch_, xsink);
-        if (tw.error) {
-            return -1;
+        auto tw = session->processTimerAndWrite(pkt_batch_, &session_xsink);
+#ifdef DEBUG
+        {
+            struct sockaddr_storage test_addr;
+            socklen_t test_addrlen;
+            session->getRemoteAddrCopy(test_addr, test_addrlen);
+            if (qore_quic_test_session_error(reinterpret_cast<const struct sockaddr*>(&test_addr))) {
+                session_xsink.raiseException("QUIC-TEST-ERROR", "the error of a test");
+                tw.error = true;
+            }
+        }
+#endif
+        if (tw.error || session_xsink) {
+            {
+                QoreStringValueHelper err_str(session_xsink.getExceptionErr());
+                QoreStringValueHelper desc_str(session_xsink.getExceptionDesc());
+                endFailedSession(fd, *session, *err_str ? err_str->c_str() : "unknown",
+                    *desc_str ? desc_str->c_str() : "unknown");
+            }
+            session_xsink.clear();
+            // the next pass, which reports the close, is made at once
+            min_expiry = 0;
+            continue;
         }
         if (tw.next_expiry < min_expiry) {
             min_expiry = tw.next_expiry;
@@ -2858,15 +2881,51 @@ int SocketQuicServerPollOperation::processTimersAndSendAll(
                 if (retry_at < min_expiry) {
                     min_expiry = retry_at;
                 }
+                if (session->noteSendError(ENOBUFS, false)) {
+                    endFailedSession(fd, *session, "QUIC-SEND-ERROR",
+                        "nothing could be sent to the client for the idle timeout of the connection");
+                    // the next pass, which reports the close, is made at once
+                    min_expiry = 0;
+                }
                 break;
             }
-            case QuicSendResult::Error:
-                xsink->raiseErrnoException("QUIC-SEND-ERROR", errno, "sendto/sendmmsg() failed");
-                return -1;
+            case QuicSendResult::Error: {
+                int err = errno;
+                // only an error of the socket itself, which all sessions share, ends the operation
+                if (isQuicSocketError(err)) {
+                    xsink->raiseErrnoException("QUIC-SEND-ERROR", err, "sendto/sendmmsg() failed");
+                    return -1;
+                }
+                if (session->noteSendError(err, true)) {
+                    endFailedSession(fd, *session, "QUIC-SEND-ERROR",
+                        "nothing could be sent to the client for the idle timeout of the connection");
+                    // the next pass, which reports the close, is made at once
+                    min_expiry = 0;
+                }
+                break;
+            }
         }
     }
 
     return result;
+}
+
+void SocketQuicServerPollOperation::endFailedSession(int fd, QuicSession& session, const char* err,
+        const char* desc) {
+    qore_async_io_log(QORE_LOG_LEVEL_WARN, "QUIC: closing session %lld after an error: %s: %s",
+        (long long)session.getSessionId(), err, desc);
+    // the client is told, if the connection can still write; best effort, as the peer may be gone
+    uint8_t close_buf[1280];
+    ssize_t close_len = session.writeConnectionClose(close_buf, sizeof(close_buf));
+    if (close_len > 0 && fd >= 0) {
+        struct sockaddr_storage remote_addr;
+        socklen_t remote_addrlen;
+        session.getRemoteAddrCopy(remote_addr, remote_addrlen);
+        (void)sendto(fd, close_buf, static_cast<size_t>(close_len), 0,
+            reinterpret_cast<const struct sockaddr*>(&remote_addr), remote_addrlen);
+    }
+    // its waiting readers and writers are woken; the next pass reports the close, and the session is reaped later
+    session.endFailed();
 }
 
 int SocketQuicServerPollOperation::recvAndProcessPacket(ExceptionSink* xsink, QuicSession** target_out) {
@@ -2889,20 +2948,39 @@ int SocketQuicServerPollOperation::recvAndProcessPacket(ExceptionSink* xsink, Qu
     size_t cmsg_len = sizeof(cmsg_buf);
 #ifdef DEBUG
     qore_quic_test_note_receive_fd(fd);
+    int test_error = qore_quic_test_receive_error(fd);
+#else
+    constexpr int test_error = 0;
 #endif
-    ssize_t nread = recvQuicPacket(fd, recv_buf_, sizeof(recv_buf_), 0,
+    ssize_t nread;
+    if (test_error) {
+        nread = -1;
+        errno = test_error;
+    } else {
+        nread = recvQuicPacket(fd, recv_buf_, sizeof(recv_buf_), 0,
                                     reinterpret_cast<struct sockaddr*>(&src_addr), &src_addrlen,
                                     cmsg_buf, &cmsg_len);
+    }
     if (nread < 0) {
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+        int err = errno;
+        if (err == EAGAIN || err == EWOULDBLOCK) {
+            recv_errors_ = 0;
             return SOCK_POLLIN;  // no data available
         }
-        if (errno == EMSGSIZE) {
+        if (err == EMSGSIZE) {
             return 0;  // truncated datagram discarded; continue draining
         }
-        xsink->raiseErrnoException("QUIC-RECV-ERROR", errno, "recvmsg() failed");
+        // the system can report here that an earlier datagram to one client could not be delivered, or a shortage:
+        // reading takes the error, and the next datagram can be received.  An error that stays is the socket's
+        if (!isQuicSocketError(err) && ++recv_errors_ <= MAX_RECV_ERRORS) {
+            printd(1, "SocketQuicServerPollOperation::recvAndProcessPacket(): recvmsg() failed: %d\n", err);
+            return 0;
+        }
+        recv_errors_ = 0;
+        xsink->raiseErrnoException("QUIC-RECV-ERROR", err, "recvmsg() failed");
         return -1;
     }
+    recv_errors_ = 0;
 
     if (nread == 0) {
         return 0;

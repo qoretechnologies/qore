@@ -3045,6 +3045,19 @@ private:
     struct sockaddr_storage local_addr_{};
     socklen_t local_addrlen_ = 0;
 
+    //! The receive errors in a row after which the error is taken for the socket's own
+    static constexpr int MAX_RECV_ERRORS = 16;
+    //! The receive errors in a row
+    int recv_errors_ = 0;
+
+    //! Ends a session after an error of its own: tells its client, wakes its waiters, and leaves the other sessions
+    /** @param fd the socket, or -1
+        @param session the session
+        @param err the error, for the log
+        @param desc the description of the error, for the log
+    */
+    DLLLOCAL void endFailedSession(int fd, QuicSession& session, const char* err, const char* desc);
+
     //! Check for headers-only dispatch during READING state
     /** @param handled set to true if a dispatch occurred
         @return nullptr if goal reached, poll info hash if I/O needed

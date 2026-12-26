@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.6";
+    version = "1.7";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -212,6 +212,12 @@ module HttpServerAsyncIo {
     background from a listener where every handshake fails.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_7 Version 1.7
+    - the operation of an HTTP/3 listener is replaced when it fails, at once after a first error and with a growing
+      delay after further errors in a row
+    - added @ref HttpServerAsyncIo::HttpAsyncTarget::onHttp3Available() "HttpAsyncTarget::onHttp3Available()", which
+      tells the target of an HTTP/3 listener whether the listener serves connections at present
 
     @subsection httpserverasyncio_v1_6 Version 1.6
     - \c Http2PollOperation::watchResponseSend() raises \c PERMISSION-DENIED for a callback created by code that may not
