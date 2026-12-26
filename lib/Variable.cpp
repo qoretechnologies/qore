@@ -3424,10 +3424,10 @@ void LValueHelper::restoreOwnerContainers() noexcept {
                     *static_cast<const QoreHashNode*>(e.copy), keep, released);
             }
             // a list or a hash of a registered graph, as its copy is; only the ones that weak references designate have
-            // the mark, which each of them got when it was pinned or came into the graph.  One of an object that is
-            // only lent does not get it; it still has the mark of the rule of lent objects if it had that one
+            // the mark.  Most got it when they were pinned or came into the graph; one that was pinned before does not
+            // have it yet while the contents of its object are still to be read.  One of an object that is only lent
+            // does not get it; it still has the mark of the rule of lent objects if it had that one
             if (registered) {
-                assert(!qore_weak_target_is_pinned(e.orig) || qore_weak_target_is_graph_registered(e.orig));
                 qore_weak_target_mark_registered_if_pinned(QoreValue(e.orig));
             }
             ++done;

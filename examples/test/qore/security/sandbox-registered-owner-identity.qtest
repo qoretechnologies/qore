@@ -90,6 +90,7 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
         addTestCase("writes of code that a sandbox governs", \governedTest());
         addTestCase("writes of code that a sandbox governs in nested containers", \governedNestedTest());
         addTestCase("a change through a weak reference while the owner's write waits", \raceTest());
+        addTestCase("a governed write while the contents of the object are pending", \pendingWriteTest());
         addTestCase("a write of the owner while a change through a weak reference waits",
             \ownerWriteDuringWeakWaitTest());
         addTestCase("a value read while the owner's write waits", \readDuringWaitTest());
@@ -602,6 +603,48 @@ class SandboxRegisteredOwnerIdentityTest inherits QUnit::Test {
             push l, 3;
             e.w = 4;
             assertEq((1, 2, 3, 4), (o.h.w, o.h.sub.w, o.l.last(), o.l[0].w), i.key + ": changes are seen");
+        }
+    }
+
+    #! governed code writes an object that the host's store marked as registered, but whose contents it has not read yet
+    /** the containers that weak references designated before do not have the mark of a registered graph then
+    */
+    pendingWriteTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        foreach string write in ("o.hv.sub.x = 5;", "o.hv.a = 5;", "push o.lv, 5;") {
+            HostHolder h();
+            register(True, h);
+            HostRec o();
+            auto w := o.hv;
+            auto ws := o.hv.sub;
+            auto wl := o.lv;
+            Program p = getSandbox("nothing sub t(object o) { " + write + " }");
+            hash<auto> before = {"hv": o.hv, "lv": o.lv};
+            int reads;
+            bool pending;
+            # debug-builtin-guard: the test case is skipped without the library's debugging functions
+            call_function("dbg_registration_contents_hook", bool sub (object x) {
+                if (x == o && !reads++) {
+                    # debug-builtin-guard: the test case is skipped without the library's debugging functions
+                    pending = call_function("dbg_registered_pending", o);
+                    p.callFunction("t", o);
+                }
+                return False;
+            });
+            {
+                # debug-builtin-guard: the test case is skipped without the library's debugging functions
+                on_exit call_function("dbg_registration_contents_hook");
+                h.v = o;
+            }
+            assertTrue(pending, write + ": pending when it is written");
+            assertTrue(SandboxManager::isRegisteredObject(o), write);
+            assertNeq(before, {"hv": o.hv, "lv": o.lv}, write + ": the write is made");
+            assertEq((o.hv, o.hv.sub, o.lv), (w, ws, wl), write + ": the weak references show it");
+            o.hv.sub.z = 6;
+            push o.lv, 7;
+            assertEq((6, 6, 7), (w.sub.z, ws.z, wl.last()), write + ": and later writes");
         }
     }
 
