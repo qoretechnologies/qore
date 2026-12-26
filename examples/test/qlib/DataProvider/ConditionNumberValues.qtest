@@ -103,6 +103,8 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         addTestCase("the text of a number", \exactNumberTextTest());
         addTestCase("numbers outside the range of a float", \floatRangeTest());
         addTestCase("rows in memory", \memoryTest());
+        addTestCase("text outside the range of a number", \textRangeTest());
+        addTestCase("comparisons of other types", \comparisonTypesTest());
         addTestCase("rows of a table", \tableTest());
         addTestCase("numbers near an integer in a table", \nearIntegerTest());
         set_return_value(main());
@@ -389,6 +391,121 @@ public class ConditionNumberValuesTest inherits QUnit::Test {
         foreach list<auto> row in (orders) {
             DefaultRecordIterator i(rows.iterator(), {"f": row[0]});
             assertEq(row[1], (map $1.id, i), sprintf("%y", row[0]));
+        }
+    }
+
+    #! A string that no number can hold equals no number and has the right order to each one
+    private textRangeTest() {
+        float inf = 1e308 * 10;
+        # in ascending order
+        list<auto> values = (
+            -inf, number(-inf), -1e500n, -1e400n, -1e300, -5, -1e-400n, -1e-500n, 0, 0.0, 0n, 1e-500n, 1e-400n,
+            5e-324, 5, 1e300, 1e400n, 1e500n, inf, number(inf),
+        );
+        list<hash<auto>> rows = map ("id": $#, "f": $1), values;
+        list<int> all = map $1.id, rows;
+        # the string, and the number of values that are less than it
+        hash<string, int> strings = {
+            "-1e999999999": 2, " -1E999999999 ": 2, "-1e-999999999": 8, "-0.1e-999999999": 8, "1e-999999999": 11,
+            "+1e-999999999": 11, "1e999999999": 18, "12.5e+999999999": 18,
+        };
+        foreach hash<auto> i in (strings.pairIterator()) {
+            string val = i.key;
+            list<int> less = i.value ? all[0..i.value - 1] : ();
+            list<int> greater = all[i.value..];
+            # the operator, the values, and the rows
+            list<list<auto>> cases = (
+                (DP_SEARCH_OP_EQ, (val,), ()), (DP_SEARCH_OP_NE, (val,), all),
+                (DP_SEARCH_OP_LT, (val,), less), (DP_SEARCH_OP_LE, (val,), less),
+                (DP_SEARCH_OP_GT, (val,), greater), (DP_SEARCH_OP_GE, (val,), greater),
+                (DP_SEARCH_OP_IN, (-99, val), ()), (DP_SEARCH_OP_BETWEEN, (val, val), ()),
+                (DP_SEARCH_OP_BETWEEN, (-inf, val), less), (DP_SEARCH_OP_BETWEEN, (val, inf), greater),
+            );
+            hash<DataProviderFieldReference> ref = <DataProviderFieldReference>{"field": "f"};
+            foreach list<auto> row in (cases) {
+                string label = sprintf("%s %y", row[0], row[1]);
+                auto arg = row[1].size() == 1 ? row[1][0] : row[1];
+                hash<auto> cond = {"f": {"op": row[0], "arg": arg}};
+                list<auto> args = row[0] == DP_SEARCH_OP_IN ? (ref, arg) : (ref,) + row[1];
+                hash<DataProviderExpression> exp = <DataProviderExpression>{"exp": row[0], "args": args};
+                list<int> others = select all, !inlist($1, row[2]);
+                # each condition, and the opposite of it
+                list<list<auto>> conds = (
+                    (cond, row[2]), ({"f": dp_op_not(cond.f)}, others),
+                    (exp, row[2]), (<DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (exp,)}, others),
+                );
+                if (row[0] == DP_SEARCH_OP_IN) {
+                    push conds, (<DataProviderExpression>{"exp": DP_OP_NOT_IN, "args": args}, all);
+                }
+                foreach list<auto> c in (conds) {
+                    DefaultRecordIterator it(rows.iterator(), c[0]);
+                    assertEq(c[1], (map $1.id, it), sprintf("%s: %y", label, c[0]));
+                }
+            }
+            # without an operator
+            DefaultRecordIterator it(rows.iterator(), {"f": val});
+            assertEq((), (map $1.id, it), val);
+            # the string is the first operand, or the value of the record
+            foreach list<auto> row in (((DP_SEARCH_OP_EQ, ()), (DP_SEARCH_OP_NE, all), (DP_SEARCH_OP_LT, greater),
+                    (DP_SEARCH_OP_LE, greater), (DP_SEARCH_OP_GT, less), (DP_SEARCH_OP_GE, less))) {
+                it = new DefaultRecordIterator(rows.iterator(),
+                    <DataProviderExpression>{"exp": row[0], "args": (val, ref)});
+                assertEq(row[1], (map $1.id, it), sprintf("%s %s", val, row[0]));
+                list<int> found = map $1.id, rows, DefaultGenericSearchOpMap{row[0]}.code(
+                    {"op": row[0], "arg": $1.f}, val, "f", {});
+                assertEq(row[1], found, sprintf("record %s %s", val, row[0]));
+            }
+            # NaN has no order and equals nothing
+            foreach auto nan in ((inf - inf, number(inf - inf))) {
+                foreach string op in ((DP_SEARCH_OP_EQ, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT,
+                        DP_SEARCH_OP_GE)) {
+                    assertFalse(DefaultGenericSearchOpMap{op}.code({"op": op, "arg": val}, nan, "f", {}), op);
+                    assertFalse(DefaultGenericSearchOpMap{op}.code({"op": op, "arg": nan}, val, "f", {}), op);
+                }
+            }
+        }
+        # two strings are compared as strings
+        DefaultRecordIterator it(({"id": 0, "f": "1e999999999"}, {"id": 1, "f": "1e99"}).iterator(),
+            {"f": dp_op_eq("1e999999999")});
+        assertEq((0,), (map $1.id, it));
+    }
+
+    #! Values that need no conversion are compared as with the operators
+    private comparisonTypesTest() {
+        list<auto> values = (
+            NOTHING, NULL, True, False, 0, 1, -5, 0.0, 1.0, 5.5, 0n, 1n, 5.5n, "", "0", "1", "a", "b",
+            2026-01-01, 2026-01-02, 1D, PT1H, binary(), <00>, <0102>, (), (1,), (1, "a"), ("a",), {},
+            {"a": 1}, {"a": 2},
+        );
+        hash<string, code> ops = {
+            DP_SEARCH_OP_EQ: bool sub (auto a, auto b) { return a == b; },
+            DP_SEARCH_OP_NE: bool sub (auto a, auto b) { return a != b; },
+            DP_SEARCH_OP_LT: bool sub (auto a, auto b) { return a < b; },
+            DP_SEARCH_OP_LE: bool sub (auto a, auto b) { return a <= b; },
+            DP_SEARCH_OP_GT: bool sub (auto a, auto b) { return a > b; },
+            DP_SEARCH_OP_GE: bool sub (auto a, auto b) { return a >= b; },
+        };
+        # returns the result or the error
+        code result = auto sub (code c, *list<auto> args) {
+            try {
+                return call_function_args(c, args);
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        };
+        foreach hash<auto> op in (ops.pairIterator()) {
+            code c = DefaultGenericSearchOpMap{op.key}.code;
+            foreach auto a in (values) {
+                foreach auto b in (values) {
+                    # a float and a number are compared by the digits of the float
+                    if ((a.typeCode() == NT_FLOAT && b.typeCode() == NT_NUMBER)
+                        || (a.typeCode() == NT_NUMBER && b.typeCode() == NT_FLOAT)) {
+                        continue;
+                    }
+                    assertEq(result(op.value, (a, b)), result(c, ({"op": op.key, "arg": b}, a, "f", {})),
+                        sprintf("%y %s %y", a, op.key, b));
+                }
+            }
         }
     }
 
