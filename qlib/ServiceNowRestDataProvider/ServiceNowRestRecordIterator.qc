@@ -71,13 +71,13 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
             hash<ServiceNowRestRecordInfo> record_info, *hash<auto> where_cond, *hash<auto> search_options)
             : AbstractDataProviderRecordIterator(search_options.requires_result, search_options.max_records) {
         self.rest = rest;
-        self.name = name;
+        self.name = ServiceNowTableDataProvider::checkTableName(name);
         self.record_info = record_info;
 
         # make query
         *string query = makeQuery(cast<*hash<DataProviderExpression>>(where_cond), search_options);
         try {
-            string uri = "table/" + name;
+            string uri = "table/" + encode_url(self.name, True);
             if (query) {
                 uri += sprintf("?%s", query);
             }
@@ -102,10 +102,24 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
     /** @throw INVALID-ITERATOR the iterator is not pointing at a valid element
     */
     hash<auto> getValue() {
-        # value may be NOTHING in case referenced columns do not exist
-        hash<auto> rv = i.getValue() ?? {};
-        # convert JSON strings to native Qore date/time values
-        map rv{$1} = date(rv{$1}), keys record_info.date_time_fields, rv{$1}.val();
+        # value may be NOTHING in case referenced columns do not exist; copy into hash<auto!> so
+        # converting string fields to date/bool/int never fails on a string-narrowed JSON hash
+        hash<auto!> rv = {};
+        if (*hash<auto> raw = i.getValue()) {
+            rv += raw;
+        }
+        # convert JSON strings to native Qore date/time values: glide_date_time is in UTC (fixed offset 0),
+        # while glide_date keeps its own calendar day
+        TimeZone utc(0);
+        foreach string f in (keys record_info.date_time_fields) {
+            if (rv{f}.val()) {
+                if (record_info.field_types{f} == "glide_date") {
+                    rv{f} = date(rv{f});
+                } else {
+                    rv{f} = rv{f}.typeCode() == NT_DATE ? utc.date(cast<date>(rv{f})) : utc.date(string(rv{f}));
+                }
+            }
+        }
         # convert JSON strings to native boolean values
         map rv{$1} = rv{$1} == "true" ? True : False, keys record_info.bool_fields, rv{$1}.val();
         # convert JSON strings to native int values
@@ -474,12 +488,29 @@ public class ServiceNowRestRecordIterator inherits AbstractDataProviderRecordIte
                 switch (value.typeCode()) {
                     case NT_DATE:
                         if (!value.relative()) {
-                            return value.format(type == "glide_date" ? "YYYY-MM-DD" : "YYYY-MM-DD HH:mm:SS");
+                            return type == "glide_date"
+                                ? value.format("YYYY-MM-DD")
+                                : (new TimeZone(0)).date(value).format("YYYY-MM-DD HH:mm:SS");
                         }
                         break;
                     case NT_STRING:
                         if (value =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}( [0-9]{2}:[0-9]{2}:[0-9]{2})?\z/) {
                             return value;
+                        }
+                        # accept ISO-8601 date/time strings (with or without seconds) and format in UTC for
+                        # glide_date_time or calendar day for glide_date; strings without a timezone offset mean UTC
+                        if (value =~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]+)?)?([Zz]|[+-][0-9]{2}:?[0-9]{2})?\z/) {
+                            try {
+                                TimeZone utc(0);
+                                date d = utc.date(value);
+                                if (!d.relative()) {
+                                    return type == "glide_date"
+                                        ? d.format("YYYY-MM-DD")
+                                        : utc.date(d).format("YYYY-MM-DD HH:mm:SS");
+                                }
+                            } catch () {
+                                # invalid calendar date/time falls through to WHERE-ERROR
+                            }
                         }
                         break;
                 }
