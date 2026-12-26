@@ -42,6 +42,7 @@ class OpenApi3CookieParamsTest inherits QUnit::Test {
     constructor() : Test("OpenApi3CookieParamsTest", "1.0", \ARGV) {
         addTestCase("repro: required cookie missing and invalid integer rejected", \testRepro());
         addTestCase("form style scalars, arrays, objects, extra cookies, and case sensitivity", \testFormStyle());
+        addTestCase("exploded object cookies (default form) and non-plain object schemas", \testExplodedObjectCookies());
         addTestCase("content deserialization (raw and percent-encoded JSON)", \testContentCookies());
         addTestCase("default cookie values on parseRequest (plain and message headers)", \testDefaultCookies());
         addTestCase("client-side processRequest, examples, and OpenApi3RequestDataProvider", \testClientSide());
@@ -207,6 +208,267 @@ class OpenApi3CookieParamsTest inherits QUnit::Test {
         hdr = {"cookie": "sid=7; sid=8"};
         assertThrows("SCHEMA-VALIDATION-ERROR", "array",
             \s.parseRequest(), ("GET", "/items", NOTHING, \hdr));
+    }
+
+    testExplodedObjectCookies() {
+        # Default form for in: cookie is style: form, explode: true -> object properties are top-level cookies
+        hash<auto> req_doc = {
+            "openapi": "3.1.0",
+            "info": {"title": "Exploded Object Cookies", "version": "1"},
+            "paths": {
+                "/req": {
+                    "get": {
+                        "parameters": (
+                            {
+                                "name": "sid",
+                                "in": "cookie",
+                                "required": True,
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "role": {"type": "string", "example": "admin"},
+                                        "n": {"type": "integer", "example": 1},
+                                    },
+                                },
+                            },
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {"application/json": {"schema": {"type": "object"}}},
+                            },
+                        },
+                    },
+                },
+                "/opt": {
+                    "get": {
+                        "parameters": (
+                            {
+                                "name": "sid",
+                                "in": "cookie",
+                                "required": False,
+                                "schema": {
+                                    "type": "object",
+                                    "default": {"role": "guest", "n": 0},
+                                    "properties": {
+                                        "role": {"type": "string"},
+                                        "n": {"type": "integer"},
+                                    },
+                                },
+                            },
+                        ),
+                        "responses": {"200": {"description": "ok"}},
+                    },
+                },
+                "/unexploded": {
+                    "get": {
+                        "parameters": (
+                            {
+                                "name": "sid",
+                                "in": "cookie",
+                                "required": True,
+                                "explode": False,
+                                "schema": {
+                                    "type": "object",
+                                    "default": {"role": "guest", "n": 0},
+                                    "properties": {
+                                        "role": {"type": "string", "example": "admin"},
+                                        "n": {"type": "integer", "example": 1},
+                                    },
+                                },
+                            },
+                        ),
+                        "responses": {
+                            "200": {
+                                "description": "ok",
+                                "content": {"application/json": {"schema": {"type": "object"}}},
+                            },
+                        },
+                    },
+                },
+                "/addprops": {
+                    "get": {
+                        "parameters": (
+                            {
+                                "name": "meta",
+                                "in": "cookie",
+                                "required": True,
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": True,
+                                },
+                            },
+                        ),
+                        "responses": {"200": {"description": "ok"}},
+                    },
+                },
+                "/anyof": {
+                    "get": {
+                        "parameters": (
+                            {
+                                "name": "auth",
+                                "in": "cookie",
+                                "required": True,
+                                "schema": {
+                                    "anyOf": (
+                                        {
+                                            "type": "object",
+                                            "properties": {
+                                                "role": {"type": "string"},
+                                                "n": {"type": "integer"},
+                                            },
+                                        },
+                                        {"type": "string"},
+                                    ),
+                                },
+                            },
+                        ),
+                        "responses": {"200": {"description": "ok"}},
+                    },
+                },
+            },
+        };
+        OpenApi3Schema s("exploded-obj", req_doc);
+
+        # 1. Required exploded object: all properties, some properties, no properties
+        hash<auto> hdr = {"cookie": "role=admin; n=1"};
+        s.parseRequest("GET", "/req", NOTHING, \hdr);
+
+        hdr = {"cookie": "role=admin"};
+        s.parseRequest("GET", "/req", NOTHING, \hdr);
+
+        hdr = {"cookie": "n=5"};
+        s.parseRequest("GET", "/req", NOTHING, \hdr);
+
+        hdr = {};
+        assertThrows("SCHEMA-VALIDATION-ERROR", "missing required cookie parameter",
+            \s.parseRequest(), ("GET", "/req", NOTHING, \hdr));
+
+        hdr = {"cookie": "unrelated=1"};
+        assertThrows("SCHEMA-VALIDATION-ERROR", "missing required cookie parameter",
+            \s.parseRequest(), ("GET", "/req", NOTHING, \hdr));
+
+        # 2. Optional exploded object: no properties, some properties, all properties
+        hdr = {};
+        s.parseRequest("GET", "/opt", NOTHING, \hdr);
+        hash<string, string> opt_defaults = parseCookies(hdr);
+        assertEq("guest", opt_defaults.role, "exploded object default writes role property");
+        assertEq("0", opt_defaults.n, "exploded object default writes n property");
+        assertFalse(opt_defaults.hasKey("sid"), "exploded object default does not write outer parameter name");
+
+        hdr = {"cookie": "role=editor"};
+        s.parseRequest("GET", "/opt", NOTHING, \hdr);
+        hash<string, string> opt_partial = parseCookies(hdr);
+        assertEq("editor", opt_partial.role, "partial exploded object preserves existing property");
+        assertFalse(opt_partial.hasKey("n"), "partial exploded object does not overwrite with default");
+
+        hdr = {"cookie": "role=admin; n=7"};
+        s.parseRequest("GET", "/opt", NOTHING, \hdr);
+
+        # 3. Wrong integer property value rejected without leaking cookie value (server and client)
+        foreach string ep_path in (("/req", "/opt")) {
+            hdr = {"cookie": "role=admin; n=" + SecretCanary};
+            bool threw = False;
+            try {
+                s.parseRequest("GET", ep_path, NOTHING, \hdr);
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err, "parseRequest invalid int prop on " + ep_path);
+                assertNoCanary(ex, "parseRequest invalid int prop on " + ep_path);
+            }
+            assertTrue(threw, "parseRequest must throw for invalid int prop on " + ep_path);
+
+            threw = False;
+            try {
+                s.processRequest("GET", ep_path, NOTHING, {"Cookie": "role=admin; n=" + SecretCanary});
+            } catch (hash<ExceptionInfo> ex) {
+                threw = True;
+                assertEq("SCHEMA-VALIDATION-ERROR", ex.err, "processRequest invalid int prop on " + ep_path);
+                assertNoCanary(ex, "processRequest invalid int prop on " + ep_path);
+            }
+            assertTrue(threw, "processRequest must throw for invalid int prop on " + ep_path);
+        }
+
+        # 4. explode: false still uses sid=role,admin,n,1 on server, client, and examples
+        hdr = {"cookie": "sid=role,admin,n,1"};
+        s.parseRequest("GET", "/unexploded", NOTHING, \hdr);
+        assertEq("/unexploded", s.processRequest("GET", "/unexploded", NOTHING,
+            {"Cookie": "sid=role,admin,n,1"}).uri_path);
+        hdr = {"cookie": "role=admin; n=1"};
+        assertThrows("SCHEMA-VALIDATION-ERROR", "missing required cookie parameter",
+            \s.parseRequest(), ("GET", "/unexploded", NOTHING, \hdr));
+
+        # 5. Client to server round-trip via OpenApi3RequestDataProvider & RestSchemaDataProvider (explode true & false)
+        MockCookieRestClient client();
+        OpenApi3DataProvider prov({"schema": make_json(req_doc), "restclient": client});
+        AbstractDataProvider req_ep = prov.getChildProviderPath("req/GET");
+        assertTrue(req_ep.doRequest({"cookie": {"sid": {"role": "admin", "n": 42}}}).body.ok);
+        hash<string, string> sent = parseCookies(client.request_headers);
+        assertEq("admin", sent.role, "client explode=true emits role cookie");
+        assertEq("42", sent.n, "client explode=true emits n cookie");
+        assertFalse(sent.hasKey("sid"), "client explode=true omits outer parameter name");
+        hash<auto> srv_hdr = client.request_headers;
+        s.parseRequest("GET", client.request_path, NOTHING, \srv_hdr);
+
+        # Invalid property value (semicolon) or invalid property name (=) on exploded object rejected
+        assertThrows("SCHEMA-VALIDATION-ERROR", "invalid",
+            \req_ep.doRequest(), ({"cookie": {"sid": {"role": "a;b", "n": 1}}},));
+        AbstractDataProvider addprops_ep = prov.getChildProviderPath("addprops/GET");
+        assertThrows("SCHEMA-VALIDATION-ERROR", "invalid",
+            \addprops_ep.doRequest(), ({"cookie": {"meta": {"bad=name": "x"}}},));
+
+        # explode: false via OpenApi3RequestDataProvider -> server round-trip
+        AbstractDataProvider unex_ep = prov.getChildProviderPath("unexploded/GET");
+        assertTrue(unex_ep.doRequest({"cookie": {"sid": {"role": "admin", "n": 9}}}).body.ok);
+        hash<string, string> sent_unex = parseCookies(client.request_headers);
+        assertTrue(exists sent_unex.sid, "client explode=false emits sid cookie");
+        srv_hdr = client.request_headers;
+        s.parseRequest("GET", client.request_path, NOTHING, \srv_hdr);
+
+        # Sibling RestSchemaDataProvider round-trip for explode=true
+        MockCookieRestClient rs_client();
+        RestSchemaDataProvider rs_prov({"schema": make_json(req_doc), "restclient": rs_client});
+        AbstractDataProvider rs_ep = rs_prov.getChildProviderPath("req/GET");
+        assertTrue(rs_ep.doRequest({"cookie": {"sid": {"role": "ops", "n": 3}}}).body.ok);
+        hash<string, string> rs_sent = parseCookies(rs_client.request_headers);
+        assertEq("ops", rs_sent.role);
+        assertEq("3", rs_sent.n);
+        srv_hdr = rs_client.request_headers;
+        s.parseRequest("GET", rs_client.request_path, NOTHING, \srv_hdr);
+
+        # 6. Example requests for exploded and unexploded object cookies are valid on server
+        hash<RestExampleRequestInfo> ex_req = s.getExampleRequest("GET", "/req");
+        hash<string, string> ex_cookies = parseCookies(ex_req.hdr);
+        assertEq("admin", ex_cookies.role, "example request explode=true emits role");
+        assertEq("1", ex_cookies.n, "example request explode=true emits n");
+        assertFalse(ex_cookies.hasKey("sid"), "example request explode=true omits outer parameter name");
+        srv_hdr = ex_req.hdr;
+        s.parseRequest("GET", "/req", NOTHING, \srv_hdr);
+
+        hash<RestQoreExampleCodeInfo> qex_req = s.getQoreExampleRequest("GET", "/req");
+        assertTrue(qex_req.example.find("role=admin") >= 0);
+        assertTrue(qex_req.example.find("n=1") >= 0);
+
+        hash<RestExampleRequestInfo> ex_unex = s.getExampleRequest("GET", "/unexploded");
+        hash<string, string> ex_unex_cookies = parseCookies(ex_unex.hdr);
+        assertTrue(exists ex_unex_cookies.sid, "example request explode=false emits sid");
+        srv_hdr = ex_unex.hdr;
+        s.parseRequest("GET", "/unexploded", NOTHING, \srv_hdr);
+
+        # 7. Non-plain object schemas: additionalProperties only and anyOf must not refuse valid requests as missing
+        hdr = {"cookie": "k1=v1; k2=v2"};
+        s.parseRequest("GET", "/addprops", NOTHING, \hdr);
+        hdr = {};
+        assertThrows("SCHEMA-VALIDATION-ERROR", "missing required cookie parameter",
+            \s.parseRequest(), ("GET", "/addprops", NOTHING, \hdr));
+
+        hdr = {"cookie": "role=admin; n=2"};
+        s.parseRequest("GET", "/anyof", NOTHING, \hdr);
+        hdr = {"cookie": "auth=plain-token"};
+        s.parseRequest("GET", "/anyof", NOTHING, \hdr);
+        hdr = {};
+        assertThrows("SCHEMA-VALIDATION-ERROR", "missing required cookie parameter",
+            \s.parseRequest(), ("GET", "/anyof", NOTHING, \hdr));
     }
 
     testContentCookies() {

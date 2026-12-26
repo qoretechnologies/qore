@@ -4533,14 +4533,39 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                 }
             }
             foreach hash<auto> ph in (cookie_params.pairIterator()) {
+                ParameterObject po = ph.value;
+                if (OperationObject::cookieSchemaMayExplodeObject(po)) {
+                    # Non-object compositions (e.g. anyOf of object | scalar) can arrive under the parameter's name
+                    if (po.schema.type != "object" && cookies.hasKey(ph.key)) {
+                        auto val = cookies{ph.key};
+                        po.check(serialize, True, path, method, ph.key, \val);
+                        continue;
+                    }
+                    *hash<string, SchemaObject> props = OperationObject::getExplodedCookieObjectProperties(po.schema);
+                    if (props) {
+                        hash<auto> obj = {};
+                        bool found = False;
+                        foreach hash<auto> prop in (props.pairIterator()) {
+                            if (cookies.hasKey(prop.key)) {
+                                found = True;
+                                obj{prop.key} = OperationObject::convertCookieValueForSchema(prop.value, path, method,
+                                    prop.key, cookies{prop.key});
+                            }
+                        }
+                        if (found) {
+                            po.check(serialize, True, path, method, ph.key, \obj);
+                        }
+                    }
+                    continue;
+                }
                 if (!cookies.hasKey(ph.key)) {
                     continue;
                 }
                 auto val = cookies{ph.key};
-                if (ph.value.content && serialize && val.typeCode() == NT_STRING) {
-                    val = ph.value.deserializeCookieContent(val);
+                if (po.content && serialize && val.typeCode() == NT_STRING) {
+                    val = po.deserializeCookieContent(val);
                 }
-                ph.value.check(serialize, True, path, method, ph.key, \val);
+                po.check(serialize, True, path, method, ph.key, \val);
             }
         }
 
@@ -4917,10 +4942,21 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                             http_set_field(\headers, ph.key, val);
                         break;
                     case "cookie":
-                        if (!cookies.hasKey(ph.key)) {
-                            OperationObject::appendCookieHeader(\headers,
-                                OperationObject::formatCookiePair(ph.value, val), "cookie");
-                            cookies{ph.key} = val;
+                        if (!OperationObject::isCookieParamPresent(ph.value, cookies)) {
+                            string pair = OperationObject::formatCookiePair(ph.value, val);
+                            if (pair.val()) {
+                                OperationObject::appendCookieHeader(\headers, pair, "cookie");
+                                if (OperationObject::cookieSchemaMayExplodeObject(ph.value)
+                                        && val.typeCode() == NT_HASH) {
+                                    foreach hash<auto> p in (val.pairIterator()) {
+                                        if (exists p.value) {
+                                            cookies{p.key} = p.value;
+                                        }
+                                    }
+                                } else {
+                                    cookies{ph.key} = val;
+                                }
+                            }
                         }
                         break;
                     case "formData":
@@ -4954,7 +4990,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                                 ph.key);
                         break;
                     case "cookie":
-                        if (!cookies.hasKey(ph.key))
+                        if (!OperationObject::isCookieParamPresent(ph.value, cookies))
                             error("SCHEMA-VALIDATION-ERROR", "request is missing required cookie parameter %y",
                                 ph.key);
                         break;
@@ -4988,13 +5024,18 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         PathItemObject real_pio = cast<PathItemObject>(pio);
         hash<string, auto> existing = OperationObject::parseCookieHeader(headers);
         foreach hash<auto> pair in (req_cookies.pairIterator()) {
-            if (!exists pair.value || existing.hasKey(pair.key)) {
+            if (!exists pair.value) {
                 continue;
             }
             if (pair.key =~ /[=;\r\n\0[:space:]]/) {
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("cookie parameter %y has an invalid cookie name", pair.key);
             }
             *ParameterObject po = parameters{pair.key} ?? real_pio.parameters{pair.key};
+            bool exploded_obj = po && OperationObject::cookieSchemaMayExplodeObject(po)
+                && pair.value.typeCode() == NT_HASH;
+            if (!exploded_obj && existing.hasKey(pair.key)) {
+                continue;
+            }
             string cookie_pair;
             if (po && po.inLoc == "cookie") {
                 auto val = pair.value;
@@ -5009,6 +5050,14 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                         wire = encode_url(wire, True);
                     }
                     cookie_pair = pair.key + "=" + wire;
+                } else if (exploded_obj && val.typeCode() == NT_HASH) {
+                    hash<auto> to_emit = {};
+                    foreach hash<auto> prop in (val.pairIterator()) {
+                        if (exists prop.value && !existing.hasKey(prop.key)) {
+                            to_emit{prop.key} = prop.value;
+                        }
+                    }
+                    cookie_pair = OperationObject::formatCookiePair(po, to_emit);
                 } else {
                     cookie_pair = OperationObject::formatCookiePair(po, val);
                 }
@@ -5018,6 +5067,95 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             }
             OperationObject::appendCookieHeader(\headers, cookie_pair, "Cookie");
         }
+    }
+
+    #! Returns @ref True if a cookie parameter can serialize as exploded object properties (default \c form + \c explode)
+    private static bool cookieSchemaMayExplodeObject(ParameterObject po) {
+        if (po.inLoc != "cookie" || po.content || !po.explode || !po.schema) {
+            return False;
+        }
+        if (po.schema.type == "object") {
+            return True;
+        }
+        foreach SchemaObject branch in ((po.schema.anyOf ?? ()) + (po.schema.oneOf ?? ())) {
+            if (branch.type == "object" || branch.properties || exists branch.additionalProperties) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns the declared property schemas for an exploded object cookie, or @ref NOTHING if the schema has none
+    private static *hash<string, SchemaObject> getExplodedCookieObjectProperties(SchemaObject schema) {
+        if (schema.properties) {
+            return cast<hash<string, SchemaObject>>(schema.properties);
+        }
+        hash<string, SchemaObject> props = {};
+        foreach SchemaObject branch in ((schema.anyOf ?? ()) + (schema.oneOf ?? ())) {
+            if (branch.properties) {
+                foreach hash<auto> p in (branch.properties.pairIterator()) {
+                    if (!props{p.key}) {
+                        props{p.key} = cast<SchemaObject>(p.value);
+                    }
+                }
+            }
+        }
+        return props ? props : NOTHING;
+    }
+
+    #! Returns @ref True if a cookie parameter is present in the parsed \c Cookie header map
+    private static bool isCookieParamPresent(ParameterObject po, *hash<string, auto> cookies) {
+        if (!cookies) {
+            return False;
+        }
+        if (!OperationObject::cookieSchemaMayExplodeObject(po)) {
+            return cookies.hasKey(po.name);
+        }
+        if (po.schema.type != "object" && cookies.hasKey(po.name)) {
+            return True;
+        }
+        *hash<string, SchemaObject> props = OperationObject::getExplodedCookieObjectProperties(po.schema);
+        if (props) {
+            foreach string k in (keys props) {
+                if (cookies.hasKey(k)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        # An object schema with no declared properties (for example additionalProperties only, or an anyOf branch
+        # without declared properties) explodes to arbitrary cookie names: treat any cookie present as satisfying
+        # presence so a valid request is not rejected as missing.
+        return cookies.val();
+    }
+
+    #! Converts a cookie wire value for a given schema (scalar or array) without exposing the value on error
+    private static auto convertCookieValueForSchema(SchemaObject schema, string path, string method, string name,
+            auto value) {
+        if (schema.type == "array") {
+            list<auto> parts;
+            switch (value.typeCode()) {
+                case NT_STRING:
+                    parts = value.val() ? value.split(",") : ();
+                    break;
+                case NT_LIST:
+                    parts = value;
+                    break;
+                default:
+                    parts = exists value ? (value,) : ();
+                    break;
+            }
+            if (!schema.items) {
+                return parts;
+            }
+            list<auto> rv = ();
+            foreach auto item in (parts) {
+                rv += OperationObject::convertCookieScalar(schema.items.type, schema.items.format, path, method, name,
+                    item);
+            }
+            return rv;
+        }
+        return OperationObject::convertCookieScalar(schema.type, schema.format, path, method, name, value);
     }
 
     #! Parses the HTTP \c Cookie header from a request header or message hash into a map of cookie name to value
@@ -5237,6 +5375,26 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
             return po.name + "=" + (elems ? elems.join(",") : "");
         }
         if (val.typeCode() == NT_HASH) {
+            if (po.explode) {
+                list<string> pairs = ();
+                foreach hash<auto> p in (val.pairIterator()) {
+                    if (!exists p.value) {
+                        continue;
+                    }
+                    if (p.key =~ /[=;\r\n\0[:space:]]/) {
+                        throw "SCHEMA-VALIDATION-ERROR", sprintf("cookie parameter %y has an invalid cookie name",
+                            p.key);
+                    }
+                    if (p.value.typeCode() == NT_LIST) {
+                        foreach auto elem in (p.value) {
+                            pairs += p.key + "=" + OperationObject::formatCookieScalar(p.key, elem);
+                        }
+                    } else {
+                        pairs += p.key + "=" + OperationObject::formatCookieScalar(p.key, p.value);
+                    }
+                }
+                return pairs ? pairs.join("; ") : "";
+            }
             list<string> parts = ();
             foreach hash<auto> p in (val.pairIterator()) {
                 parts += OperationObject::formatCookieScalar(po.name, p.key);
