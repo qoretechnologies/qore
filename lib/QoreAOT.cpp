@@ -29067,6 +29067,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
                 if (!user_mod) {
                     continue;
                 }
+                writer.contained_modules.insert(module_name);
                 qore_program_private* mpp = qore_program_private::get(*user_mod->getProgram());
                 add_versions(mpp);
                 for (const auto& feat : mpp->featureList) {

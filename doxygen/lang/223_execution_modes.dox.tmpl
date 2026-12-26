@@ -782,6 +782,14 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     loader's diagnostic, in every module mode (a module file, a separated module, its per-file objects with \c -c and
     \c --context, a module built from them with \c --from-objects, and an archive with \c -a).
 
+    @subsection qcc_contained_modules Modules Compiled into an Executable
+
+    An executable loads the modules that it requires when it starts.  A source module outside of the module directories
+    cannot be found by name then, so it is compiled into the executable, with the source modules that it requires in the
+    same way.  If the executable also loads such a module at run time, for example through another module that requires
+    its file, the process has two copies of the module: the code of the executable always uses the copy that was compiled
+    into it, and the module loaded at run time uses the other one.
+
     @subsection qcc_module_versions Module Version Requirements
 
     Compiled programs and modules check the version requirements of their source directives when loading

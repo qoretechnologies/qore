@@ -47,6 +47,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -2188,6 +2189,10 @@ public:
     //! needs one sets its bit here; finalize() writes them with those of the header it is given (qore#8615)
     uint64_t feature_flags2 = 0;
 
+    //! The names of the modules that are compiled into an executable; finalize() writes the CONTAINED_MODULES section of
+    //! every image from them
+    std::set<std::string> contained_modules;
+
     //! Writes the byte of the operation of an lvalue path (QoreIRLValuePathInstruction::getTernaryByte())
     void writeLVPathTernaryByte(uint8_t code);
 
@@ -2663,7 +2668,15 @@ class QoreAOTBinaryReader {
     // Physical section sizes of QORE_AOT_COMPRESSION_SECTIONED_ZSTD metadata.
     std::vector<uint32_t> section_stored_sizes;
 
+    //! The names in the CONTAINED_MODULES section
+    std::vector<std::string> contained_modules;
+
 public:
+    //! Returns the names of the modules that were compiled into the executable, sorted; empty for other artifacts
+    DLLLOCAL const std::vector<std::string>& getContainedModules() const {
+        return contained_modules;
+    }
+
     //! Releases this reader's reference to the decompressed metadata pool and invalidates the reader
     /** Whole-body compressed metadata is inflated into @ref decoded at
         open() time. Sectioned metadata uses the string pool and the

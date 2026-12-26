@@ -930,6 +930,12 @@ public:
     //! hot path.  Same safety argument as shared_aot_argv.
     std::unordered_map<const QoreClass*, LocalVar*> shared_aot_self;
 
+    //! The names of the modules that were compiled into the executable whose Program this is; empty for others
+    /** Set before the declarations of the executable are read and before any code of the Program runs, and never
+        changed after that, so it is read without a lock.
+    */
+    std::unordered_set<std::string> contained_aot_modules;
+
     //! AOT modules merged into this Program and eligible for deferred init.
     /** Runtime access is protected by the global AOT module-state lock; Program
         teardown clears the sets after all Program threads have terminated. */

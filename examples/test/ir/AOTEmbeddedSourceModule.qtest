@@ -60,6 +60,9 @@ class AOTEmbeddedSourceModuleTest inherits QUnit::Test {
         addTestCase("a module that an embedded module loads by a relative path is embedded too",
             \testNestedRelativeModule());
 
+        addTestCase("the executable uses its own copy of a contained module", \testOwnCopy());
+        addTestCase("a declaration that the contained module does not have is not found", \testNotFound());
+
         set_return_value(main());
     }
 
@@ -255,5 +258,99 @@ printf(\"%%d %%d\\n\", c.run(10), AesmCalc::twice(3));
 
         assertEq("31 6\n", compileRunAndCompare(tmp.path, script, "class methods"),
             "static and instance methods of an embedded module's class both run");
+    }
+
+    #! The executable uses the declarations that were compiled into it, also when the module is loaded at run time
+    /** A module that is loaded at run time requires the file of a contained module, so the process has two copies of it:
+        that of the executable and that of the module manager.  Every operation of the executable's code uses the first.
+    */
+    testOwnCopy() {
+        TmpDir tmp("qore-aot-embedded-source-copy-");
+        string qm = writeFile(tmp.path + "/AesmCopy.qm", "%modern
+module AesmCopy {
+    version = \"1.0\";
+    desc = \"embedded source module regression: a module with state\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace AesmCopy {
+    public class AesmState {
+        public {
+            static int count = 0;
+        }
+        static int get() {
+            return count;
+        }
+        static nothing add(int n) {
+            count += n;
+        }
+        int read() {
+            return count;
+        }
+    }
+    public int sub aesm_count() {
+        return AesmState::count;
+    }
+}
+");
+        string user = writeFile(tmp.path + "/AesmCopyUser.qm", "%modern
+%requires ./AesmCopy.qm
+module AesmCopyUser {
+    version = \"1.0\";
+    desc = \"embedded source module regression: a module loaded at run time\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace AesmCopyUser {
+    public string sub aesm_user() {
+        return AesmState::get().typeCode() == NT_INT ? \"loaded\" : \"not loaded\";
+    }
+}
+");
+        string script = writeFile(tmp.path + "/run.q", sprintf("%%modern
+%%requires %s
+nothing sub check() {
+    AesmState::count = 5;
+    AesmState::add(2);
+    AesmState o();
+    code get = \\AesmState::get();
+    auto any = o;
+    printf(\"%%y\\n\", (AesmState::count, AesmState::get(), o.read(), get(), aesm_count()));
+    printf(\"%%y\\n\", (any instanceof AesmState, cast<AesmState>(any).read(), o.className()));
+}
+load_module(\"%s\");
+printf(\"%%s\\n\", call_function(\"aesm_user\"));
+check();
+", qm, user));
+
+        string expected = "loaded\n[7, 7, 7, 7, 7]\n[True, 7, \"AesmState\"]\n";
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(expected, run(sprintf("%s %s -b --enable-debug --exec-mode=%s %s", env, qore_bin, mode, script)),
+                mode);
+        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = tmp.path + "/aot-exe" + opt;
+            string out = run(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), opt + ": qcc produced an executable: " + out);
+            assertEq(expected, run(sprintf("%s %s -b --enable-debug", env, exe)), "qcc " + opt);
+        }
+    }
+
+    testNotFound() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_aot_contained_module_lookup() is only available in debug builds");
+        }
+        Program p(PO_NEW_STYLE);
+        p.parse("namespace AesmOwn { class AesmValue {} int sub aesm_f() { return 1; } }", "own");
+        code find = auto sub (string path, *string function) {
+            return call_function("dbg_aot_contained_module_lookup", p, "AesmOwn", path, function);
+        };
+        assertEq("::AesmOwn::AesmValue", find("AesmOwn::AesmValue"), "a class of the contained module");
+        assertEq("function", find("AesmOwn", "aesm_f"), "a function of the contained module");
+        assertNothing(find("AesmOwn::AesmOther"), "a class that it does not have");
+        assertNothing(find("AesmOwn", "aesm_other"), "a function that it does not have");
     }
 }

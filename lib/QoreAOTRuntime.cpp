@@ -2471,6 +2471,14 @@ const QoreClass* qore_aot_select_module_class(const QoreClass* qc, const QoreCla
     return module_qc;
 }
 
+//! Returns true if the module was compiled into the executable whose Program is given
+/** The declarations of such a module are in the executable's Program, and compiled code takes them only from there.
+*/
+static bool aotProgramContainsModule(QoreProgram* pgm, const char* module) {
+    const std::unordered_set<std::string>& contained = qore_program_private::get(*pgm)->contained_aot_modules;
+    return !contained.empty() && contained.find(module) != contained.end();
+}
+
 const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
         const char* class_ref, bool pseudo) {
     AOTSlotResolutionCache* cache = current_aot_slot_resolution_cache;
@@ -2499,7 +2507,13 @@ const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
             // depends on the order in which the modules were loaded: the class
             // that the module's Program has is the module's class whatever its
             // tag (issue #6971)
-            if (QoreAbstractModule* module = QMM.findModule(ref.module)) {
+            if (pgm && aotProgramContainsModule(pgm, ref.module)) {
+                // the class was read into the executable's Program without an owner tag: a class with the tag of
+                // another module is not the class of this module
+                if (owner) {
+                    qc = nullptr;
+                }
+            } else if (QoreAbstractModule* module = QMM.findModule(ref.module)) {
                 qc = qore_aot_select_module_class(qc, resolveAOTClassRefInProgram(module->getModuleProgram(), ref,
                     pseudo), ref.module);
             } else if (owner) {
@@ -2510,8 +2524,6 @@ const QoreClass* qore_aot_resolve_class_ref(QoreProgram* pgm,
                     qc = nullptr;
                 }
             }
-            // An embedded source module has no separately loaded module or owner tag.
-            // Its class was deserialized directly into the executable's Program.
         }
     }
     if (qc && cache && cache->pgm == pgm) {
@@ -2664,7 +2676,7 @@ const FunctionEntry* qore_aot_resolve_function_entry_for_static_call_fallback(
         }
     }
 
-    if (ref.module && *ref.module) {
+    if (ref.module && *ref.module && !aotProgramContainsModule(pgm, ref.module)) {
         if (QoreProgram* module_pgm = MM.findUserModuleProgram(ref.module)) {
             for (const std::string& candidate : candidates) {
                 if (const FunctionEntry* fe = qore_aot_resolve_function_entry_for_slot(
@@ -3469,6 +3481,8 @@ struct QoreAOTDebugMetadata {
         retainSection(QoreAOTSectionType::DEBUG_IR);
         // Serialized plugin values resolve their module through this section.
         retainSection(QoreAOTSectionType::PLUGIN_IMPORTS);
+        // the reader refuses an image without this section
+        retainSection(QoreAOTSectionType::CONTAINED_MODULES);
 
         uint32_t pool_size = reader.getStringPoolSize();
 
@@ -12937,6 +12951,8 @@ static int qore_aot_run_program(
                     && readProgramMetadata(metadata_reader, exec_class_name, meta_error)) {
                 printd(2, "AOT v3: readProgramMetadata OK, exec_class_name='%s'\n",
                     exec_class_name.c_str());
+                const std::vector<std::string>& contained = metadata_reader.getContainedModules();
+                qore_program_private::get(**qpgm)->contained_aot_modules.insert(contained.begin(), contained.end());
                 if (!exec_class_name.empty()) {
                     qpgm->setExecClass(exec_class_name.c_str());
                     printd(2, "AOT v3: exec-class set to '%s'\n", exec_class_name.c_str());

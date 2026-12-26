@@ -5070,7 +5070,25 @@ void QoreAOTBinaryWriter::writeLVPathTernaryByte(uint8_t code) {
     writeU8(code);
 }
 
+static void serializeDependencySection(QoreAOTBinaryWriter& writer, QoreAOTSectionType type,
+        const std::vector<std::string>& dependencies);
+static bool readDependencySection(const QoreAOTBinaryReader& reader, QoreAOTSectionType type,
+        const char* label, std::vector<std::string>& dependencies, bool& present, std::string& error);
+
 bool QoreAOTBinaryWriter::finalize(const QoreAOTBinaryHeader& in_header, std::vector<uint8_t>& output) {
+    // every image has the section, so that a reader can tell an empty list from a missing one
+    bool has_contained_modules = false;
+    for (const auto& sec : sections) {
+        if (sec.type == static_cast<uint16_t>(QoreAOTSectionType::CONTAINED_MODULES)) {
+            has_contained_modules = true;
+            break;
+        }
+    }
+    if (!has_contained_modules) {
+        serializeDependencySection(*this, QoreAOTSectionType::CONTAINED_MODULES,
+            std::vector<std::string>(contained_modules.begin(), contained_modules.end()));
+    }
+
     // Make a mutable copy so we can fill in section count
     QoreAOTBinaryHeader header = in_header;
     header.section_count = static_cast<uint32_t>(sections.size());
@@ -5229,6 +5247,7 @@ static void qore_aot_trace_metadata_decompress(const uint8_t* input, const char*
 bool QoreAOTBinaryReader::open(const uint8_t* in_data, uint32_t in_size, std::string& error, bool verify_checksum) {
     ambient_literal_zone.reset();
     section_stored_sizes.clear();
+    contained_modules.clear();
     // the metadata of an earlier open stays with the other readers that share it (qore#6702)
     decoded.reset();
     checksum_mismatch = false;
@@ -5519,6 +5538,16 @@ bool QoreAOTBinaryReader::open(const uint8_t* in_data, uint32_t in_size, std::st
         }
     }
 
+    // a missing or invalid list must never be taken for an empty one
+    bool present = false;
+    if (!readDependencySection(*this, QoreAOTSectionType::CONTAINED_MODULES, "CONTAINED_MODULES", contained_modules,
+            present, error)) {
+        return false;
+    }
+    if (!present) {
+        error = "the AOT metadata has no CONTAINED_MODULES section";
+        return false;
+    }
     return true;
 }
 
