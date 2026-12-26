@@ -299,6 +299,17 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         }
     }
 
+    #! waits until the thread has reported its end to the hook set with setHook()
+    /** The hook is one for all clients: a thread of an earlier test case that ends late can report its end too
+
+        @return \a tid; if the thread does not end, \c QUEUE-TIMEOUT is raised
+    */
+    private static int waitEnd(Queue ended, int tid) {
+        while (ended.get(HangGuard) != tid) {
+        }
+        return tid;
+    }
+
     #! runs the code in another thread, so that a wait that never ends fails the test
     private assertReturns(code<nothing()> c, string label) {
         Queue done();
@@ -348,7 +359,8 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         assertNeq(gettid(), tid, kind + ": the event is raised by the event thread");
 
         stop(client, stream);
-        assertEq(tid, ended.get(HangGuard), kind + ": the event thread has reported its end and is held");
+        assertEq(tid, ServerSentEventClientThreadReleaseTest::waitEnd(ended, tid),
+            kind + ": the event thread has reported its end and is held");
         assertEq(0, destroyed.size(), kind + ": the client exists while its owner holds it");
         remove client;
         assertEq(1, destroyed.size(), kind + ": the owner's reference was the last one");
@@ -444,7 +456,7 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
                 client.disconnect();
             }();
             # until disconnect() waits for the event thread, or returns without waiting
-            date limit = now_us() + milliseconds(HangGuard);
+            date limit = now_us() + HangGuard;
             # kept from the loop: a waiting thread can wake up for a moment without a signal, and then waits again
             bool waiting;
             while (!(waiting = cond.wait_count(m) > 0) && !done.size() && now_us() < limit) {
@@ -526,7 +538,7 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
             client.disconnect();
         }();
         # until disconnect() waits for the event thread, or returns without waiting
-        date limit = now_us() + milliseconds(HangGuard);
+        date limit = now_us() + HangGuard;
         # kept from the loop: a waiting thread can wake up for a moment without a signal, and then waits again
         bool waiting;
         while (!(waiting = cond.wait_count(m) > 0) && !done.size() && now_us() < limit) {
@@ -584,7 +596,8 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         int tid = ServerSentEventClientThreadReleaseTest::waitData(observer);
         assertTrue(client.isOpen(), kind + ": the client is open");
         stop(stream, tid);
-        assertEq(tid, ended.get(HangGuard), kind + ": the event thread has ended");
+        assertEq(tid, ServerSentEventClientThreadReleaseTest::waitEnd(ended, tid),
+            kind + ": the event thread has ended");
         if (reconnect) {
             assertFalse(client.reconnect(), kind + ": there is no thread that can reconnect");
         }
@@ -664,7 +677,7 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
             }
         }();
         # until disconnect() waits for the reconnect thread, or returns without waiting
-        date limit = now_us() + milliseconds(HangGuard);
+        date limit = now_us() + HangGuard;
         # kept from the loop: a waiting thread can wake up for a moment without a signal, and then waits again
         bool waiting;
         while (!(waiting = cond.wait_count(m) > 0) && !done.size() && now_us() < limit) {
@@ -849,7 +862,7 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         HeldInputStream stream = handler.streams.get(HangGuard);
         int tid = ServerSentEventClientThreadReleaseTest::waitData(observer);
         stream.end.dec();
-        assertEq(tid, ended.get(HangGuard), "the event thread has ended");
+        assertEq(tid, ServerSentEventClientThreadReleaseTest::waitEnd(ended, tid), "the event thread has ended");
         Class cls = Class::forName("ServerSentEventClient::ServerSentEventClient");
         auto thread_end = cast<NormalMember>(cls.getMember("thread_end")).getValue(client);
         assertEq((0,), thread_end.reconnecting.values(), "the reconnect thread is recorded without a TID");
@@ -921,12 +934,20 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
     }
 
     reconnectReleasedLastTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library for dbgSetThreadEndHook()");
+        }
+        string kind = "ServerSentEventClient";
+        Queue ended();
+        ServerSentEventClientThreadReleaseTest::setHook(kind, sub () { ended.push(gettid()); });
+        on_exit ServerSentEventClientThreadReleaseTest::setHook(kind);
+
         # the client's destructor calls disconnect(), which must not wait for the record of the code that is released
         Queue destroyed();
         QueueObserver observer();
         Queue kept();
         int starts = 0;
-        *object client = makeClient("ServerSentEventClient", destroyed, {
+        *object client = makeClient(kind, destroyed, {
             "reconnect": True,
             "start_thread": int sub (code<nothing()> fn) {
                 if (++starts == 2) {
@@ -939,9 +960,12 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         client.registerObserver(observer);
         client.connect();
         HeldInputStream stream = handler.streams.get(HangGuard);
-        ServerSentEventClientThreadReleaseTest::waitData(observer);
+        int event_tid = ServerSentEventClientThreadReleaseTest::waitData(observer);
         stream.end.dec();
         *code<nothing()> fn = kept.get(HangGuard);
+        # the event thread, which gave the code away, holds the client until it ends
+        assertEq(event_tid, ServerSentEventClientThreadReleaseTest::waitEnd(ended, event_tid),
+            "the event thread has ended");
         remove client;
         assertEq(0, destroyed.size(), "the code holds the client");
         Queue done();
@@ -1469,7 +1493,8 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
             }
             int tid = ServerSentEventClientThreadReleaseTest::waitData(observer);
             cancel_thread(tid, "test");
-            assertEq(tid, ended.get(HangGuard), op + ": the event thread has ended");
+            assertEq(tid, ServerSentEventClientThreadReleaseTest::waitEnd(ended, tid),
+                op + ": the event thread has ended");
 
             auto thread_end = cast<NormalMember>(cls.getMember("thread_end")).getValue(client);
             assertTrue(thread_end.takeEnded(tid), op + ": the end is recorded");
