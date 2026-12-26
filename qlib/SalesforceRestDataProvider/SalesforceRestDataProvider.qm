@@ -264,9 +264,12 @@ module SalesforceRestDataProvider {
     @subsection salesforcerestdataprovider_v2_7 SalesforceRestDataProvider v2.7
     - fixed serializing Qore \c date values for Salesforce \c datetime, \c date, and \c time fields across create,
       upsert, update, and bulk operations: \c datetime values are now formatted in ISO 8601 with offset
-      (\c YYYY-MM-DDTHH:mm:SS.msZ) instead of being silently dropped on create/upsert, \c updateRecords() now
-      serializes date/time fields the same way as create and upsert, and relative dates or date values for non-date
-      fields raise \c SALESFORCE-FIELD-ERROR naming the field
+      (\c YYYY-MM-DDTHH:mm:SS.msZ) instead of being silently dropped on create/upsert, \c time values are formatted as
+      wall-clock time with a literal \c Z (\c HH:mm:SS.msZ) and nullable \c time fields accept \c NULL on update,
+      \c date values for text fields use the field's soft string conversion across create, upsert, and update (create
+      and upsert previously dropped them), \c updateRecords() serializes values to set the same way as create and
+      upsert without changing condition handling, and relative dates for date/datetime/time fields or date values for
+      other non-date fields raise \c SALESFORCE-FIELD-ERROR naming the field
       (<a href="https://github.com/qoretechnologies/qore/issues/10102">issue 10102</a>)
 
     @subsection salesforcerestdataprovider_v2_6 SalesforceRestDataProvider v2.6

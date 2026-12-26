@@ -60,17 +60,24 @@ class SalesforceStandInHandler inherits AbstractHttpRequestHandler {
     public {
         Mutex m();
         list<hash<auto>> requests = ();
+        list<hash<auto>> queries = ();
         int next_id = 1;
     }
 
     clearRequests() {
         AutoLock al(m);
         requests = ();
+        queries = ();
     }
 
     list<hash<auto>> getRequests() {
         AutoLock al(m);
         return requests;
+    }
+
+    list<hash<auto>> getQueries() {
+        AutoLock al(m);
+        return queries;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -91,18 +98,27 @@ class SalesforceStandInHandler inherits AbstractHttpRequestHandler {
             };
         }
         if (method == "GET" && path =~ /\/query(\?|$)/) {
+            {
+                AutoLock al(m);
+                push queries, {
+                    "method": method,
+                    "path": path,
+                };
+            }
             return <HttpResponseInfo>{
                 "code": 200,
                 "hdr": {"Content-Type": "application/json"},
                 "body": make_json({"totalSize": 1, "done": True, "records": ({"Id": "a001"},)}),
             };
         }
-        auto parsed_body = body.val() ? parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body) : NOTHING;
+        *string raw_body = body.val() ? (body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body) : NOTHING;
+        auto parsed_body = raw_body.val() ? parse_json(raw_body) : NOTHING;
         {
             AutoLock al(m);
             push requests, {
                 "method": method,
                 "path": path,
+                "raw_body": raw_body,
                 "body": parsed_body,
             };
         }
@@ -131,6 +147,11 @@ class SalesforceStandInHandler inherits AbstractHttpRequestHandler {
                 "code": 204,
             };
         }
+        if (method == "DELETE") {
+            return <HttpResponseInfo>{
+                "code": 204,
+            };
+        }
         return <HttpResponseInfo>{
             "code": 404,
             "hdr": {"Content-Type": "application/json"},
@@ -149,10 +170,13 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
     }
 
     constructor() : Test("SalesforceRestDateSerializationTest", "1.0", \ARGV) {
-        addTestCase("createRecord date/datetime/time/timezone/NOTHING serialization", \testCreate());
-        addTestCase("upsertRecord date/datetime/time/timezone/NOTHING serialization", \testUpsert());
-        addTestCase("updateRecords date/datetime/time/timezone/NOTHING serialization", \testUpdate());
+        addTestCase("createRecord date/datetime/time/timezone/NOTHING/NULL serialization", \testCreate());
+        addTestCase("upsertRecord date/datetime/time/timezone/NOTHING/NULL serialization", \testUpsert());
+        addTestCase("updateRecords date/datetime/time/timezone/NOTHING/NULL serialization", \testUpdate());
         addTestCase("bulk inserter and upserter serialization", \testBulk());
+        addTestCase("TEXT field soft date conversion across create/upsert/update", \testTextFieldDate());
+        addTestCase("non-Id conditions untouched on search/update/delete", \testConditionsUntouched());
+        addTestCase("SalesforceTimeDataType serialize/deserialize round-trip", \testTimeTypeSerialize());
         addTestCase("relative dates rejected with field name", \testRelativeDates());
         addTestCase("date values for non-date fields rejected with field name", \testNonDateFields());
         set_return_value(main());
@@ -197,7 +221,7 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
                     "Name": "utc-row",
                     "Day__c": "2026-01-02",
                     "Due__c": "2026-01-02T10:20:30.123+00:00",
-                    "StartTime__c": "10:20:30.123+00:00",
+                    "StartTime__c": "10:20:30.123Z",
                 },
             },
             {
@@ -212,7 +236,7 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
                     "Name": "plus2",
                     "Day__c": "2026-06-15",
                     "Due__c": "2026-06-15T23:30:00.456+02:00",
-                    "StartTime__c": "23:30:00.456+02:00",
+                    "StartTime__c": "23:30:00.456Z",
                 },
             },
             {
@@ -227,18 +251,33 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
                     "Name": "minus5",
                     "Day__c": "2026-01-02",
                     "Due__c": "2026-01-02T01:02:03.789-05:00",
-                    "StartTime__c": "01:02:03.789-05:00",
+                    "StartTime__c": "01:02:03.789Z",
                 },
             },
             {
-                "label": "half-hour offset (+05:30) and string time",
+                "label": "half-hour offset (+05:30) wall-clock time literal Z",
                 "in": {
                     "Name": "ist",
+                    "Day__c": 2026-01-02T00:20:30.456+05:30,
+                    "Due__c": 2026-01-02T00:20:30.456+05:30,
+                    "StartTime__c": 2026-01-02T00:20:30.456+05:30,
+                },
+                "exp": {
+                    "Name": "ist",
+                    "Day__c": "2026-01-02",
+                    "Due__c": "2026-01-02T00:20:30.456+05:30",
+                    "StartTime__c": "00:20:30.456Z",
+                },
+            },
+            {
+                "label": "string time preserved",
+                "in": {
+                    "Name": "strtime",
                     "Due__c": 2026-03-10T14:05:06+05:30,
                     "StartTime__c": "14:05:06.000Z",
                 },
                 "exp": {
-                    "Name": "ist",
+                    "Name": "strtime",
                     "Due__c": "2026-03-10T14:05:06.000+05:30",
                     "StartTime__c": "14:05:06.000Z",
                 },
@@ -246,10 +285,26 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
             {
                 "label": "NOTHING values preserved as null",
                 "in": {
-                    "Name": "nulls",
+                    "Name": "nothings",
                     "Day__c": NOTHING,
                     "Due__c": NOTHING,
                     "StartTime__c": NOTHING,
+                },
+                "exp": {
+                    "Name": "nothings",
+                    "Day__c": NOTHING,
+                    "Due__c": NOTHING,
+                    "StartTime__c": NOTHING,
+                },
+                "raw_regex": "\"StartTime__c\"\\s*:\\s*null",
+            },
+            {
+                "label": "NULL values preserved as null",
+                "in": {
+                    "Name": "nulls",
+                    "Day__c": NULL,
+                    "Due__c": NULL,
+                    "StartTime__c": NULL,
                 },
                 "exp": {
                     "Name": "nulls",
@@ -257,6 +312,7 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
                     "Due__c": NOTHING,
                     "StartTime__c": NOTHING,
                 },
+                "raw_regex": "\"StartTime__c\"\\s*:\\s*null",
             },
         );
 
@@ -268,6 +324,9 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
             assertEq(1, reqs.size(), c.label + " request count");
             assertEq("POST", reqs[0].method, c.label + " method");
             assertEq(c.exp, reqs[0].body, c.label + " serialized JSON body");
+            if (c.raw_regex) {
+                assertRegex(c.raw_regex, reqs[0].raw_body, c.label + " raw JSON");
+            }
         }
     }
 
@@ -288,22 +347,27 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
             "Name": "upserted",
             "Day__c": "2026-01-02",
             "Due__c": "2026-01-02T10:20:30.456+02:00",
-            "StartTime__c": "10:20:30.456+02:00",
+            "StartTime__c": "10:20:30.456Z",
         }, reqs[0].body, "upsert serializes date/datetime/time identically to create");
 
-        # NOTHING on upsert
-        handler.clearRequests();
-        obj.upsertRecord({
-            "ExtId__c": "ext-2",
-            "Day__c": NOTHING,
-            "Due__c": NOTHING,
-            "StartTime__c": NOTHING,
-        }, {"extidfield": "ExtId__c"});
-        assertEq({
-            "Day__c": NOTHING,
-            "Due__c": NOTHING,
-            "StartTime__c": NOTHING,
-        }, handler.getRequests()[0].body, "upsert NOTHING values");
+        # NOTHING and NULL on upsert
+        foreach auto empty_val in ((NOTHING, NULL)) {
+            handler.clearRequests();
+            obj.upsertRecord({
+                "ExtId__c": "ext-2",
+                "Day__c": empty_val,
+                "Due__c": empty_val,
+                "StartTime__c": empty_val,
+            }, {"extidfield": "ExtId__c"});
+            hash<auto> req = handler.getRequests()[0];
+            assertEq({
+                "Day__c": NOTHING,
+                "Due__c": NOTHING,
+                "StartTime__c": NOTHING,
+            }, req.body, sprintf("upsert %s values", empty_val.type()));
+            assertRegex("\"StartTime__c\"\\s*:\\s*null", req.raw_body,
+                sprintf("upsert %s sends JSON null for StartTime__c", empty_val.type()));
+        }
     }
 
     testUpdate() {
@@ -322,10 +386,10 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
             "Name": "updated",
             "Day__c": "2026-01-02",
             "Due__c": "2026-01-02T10:20:30.456+02:00",
-            "StartTime__c": "10:20:30.456+02:00",
+            "StartTime__c": "10:20:30.456Z",
         }, reqs[0].body, "update serializes date/datetime/time identically to create and upsert");
 
-        # Negative offset and NOTHING on update
+        # Negative offset, NOTHING, and NULL on update
         handler.clearRequests();
         assertEq(1, obj.updateRecords({
             "Day__c": NOTHING,
@@ -337,6 +401,21 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
             "Due__c": "2026-07-04T08:15:30.789-05:00",
             "StartTime__c": NOTHING,
         }, handler.getRequests()[0].body, "update negative offset and NOTHING");
+
+        handler.clearRequests();
+        assertEq(1, obj.updateRecords({
+            "Day__c": NULL,
+            "Due__c": NULL,
+            "StartTime__c": NULL,
+        }, {"Id": "a001"}));
+        hash<auto> null_req = handler.getRequests()[0];
+        assertEq({
+            "Day__c": NOTHING,
+            "Due__c": NOTHING,
+            "StartTime__c": NOTHING,
+        }, null_req.body, "update NULL clears date, datetime, and time");
+        assertRegex("\"StartTime__c\"\\s*:\\s*null", null_req.raw_body,
+            "update NULL sends JSON null for StartTime__c");
     }
 
     testBulk() {
@@ -356,7 +435,7 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
             "Name": "b1",
             "Day__c": "2026-01-02",
             "Due__c": "2026-01-02T10:00:00.500-05:00",
-            "StartTime__c": "10:00:00.500-05:00",
+            "StartTime__c": "10:00:00.500Z",
         }, reqs[0].body, "bulk insert row 1");
         assertEq({
             "Name": "b2",
@@ -379,13 +458,88 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
         assertEq({
             "Day__c": "2026-05-01",
             "Due__c": "2026-05-01T12:00:00.000+02:00",
-            "StartTime__c": "12:00:00.000+02:00",
+            "StartTime__c": "12:00:00.000Z",
         }, reqs[0].body, "bulk upsert row 1");
         assertEq({
             "Day__c": NOTHING,
             "Due__c": NOTHING,
             "StartTime__c": NOTHING,
         }, reqs[1].body, "bulk upsert row 2");
+    }
+
+    testTextFieldDate() {
+        # Date given for a TEXT field (Name, advertised as *softstring) converts softly to YYYYMMDDHHmmSS
+        # across create, upsert, and update alike — no error, no dropped field
+        date d = 2026-01-02T00:20:30.456+05:30;
+        string expected_text = "20260102002030";
+
+        handler.clearRequests();
+        obj.createRecord({"Name": d, "Day__c": d});
+        assertEq({"Name": expected_text, "Day__c": "2026-01-02"}, handler.getRequests()[0].body,
+            "create soft-converts date for TEXT field Name");
+
+        handler.clearRequests();
+        obj.upsertRecord({"ExtId__c": "txt-1", "Name": d, "Day__c": d}, {"extidfield": "ExtId__c"});
+        assertEq({"Name": expected_text, "Day__c": "2026-01-02"}, handler.getRequests()[0].body,
+            "upsert soft-converts date for TEXT field Name");
+
+        handler.clearRequests();
+        obj.updateRecords({"Name": d, "Day__c": d}, {"Id": "a001"});
+        assertEq({"Name": expected_text, "Day__c": "2026-01-02"}, handler.getRequests()[0].body,
+            "update soft-converts date for TEXT field Name");
+    }
+
+    testConditionsUntouched() {
+        # Non-Id predicates on search, update, and delete must not be altered by write-record conversion
+        date d = 2026-01-02T00:20:30.456+05:30;
+
+        handler.clearRequests();
+        list<hash<auto>> rows = map $1, obj.searchRecords({"Day__c": d});
+        assertEq(1, rows.size(), "search non-Id Day__c returned row");
+        assertEq(1, handler.getQueries().size());
+        assertRegex("Day__c%20%3D%202026-01-02", handler.getQueries()[0].path,
+            "search non-Id Day__c query");
+
+        handler.clearRequests();
+        rows = map $1, obj.searchRecords({"Due__c": d});
+        assertEq(1, rows.size(), "search non-Id Due__c returned row");
+        assertEq(1, handler.getQueries().size());
+        assertRegex("Due__c%20%3D%202026-01-02", handler.getQueries()[0].path,
+            "search non-Id Due__c query");
+
+        handler.clearRequests();
+        assertEq(1, obj.updateRecords({"Due__c": d, "StartTime__c": d}, {"Due__c": d}));
+        assertEq(1, handler.getQueries().size(), "update non-Id Due__c issues query");
+        assertRegex("Due__c%20%3D%202026-01-02", handler.getQueries()[0].path,
+            "update non-Id Due__c query unchanged");
+        list<hash<auto>> reqs = handler.getRequests();
+        assertEq(1, reqs.size(), "update non-Id Due__c issues PATCH");
+        assertEq("PATCH", reqs[0].method);
+        assertEq({"Due__c": "2026-01-02T00:20:30.456+05:30", "StartTime__c": "00:20:30.456Z"}, reqs[0].body,
+            "update non-Id PATCH body serialized");
+
+        handler.clearRequests();
+        assertEq(1, obj.deleteRecords({"Due__c": d}));
+        assertEq(1, handler.getQueries().size(), "delete non-Id Due__c issues query");
+        assertRegex("Due__c%20%3D%202026-01-02", handler.getQueries()[0].path,
+            "delete non-Id Due__c query unchanged");
+        reqs = handler.getRequests();
+        assertEq(1, reqs.size(), "delete non-Id Due__c issues DELETE");
+        assertEq("DELETE", reqs[0].method);
+    }
+
+    testTimeTypeSerialize() {
+        AbstractDataProviderType t = obj.getRecordType().StartTime__c.getType();
+        assertEq("*softstring", t.getName(), "SalesforceTimeDataType name");
+        binary serialized = t.serialize();
+        AbstractDataProviderType rt = Serializable::deserialize(serialized);
+        assertEq("*softstring", rt.getName(), "deserialized SalesforceTimeDataType name");
+        assertEq("00:20:30.456Z", rt.acceptsValue(2026-01-02T00:20:30.456+05:30),
+            "deserialized SalesforceTimeDataType formats wall-clock time with literal Z");
+        assertNothing(rt.acceptsValue(NULL), "deserialized SalesforceTimeDataType accepts NULL");
+        assertNothing(rt.acceptsValue(NOTHING), "deserialized SalesforceTimeDataType accepts NOTHING");
+        assertThrows("SALESFORCE-FIELD-ERROR", "StartTime__c", \rt.acceptsValue(), (1D,),
+            "deserialized SalesforceTimeDataType rejects relative date naming StartTime__c");
     }
 
     testRelativeDates() {
@@ -407,8 +561,8 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
 
     testNonDateFields() {
         date d = 2026-01-02T10:20:30Z;
-        # createRecord and upsertRecord reject date values on non-date fields (string, int, base64/any, unknown)
-        foreach string field in (("Name", "Count__c", "Raw__c", "NoSuch__c")) {
+        # createRecord and upsertRecord reject date values on non-date, non-TEXT fields (int, base64/any, unknown)
+        foreach string field in (("Count__c", "Raw__c", "NoSuch__c")) {
             handler.clearRequests();
             assertThrows("CREATE-RECORD-ERROR", field, \obj.createRecord(), ({field: d},),
                 sprintf("create rejects date for non-date field %s", field));

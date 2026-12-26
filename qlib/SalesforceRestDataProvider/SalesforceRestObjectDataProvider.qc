@@ -24,9 +24,10 @@
 
 #! contains all public definitions in the SalesforceRestDataProvider module
 public namespace SalesforceRestDataProvider {
-#! Data type for Salesforce \c time fields that formats absolute Qore date values as \c HH:mm:SS.msZ
-#! and rejects relative dates instead of letting \c softstring convert them to \c YYYYMMDDHHmmSS
-class SalesforceTimeDataType inherits DataProvider::QoreStringDataTypeBase {
+#! Data type for Salesforce \c time fields that formats absolute Qore date values as wall-clock \c HH:mm:SS.msZ
+#! (literal \c Z, no offset) and rejects relative dates instead of letting \c softstring convert them to
+#! \c YYYYMMDDHHmmSS
+public class SalesforceTimeDataType inherits DataProvider::QoreStringDataTypeBase {
     private {
         string field_name;
     }
@@ -42,7 +43,7 @@ class SalesforceTimeDataType inherits DataProvider::QoreStringDataTypeBase {
                 throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type \"time\") cannot accept a relative date value",
                     field_name);
             }
-            return value.format("HH:mm:SS.msZ");
+            return value.format("HH:mm:SS.ms") + "Z";
         }
         return QoreStringDataTypeBase::acceptsValue(value);
     }
@@ -270,7 +271,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         # ignore fields that are not createable
         rec -= keys record_info.no_create;
-        rec = fixSalesforceRecord(rec);
+        rec = fixSalesforceWriteRecord(rec);
         string url = sprintf("sobjects/%s", name);
         # the id is returned in the "id" field in the response
         hash<auto> resp;
@@ -311,7 +312,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         }
         # ignore fields that are not createable
         rec -= keys record_info.no_create;
-        rec = fixSalesforceRecord(rec);
+        rec = fixSalesforceWriteRecord(rec);
         string url = sprintf("sobjects/%s/%s/%s", name, extid, extid_value);
         # the id is returned in the "id" field in the response
         hash<auto> resp;
@@ -341,7 +342,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
     private int updateRecordsImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
         # ignore fields that are not updateable
         set -= keys record_info.no_update;
-        set = fixSalesforceRecord(set);
+        set = fixSalesforceWriteRecord(set);
         # Check if where_cond is a simple hash with Id (not an expression)
         if (!where_cond.exp && where_cond.Id) {
             updateSingleRecord(where_cond.Id, set);
@@ -475,7 +476,8 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
                     break;
 
                 case "time":
-                    info.type = new SalesforceTimeDataType(field.name, boolean(field.nillable), opts);
+                    info.type = new SalesforceTimeDataType(field.name, boolean(field.nillable),
+                        field.nillable ? (opts - "qore.no_null") : opts);
                     record_info.time_fields{field.name} = True;
                     break;
 
@@ -509,14 +511,38 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         }
     }
 
-    #! Fix salesforce records for serialization
+    #! Fix salesforce records for serialization in conditions
+    /** Ensure that:
+        - \c DATE fields are serialized as YYYY-MM-DD strings
+        - \c TIME fields are serialized as HH:mm:SS.xx strings
+    */
+    private *hash<auto> fixSalesforceRecord(*hash<auto> rec) {
+        hash<auto> rv;
+        foreach hash<auto> i in (rec.pairIterator()) {
+            if (i.value.typeCode() == NT_DATE) {
+                if (record_info.field_types{i.key} == "date") {
+                    rv{i.key} = i.value.format("YYYY-MM-DD");
+                } else if (record_info.field_types{i.key} == "time") {
+                    rv{i.key} = i.value.format("HH:mm:SS.xxZ");
+                }
+            } else {
+                rv{i.key} = i.value;
+            }
+        }
+        return rv;
+    }
+
+    #! Fix salesforce records for write serialization (create, upsert, and update)
     /** Ensure that:
         - \c date fields are serialized as \c YYYY-MM-DD strings
         - \c datetime fields are serialized as ISO 8601 \c YYYY-MM-DDTHH:mm:SS.msZ strings with offset
-        - \c time fields are serialized as \c HH:mm:SS.msZ strings
-        - relative dates and date values for non-date fields raise \c SALESFORCE-FIELD-ERROR naming the field
+        - \c time fields are serialized as \c HH:mm:SS.msZ strings with a literal \c Z (wall-clock time, no offset)
+        - text fields (\c string, \c id, \c textarea, \c email, \c reference, \c phone, \c url) apply the soft string
+          conversion advertised by their field type
+        - relative dates for \c date, \c datetime, or \c time fields, and date values for other non-date fields, raise
+          \c SALESFORCE-FIELD-ERROR naming the field
     */
-    private *hash<auto> fixSalesforceRecord(*hash<auto> rec) {
+    private *hash<auto> fixSalesforceWriteRecord(*hash<auto> rec) {
         if (!rec) {
             return rec;
         }
@@ -524,21 +550,42 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         foreach hash<auto> i in (rec.pairIterator()) {
             if (i.value.typeCode() == NT_DATE) {
                 *string sf_type = record_info.field_types{i.key};
-                if (i.value.relative()) {
-                    throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a relative date value",
-                        i.key, sf_type ?? "unknown");
-                }
                 switch (sf_type) {
                     case "date":
+                        if (i.value.relative()) {
+                            throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a relative date "
+                                "value", i.key, sf_type);
+                        }
                         rv{i.key} = i.value.format("YYYY-MM-DD");
                         break;
                     case "datetime":
+                        if (i.value.relative()) {
+                            throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a relative date "
+                                "value", i.key, sf_type);
+                        }
                         rv{i.key} = i.value.format("YYYY-MM-DDTHH:mm:SS.msZ");
                         break;
                     case "time":
-                        rv{i.key} = i.value.format("HH:mm:SS.msZ");
+                        if (i.value.relative()) {
+                            throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a relative date "
+                                "value", i.key, sf_type);
+                        }
+                        rv{i.key} = i.value.format("HH:mm:SS.ms") + "Z";
+                        break;
+                    case "string":
+                    case "id":
+                    case "textarea":
+                    case "email":
+                    case "reference":
+                    case "phone":
+                    case "url":
+                        rv{i.key} = record_info.record_type{i.key}.acceptsValue(i.value);
                         break;
                     default:
+                        if (i.value.relative()) {
+                            throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a relative date "
+                                "value", i.key, sf_type ?? "unknown");
+                        }
                         throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a date value",
                             i.key, sf_type ?? "unknown");
                 }
