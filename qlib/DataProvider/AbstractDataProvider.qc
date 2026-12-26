@@ -8325,7 +8325,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @since DataProvider 3.14
     */
     static string getErrorValueDesc(string what, auto value) {
-        if (*string text = AbstractDataProvider::getValueText(value)) {
+        *string text = AbstractDataProvider::getValueText(value);
+        # the text "0" is false in a condition
+        if (exists text) {
             return sprintf("%s %s", what, text);
         }
         return AbstractDataProvider::getInvalidValueDesc(value);
@@ -8536,7 +8538,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                             } else {
                                 # the type's error also gives the value, so it is not given with a value that cannot
                                 # be written as text (qore#9006)
-                                if (*string text = AbstractDataProvider::getValueText(options{i.key})) {
+                                *string text = AbstractDataProvider::getValueText(options{i.key});
+                                # the text "0" is false in a condition
+                                if (exists text) {
                                     detail = sprintf(" (value %s): %s: %s", text, ex.err, ex.desc);
                                 } else {
                                     detail = sprintf(" (%s): %s", AbstractDataProvider::getErrorValueDesc("value",
