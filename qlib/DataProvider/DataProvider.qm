@@ -2342,6 +2342,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the argument of the \c parse_yaml() expression function is read with the limits for aliases in YAML documents
       that \c yaml_peer_parse_options() of the yaml module returns; a document with more alias values or a larger
       nesting depth, which was accepted before, raises \c YAML-LIMIT-ERROR
+    - an update or delete whose condition compares a number, date or true/false field directly with an empty text is
+      now refused with a \c FIELD-VALUE-ERROR exception; before, the empty text was taken as 0, false or 1 January 1970,
+      and other records could be changed; the arguments of operators such as
+      @ref DataProvider::dp_op_ne() "dp_op_ne()" and conditions given as text or as an expression are not checked
+    - a search, update or delete without any condition now calls
+      @ref DataProvider::AbstractDataProvider::getSearchExpression() "AbstractDataProvider::getSearchExpression()"
+      too, so that a provider that overrides this method can limit the records
 
     @section dataprovider_v3_42 DataProvider v3.42
     - added \c "spreadsheetread" and \c "spreadsheetwrite" to the @ref DataProvider::DataProvider "DataProvider"

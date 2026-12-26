@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.41
+%requires(reexport) DataProvider >= 3.43
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.30
@@ -576,6 +576,9 @@ mv.doRequest({"concurrent": True});
       \c DbTableDataProvider and \c DbViewDataProvider on own and lent connections without
       \c SANDBOX-REGISTRATION-ERROR; requires DataProvider 3.41
       (<a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - an update or delete whose condition compares a number, date or true/false column directly with an empty text is
+      now refused with a \c FIELD-VALUE-ERROR exception, also in the conditions of @ref SqlUtil::wop_or() "wop_or()";
+      requires DataProvider 3.43
 
     @subsection dbdataprovider_v2_12 DbDataProvider v2.12
     - describing the records of the \c sql search option no longer commits: if the thread had no transaction in
