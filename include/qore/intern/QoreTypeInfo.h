@@ -6211,8 +6211,8 @@ enum class QoreTypeTextState : unsigned char {
 };
 
 //! Checks that the text that serialized data has for a type can be read back
-/** The limits for the text of a type are lower than the ones for a type that is made at run time.  The answer is stored
-    in the type.
+/** The limits for the text of a type are lower than the ones for a type that is made at run time.  The answer
+    is stored in the type, without the length of the text.
 
     @param ti the type; can be nullptr
     @param what what is serialized, for the error message

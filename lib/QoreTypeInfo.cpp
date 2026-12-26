@@ -7328,11 +7328,16 @@ static QoreTypeTextState qore_check_type_text_compared(const char* str) {
         ? QoreTypeTextState::TooLargeToCompare : QoreTypeTextState::Ok;
 }
 
+//! returns true if the text of a type is longer than a text that is read
+static bool qore_type_text_too_long(const char* str) {
+    return strnlen(str, QORE_MAX_TYPE_TEXT_LEN + 1) > QORE_MAX_TYPE_TEXT_LEN;
+}
+
 //! checks the text of a type against all limits that depend on the text alone
 /** For the text that is read, and for the one that is written to serialized data
 */
 static QoreTypeTextState qore_check_type_text_limits(const char* str, bool nested) {
-    if (strnlen(str, QORE_MAX_TYPE_TEXT_LEN + 1) > QORE_MAX_TYPE_TEXT_LEN) {
+    if (qore_type_text_too_long(str)) {
         return QoreTypeTextState::TooLong;
     }
     if (qore_type_text_too_deep(str)) {
@@ -7436,23 +7441,27 @@ int qore_check_serialized_type(const QoreTypeInfo* ti, const char* what, Excepti
     if (!ti) {
         return 0;
     }
+    const char* path = QoreTypeInfo::getPath(ti);
+    // the path gets longer when a binary module publishes the namespace of a declaration in it: its length is checked
+    // each time, and is no part of the answer that is stored
+    bool too_long = qore_type_text_too_long(path);
     unsigned char readable = ti->text_readable.load(std::memory_order_relaxed);
-    if (readable == 1) {
+    if (readable == 1 && !too_long) {
         return 0;
     }
     // the name and the path of a type that is beyond a limit are shortened
-    bool ok = !QoreTypeInfo::isBeyondLimit(ti);
-    QoreTypeTextState state = QoreTypeTextState::Ok;
+    bool ok = !QoreTypeInfo::isBeyondLimit(ti) && !too_long;
+    QoreTypeTextState state = too_long ? QoreTypeTextState::TooLong : QoreTypeTextState::Ok;
     if (ok) {
         // the checks for reading: of the text, and of the name of the type that it gives (see qore_resolve_type_text())
-        state = qore_check_type_text_limits(QoreTypeInfo::getPath(ti), false);
+        state = qore_check_type_text_limits(path, false);
         if (state == QoreTypeTextState::Ok) {
             state = qore_check_type_text_compared(QoreTypeInfo::getName(ti));
         }
         ok = state == QoreTypeTextState::Ok;
     }
-    if (!readable) {
-        // the answer depends on the name and the path of the type alone: all threads store the same one
+    if (!readable && !too_long) {
+        // the levels and the types in the name and the path do not change: all threads store the same answer
         ti->text_readable.store(ok ? 1 : 2, std::memory_order_relaxed);
     }
     if (ok) {
