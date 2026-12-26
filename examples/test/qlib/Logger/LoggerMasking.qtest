@@ -129,6 +129,41 @@ public class LoggerMaskingTest inherits QUnit::Test {
             assertTrue(log_is_sensitive_key(key), key);
             assertEq({key: "<masked>"}, log_mask_value({key: Secret}), key);
         }
+        # an error code keeps its text; the last word decides, as names of headers have the same form
+        foreach string code in ("QORUS-TOKEN-ADMISSION-ARG-ERROR", "TOKEN-REFRESH-FAILED", "TOKEN-DECRYPTION-ERROR",
+                "TOKEN-DATA-ERROR", "TOKEN-BLOB-INVALID", "TOKEN-DB-ERROR", "OAUTH2-TOKEN-CONFLICT",
+                "LOCAL-TOKEN-REFUSED", "OAUTH2-TOKENS-NOT-STORED", "OAUTH2-TOKEN-NOT-FOUND", "TOKEN-PARENT-NOT-FOUND",
+                "OAUTH2-GLOBAL-TOKEN-LIMITED", "QORUS-TOKEN-ADMISSION-EXPIRED",
+                "QORUS-TOKEN-ADMISSION-UNAVAILABLE", "QORUS-TOKEN-STORAGE-CONTEXT-REQUIRED",
+                "QORUS-TOKEN-ADMISSION-RECOVERY-PENDING", "QORUS-TOKEN-ADMISSION-ALREADY-CLAIMED",
+                "TOKEN-BINDING-STALE", "TOKEN-PARENT-ENDED", "AUTHCODE-INVALID", "TOKENID-MISMATCH",
+                "TOKEN-CREDIT-OVER-REMAINING", "QORUS-TOKEN-DEBIT-CONTROL", "tokenRefreshFailed",
+                "token_refresh_error", strmul("X-", 100000) + "TOKEN-REFRESH-FAILED") {
+            string label = code.substr(-60);
+            assertFalse(log_is_sensitive_key(code), label);
+            string text = code + ": connection refused by host";
+            assertTrue(text == log_mask_data(text), label);
+            assertTrue("[ERR] " + text == log_mask_data("[ERR] " + text), label);
+        }
+        foreach string name in ("X-TOKEN-PREVIOUS", "TOKEN-OLD", "TOKEN-ERRORX", "TOKEN-XERROR", "TOKEN-FAILED-OLD",
+                "TOKEN-PENDING", "tokenPending", "token_stale", "TOKEN-LOST", "ERROR-TOKEN-NEW", "AUTHCODE",
+                "TOKENID", "AUTHCODE-FAILED-VALUE", "REFRESH-TOKEN-FAILED", "PASSWORD-EXPIRED") {
+            assertTrue(log_is_sensitive_key(name), name);
+            assertEq(name + ": <masked>...", log_mask_data(name + ": " + Secret), name);
+        }
+        # counts and settings of the use of tokens
+        foreach string key in ("billable_ai_token_units", "max_billable_ai_token_units", "token_counter",
+                "token_accounting", "char_token_divisor", "input_token_equivalent", "token_action_costs",
+                "input_token_details", "prompt_token_details", "token_logprobs", "token_accuracy", "token_risk_score",
+                "token_currency", "tokenMetrics", "token_estimate", "token_estimated", "token_consumption",
+                "token_charges", "tokenCredit", "token_debits") {
+            assertFalse(log_is_sensitive_key(key), key);
+            assertEq({key: "x1"}, log_mask_value({key: "x1"}), key);
+        }
+        foreach string key in ("oauth2_token_args", "custom_token_location", "alt_token_signer", "token_sha256",
+                "token_reference_id", "token_unitary", "token_metrical") {
+            assertTrue(log_is_sensitive_key(key), key);
+        }
         foreach string key in ("author", "authored", "authority", "authIdentity", "auth_status", "auth_type",
                 "auth_url", "auth_error", "tokenizer", "tokenized", "tokenidentifier", "tokenIdx", "token_type",
                 "tokenType", "TOKEN_TYPE", "tokenTypeId", "token_types", "token_info", "tokenInfo", "token_url",

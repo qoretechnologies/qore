@@ -7822,11 +7822,14 @@ public string sub log_mask_request_path(string target, *code mask_data) {
         \c input, \c output or \c reasoning), and \c token after \c max, \c min or \c num before a word of the
         form of a value, such as \c max_tokens, \c maxOutputTokens and \c max_token_id
     - one of its words is \c token and the next one is any word but one that is known to describe a token (such as
-      \c type, \c info, \c url, \c endpoint, \c count, \c limit, \c expires, \c ttl, \c name, \c status or
-      \c error), such as \c tokenOld and \c token_new, except after \c max, \c min or \c num
+      \c type, \c info, \c url, \c endpoint, \c count, \c unit, \c usage, \c limit, \c expires, \c ttl, \c name,
+      \c status or \c error), such as \c tokenOld and \c token_new, except after \c max, \c min or \c num
     - it has \c auth or \c token joined with \c code, \c ticket, \c basic, \c digest, \c blob, \c id, \c old,
       \c new, \c value or \c data with no letter of the same word after it, such as \c authcode and \c tokenid, except
       \c token after \c max, \c min or \c num
+    - the two rules above do not apply to a name whose last word is one of an error, such as \c ERROR, \c FAILED,
+      \c EXPIRED, \c CONFLICT, \c UNAVAILABLE or \c REQUIRED, so that the text after an error code such as
+      \c TOKEN-REFRESH-FAILED can be read in a log
     - its last word is \c code and it is the only word or follows a word that names a kind of credential code
       (such as \c auth, \c oauth, \c device, \c verification, \c recovery or \c otp), such as \c code and
       \c auth_code; with the same words of the form of a value after it
@@ -7917,6 +7920,20 @@ const LogCredentialCodeWords = {
     "one": True, "pass": True, "secret": True, "grant": True, "pin": True,
 };
 
+# returns True if the last word of a name is one of an error ("TOKEN-REFRESH-FAILED"); see log_is_sensitive_key()
+/* the words that can also describe a token ("token_pending") count only if they do not follow "token" directly; the
+   form of the name does not decide, as names of headers can have the one of error codes ("X-TOKEN-PREVIOUS")
+*/
+bool sub log_is_error_name(string key) {
+    # the longest word has 12 characters: the end of the name is enough, so the time taken does not depend on its size
+    string tail = key.length() > 32 ? key.substr(-32) : key;
+    return tail =~ /(?:(?<![A-Za-z])|(?-i:(?<=[a-z])(?=[A-Z])))
+        (?:errors?|failed|failure|expired|conflict|unavailable|required|refused|denied|rejected|forbidden|exceeded
+            |exhausted|limited|unsupported|mismatch|timeout|invalid|missing
+            |not[-_. ]?(?:found|stored|saved|encrypted|valid|allowed|supported|available)
+            |(?<!token)(?<!token[-_. ])(?:pending|claimed|unsettled|stale|lost|gone|ended))$/ix;
+}
+
 # returns True if a key name is sensitive; see log_is_sensitive_key()
 bool sub log_is_sensitive_key_intern(string key) {
     # the bytes of a name that is not valid text are taken as ISO-8859-1, in which each byte is a character
@@ -7937,13 +7954,15 @@ bool sub log_is_sensitive_key_intern(string key) {
                 (?-i:(?=[A-Z][a-z])|(?![A-Za-z]))/ix) {
         return True;
     }
-    # a login or a token joined with the word after it ("authcode", "tokenid"), except after a word that names a limit
+    # a login or a token joined with the word after it ("authcode", "tokenid"), except after a word that names a limit;
+    # a name that ends in a word of an error is an error code, whose text is to be read in a log ("TOKENID-MISMATCH")
     if (key =~ /(?:auth|(?<!max)(?<!min)(?<!num)token)(?:code|ticket|basic|digest|blob|id|old|new|value|data)s?
-                (?-i:(?=[A-Z][a-z])|(?![A-Za-z]))/ix) {
+                (?-i:(?=[A-Z][a-z])|(?![A-Za-z]))/ix && !log_is_error_name(key)) {
         return True;
     }
     # "token" and any word after it that is not known to describe a token ("tokenOld", "token_new"), except after a word
-    # that names a limit ("max_token_x"); the words of the form of a value are found below
+    # that names a limit ("max_token_x"), and in an error code ("TOKEN-REFRESH-FAILED"); the words of the form of a
+    # value are found below
     # INVARIANT: the time taken is linear in the size of the name: each quantifier is possessive
     if (key =~ /(?:(?<![A-Za-z])token(?=[-_. 0-9])|(?-i:(?:(?<![A-Za-z])t|T)oken(?=[-_. 0-9A-Z])))
             (?<!(?:max|min|num)token)(?<!(?:max|min|num)[-_. ]token)[0-9]*+[-_. ]*+
@@ -7954,8 +7973,10 @@ bool sub log_is_sensitive_key_intern(string key) {
                 |expir(?:y|e|es|ed|ing|ation)|exp|ttl|lifetime|age|duration|time|timestamp|date|day|hour|minute
                 |second|created|updated|issued|refreshed|revoked|cached|acquired|used|remaining|available
                 |required|valid|validation|invalid|enabled|disabled|present|exists?|missing|found|supported
+                |unit|counter|accounting|divisor|equivalent|action|detail|logprob|accuracy|metric|estimated?
+                |consumption|charge|credit|debit|risk|currency
                 |index|idx|position|offset|start|end|at|in|is|per|for|from|and|or|not|was|has)s?
-                (?-i:(?![A-Za-z])|(?=[A-Z][a-z])|(?<=[a-z])(?=[A-Z])))[A-Za-z]/ix) {
+                (?-i:(?![A-Za-z])|(?=[A-Z][a-z])|(?<=[a-z])(?=[A-Z])))[A-Za-z]/ix && !log_is_error_name(key)) {
         return True;
     }
     # a name that is one sensitive word, in any mix of case ("KeY", "pW"), which the words below cannot find as the
