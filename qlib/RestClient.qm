@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.39";
+    version = "2.41";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_41 RestClient v2.41
+    - setting a request header to \c NOTHING omits the corresponding default header regardless of letter case
+      (<a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
 
     @section restclientv2_39 RestClient v2.39
     - a request with a \c Content-Encoding header, given with the request or in the client's default headers, is sent
@@ -7321,7 +7325,8 @@ rest.addDefaultHeaders({"Accept-Encoding": "compress"});
 
         @note default headers can also be set in the constructor
 
-        Headers added here will be sent in all requests but can be overridden in requests as well.
+        A request can override a default header or omit it by setting it to \c NOTHING. Since %RestClient 2.41,
+        omission matches the default header name regardless of letter case.
 
         @see @ref RestClient::RestClient::getDefaultHeaders() "RestClient::getDefaultHeaders()"
 
@@ -8256,7 +8261,7 @@ hash<auto> ans = rest.del("/orders/1");
         string raw_path = getRequestTargetPath(target);
         string encoded_path = encodeRequestTargetPath(raw_path);
         if (raw) {
-            hdr = {} + headers + hdr;
+            hdr = mergeRequestHeaders(hdr);
         } else {
             prepareResolvedMsg(method, raw_path, \body, \hdr);
         }
@@ -9765,8 +9770,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        # use {} + ... here to ensure that hdr stays "hash<auto>"
-        hdr = {} + headers + hdr;
+        hdr = mergeRequestHeaders(hdr);
 
         on_exit if (exists body) {
             info += {
@@ -11808,7 +11812,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # the headers whose values are redacted; each masking reads them itself, so that a failure to read them
             # fails it (see MaskingLoggerWrapper::maskHandledException(); qore#9668)
             code req_headers = *hash<auto> sub () {
-                *hash<auto> req_hdrs = getEchoRequestHeaders(headers + hdr);
+                *hash<auto> req_hdrs = getEchoRequestHeaders(mergeRequestHeaders(hdr));
                 if (exists signature) {
                     # the send path adds it to the headers; the server can return it with a body that cannot be used
                     req_hdrs{as.alt_token_signer_header} = signature;
@@ -11987,11 +11991,28 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         prepareResolvedMsg(method, path, \body, \hdr, ct);
     }
 
+    #! A request header set to NOTHING suppresses every spelling of the default (qore#10209)
+    private:internal hash<auto> mergeRequestHeaders(*hash<auto> hdr) {
+        # Start with {} to keep the result a hash<auto>. Keep the request's own keys, including NOTHING.
+        hash<auto> merged = {} + headers + hdr;
+        if (hdr) {
+            *hash<string, bool> omitted = map {$1.lwr(): True}, keys hdr, !exists hdr{$1};
+            if (omitted) {
+                foreach string name in (keys merged) {
+                    if (omitted{name.lwr()} && !hdr.hasKey(name)) {
+                        remove merged{name};
+                    }
+                }
+            }
+        }
+        return merged;
+    }
+
     #! Serializes a body against the effective target, without composing a path again
     private nothing prepareResolvedMsg(string method, string path, reference<auto> body,
             reference<hash<auto>> hdr, string ct = "Content-Type") {
         *hash<auto> request_headers = hdr;
-        hdr = {} + headers + hdr;
+        hdr = mergeRequestHeaders(hdr);
         body = preprocessRequestBody(body);
         hash<RestRequestClientInfo> req = runInValidatorView(hash<RestRequestClientInfo> sub () {
             return validator.processRequest(method, path, body, hdr, sct);
