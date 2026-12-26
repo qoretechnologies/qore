@@ -133,22 +133,47 @@ public:
     }
 
     using QoreLoggerInterface::deref;
+    //! Releases a reference; the last one releases the logger and its reference to its parent logger
+    /** The parent loggers that the release of a chain releases in turn are released in a loop, not by a call for
+        each of them, in the order of such calls: the levels from the logger to its parents, then the appenders from
+        the last parent released back to the logger
+    */
     DLLLOCAL virtual void deref(ExceptionSink* xsink) {
-        if (ROdereference()) {
-            if (currentLevel) {
-                currentLevel->deref(xsink);
+        if (!ROdereference()) {
+            return;
+        }
+        // the loggers whose last reference was released, in the order of the chain
+        std::vector<QoreLogger*> released;
+        QoreLogger* l = this;
+        while (true) {
+            if (l->currentLevel) {
+                l->currentLevel->deref(xsink);
             }
             // no visitor can reach the object at its last reference; the fields are taken out as every write of them
             // is made (see QoreLoggerVisitedField), and released after the lock
-            QoreLogger* p = takeParentAtRelease();
-            if (p) {
-                p->deref(xsink);
+            QoreLogger* p = l->takeParentAtRelease();
+            bool last = p && p->ROdereference();
+            try {
+                released.push_back(l);
+            } catch (std::bad_alloc&) {
+                // without memory for the list, the rest of the chain is released by a call
+                if (last) {
+                    p->ref();
+                    p->deref(xsink);
+                    last = false;
+                }
+                l->releaseAppenders(xsink);
+                delete l;
+                break;
             }
-            app_vec_t apps = appenders.exchange(values_m, app_vec_t());
-            for (auto& i : apps) {
-                i.deref(xsink, owns_apps);
+            if (!last) {
+                break;
             }
-            delete this;
+            l = p;
+        }
+        for (auto i = released.rbegin(), e = released.rend(); i != e; ++i) {
+            (*i)->releaseAppenders(xsink);
+            delete *i;
         }
     }
 
@@ -302,6 +327,14 @@ protected:
     DLLLOCAL void logIntern(ExceptionSink* xsink, const QoreLoggerLevel* level, const QoreStringNode* message,
             const QoreListNode* args, size_t offset, const QoreHashNode* location,
             const QoreCallStackFramePids* location_pids, bool check_throwable, const DateTimeNode* timestamp);
+
+    //! Releases the appenders at the last reference of the logger
+    DLLLOCAL void releaseAppenders(ExceptionSink* xsink) {
+        app_vec_t apps = appenders.exchange(values_m, app_vec_t());
+        for (auto& i : apps) {
+            i.deref(xsink, owns_apps);
+        }
+    }
 
     //! Logs the message with this logger and passes it to the parent loggers in a loop
     /** @param check_throwable if the last argument can be the throwable of the message, which the first logger that

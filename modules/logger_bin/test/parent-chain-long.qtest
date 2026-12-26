@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class LoggerParentChainLongTest
+
+#! counts the messages that it receives
+class ParentChainCountAppender inherits LoggerAppender {
+    public {
+        int count = 0;
+    }
+
+    constructor() : LoggerAppender("count") {
+        open();
+    }
+
+    private auto serializeImpl(LoggerEvent event) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            ++count;
+        }
+    }
+}
+
+#! Tests a chain of parent loggers longer than the stack of a thread would allow a call for each of them
+/** A message and an event are passed to the parent loggers in a loop, and the release of a chain whose parents'
+    objects are gone releases them in a loop too, on a thread with a small stack
+*/
+class LoggerParentChainLongTest inherits QUnit::Test {
+    public {
+        #! the stack size of the test thread
+        const StackSize = 128 * 1024;
+        #! the length of the chain; each logger added walks the chain of its new parent to look for a cycle
+        const ChainLength = 5000;
+    }
+
+    constructor() : QUnit::Test("Logger long parent chain", "1.0") {
+        addTestCase("a long chain", \longTest());
+        addTestCase("a long chain whose parents' objects are gone", \deletedParentsTest());
+        set_return_value(main());
+    }
+
+    longTest() {
+        inThread(sub () {
+            ParentChainCountAppender root_count();
+            Logger root("root", LoggerLevel::getLevelInfo());
+            root.addAppender(root_count);
+            Logger l = root;
+            for (int i = 0; i < ChainLength; ++i) {
+                Logger c("c" + i);
+                c.setParent(l);
+                l = c;
+            }
+            # the loggers of the chain have no level of their own: the level of the root is used
+            l.info("m");
+            l.logEvent(new LoggerEvent(l, LoggerLevel::getLevelWarn(), "e"));
+            assertEq(2, root_count.count);
+            # the chain is released here, from its last logger, on the thread's stack
+            remove l;
+            remove root;
+        });
+    }
+
+    deletedParentsTest() {
+        inThread(sub () {
+            list<Logger> chain = (new Logger("root", LoggerLevel::getLevelInfo()),);
+            for (int i = 0; i < ChainLength; ++i) {
+                Logger c("c" + i);
+                c.setParent(chain.last());
+                chain += c;
+            }
+            Logger leaf = pop chain;
+            assertEq("c" + (ChainLength - 2), leaf.getParent().getName());
+            # the objects of the parents are deleted from the root down: each parent logger is then referenced only by
+            # its child logger, so the release of the leaf's logger releases the last reference of each parent in turn
+            # (the leaf's "parent" member keeps only a deleted object)
+            foreach Logger p in (chain) {
+                delete p;
+            }
+            remove chain;
+            remove leaf;
+        });
+    }
+
+    #! runs the code in a thread with a small stack and rethrows any exception it raises
+    private inThread(code test) {
+        if (!HAVE_MANAGE_STACK) {
+            testSkip("stack management is not available");
+        }
+        int default_size = get_default_thread_stack_size();
+        set_default_thread_stack_size(StackSize);
+        on_exit set_default_thread_stack_size(default_size);
+
+        Counter c(1);
+        *hash<ExceptionInfo> ex;
+        background sub () {
+            on_exit c.dec();
+            try {
+                test();
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+        }();
+        c.waitForZero();
+        if (ex) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+}
