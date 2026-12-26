@@ -36,7 +36,7 @@
 
 # the json module is delivered separately from Qore; load it gracefully so deployments
 # without the json binary module can still load this module (JSON operations will throw)
-%requires json
+%requires json >= 3.0
 
 module GraphQLHandler {
     version = "1.1";

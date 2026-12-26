@@ -35,7 +35,7 @@
 %requires PaddleRestClient
 %requires RestClientIo
 
-%requires json
+%requires json >= 3.0
 
 module PaddleDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

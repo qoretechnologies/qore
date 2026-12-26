@@ -33,7 +33,7 @@
 %define NoXml
 %endtry
 
-%requires json
+%requires json >= 3.0
 
 %modern
 

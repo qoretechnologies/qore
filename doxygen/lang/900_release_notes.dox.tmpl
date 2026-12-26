@@ -203,17 +203,24 @@
 
     Modules that receive YAML from another process or host, and those that load API documents, use the limits that
     @ref Qore::YAML::yaml_peer_parse_options() "yaml_peer_parse_options()" returns for the size of the document; an API
-    document can have at least 100,000 values from aliases.
+    document can have at least 100,000 values from aliases.  Their nesting depth is at most 224, except for API documents.
     @endparblock
 
     @par Servers Read Documents of a Client With at Most 224 Nesting Levels
     @parblock
     The handlers for REST, JSON-RPC, YAML-RPC, MCP, A2A, GraphQL, Connect, DataStream and ONE Record, the WebSocket
     handlers and the receivers of webhooks read JSON and YAML documents of a client with at most 224 nesting levels; a
-    deeper one is an error of the client.  Earlier releases had no limit.  Code that receives such documents itself can
+    deeper one is an error of the client.  Earlier releases had no limit.  Clients read YAML documents of a server with
+    the same limit, and also the JSON documents that they read with the modules Swagger, OpenApi3, AsyncApi,
+    RestSchemaValidator and DataStreamUtil.  Code that receives such documents itself can
     use the same limit with @ref Qore::Json::json_peer_parse_options() "json_peer_parse_options()" and
     @ref Qore::YAML::yaml_peer_parse_options() "yaml_peer_parse_options()".
     @endparblock
+
+    @par DataStreamRequestHandler Answers Data That Cannot Be Read With HTTP 400
+    A DataStream v1 request with a record that cannot be decompressed or deserialized is answered with HTTP 400 instead
+    of 409, and one of the Connect protocol with 400 instead of 500.  Errors of the handler's own code still give 409
+    and 500; see @ref datastreamrequesthandler_v1_7.
 
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox

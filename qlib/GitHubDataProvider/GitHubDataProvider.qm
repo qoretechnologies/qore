@@ -36,7 +36,7 @@
 %requires RestClientIo
 %requires Util
 
-%requires json
+%requires json >= 3.0
 
 
 module GitHubDataProvider {

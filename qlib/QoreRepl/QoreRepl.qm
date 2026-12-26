@@ -36,7 +36,7 @@
 %requires linenoise
 
 # JSON support for WebSocket message protocol
-%requires json
+%requires json >= 3.0
 
 # Reflection support for introspection commands
 %requires reflection

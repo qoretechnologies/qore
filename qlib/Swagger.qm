@@ -28,7 +28,7 @@
 %requires qore >= 1.7.3
 
 # try importing JSON and YAML modules
-%requires json
+%requires json >= 3.0
 
 %requires yaml
 

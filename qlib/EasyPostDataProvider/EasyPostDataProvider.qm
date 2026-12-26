@@ -40,7 +40,7 @@
 %requires(reexport) RestClient
 %requires(reexport) RestClientIo
 %requires EasyPostRestClient
-%requires json
+%requires json >= 3.0
 
 module EasyPostDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

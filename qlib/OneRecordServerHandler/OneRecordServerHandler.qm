@@ -24,7 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
-%requires json
+%requires json >= 3.0
 %requires Mime
 %requires Util >= 3.1
 %requires HttpServerUtil >= 1.7

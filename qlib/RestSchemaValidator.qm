@@ -58,7 +58,7 @@
 %define NoXml
 %endtry
 
-%requires json
+%requires json >= 3.0
 
 module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();

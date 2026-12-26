@@ -30,7 +30,7 @@
 %requires DataProvider >= 3.4
 %requires ConnectionProvider
 %requires WebSocketHandler >= 2.0
-%requires json
+%requires json >= 3.0
 %requires HttpServerUtil
 
 module DpqlWebSocket {
