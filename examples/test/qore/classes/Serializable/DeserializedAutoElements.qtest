@@ -98,8 +98,8 @@ class DeserializedAutoElementsTest inherits QUnit::Test {
         foreach string key in (keys info._index) {
             hash<auto> entry = info._index{key};
             string member = entry.hasKey("_hash") ? "_hash" : "_list";
-            if (entry.hasKey(member) && entry{member} =~ /^\^?(hash|list)<auto>$/) {
-                entry{member} = replace(entry{member}, "<auto>", "");
+            if (entry.hasKey(member) && entry{member} =~ /(hash|list)<auto>/) {
+                entry{member} = replace(replace(entry{member}, "hash<auto>", "hash"), "list<auto>", "list");
                 info._index{key} = entry;
             }
         }
@@ -191,6 +191,8 @@ class DeserializedAutoElementsTest inherits QUnit::Test {
             hash<SerializationInfo> info = Serializable::serializeToData(record);
             hash<SerializationInfo> old = oldForm({"hashes": hashes, "lists": lists});
             hash<auto> members = old._index{old._data._index}._members;
+            # only the two members are used, not the hash that holds them
+            remove old._index{old._data._index};
             hash<auto> outer = info._index{info._data._index};
             outer._members += members;
             info._index = first ? {"record": outer} + old._index : old._index + {"record": outer};
@@ -245,12 +247,18 @@ class DeserializedAutoElementsTest inherits QUnit::Test {
     }
 
     #! Any other type than hash<auto> and list<auto>, and any element type but the plain ones
+    /** The contents of most elements do not fit a narrower element type either; with the outer container first in the
+        index, the element is still empty when it is checked, so that its type alone decides
+    */
     private refusedTest() {
         hash<string, int> counts = {"b": 1};
         list<int> ints = (1, 2);
         hash<string, hash<auto>> hashes = {"b": {"c": 1}};
-        hash<auto> h = {"b": 1};
-        list<auto> l = (1, 2);
+        # with values of two types, as the value keeps a more exact type than that of the variable
+        hash<auto> h = {"b": 1, "c": "x"};
+        list<auto> l = (1, "x");
+        assertEq("hash<auto>", h.fullType());
+        assertEq("list<auto>", l.fullType());
         list<list<auto>> rows = (
             # the element type and the element
             ("hash", counts),
@@ -279,7 +287,10 @@ class DeserializedAutoElementsTest inherits QUnit::Test {
                     string type = row[0] =~ /Record$/ ? "hash<" + row[0] + ">" : row[0];
                     string what = sprintf("%s in %s of %s, outer %s", row[1].fullType(), kind, type,
                         first ? "first" : "last");
-                    assertThrows("RUNTIME-TYPE-ERROR", "expects type", \Serializable::deserialize(),
+                    # the text shows that the element is refused, not something in it
+                    string text = sprintf("expects type '%s', but got type '%s' instead", replace(type, "*", "\\*"),
+                        row[1].fullType());
+                    assertThrows("RUNTIME-TYPE-ERROR", text, \Serializable::deserialize(),
                         (withElement(kind, type, row[1], first),), what);
                 }
             }
