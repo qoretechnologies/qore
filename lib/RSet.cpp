@@ -3332,18 +3332,23 @@ bool RSetHelper::scan(RObject& root) {
             // the node is the root of a component
             int component = static_cast<int>(component_size.size());
             unsigned size = 0;
+            bool has_object = false;
             while (true) {
                 int w = stack.back();
                 stack.pop_back();
-                nodes[w].on_stack = false;
-                nodes[w].component = component;
+                ScanNode& n = nodes[w];
+                n.on_stack = false;
+                n.component = component;
+                has_object |= n.kind == NodeKind::Object;
                 ++size;
                 if (w == id) {
                     break;
                 }
             }
             component_size.push_back(size);
-            component_cyclic.push_back(size > 1);
+            // containers that only reference each other are not made a recursive set: a set is made of objects and
+            // closure-bound variables, whose dereferences decide its collection
+            component_cyclic.push_back(size > 1 && has_object);
         }
         if (!frames.empty()) {
             int parent = frames.back().node;
@@ -3380,12 +3385,13 @@ bool RSetHelper::scan(RObject& root) {
 }
 
 void RSetHelper::countInternalReferences() {
-    // a reference is internal if its holder is in the same component; a node that references itself forms a cycle
+    // a reference is internal if its holder is in the same component; an object that references itself forms a cycle,
+    // while a container that does is no recursive set by itself (see scan())
     for (const ScanEdge& e : edges) {
         if (e.to < 0 || nodes[e.from].component != nodes[e.to].component) {
             continue;
         }
-        if (e.from == e.to) {
+        if (e.from == e.to && nodes[e.to].kind == NodeKind::Object) {
             component_cyclic[nodes[e.to].component] = true;
         }
     }
@@ -4355,7 +4361,7 @@ void RSetHelper::commit() {
             || component_unchanged[n.component]) {
             continue;
         }
-        // every component with a cycle has an object or closure-bound variable
+        // a component is only marked as cyclic if it has an object or closure-bound variable (see scan())
         assert(rsets[n.component]);
         rsets[n.component]->addNode(static_cast<AbstractQoreNode*>(n.ptr), n.internal);
     }

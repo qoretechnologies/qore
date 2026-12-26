@@ -1602,7 +1602,7 @@ private:
         int index = -1;
         int lowlink = -1;
         int component = -1;
-        // the number of references from nodes in the same component, if the component has a cycle
+        // the number of references from nodes in the same component, if the component is marked as cyclic
         int internal = 0;
         // for an object, RObject::edge_gen as read before the scan followed its edges
         unsigned edge_gen = 0;
@@ -1639,7 +1639,7 @@ private:
     std::vector<ScanFrame> frames;
     // the Tarjan component stack
     std::vector<int> stack;
-    // the size of each component and whether it has a cycle
+    // the size of each component and whether it has a cycle with an object or closure-bound variable in it
     std::vector<unsigned> component_size;
     std::vector<char> component_cyclic;
     // whether no node of the component references a node outside it
