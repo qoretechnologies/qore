@@ -317,7 +317,8 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::MapOffsetFloat, {G::Base}, true},
     {O::MapSquareInt, {G::Base}, true},
     {O::MapSquareFloat, {G::Base}, true},
-    {O::MapHashKeyValue, {G::MapHashKey}},
+    // the list, and optionally an empty list with the declared type of the values
+    {O::MapHashKeyValue, {G::MapHashKey}, false, -1, 1, 2},
     {O::MapHashKeyInt, {G::MapHashKey}},
     {O::MapHashKeyOffsetInt, {G::MapHashKey}},
     {O::MapHashKeyScaleInt, {G::MapHashKey}},

@@ -834,6 +834,8 @@ int main() {
         run("variable operands missing", op, group, {}, empty, arity);
     }
     run("scanned type upper bound", O::ListSetScannedType, G::Base, {1, 2, 1, 2}, empty, arity);
+    run("hash key map without operands", O::MapHashKeyValue, G::MapHashKey, {}, empty, arity);
+    run("hash key map upper bound", O::MapHashKeyValue, G::MapHashKey, {1, 2, 1}, empty, arity);
     run("selector fixed buffer bound", O::ListSelectorStep, G::Base,
         std::vector<uint32_t>(3 + QORE_IR_LIST_SELECTOR_STEP_MAX * 2, 1), empty, arity);
     run("selector continuation prefix", O::ListSelectorStep, G::Base, {1, 2}, empty, arity,
