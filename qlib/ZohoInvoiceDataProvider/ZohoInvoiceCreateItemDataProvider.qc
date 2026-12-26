@@ -67,7 +67,8 @@ public class ZohoInvoiceCreateItemDataProvider inherits ZohoInvoiceDataProviderB
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> response = doPost("/items", req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/items", req, org_id);
         return response.item;
     }
 

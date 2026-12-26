@@ -25,7 +25,7 @@
 #! Contains all public definitions in the ZohoInvoiceDataProvider module
 public namespace ZohoInvoiceDataProvider {
 #! The type of a reply that accepts fields that it does not name
-/** The service can add a field to a reply at any time; a request type refuses fields that it does not name
+/** The service can add a field to a reply at any time; a request refuses fields that it does not name
 */
 public class ZohoInvoiceReplyDataType inherits HashDataType {
     #! Creates the type with its fields

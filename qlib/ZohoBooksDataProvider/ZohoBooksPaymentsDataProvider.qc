@@ -43,9 +43,13 @@ public class ZohoBooksCreatePaymentDataProvider inherits ZohoBooksDataProviderBa
     public { const ProviderInfo = <DataProviderInfo>{"name": "create-payment", "desc": "Creates a payment", "type": "ZohoBooksCreatePaymentDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "create-payment"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksCreatePaymentRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksPaymentDataType(); }
-    private auto doRequestImpl(auto req, *hash<auto> request_options) { return doPost("/customerpayments", req).payment; }
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/customerpayments", req, org_id);
+        return response.payment;
+    }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
 
@@ -53,12 +57,13 @@ public class ZohoBooksUpdatePaymentDataProvider inherits ZohoBooksDataProviderBa
     public { const ProviderInfo = <DataProviderInfo>{"name": "update-payment", "desc": "Updates a payment", "type": "ZohoBooksUpdatePaymentDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "update-payment"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksUpdatePaymentRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksPaymentDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.payment_id ?? request_options.payment_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "payment_id required";
-        return doPut(sprintf("/customerpayments/%s", id), req).payment;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("payment_id", (remove req.payment_id) ?? request_options.payment_id, "update");
+        hash<auto> response = doPut("/customerpayments/" + id, req, org_id);
+        return response.payment;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
@@ -67,12 +72,15 @@ public class ZohoBooksDeletePaymentDataProvider inherits ZohoBooksDataProviderBa
     public { const ProviderInfo = <DataProviderInfo>{"name": "delete-payment", "desc": "Deletes a payment", "type": "ZohoBooksDeletePaymentDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "delete-payment"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
-    private *AbstractDataProviderType getResponseTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new ZohoBooksRecordRequestDataType("ZohoBooksDeletePaymentRequest", "payment_id", "Payment ID",
+            "The payment to delete");
+    }
+    private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksMessageDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.payment_id ?? request_options.payment_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "payment_id required";
-        return doDelete(sprintf("/customerpayments/%s", id));
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("payment_id", req.payment_id ?? request_options.payment_id, "delete");
+        return doDelete("/customerpayments/" + id, org_id);
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
@@ -81,12 +89,16 @@ public class ZohoBooksGetPaymentDataProvider inherits ZohoBooksDataProviderBase 
     public { const ProviderInfo = <DataProviderInfo>{"name": "get-payment", "desc": "Gets a payment", "type": "ZohoBooksGetPaymentDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "get-payment"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new ZohoBooksRecordRequestDataType("ZohoBooksGetPaymentRequest", "payment_id", "Payment ID",
+            "The payment to retrieve");
+    }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksPaymentDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.payment_id ?? request_options.payment_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "payment_id required";
-        return doGet(sprintf("/customerpayments/%s", id)).payment;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("payment_id", req.payment_id ?? request_options.payment_id, "get");
+        hash<auto> response = doGet("/customerpayments/" + id, NOTHING, org_id);
+        return response.payment;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }

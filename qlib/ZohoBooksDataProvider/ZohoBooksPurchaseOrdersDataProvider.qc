@@ -43,12 +43,18 @@ public class ZohoBooksGetPurchaseOrderDataProvider inherits ZohoBooksDataProvide
     public { const ProviderInfo = <DataProviderInfo>{"name": "get-purchaseorder", "desc": "Gets a purchase order", "type": "ZohoBooksGetPurchaseOrderDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "get-purchaseorder"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new ZohoBooksRecordRequestDataType("ZohoBooksGetPurchaseOrderRequest", "purchaseorder_id",
+            "Purchase order ID", "The purchase order to retrieve");
+    }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksPurchaseOrderDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.purchaseorder_id ?? request_options.purchaseorder_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "purchaseorder_id required";
-        return doGet(sprintf("/purchaseorders/%s", id)).purchaseorder;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("purchaseorder_id",
+            req.purchaseorder_id ?? request_options.purchaseorder_id,
+            "get");
+        hash<auto> response = doGet("/purchaseorders/" + id, NOTHING, org_id);
+        return response.purchaseorder;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }

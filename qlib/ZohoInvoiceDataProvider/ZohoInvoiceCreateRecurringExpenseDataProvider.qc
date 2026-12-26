@@ -67,7 +67,8 @@ public class ZohoInvoiceCreateRecurringExpenseDataProvider inherits ZohoInvoiceD
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> response = doPost("/recurringexpenses", req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/recurringexpenses", req, org_id);
         return response.recurring_expense;
     }
 

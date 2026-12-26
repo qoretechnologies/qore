@@ -60,9 +60,13 @@ public class ZohoBooksCreateContactDataProvider inherits ZohoBooksDataProviderBa
     public { const ProviderInfo = <DataProviderInfo>{"name": "create-contact", "desc": "Creates a contact", "type": "ZohoBooksCreateContactDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "create-contact"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksCreateContactRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksContactDataType(); }
-    private auto doRequestImpl(auto req, *hash<auto> request_options) { return doPost("/contacts", req).contact; }
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/contacts", req, org_id);
+        return response.contact;
+    }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
 
@@ -70,12 +74,13 @@ public class ZohoBooksUpdateContactDataProvider inherits ZohoBooksDataProviderBa
     public { const ProviderInfo = <DataProviderInfo>{"name": "update-contact", "desc": "Updates a contact", "type": "ZohoBooksUpdateContactDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "update-contact"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksUpdateContactRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksContactDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.contact_id ?? request_options.contact_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "contact_id required";
-        return doPut(sprintf("/contacts/%s", id), req).contact;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("contact_id", (remove req.contact_id) ?? request_options.contact_id, "update");
+        hash<auto> response = doPut("/contacts/" + id, req, org_id);
+        return response.contact;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
@@ -84,12 +89,16 @@ public class ZohoBooksGetContactDataProvider inherits ZohoBooksDataProviderBase 
     public { const ProviderInfo = <DataProviderInfo>{"name": "get-contact", "desc": "Gets a contact", "type": "ZohoBooksGetContactDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "get-contact"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new ZohoBooksRecordRequestDataType("ZohoBooksGetContactRequest", "contact_id", "Contact ID",
+            "The contact to retrieve");
+    }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksContactDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.contact_id ?? request_options.contact_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "contact_id required";
-        return doGet(sprintf("/contacts/%s", id)).contact;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("contact_id", req.contact_id ?? request_options.contact_id, "get");
+        hash<auto> response = doGet("/contacts/" + id, NOTHING, org_id);
+        return response.contact;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }

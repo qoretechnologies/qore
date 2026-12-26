@@ -77,7 +77,7 @@ public class ZohoInvoiceUpdateContactDataProvider inherits ZohoInvoiceDataProvid
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInvoiceCreateContactRequestDataType();
+        return new ZohoInvoiceUpdateContactRequestDataType();
     }
 
     #! Returns the response type
@@ -87,11 +87,11 @@ public class ZohoInvoiceUpdateContactDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = request_options.contact_id ?? contact_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "contact_id is required for update operation";
-        }
-        hash<auto> response = doPut(sprintf("/contacts/%s", id), req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("contact_id",
+            (remove req.contact_id) ?? request_options.contact_id ?? contact_id,
+            "update");
+        hash<auto> response = doPut("/contacts/" + id, req, org_id);
         return response.contact;
     }
 

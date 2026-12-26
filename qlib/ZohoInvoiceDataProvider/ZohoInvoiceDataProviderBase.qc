@@ -46,6 +46,20 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
             },
         };
 
+        #! The organization in the forms of the actions that create or update a record
+        /** @since ZohoInvoiceDataProvider 1.6
+        */
+        const OrganizationOption = <ActionOptionInfo>{
+            "display_name": "Organization",
+            "short_desc": "Zoho Invoice organization",
+            "type": AbstractDataProviderTypeMap."string",
+            "required": True,
+            "preselected": True,
+            "ref_data": "organizations",
+            "has_dependents": True,
+            "on_change": ("refetch",),
+        };
+
         #! Base constructor options for Zoho Invoice data providers
         const BaseConstructorOptions = {
             "zohoinvoicerestclient": <DataProviderOptionInfo>{
@@ -189,6 +203,33 @@ public class ZohoInvoiceDataProviderBase inherits DataProvider::AbstractDataProv
         # the owner check, then the REST client (read once here), which gets the logger only if the caller may give it
         # to it, and the logger of the provider, which its child providers get: all or nothing (qore#9623)
         Logger::LoggerWrapper::setLoggerAndGiveTo(logger, (rest,));
+    }
+
+    #! Returns the options of the form of an action that creates or updates a record
+    /** The form has the fields of the type of the request, so the request takes each option of the form
+
+        @param fields the definitions of the fields of the request without the organization
+
+        @return the organization and an option for each field; a date and an ID are texts in the form
+
+        @since ZohoInvoiceDataProvider 1.6
+    */
+    static hash<string, hash<ActionOptionInfo>> getActionOptions(hash<auto> fields) {
+        hash<string, hash<ActionOptionInfo>> rv = {"organization_id": OrganizationOption};
+        foreach hash<auto> i in (DataProviderActionCatalog::getActionOptionFromFields(fields).pairIterator()) {
+            hash<ActionOptionInfo> option = i.value;
+            if (option.required) {
+                option.preselected = True;
+            }
+            if (option.desc == option.short_desc) {
+                remove option.desc;
+            }
+            if (option.type instanceof QoreStringDataTypeBase || option.type.getBaseTypeCode() == NT_STRING) {
+                option.type = AbstractDataProviderTypeMap{option.type.isOrNothingType() ? "*string" : "string"};
+            }
+            rv{i.key} = option;
+        }
+        return rv;
     }
 
     #! Removes the organization_id from a request hash and returns it

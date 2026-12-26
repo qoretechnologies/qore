@@ -43,9 +43,13 @@ public class ZohoBooksCreateItemDataProvider inherits ZohoBooksDataProviderBase 
     public { const ProviderInfo = <DataProviderInfo>{"name": "create-item", "desc": "Creates an item", "type": "ZohoBooksCreateItemDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "create-item"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksCreateItemRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksItemDataType(); }
-    private auto doRequestImpl(auto req, *hash<auto> request_options) { return doPost("/items", req).item; }
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/items", req, org_id);
+        return response.item;
+    }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
 
@@ -53,12 +57,16 @@ public class ZohoBooksGetItemDataProvider inherits ZohoBooksDataProviderBase {
     public { const ProviderInfo = <DataProviderInfo>{"name": "get-item", "desc": "Gets an item", "type": "ZohoBooksGetItemDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "get-item"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new ZohoBooksRecordRequestDataType("ZohoBooksGetItemRequest", "item_id", "Item ID",
+            "The item to retrieve");
+    }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksItemDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.item_id ?? request_options.item_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "item_id required";
-        return doGet(sprintf("/items/%s", id)).item;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("item_id", req.item_id ?? request_options.item_id, "get");
+        hash<auto> response = doGet("/items/" + id, NOTHING, org_id);
+        return response.item;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }

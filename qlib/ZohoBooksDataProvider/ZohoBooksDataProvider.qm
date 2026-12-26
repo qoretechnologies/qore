@@ -86,33 +86,8 @@ module ZohoBooksDataProvider {
             "short_desc": "Create a new invoice",
             "desc": "Create a new invoice in Zoho Books for a customer",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer ID",
-                    "short_desc": "Customer identifier",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "customers",
-                    "depends_on": ("organization_id",),
-                },
-            } + DataProviderActionCatalog::getActionOptionFromFields(
-                ZohoBooksCreateInvoiceRequestDataType::Fields{"line_items",}, {
-                    "preselected": True,
-                    "required": True,
-                }
-            ) + DataProviderActionCatalog::getActionOptionFromFields(
-                ZohoBooksCreateInvoiceRequestDataType::Fields - ("customer_id", "line_items",)
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksCreateInvoiceRequestDataType::Fields
             ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksInvoiceDataType(); },
         };
@@ -125,28 +100,11 @@ module ZohoBooksDataProvider {
             "groups": "Invoices",
             "display_name": "Update invoice",
             "short_desc": "Update an existing invoice",
-            "desc": "Update an existing invoice in Zoho Books",
+            "desc": "Update an existing invoice in Zoho Books. "
+                "An option without a value is not sent, so an update does not clear a field.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-            } + DataProviderActionCatalog::getActionOptionFromFields(
-                ZohoBooksUpdateInvoiceRequestDataType::Fields{"invoice_id",}, {
-                    "preselected": True,
-                    "required": True,
-                    "ref_data": "invoices",
-                    "depends_on": ("organization_id",),
-                }
-            ) + DataProviderActionCatalog::getActionOptionFromFields(
-                ZohoBooksUpdateInvoiceRequestDataType::Fields - ("invoice_id",)
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksUpdateInvoiceRequestDataType::Fields
             ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksInvoiceDataType(); },
         };
@@ -329,67 +287,9 @@ module ZohoBooksDataProvider {
             "short_desc": "Create a new bill",
             "desc": "Create a new bill from a vendor in Zoho Books",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "vendor_id": <ActionOptionInfo>{
-                    "display_name": "Vendor",
-                    "short_desc": "The vendor for the bill",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "vendors",
-                    "depends_on": ("organization_id",),
-                },
-                "bill_number": <ActionOptionInfo>{
-                    "display_name": "Bill number",
-                    "short_desc": "Unique bill identifier",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "A unique sequential identifier for the bill",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Bill date",
-                    "short_desc": "Bill issue date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Bill issue date in `yyyy-mm-dd` format",
-                },
-                "due_date": <ActionOptionInfo>{
-                    "display_name": "Due date",
-                    "short_desc": "Payment due date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Payment due date in `yyyy-mm-dd` format",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "External vendor reference",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Vendor's reference number for this bill",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Bill line items",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `account_id`, `tax_id`",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Additional notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "terms": <ActionOptionInfo>{
-                    "display_name": "Terms",
-                    "short_desc": "Payment and delivery terms",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksCreateBillRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksBillDataType(); },
         };
 
@@ -401,74 +301,12 @@ module ZohoBooksDataProvider {
             "groups": "Bills",
             "display_name": "Update bill",
             "short_desc": "Update an existing bill",
-            "desc": "Update an existing bill in Zoho Books",
+            "desc": "Update an existing bill in Zoho Books. "
+                "An option without a value is not sent, so an update does not clear a field.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "bill_id": <ActionOptionInfo>{
-                    "display_name": "Bill ID",
-                    "short_desc": "The bill to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "bills",
-                    "depends_on": ("organization_id",),
-                },
-                "vendor_id": <ActionOptionInfo>{
-                    "display_name": "Vendor",
-                    "short_desc": "The vendor for the bill",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "vendors",
-                    "depends_on": ("organization_id",),
-                },
-                "bill_number": <ActionOptionInfo>{
-                    "display_name": "Bill number",
-                    "short_desc": "Unique bill identifier",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Bill date",
-                    "short_desc": "Bill issue date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Bill issue date in `yyyy-mm-dd` format",
-                },
-                "due_date": <ActionOptionInfo>{
-                    "display_name": "Due date",
-                    "short_desc": "Payment due date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Payment due date in `yyyy-mm-dd` format",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "External vendor reference",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Bill line items",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `account_id`, `tax_id`",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Additional notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "terms": <ActionOptionInfo>{
-                    "display_name": "Terms",
-                    "short_desc": "Payment and delivery terms",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksUpdateBillRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksBillDataType(); },
         };
 
@@ -503,7 +341,7 @@ module ZohoBooksDataProvider {
                     "depends_on": ("organization_id",),
                 },
             },
-            "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderTypeMap."hash"; },
+            "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksMessageDataType(); },
         };
 
         # Get Bill
@@ -596,77 +434,9 @@ module ZohoBooksDataProvider {
             "short_desc": "Create a new payment",
             "desc": "Record a payment received from a customer",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "The customer making the payment",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "customers",
-                    "depends_on": ("organization_id",),
-                },
-                "amount": <ActionOptionInfo>{
-                    "display_name": "Amount",
-                    "short_desc": "Payment amount",
-                    "type": AbstractDataProviderTypeMap."float",
-                    "required": True,
-                    "preselected": True,
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Payment date",
-                    "short_desc": "Date of payment",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Payment date in `yyyy-mm-dd` format",
-                },
-                "payment_mode": <ActionOptionInfo>{
-                    "display_name": "Payment mode",
-                    "short_desc": "Mode of payment",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "The mode of payment used",
-                    "allowed_values": (
-                        <AllowedValueInfo>{"value": "cash", "desc": "Cash payment"},
-                        <AllowedValueInfo>{"value": "check", "desc": "Check payment"},
-                        <AllowedValueInfo>{"value": "creditcard", "desc": "Credit card payment"},
-                        <AllowedValueInfo>{"value": "banktransfer", "desc": "Bank transfer"},
-                        <AllowedValueInfo>{"value": "bankremittance", "desc": "Bank remittance"},
-                        <AllowedValueInfo>{"value": "autotransaction", "desc": "Auto transaction"},
-                    ),
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Transaction reference",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Reference number for the payment transaction",
-                },
-                "description": <ActionOptionInfo>{
-                    "display_name": "Description",
-                    "short_desc": "Payment description",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "invoices": <ActionOptionInfo>{
-                    "display_name": "Invoices",
-                    "short_desc": "Invoices to apply payment to",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of invoices with fields: `invoice_id`, `amount_applied`",
-                },
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Deposit account",
-                    "short_desc": "Account to deposit payment",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "ID of the account where the payment will be deposited",
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksCreatePaymentRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksPaymentDataType(); },
         };
 
@@ -678,68 +448,12 @@ module ZohoBooksDataProvider {
             "groups": "Payments",
             "display_name": "Update payment",
             "short_desc": "Update an existing payment",
-            "desc": "Update an existing payment record",
+            "desc": "Update an existing payment record. "
+                "An option without a value is not sent, so an update does not clear a field.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "payment_id": <ActionOptionInfo>{
-                    "display_name": "Payment ID",
-                    "short_desc": "The payment to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "payments",
-                    "depends_on": ("organization_id",),
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "The customer making the payment",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "customers",
-                    "depends_on": ("organization_id",),
-                },
-                "amount": <ActionOptionInfo>{
-                    "display_name": "Amount",
-                    "short_desc": "Payment amount",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Payment date",
-                    "short_desc": "Date of payment",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Payment date in `yyyy-mm-dd` format",
-                },
-                "payment_mode": <ActionOptionInfo>{
-                    "display_name": "Payment mode",
-                    "short_desc": "Mode of payment",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Transaction reference",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "description": <ActionOptionInfo>{
-                    "display_name": "Description",
-                    "short_desc": "Payment description",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "invoices": <ActionOptionInfo>{
-                    "display_name": "Invoices",
-                    "short_desc": "Invoices to apply payment to",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of invoices with fields: `invoice_id`, `amount_applied`",
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksUpdatePaymentRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksPaymentDataType(); },
         };
 
@@ -774,7 +488,7 @@ module ZohoBooksDataProvider {
                     "depends_on": ("organization_id",),
                 },
             },
-            "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderTypeMap."hash"; },
+            "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksMessageDataType(); },
         };
 
         # Get Payment
@@ -824,84 +538,9 @@ module ZohoBooksDataProvider {
             "short_desc": "Create a new contact",
             "desc": "Create a new customer or vendor contact in Zoho Books",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact name",
-                    "short_desc": "Name of the contact",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                },
-                "contact_type": <ActionOptionInfo>{
-                    "display_name": "Contact type",
-                    "short_desc": "Type of contact",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "allowed_values": (
-                        <AllowedValueInfo>{"value": "customer", "desc": "Customer contact"},
-                        <AllowedValueInfo>{"value": "vendor", "desc": "Vendor contact"},
-                    ),
-                },
-                "company_name": <ActionOptionInfo>{
-                    "display_name": "Company name",
-                    "short_desc": "Legal company name",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Legal name of the company (max 200 characters)",
-                },
-                "contact_persons": <ActionOptionInfo>{
-                    "display_name": "Contact persons",
-                    "short_desc": "List of contact persons",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of contact persons with fields: `salutation`, `first_name`, `last_name`, `email`, `phone`, `mobile`, `designation`, `department`, `is_primary_contact`",
-                },
-                "website": <ActionOptionInfo>{
-                    "display_name": "Website",
-                    "short_desc": "Contact website URL",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "billing_address": <ActionOptionInfo>{
-                    "display_name": "Billing address",
-                    "short_desc": "Billing address details",
-                    "type": AbstractDataProviderTypeMap."*hash",
-                    "desc": "Billing address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
-                },
-                "shipping_address": <ActionOptionInfo>{
-                    "display_name": "Shipping address",
-                    "short_desc": "Shipping address details",
-                    "type": AbstractDataProviderTypeMap."*hash",
-                    "desc": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
-                },
-                "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment terms",
-                    "short_desc": "Payment terms in days",
-                    "type": AbstractDataProviderTypeMap."*int",
-                    "desc": "Number of days within which payment must be made",
-                },
-                "currency_id": <ActionOptionInfo>{
-                    "display_name": "Currency",
-                    "short_desc": "Currency for transactions",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Currency ID for transactions with this contact",
-                    "ref_data": "currencies",
-                    "depends_on": ("organization_id",),
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Additional notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksCreateContactRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksContactDataType(); },
         };
 
@@ -913,86 +552,12 @@ module ZohoBooksDataProvider {
             "groups": "Contacts",
             "display_name": "Update contact",
             "short_desc": "Update an existing contact",
-            "desc": "Update an existing contact's information",
+            "desc": "Update an existing contact's information. "
+                "An option without a value is not sent, so an update does not clear a field.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "contact_id": <ActionOptionInfo>{
-                    "display_name": "Contact ID",
-                    "short_desc": "The contact to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "contacts",
-                    "depends_on": ("organization_id",),
-                },
-                "contact_name": <ActionOptionInfo>{
-                    "display_name": "Contact name",
-                    "short_desc": "Name of the contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "contact_type": <ActionOptionInfo>{
-                    "display_name": "Contact type",
-                    "short_desc": "Type of contact",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "allowed_values": (
-                        <AllowedValueInfo>{"value": "customer", "desc": "Customer contact"},
-                        <AllowedValueInfo>{"value": "vendor", "desc": "Vendor contact"},
-                    ),
-                },
-                "company_name": <ActionOptionInfo>{
-                    "display_name": "Company name",
-                    "short_desc": "Legal company name",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "contact_persons": <ActionOptionInfo>{
-                    "display_name": "Contact persons",
-                    "short_desc": "List of contact persons",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of contact persons with fields: `salutation`, `first_name`, `last_name`, `email`, `phone`, `mobile`, `designation`, `department`, `is_primary_contact`",
-                },
-                "website": <ActionOptionInfo>{
-                    "display_name": "Website",
-                    "short_desc": "Contact website URL",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "billing_address": <ActionOptionInfo>{
-                    "display_name": "Billing address",
-                    "short_desc": "Billing address details",
-                    "type": AbstractDataProviderTypeMap."*hash",
-                    "desc": "Billing address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
-                },
-                "shipping_address": <ActionOptionInfo>{
-                    "display_name": "Shipping address",
-                    "short_desc": "Shipping address details",
-                    "type": AbstractDataProviderTypeMap."*hash",
-                    "desc": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
-                },
-                "payment_terms": <ActionOptionInfo>{
-                    "display_name": "Payment terms",
-                    "short_desc": "Payment terms in days",
-                    "type": AbstractDataProviderTypeMap."*int",
-                },
-                "currency_id": <ActionOptionInfo>{
-                    "display_name": "Currency",
-                    "short_desc": "Currency for transactions",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Additional notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksUpdateContactRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksContactDataType(); },
         };
 
@@ -1074,69 +639,9 @@ module ZohoBooksDataProvider {
             "short_desc": "Create a new expense",
             "desc": "Record a new expense in Zoho Books",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account",
-                    "short_desc": "Expense account",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                },
-                "amount": <ActionOptionInfo>{
-                    "display_name": "Amount",
-                    "short_desc": "Expense amount",
-                    "type": AbstractDataProviderTypeMap."float",
-                    "required": True,
-                    "preselected": True,
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Expense date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Date in `yyyy-mm-dd` format",
-                    "preselected": True,
-                },
-                "description": <ActionOptionInfo>{
-                    "display_name": "Description",
-                    "short_desc": "Expense description",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "vendor_id": <ActionOptionInfo>{
-                    "display_name": "Vendor",
-                    "short_desc": "Vendor for the expense",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "vendors",
-                    "depends_on": ("organization_id",),
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "is_billable": <ActionOptionInfo>{
-                    "display_name": "Billable",
-                    "short_desc": "Is this expense billable",
-                    "type": AbstractDataProviderTypeMap."*bool",
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "Customer to bill",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Customer to bill if the expense is billable",
-                    "ref_data": "customers",
-                    "depends_on": ("organization_id",),
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksCreateExpenseRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksExpenseDataType(); },
         };
 
@@ -1148,74 +653,12 @@ module ZohoBooksDataProvider {
             "groups": "Expenses",
             "display_name": "Update expense",
             "short_desc": "Update an existing expense",
-            "desc": "Update an existing expense record",
+            "desc": "Update an existing expense record. "
+                "An option without a value is not sent, so an update does not clear a field.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "expense_id": <ActionOptionInfo>{
-                    "display_name": "Expense ID",
-                    "short_desc": "The expense to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "expenses",
-                    "depends_on": ("organization_id",),
-                },
-                "account_id": <ActionOptionInfo>{
-                    "display_name": "Account",
-                    "short_desc": "Expense account",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "amount": <ActionOptionInfo>{
-                    "display_name": "Amount",
-                    "short_desc": "Expense amount",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Expense date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Date in `yyyy-mm-dd` format",
-                },
-                "description": <ActionOptionInfo>{
-                    "display_name": "Description",
-                    "short_desc": "Expense description",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "vendor_id": <ActionOptionInfo>{
-                    "display_name": "Vendor",
-                    "short_desc": "Vendor for the expense",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "vendors",
-                    "depends_on": ("organization_id",),
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "is_billable": <ActionOptionInfo>{
-                    "display_name": "Billable",
-                    "short_desc": "Is this expense billable",
-                    "type": AbstractDataProviderTypeMap."*bool",
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "Customer to bill",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "customers",
-                    "depends_on": ("organization_id",),
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksUpdateExpenseRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksExpenseDataType(); },
         };
 
@@ -1288,69 +731,9 @@ module ZohoBooksDataProvider {
             "short_desc": "Create a new item",
             "desc": "Create a new product or service item in Zoho Books",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "name": <ActionOptionInfo>{
-                    "display_name": "Item name",
-                    "short_desc": "Name of the item",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                },
-                "rate": <ActionOptionInfo>{
-                    "display_name": "Rate",
-                    "short_desc": "Price/rate of the item",
-                    "type": AbstractDataProviderTypeMap."float",
-                    "required": True,
-                    "preselected": True,
-                },
-                "description": <ActionOptionInfo>{
-                    "display_name": "Description",
-                    "short_desc": "Item description",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "sku": <ActionOptionInfo>{
-                    "display_name": "SKU",
-                    "short_desc": "Stock keeping unit code",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "unit": <ActionOptionInfo>{
-                    "display_name": "Unit",
-                    "short_desc": "Unit of measurement",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Unit of measurement (e.g., `pcs`, `kg`, `hrs`)",
-                },
-                "product_type": <ActionOptionInfo>{
-                    "display_name": "Product type",
-                    "short_desc": "Type of product",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "allowed_values": (
-                        <AllowedValueInfo>{"value": "goods", "desc": "Physical goods"},
-                        <AllowedValueInfo>{"value": "service", "desc": "Services"},
-                    ),
-                },
-                "is_taxable": <ActionOptionInfo>{
-                    "display_name": "Taxable",
-                    "short_desc": "Whether the item is taxable",
-                    "type": AbstractDataProviderTypeMap."*bool",
-                },
-                "tax_id": <ActionOptionInfo>{
-                    "display_name": "Tax",
-                    "short_desc": "Tax to apply",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "taxes",
-                    "depends_on": ("organization_id",),
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksCreateItemRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksItemDataType(); },
         };
 
@@ -1423,67 +806,9 @@ module ZohoBooksDataProvider {
             "short_desc": "Create a new estimate",
             "desc": "Create a new quote/estimate for a customer",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "The customer for the estimate",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "customers",
-                    "depends_on": ("organization_id",),
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Estimate date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Date in `yyyy-mm-dd` format",
-                    "preselected": True,
-                },
-                "expiry_date": <ActionOptionInfo>{
-                    "display_name": "Expiry date",
-                    "short_desc": "Estimate expiry date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Date in `yyyy-mm-dd` format",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Estimate line items",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `tax_id`",
-                    "preselected": True,
-                },
-                "discount": <ActionOptionInfo>{
-                    "display_name": "Discount",
-                    "short_desc": "Discount amount",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Customer notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "terms": <ActionOptionInfo>{
-                    "display_name": "Terms",
-                    "short_desc": "Terms and conditions",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksCreateEstimateRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksEstimateDataType(); },
         };
 
@@ -1495,74 +820,12 @@ module ZohoBooksDataProvider {
             "groups": "Estimates",
             "display_name": "Update estimate",
             "short_desc": "Update an existing estimate",
-            "desc": "Update an existing quote/estimate",
+            "desc": "Update an existing quote/estimate. "
+                "An option without a value is not sent, so an update does not clear a field.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "estimate_id": <ActionOptionInfo>{
-                    "display_name": "Estimate ID",
-                    "short_desc": "The estimate to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "estimates",
-                    "depends_on": ("organization_id",),
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "The customer for the estimate",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "customers",
-                    "depends_on": ("organization_id",),
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Estimate date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Date in `yyyy-mm-dd` format",
-                },
-                "expiry_date": <ActionOptionInfo>{
-                    "display_name": "Expiry date",
-                    "short_desc": "Estimate expiry date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Date in `yyyy-mm-dd` format",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Estimate line items",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of line items",
-                },
-                "discount": <ActionOptionInfo>{
-                    "display_name": "Discount",
-                    "short_desc": "Discount amount",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Customer notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "terms": <ActionOptionInfo>{
-                    "display_name": "Terms",
-                    "short_desc": "Terms and conditions",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksUpdateEstimateRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksEstimateDataType(); },
         };
 
@@ -1635,72 +898,9 @@ module ZohoBooksDataProvider {
             "short_desc": "Create a new sales order",
             "desc": "Create a new sales order for a customer",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "The customer for the sales order",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "customers",
-                    "depends_on": ("organization_id",),
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Sales order date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Date in `yyyy-mm-dd` format",
-                    "preselected": True,
-                },
-                "shipment_date": <ActionOptionInfo>{
-                    "display_name": "Shipment date",
-                    "short_desc": "Expected shipment date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Date in `yyyy-mm-dd` format",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Sales order line items",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `tax_id`",
-                    "preselected": True,
-                },
-                "discount": <ActionOptionInfo>{
-                    "display_name": "Discount",
-                    "short_desc": "Discount amount",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Customer notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "terms": <ActionOptionInfo>{
-                    "display_name": "Terms",
-                    "short_desc": "Terms and conditions",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "delivery_method": <ActionOptionInfo>{
-                    "display_name": "Delivery method",
-                    "short_desc": "Delivery method",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksCreateSalesorderRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksSalesOrderDataType(); },
         };
 
@@ -1712,79 +912,12 @@ module ZohoBooksDataProvider {
             "groups": "Sales Orders",
             "display_name": "Update sales order",
             "short_desc": "Update an existing sales order",
-            "desc": "Update an existing sales order",
+            "desc": "Update an existing sales order. "
+                "An option without a value is not sent, so an update does not clear a field.",
             "action_code": DPAT_API,
-            "options": {
-                "organization_id": <ActionOptionInfo>{
-                    "display_name": "Organization",
-                    "short_desc": "Zoho Books organization",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "organizations",
-                    "has_dependents": True,
-                    "on_change": ("refetch",),
-                },
-                "salesorder_id": <ActionOptionInfo>{
-                    "display_name": "Sales order ID",
-                    "short_desc": "The sales order to update",
-                    "type": AbstractDataProviderTypeMap."string",
-                    "required": True,
-                    "preselected": True,
-                    "ref_data": "salesorders",
-                    "depends_on": ("organization_id",),
-                },
-                "customer_id": <ActionOptionInfo>{
-                    "display_name": "Customer",
-                    "short_desc": "The customer for the sales order",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "ref_data": "customers",
-                    "depends_on": ("organization_id",),
-                },
-                "date": <ActionOptionInfo>{
-                    "display_name": "Date",
-                    "short_desc": "Sales order date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Date in `yyyy-mm-dd` format",
-                },
-                "shipment_date": <ActionOptionInfo>{
-                    "display_name": "Shipment date",
-                    "short_desc": "Expected shipment date",
-                    "type": AbstractDataProviderTypeMap."*string",
-                    "desc": "Date in `yyyy-mm-dd` format",
-                },
-                "line_items": <ActionOptionInfo>{
-                    "display_name": "Line items",
-                    "short_desc": "Sales order line items",
-                    "type": AbstractDataProviderTypeMap."*list",
-                    "desc": "List of line items",
-                },
-                "discount": <ActionOptionInfo>{
-                    "display_name": "Discount",
-                    "short_desc": "Discount amount",
-                    "type": AbstractDataProviderTypeMap."*float",
-                },
-                "notes": <ActionOptionInfo>{
-                    "display_name": "Notes",
-                    "short_desc": "Customer notes",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "terms": <ActionOptionInfo>{
-                    "display_name": "Terms",
-                    "short_desc": "Terms and conditions",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "reference_number": <ActionOptionInfo>{
-                    "display_name": "Reference number",
-                    "short_desc": "Reference number",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-                "delivery_method": <ActionOptionInfo>{
-                    "display_name": "Delivery method",
-                    "short_desc": "Delivery method",
-                    "type": AbstractDataProviderTypeMap."*string",
-                },
-            },
+            "options": ZohoBooksDataProviderBase::getActionOptions(
+                ZohoBooksUpdateSalesorderRequestDataType::Fields
+            ),
             "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksSalesOrderDataType(); },
         };
 
@@ -1819,7 +952,7 @@ module ZohoBooksDataProvider {
                     "depends_on": ("organization_id",),
                 },
             },
-            "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderTypeMap."hash"; },
+            "get_output_type": AbstractDataProviderType sub () { return new ZohoBooksMessageDataType(); },
         };
 
         # List Sales Orders
@@ -2303,6 +1436,31 @@ map printf("Invoice: %s - %s\n", $1.invoice_number, $1.total),
 
     @subsection zohobooksdataproviderv1_6 ZohoBooksDataProvider v1.6
     - the lists in the forms are read again when another organization is chosen
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - fixed the 26 actions that create, update, get, or delete a record and were not fixed in version 1.4: their request
+      types have the options of the forms.  Those of \c create-invoice and \c update-invoice refused the organization
+      and the others had no fields, so that the values of the options were not sent and the actions failed.  The
+      requests are made for the organization that is given, and the actions require one, in the request or in the REST
+      client
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - the forms of these actions have the fields and the required fields of the API's documentation; \c create-invoice
+      and \c update-invoice have the fields of an invoice, and an expense requires the account that it is paid through
+      (\c paid_through_account_id).  The option \c unit of \c create-item, which the API does not have, is gone.
+      A part of a request, such as a line item, can have other fields of the API as well; a request itself still refuses
+      them
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - these options are required now, as in the API: \c customer_id and \c line_items of \c update-invoice;
+      \c line_items of \c create-estimate; \c customer_id of \c update-estimate and \c update-salesorder;
+      \c bill_number of \c create-bill and \c update-bill, and \c vendor_id of the latter; \c payment_mode and
+      \c invoices of \c create-payment and \c update-payment, \c date of the first, and \c customer_id and \c amount of
+      the second; \c contact_name and \c contact_type of \c update-contact; \c paid_through_account_id and \c date of
+      \c create-expense and \c update-expense, and \c account_id and \c amount of the latter.  The option
+      \c contact_type of \c create-contact is no longer required
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
+    - a value that is empty is not sent, and a required one is refused before anything is sent; so an update does not
+      clear a field.  A date is sent as \c YYYY-MM-DD and must be between 2000 and 2100, a discount is an amount or a
+      percentage such as \c "10%", and a number that the record is given (\c invoice_number) is sent with the argument
+      that the API requires for it
       (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
 
     @subsection zohobooksdataproviderv1_5 ZohoBooksDataProvider v1.5

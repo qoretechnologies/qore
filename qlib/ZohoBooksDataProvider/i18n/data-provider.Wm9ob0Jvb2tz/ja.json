@@ -367,6 +367,10 @@
           "source": "Customer identifier",
           "message": "顧客識別子"
         },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tZXJfaWQ.desc": {
+          "source": "The customer for the invoice",
+          "message": "請求書の対象顧客"
+        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.display_name": {
           "source": "Line items",
           "message": "品目"
@@ -379,29 +383,17 @@
           "source": "The line items on the invoice",
           "message": "請求書の明細行"
         },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.display_name": {
-          "source": "Account ID",
-          "message": "アカウント ID"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.short_desc": {
-          "source": "Income/expense account",
-          "message": "収入/支出勘定"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.desc": {
-          "source": "The account ID for this line item",
-          "message": "この明細行のアカウントID"
-        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
           "message": "説明"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
-          "source": "Additional description",
-          "message": "追加の説明"
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
-          "source": "Additional description for the line item",
-          "message": "明細行の追加説明"
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
           "source": "Discount",
@@ -415,53 +407,17 @@
           "source": "Discount applied to this line item",
           "message": "この明細行に割引が適用されました"
         },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnRfYW1vdW50.display_name": {
-          "source": "Discount amount",
-          "message": "割引額"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnRfYW1vdW50.short_desc": {
-          "source": "Discount amount",
-          "message": "割引額"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnRfYW1vdW50.desc": {
-          "source": "The discount amount for this line item",
-          "message": "この明細項目の割引額"
-        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
           "source": "Item ID",
           "message": "アイテムID"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
-          "source": "Reference to an inventory item",
-          "message": "在庫アイテムへの参照"
+          "source": "Item identifier",
+          "message": "品目の識別子"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
-          "source": "The ID of the item from the Items list (optional)",
-          "message": "アイテムリストからのアイテムのID（オプション）"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV90b3RhbA.display_name": {
-          "source": "Item total",
-          "message": "アイテム合計"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV90b3RhbA.short_desc": {
-          "source": "Total for this line item",
-          "message": "この行項目の合計"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV90b3RhbA.desc": {
-          "source": "The total amount for this line item (quantity * rate)",
-          "message": "この行項目の合計金額（数量 × 単価）。"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
-          "source": "Line item ID",
-          "message": "行アイテムID"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.short_desc": {
-          "source": "Unique identifier for the line item",
-          "message": "明細行の固有識別子"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.desc": {
-          "source": "The unique identifier for this line item",
-          "message": "この行項目のユニーク識別子。"
+          "source": "The ID of the item",
+          "message": "品目のID"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
           "source": "Name",
@@ -472,8 +428,8 @@
           "message": "明細行の名前"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
-          "source": "The name or description of the line item",
-          "message": "明細行の名前または説明"
+          "source": "The name of the line item",
+          "message": "明細項目の名前"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.display_name": {
           "source": "Project ID",
@@ -523,30 +479,6 @@
           "source": "The ID of the tax rate to apply",
           "message": "適用する税率のID"
         },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X25hbWU.display_name": {
-          "source": "Tax name",
-          "message": "税名"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X25hbWU.short_desc": {
-          "source": "Name of the tax",
-          "message": "税の名前"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X25hbWU.desc": {
-          "source": "The name of the tax applied",
-          "message": "適用された税の名前"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.display_name": {
-          "source": "Tax percentage",
-          "message": "税率"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.short_desc": {
-          "source": "Tax rate percentage",
-          "message": "税率パーセンテージ"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.desc": {
-          "source": "The tax percentage applied",
-          "message": "適用される税額パーセンテージ。"
-        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
           "source": "Unit",
           "message": "単位"
@@ -583,6 +515,110 @@
           "source": "The date payment is due (`YYYY-MM-DD` format)",
           "message": "支払期日（`YYYY-MM-DD` 形式）"
         },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
+          "source": "Reference number",
+          "message": "参照番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
+          "source": "PO number or external reference",
+          "message": "発注書番号または外部参照"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.desc": {
+          "source": "External reference such as purchase order number or contract number",
+          "message": "発注番号や契約番号などの外部参照番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
+          "source": "Payment terms",
+          "message": "支払条件"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
+          "source": "Payment terms (days)",
+          "message": "支払条件（日数）"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.desc": {
+          "source": "Payment terms in days (e.g., 30 for Net 30)",
+          "message": "支払期日数（例: Net 30の場合は30）"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "割引"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "割引額または割引率"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to the invoice (amount or percentage)",
+          "message": "請求書に適用される割引（金額または割合）"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.display_name": {
+          "source": "Discount type",
+          "message": "割引タイプ"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.short_desc": {
+          "source": "Type of discount",
+          "message": "割引の種類"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.desc": {
+          "source": "Whether discount applies to entire invoice or per line item",
+          "message": "割引を請求書全体に適用するか品目明細ごとに適用するか"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.allowed-value.c3RyaW5nOmVudGl0eV9sZXZlbA.desc": {
+          "source": "Discount on entire invoice",
+          "message": "請求書全体に対する割引"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.allowed-value.c3RyaW5nOml0ZW1fbGV2ZWw.desc": {
+          "source": "Discount per line item",
+          "message": "品目明細ごとの割引"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bm90ZXM.display_name": {
+          "source": "Notes",
+          "message": "メモ"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bm90ZXM.short_desc": {
+          "source": "Invoice notes",
+          "message": "請求書の備考"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bm90ZXM.desc": {
+          "source": "Notes added to the invoice (visible to customer)",
+          "message": "請求書に追加された備考（顧客に表示）"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.display_name": {
+          "source": "Terms",
+          "message": "支払条件"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
+          "source": "Terms and conditions",
+          "message": "利用規約"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.desc": {
+          "source": "Terms and conditions for the invoice",
+          "message": "請求書の利用規約"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.display_name": {
+          "source": "Salesperson",
+          "message": "営業担当者"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.short_desc": {
+          "source": "Name of salesperson",
+          "message": "営業担当者名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.desc": {
+          "source": "Name of the salesperson associated with this invoice",
+          "message": "この請求書に関連付けられた営業担当者名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVtcGxhdGVfaWQ.display_name": {
+          "source": "Template",
+          "message": "テンプレート"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVtcGxhdGVfaWQ.short_desc": {
+          "source": "PDF template ID",
+          "message": "PDFテンプレートID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVtcGxhdGVfaWQ.desc": {
+          "source": "ID of the PDF template to use for this invoice",
+          "message": "この請求書に使用するPDFテンプレートのID"
+        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.display_name": {
           "source": "Invoice number",
           "message": "請求書番号"
@@ -595,50 +631,6 @@
           "source": "Custom invoice number (auto-generated if not provided)",
           "message": "カスタム請求書番号（指定しない場合は自動生成）"
         },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference number",
-          "message": "参照番号"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
-          "source": "Reference number",
-          "message": "参照番号"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.desc": {
-          "source": "An optional reference number (e.g., PO number)",
-          "message": "任意の参照番号（例: 発注番号）"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnQ.display_name": {
-          "source": "Discount",
-          "message": "割引"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnQ.short_desc": {
-          "source": "Discount amount",
-          "message": "割引額"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnQ.desc": {
-          "source": "The discount amount or percentage",
-          "message": "割引額または割引率"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount type",
-          "message": "割引タイプ"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.short_desc": {
-          "source": "Type of discount",
-          "message": "割引の種類"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.desc": {
-          "source": "Whether the discount is applied at entity level or item level",
-          "message": "割引をエンティティレベルまたは明細レベルのどちらで適用するか"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.allowed-value.c3RyaW5nOmVudGl0eV9sZXZlbA.desc": {
-          "source": "Discount applied at invoice level",
-          "message": "請求書レベルで適用される割引"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.allowed-value.c3RyaW5nOml0ZW1fbGV2ZWw.desc": {
-          "source": "Discount applied per line item",
-          "message": "明細行ごとに適用される割引"
-        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.aXNfZGlzY291bnRfYmVmb3JlX3RheA.display_name": {
           "source": "Discount before tax",
           "message": "税前割引"
@@ -650,42 +642,6 @@
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.aXNfZGlzY291bnRfYmVmb3JlX3RheA.desc": {
           "source": "Whether to apply discount before calculating tax",
           "message": "税金計算前に割引を適用するかどうか"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment terms",
-          "message": "支払条件"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
-          "source": "Payment terms in days",
-          "message": "支払条件（日数）"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.desc": {
-          "source": "The payment terms in days (e.g., 30 for Net 30)",
-          "message": "支払期日条件の日数（例: Net 30の場合は30）"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bm90ZXM.display_name": {
-          "source": "Notes",
-          "message": "メモ"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bm90ZXM.short_desc": {
-          "source": "Invoice notes",
-          "message": "請求書の備考"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.bm90ZXM.desc": {
-          "source": "Notes to display on the invoice",
-          "message": "請求書に表示する備考"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.display_name": {
-          "source": "Terms & conditions",
-          "message": "利用規約"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
-          "source": "Terms and conditions",
-          "message": "利用規約"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.dGVybXM.desc": {
-          "source": "Terms and conditions to display on the invoice",
-          "message": "請求書に表示する利用規約"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
           "source": "Shipping charge",
@@ -723,18 +679,6 @@
           "source": "Description for the adjustment",
           "message": "調整の説明"
         },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.display_name": {
-          "source": "Salesperson",
-          "message": "営業担当者"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.short_desc": {
-          "source": "Salesperson name",
-          "message": "営業担当者名"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.desc": {
-          "source": "The name of the salesperson",
-          "message": "営業担当者名"
-        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
           "source": "Custom fields",
           "message": "カスタムフィールド"
@@ -743,9 +687,41 @@
           "source": "Custom field values",
           "message": "カスタムフィールド値"
         },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.desc": {
-          "source": "Custom field values for the invoice",
-          "message": "請求書のカスタムフィールド値"
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "カスタムフィールド ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "カスタムフィールド ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "カスタムフィールド ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "ラベル"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "カスタムフィールドのラベル"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "カスタムフィールドのラベル"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "値"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "カスタムフィールド値"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "カスタムフィールド値"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.display_name": {
           "source": "Update invoice",
@@ -756,8 +732,8 @@
           "message": "既存の請求書を更新"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.desc": {
-          "source": "Update an existing invoice in Zoho Books",
-          "message": "Zoho Booksの既存の請求書を更新"
+          "source": "Update an existing invoice in Zoho Books. An option without a value is not sent, so an update does not clear a field.",
+          "message": "Zoho Booksの既存の請求書を更新。値のないオプションは送信されないため、更新によってフィールドが空になることはありません。"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -772,12 +748,8 @@
           "message": "請求書ID"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9pZA.short_desc": {
-          "source": "Invoice to update",
+          "source": "The invoice to update",
           "message": "更新する請求書"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9pZA.desc": {
-          "source": "The ID of the invoice to update",
-          "message": "更新する請求書のID"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tZXJfaWQ.display_name": {
           "source": "Customer ID",
@@ -788,56 +760,8 @@
           "message": "顧客識別子"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tZXJfaWQ.desc": {
-          "source": "The ID of the customer for this invoice",
-          "message": "この請求書の顧客ID"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
-          "source": "Invoice date",
-          "message": "請求日"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
-          "source": "Date of the invoice",
-          "message": "請求書の日付"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.desc": {
-          "source": "The date of the invoice (`YYYY-MM-DD` format)",
-          "message": "請求書の日付（`YYYY-MM-DD` 形式）"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due date",
-          "message": "期日"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
-          "source": "Payment due date",
-          "message": "支払期日"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.desc": {
-          "source": "The date payment is due (`YYYY-MM-DD` format)",
-          "message": "支払期日（`YYYY-MM-DD` 形式）"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.display_name": {
-          "source": "Invoice number",
-          "message": "請求書番号"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.short_desc": {
-          "source": "Custom invoice number",
-          "message": "カスタム請求書番号"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.desc": {
-          "source": "Custom invoice number",
-          "message": "カスタム請求書番号"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference number",
-          "message": "参照番号"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
-          "source": "Reference number",
-          "message": "参照番号"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.desc": {
-          "source": "An optional reference number (e.g., PO number)",
-          "message": "任意の参照番号（例: 発注番号）"
+          "source": "The customer for the invoice",
+          "message": "請求書の対象顧客"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.display_name": {
           "source": "Line items",
@@ -851,29 +775,17 @@
           "source": "The line items on the invoice (replaces existing line items if provided)",
           "message": "請求書の明細項目（指定された場合、既存の明細項目を置き換えます）"
         },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.display_name": {
-          "source": "Account ID",
-          "message": "アカウント ID"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.short_desc": {
-          "source": "Income/expense account",
-          "message": "収入/支出勘定"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.desc": {
-          "source": "The account ID for this line item",
-          "message": "この明細行のアカウントID"
-        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
           "message": "説明"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
-          "source": "Additional description",
-          "message": "追加の説明"
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
-          "source": "Additional description for the line item",
-          "message": "明細行の追加説明"
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
           "source": "Discount",
@@ -887,53 +799,17 @@
           "source": "Discount applied to this line item",
           "message": "この明細行に割引が適用されました"
         },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnRfYW1vdW50.display_name": {
-          "source": "Discount amount",
-          "message": "割引額"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnRfYW1vdW50.short_desc": {
-          "source": "Discount amount",
-          "message": "割引額"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnRfYW1vdW50.desc": {
-          "source": "The discount amount for this line item",
-          "message": "この明細項目の割引額"
-        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
           "source": "Item ID",
           "message": "アイテムID"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
-          "source": "Reference to an inventory item",
-          "message": "在庫アイテムへの参照"
+          "source": "Item identifier",
+          "message": "品目の識別子"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
-          "source": "The ID of the item from the Items list (optional)",
-          "message": "アイテムリストからのアイテムのID（オプション）"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV90b3RhbA.display_name": {
-          "source": "Item total",
-          "message": "アイテム合計"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV90b3RhbA.short_desc": {
-          "source": "Total for this line item",
-          "message": "この行項目の合計"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV90b3RhbA.desc": {
-          "source": "The total amount for this line item (quantity * rate)",
-          "message": "この行項目の合計金額（数量 × 単価）。"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
-          "source": "Line item ID",
-          "message": "行アイテムID"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.short_desc": {
-          "source": "Unique identifier for the line item",
-          "message": "明細行の固有識別子"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.desc": {
-          "source": "The unique identifier for this line item",
-          "message": "この行項目のユニーク識別子。"
+          "source": "The ID of the item",
+          "message": "品目のID"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
           "source": "Name",
@@ -944,8 +820,8 @@
           "message": "明細行の名前"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
-          "source": "The name or description of the line item",
-          "message": "明細行の名前または説明"
+          "source": "The name of the line item",
+          "message": "明細項目の名前"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.display_name": {
           "source": "Project ID",
@@ -995,30 +871,6 @@
           "source": "The ID of the tax rate to apply",
           "message": "適用する税率のID"
         },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X25hbWU.display_name": {
-          "source": "Tax name",
-          "message": "税名"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X25hbWU.short_desc": {
-          "source": "Name of the tax",
-          "message": "税の名前"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X25hbWU.desc": {
-          "source": "The name of the tax applied",
-          "message": "適用された税の名前"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.display_name": {
-          "source": "Tax percentage",
-          "message": "税率"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.short_desc": {
-          "source": "Tax rate percentage",
-          "message": "税率パーセンテージ"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X3BlcmNlbnRhZ2U.desc": {
-          "source": "The tax percentage applied",
-          "message": "適用される税額パーセンテージ。"
-        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
           "source": "Unit",
           "message": "単位"
@@ -1031,17 +883,65 @@
           "source": "The unit of measurement (e.g., pcs, hrs, kg)",
           "message": "単位（例：個、時間、kg）"
         },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
+          "source": "Invoice date",
+          "message": "請求日"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
+          "source": "Date of the invoice",
+          "message": "請求書の日付"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.desc": {
+          "source": "The date of the invoice (`YYYY-MM-DD` format)",
+          "message": "請求書の日付（`YYYY-MM-DD` 形式）"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
+          "source": "Due date",
+          "message": "期日"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
+          "source": "Payment due date",
+          "message": "支払期日"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.desc": {
+          "source": "The date payment is due (`YYYY-MM-DD` format)",
+          "message": "支払期日（`YYYY-MM-DD` 形式）"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
+          "source": "Reference number",
+          "message": "参照番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
+          "source": "PO number or external reference",
+          "message": "発注書番号または外部参照"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.desc": {
+          "source": "External reference such as purchase order number or contract number",
+          "message": "発注番号や契約番号などの外部参照番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
+          "source": "Payment terms",
+          "message": "支払条件"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
+          "source": "Payment terms (days)",
+          "message": "支払条件（日数）"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.desc": {
+          "source": "Payment terms in days (e.g., 30 for Net 30)",
+          "message": "支払期日数（例: Net 30の場合は30）"
+        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
           "message": "割引"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnQ.short_desc": {
-          "source": "Discount amount",
-          "message": "割引額"
+          "source": "Discount amount or percentage",
+          "message": "割引額または割引率"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnQ.desc": {
-          "source": "The discount amount or percentage",
-          "message": "割引額または割引率"
+          "source": "Discount applied to the invoice (amount or percentage)",
+          "message": "請求書に適用される割引（金額または割合）"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.display_name": {
           "source": "Discount type",
@@ -1052,16 +952,76 @@
           "message": "割引の種類"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.desc": {
-          "source": "Whether the discount is applied at entity level or item level",
-          "message": "割引をエンティティレベルまたは明細レベルのどちらで適用するか"
+          "source": "Whether discount applies to entire invoice or per line item",
+          "message": "割引を請求書全体に適用するか品目明細ごとに適用するか"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.allowed-value.c3RyaW5nOmVudGl0eV9sZXZlbA.desc": {
-          "source": "Discount applied at invoice level",
-          "message": "請求書レベルで適用される割引"
+          "source": "Discount on entire invoice",
+          "message": "請求書全体に対する割引"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.ZGlzY291bnRfdHlwZQ.allowed-value.c3RyaW5nOml0ZW1fbGV2ZWw.desc": {
-          "source": "Discount applied per line item",
-          "message": "明細行ごとに適用される割引"
+          "source": "Discount per line item",
+          "message": "品目明細ごとの割引"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bm90ZXM.display_name": {
+          "source": "Notes",
+          "message": "メモ"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bm90ZXM.short_desc": {
+          "source": "Invoice notes",
+          "message": "請求書の備考"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bm90ZXM.desc": {
+          "source": "Notes added to the invoice (visible to customer)",
+          "message": "請求書に追加された備考（顧客に表示）"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.display_name": {
+          "source": "Terms",
+          "message": "支払条件"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
+          "source": "Terms and conditions",
+          "message": "利用規約"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.desc": {
+          "source": "Terms and conditions for the invoice",
+          "message": "請求書の利用規約"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.display_name": {
+          "source": "Salesperson",
+          "message": "営業担当者"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.short_desc": {
+          "source": "Name of salesperson",
+          "message": "営業担当者名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.desc": {
+          "source": "Name of the salesperson associated with this invoice",
+          "message": "この請求書に関連付けられた営業担当者名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVtcGxhdGVfaWQ.display_name": {
+          "source": "Template",
+          "message": "テンプレート"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVtcGxhdGVfaWQ.short_desc": {
+          "source": "PDF template ID",
+          "message": "PDFテンプレートID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVtcGxhdGVfaWQ.desc": {
+          "source": "ID of the PDF template to use for this invoice",
+          "message": "この請求書に使用するPDFテンプレートのID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.display_name": {
+          "source": "Invoice number",
+          "message": "請求書番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.short_desc": {
+          "source": "Custom invoice number",
+          "message": "カスタム請求書番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.desc": {
+          "source": "Custom invoice number (auto-generated if not provided)",
+          "message": "カスタム請求書番号（指定しない場合は自動生成）"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.aXNfZGlzY291bnRfYmVmb3JlX3RheA.display_name": {
           "source": "Discount before tax",
@@ -1074,42 +1034,6 @@
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.aXNfZGlzY291bnRfYmVmb3JlX3RheA.desc": {
           "source": "Whether to apply discount before calculating tax",
           "message": "税金計算前に割引を適用するかどうか"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment terms",
-          "message": "支払条件"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.short_desc": {
-          "source": "Payment terms in days",
-          "message": "支払条件（日数）"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.desc": {
-          "source": "The payment terms in days (e.g., 30 for Net 30)",
-          "message": "支払期日条件の日数（例: Net 30の場合は30）"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bm90ZXM.display_name": {
-          "source": "Notes",
-          "message": "メモ"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bm90ZXM.short_desc": {
-          "source": "Invoice notes",
-          "message": "請求書の備考"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.bm90ZXM.desc": {
-          "source": "Notes to display on the invoice",
-          "message": "請求書に表示する備考"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.display_name": {
-          "source": "Terms & conditions",
-          "message": "利用規約"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.short_desc": {
-          "source": "Terms and conditions",
-          "message": "利用規約"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.dGVybXM.desc": {
-          "source": "Terms and conditions to display on the invoice",
-          "message": "請求書に表示する利用規約"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
           "source": "Shipping charge",
@@ -1147,18 +1071,6 @@
           "source": "Description for the adjustment",
           "message": "調整の説明"
         },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.display_name": {
-          "source": "Salesperson",
-          "message": "営業担当者"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.short_desc": {
-          "source": "Salesperson name",
-          "message": "営業担当者名"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.c2FsZXNwZXJzb25fbmFtZQ.desc": {
-          "source": "The name of the salesperson",
-          "message": "営業担当者名"
-        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
           "source": "Custom fields",
           "message": "カスタムフィールド"
@@ -1167,9 +1079,41 @@
           "source": "Custom field values",
           "message": "カスタムフィールド値"
         },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.desc": {
-          "source": "Custom field values for the invoice",
-          "message": "請求書のカスタムフィールド値"
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "カスタムフィールド ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "カスタムフィールド ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "カスタムフィールド ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "ラベル"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "カスタムフィールドのラベル"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "カスタムフィールドのラベル"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "値"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "カスタムフィールド値"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "カスタムフィールド値"
         },
         "app.Wm9ob0Jvb2tz.action.ZGVsZXRlLWludm9pY2U.display_name": {
           "source": "Delete invoice",
@@ -1435,6 +1379,102 @@
           "source": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `account_id`, `tax_id`",
           "message": "フィールド（`item_id`、`name`、`description`、`quantity`、`rate`、`account_id`、`tax_id`）を含む明細行のリスト"
         },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.display_name": {
+          "source": "Account ID",
+          "message": "アカウント ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.short_desc": {
+          "source": "The account ID for this line item",
+          "message": "この明細行のアカウントID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.desc": {
+          "source": "The account ID for this line item",
+          "message": "この明細行のアカウントID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "アイテムID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品目の識別子"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "明細行の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "料金"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "単価"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "このアイテムの単位あたりの価格"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "納税者番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "税率ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "適用する税率のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "測定単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "単位（例：個、時間、kg）"
+        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWJpbGw.option.bm90ZXM.display_name": {
           "source": "Notes",
           "message": "メモ"
@@ -1460,8 +1500,8 @@
           "message": "既存の請求書を更新"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.desc": {
-          "source": "Update an existing bill in Zoho Books",
-          "message": "Zoho Booksの既存の請求書を更新"
+          "source": "Update an existing bill in Zoho Books. An option without a value is not sent, so an update does not clear a field.",
+          "message": "Zoho Booksの既存の請求書を更新。値のないオプションは送信されないため、更新によってフィールドが空になることはありません。"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -1495,6 +1535,10 @@
           "source": "Unique bill identifier",
           "message": "一意の仕入請求書識別子"
         },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.YmlsbF9udW1iZXI.desc": {
+          "source": "A unique sequential identifier for the bill",
+          "message": "仕入請求書の一意の連番識別子"
+        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.ZGF0ZQ.display_name": {
           "source": "Bill date",
           "message": "請求書日付"
@@ -1527,6 +1571,10 @@
           "source": "External vendor reference",
           "message": "外部仕入先参照"
         },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.cmVmZXJlbmNlX251bWJlcg.desc": {
+          "source": "Vendor's reference number for this bill",
+          "message": "この請求書に対する仕入先の参照番号"
+        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.display_name": {
           "source": "Line items",
           "message": "品目"
@@ -1538,6 +1586,114 @@
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.desc": {
           "source": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `account_id`, `tax_id`",
           "message": "フィールド（`item_id`、`name`、`description`、`quantity`、`rate`、`account_id`、`tax_id`）を含む明細行のリスト"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.display_name": {
+          "source": "Account ID",
+          "message": "アカウント ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.short_desc": {
+          "source": "The account ID for this line item",
+          "message": "この明細行のアカウントID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.YWNjb3VudF9pZA.desc": {
+          "source": "The account ID for this line item",
+          "message": "この明細行のアカウントID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "アイテムID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品目の識別子"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
+          "source": "Line item ID",
+          "message": "行アイテムID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.short_desc": {
+          "source": "ID of an existing line item to update",
+          "message": "更新する既存の明細項目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.desc": {
+          "source": "ID of an existing line item to update",
+          "message": "更新する既存の明細項目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "明細行の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "料金"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "単価"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "このアイテムの単位あたりの価格"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "納税者番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "税率ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "適用する税率のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "測定単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "単位（例：個、時間、kg）"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWJpbGw.option.bm90ZXM.display_name": {
           "source": "Notes",
@@ -1695,26 +1851,6 @@
           "source": "The customer making the payment",
           "message": "支払いを行う顧客"
         },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YW1vdW50.display_name": {
-          "source": "Amount",
-          "message": "金額"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YW1vdW50.short_desc": {
-          "source": "Payment amount",
-          "message": "支払金額"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
-          "source": "Payment date",
-          "message": "支払日"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
-          "source": "Date of payment",
-          "message": "支払日"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.desc": {
-          "source": "Payment date in `yyyy-mm-dd` format",
-          "message": "`yyyy-mm-dd` 形式の支払日"
-        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
           "source": "Payment mode",
           "message": "支払い方法"
@@ -1751,6 +1887,62 @@
           "source": "Auto transaction",
           "message": "自動取引"
         },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "金額"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YW1vdW50.short_desc": {
+          "source": "Payment amount",
+          "message": "支払金額"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
+          "source": "Payment date",
+          "message": "支払日"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
+          "source": "Date of payment",
+          "message": "支払日"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.desc": {
+          "source": "Payment date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 形式の支払日"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.display_name": {
+          "source": "Invoices",
+          "message": "請求書"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.short_desc": {
+          "source": "Invoices to apply payment to",
+          "message": "支払いを適用する請求書"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.desc": {
+          "source": "List of invoices with fields: `invoice_id`, `amount_applied`",
+          "message": "フィールド（`invoice_id`、`amount_applied`）を含む請求書の一覧"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.display_name": {
+          "source": "Amount applied",
+          "message": "充当額"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.short_desc": {
+          "source": "Amount to apply to the invoice",
+          "message": "請求書に充当する金額"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.desc": {
+          "source": "The amount being applied to the invoice",
+          "message": "請求書に充当される金額"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.display_name": {
+          "source": "Invoice ID",
+          "message": "請求書ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.short_desc": {
+          "source": "Invoice identifier",
+          "message": "請求書の識別子"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.desc": {
+          "source": "The ID of the invoice",
+          "message": "請求書のID"
+        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
           "source": "Reference number",
           "message": "参照番号"
@@ -1770,18 +1962,6 @@
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.short_desc": {
           "source": "Payment description",
           "message": "支払いの説明"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.display_name": {
-          "source": "Invoices",
-          "message": "請求書"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.short_desc": {
-          "source": "Invoices to apply payment to",
-          "message": "支払いを適用する請求書"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.desc": {
-          "source": "List of invoices with fields: `invoice_id`, `amount_applied`",
-          "message": "フィールド（`invoice_id`、`amount_applied`）を含む請求書の一覧"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.display_name": {
           "source": "Deposit account",
@@ -1804,8 +1984,8 @@
           "message": "既存の支払いを更新します"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.desc": {
-          "source": "Update an existing payment record",
-          "message": "既存の支払いレコードを更新"
+          "source": "Update an existing payment record. An option without a value is not sent, so an update does not clear a field.",
+          "message": "既存の支払いレコードを更新。値のないオプションは送信されないため、更新によってフィールドが空になることはありません。"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -1831,6 +2011,42 @@
           "source": "The customer making the payment",
           "message": "支払いを行う顧客"
         },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
+          "source": "Payment mode",
+          "message": "支払い方法"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.short_desc": {
+          "source": "Mode of payment",
+          "message": "支払い方法"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.desc": {
+          "source": "The mode of payment used",
+          "message": "使用された支払い方法"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.allowed-value.c3RyaW5nOmNhc2g.desc": {
+          "source": "Cash payment",
+          "message": "現金支払い"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.allowed-value.c3RyaW5nOmNoZWNr.desc": {
+          "source": "Check payment",
+          "message": "小切手支払い"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.allowed-value.c3RyaW5nOmNyZWRpdGNhcmQ.desc": {
+          "source": "Credit card payment",
+          "message": "クレジットカード支払い"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.allowed-value.c3RyaW5nOmJhbmt0cmFuc2Zlcg.desc": {
+          "source": "Bank transfer",
+          "message": "銀行振込"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.allowed-value.c3RyaW5nOmJhbmtyZW1pdHRhbmNl.desc": {
+          "source": "Bank remittance",
+          "message": "銀行送金"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.allowed-value.c3RyaW5nOmF1dG90cmFuc2FjdGlvbg.desc": {
+          "source": "Auto transaction",
+          "message": "自動取引"
+        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.YW1vdW50.display_name": {
           "source": "Amount",
           "message": "金額"
@@ -1851,30 +2067,6 @@
           "source": "Payment date in `yyyy-mm-dd` format",
           "message": "`yyyy-mm-dd` 形式の支払日"
         },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
-          "source": "Payment mode",
-          "message": "支払い方法"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.short_desc": {
-          "source": "Mode of payment",
-          "message": "支払い方法"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference number",
-          "message": "参照番号"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
-          "source": "Transaction reference",
-          "message": "取引参照番号"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "説明"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.short_desc": {
-          "source": "Payment description",
-          "message": "支払いの説明"
-        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.display_name": {
           "source": "Invoices",
           "message": "請求書"
@@ -1886,6 +2078,62 @@
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.desc": {
           "source": "List of invoices with fields: `invoice_id`, `amount_applied`",
           "message": "フィールド（`invoice_id`、`amount_applied`）を含む請求書の一覧"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.display_name": {
+          "source": "Amount applied",
+          "message": "充当額"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.short_desc": {
+          "source": "Amount to apply to the invoice",
+          "message": "請求書に充当する金額"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.desc": {
+          "source": "The amount being applied to the invoice",
+          "message": "請求書に充当される金額"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.display_name": {
+          "source": "Invoice ID",
+          "message": "請求書ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.short_desc": {
+          "source": "Invoice identifier",
+          "message": "請求書の識別子"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.desc": {
+          "source": "The ID of the invoice",
+          "message": "請求書のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
+          "source": "Reference number",
+          "message": "参照番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
+          "source": "Transaction reference",
+          "message": "取引参照番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.cmVmZXJlbmNlX251bWJlcg.desc": {
+          "source": "Reference number for the payment transaction",
+          "message": "支払い取引の参照番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Payment description",
+          "message": "支払いの説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.display_name": {
+          "source": "Deposit account",
+          "message": "入金口座"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.short_desc": {
+          "source": "Account to deposit payment",
+          "message": "支払金を入金する口座"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXBheW1lbnQ.option.YWNjb3VudF9pZA.desc": {
+          "source": "ID of the account where the payment will be deposited",
+          "message": "支払金が入金される口座のID"
         },
         "app.Wm9ob0Jvb2tz.action.ZGVsZXRlLXBheW1lbnQ.display_name": {
           "source": "Delete payment",
@@ -2011,6 +2259,114 @@
           "source": "List of contact persons with fields: `salutation`, `first_name`, `last_name`, `email`, `phone`, `mobile`, `designation`, `department`, `is_primary_contact`",
           "message": "フィールド（`salutation`、`first_name`、`last_name`、`email`、`phone`、`mobile`、`designation`、`department`、`is_primary_contact`）を含む連絡担当者のリスト"
         },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVwYXJ0bWVudA.display_name": {
+          "source": "Department",
+          "message": "部署"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVwYXJ0bWVudA.short_desc": {
+          "source": "Department",
+          "message": "部署"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVwYXJ0bWVudA.desc": {
+          "source": "Department",
+          "message": "部署"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVzaWduYXRpb24.display_name": {
+          "source": "Designation",
+          "message": "役職"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVzaWduYXRpb24.short_desc": {
+          "source": "Designation",
+          "message": "役職"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVzaWduYXRpb24.desc": {
+          "source": "Designation",
+          "message": "役職"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.display_name": {
+          "source": "Email",
+          "message": "メール"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.short_desc": {
+          "source": "Email address",
+          "message": "メール アドレス"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.desc": {
+          "source": "Email address",
+          "message": "メール アドレス"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.display_name": {
+          "source": "First name",
+          "message": "名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.short_desc": {
+          "source": "First name of the contact person",
+          "message": "担当者の名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.desc": {
+          "source": "First name of the contact person",
+          "message": "担当者の名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.display_name": {
+          "source": "Primary contact",
+          "message": "主な連絡先"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.short_desc": {
+          "source": "Primary contact person",
+          "message": "主担当者"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.desc": {
+          "source": "Primary contact person",
+          "message": "主担当者"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.display_name": {
+          "source": "Last name",
+          "message": "姓"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.short_desc": {
+          "source": "Last name of the contact person",
+          "message": "担当者の姓"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.desc": {
+          "source": "Last name of the contact person",
+          "message": "担当者の姓"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.display_name": {
+          "source": "Mobile",
+          "message": "携帯電話"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.short_desc": {
+          "source": "Mobile phone number",
+          "message": "携帯電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.desc": {
+          "source": "Mobile phone number",
+          "message": "携帯電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.display_name": {
+          "source": "Salutation",
+          "message": "敬称"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.short_desc": {
+          "source": "Salutation",
+          "message": "敬称"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.desc": {
+          "source": "Salutation",
+          "message": "敬称"
+        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.d2Vic2l0ZQ.display_name": {
           "source": "Website",
           "message": "ウェブサイト"
@@ -2031,6 +2387,114 @@
           "source": "Billing address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
           "message": "フィールド（`attention`、`address`、`street2`、`city`、`state`、`zip`、`country`、`phone`、`fax`）を含む請求先住所"
         },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "住所"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "町名・番地"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "町名・番地"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "市区町村"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "市区町村名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "市区町村名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "国"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "国名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "国名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.display_name": {
+          "source": "Fax",
+          "message": "FAX"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.short_desc": {
+          "source": "Fax number",
+          "message": "FAX番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.desc": {
+          "source": "Fax number",
+          "message": "FAX番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "町名・番地2"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "住所行 2"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "住所行 2"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "郵便番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "郵便番号"
+        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.display_name": {
           "source": "Shipping address",
           "message": "配送先住所"
@@ -2042,6 +2506,114 @@
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.desc": {
           "source": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
           "message": "フィールド（`attention`、`address`、`street2`、`city`、`state`、`zip`、`country`、`phone`、`fax`）を含む配送先住所"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "住所"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "町名・番地"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "町名・番地"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "市区町村"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "市区町村名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "市区町村名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "国"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "国名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "国名"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.display_name": {
+          "source": "Fax",
+          "message": "FAX"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.short_desc": {
+          "source": "Fax number",
+          "message": "FAX番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.desc": {
+          "source": "Fax number",
+          "message": "FAX番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "町名・番地2"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "住所行 2"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "住所行 2"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "郵便番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "郵便番号"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
           "source": "Payment terms",
@@ -2084,8 +2656,8 @@
           "message": "既存の連絡先を更新"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact's information",
-          "message": "既存の連絡先情報を更新"
+          "source": "Update an existing contact's information. An option without a value is not sent, so an update does not clear a field.",
+          "message": "既存の連絡先情報を更新。値のないオプションは送信されないため、更新によってフィールドが空になることはありません。"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -2135,6 +2707,10 @@
           "source": "Legal company name",
           "message": "会社正式名称"
         },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.desc": {
+          "source": "Legal name of the company (max 200 characters)",
+          "message": "会社の正式名称（最大200文字）"
+        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
           "source": "Contact persons",
           "message": "連絡担当者"
@@ -2146,6 +2722,126 @@
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.desc": {
           "source": "List of contact persons with fields: `salutation`, `first_name`, `last_name`, `email`, `phone`, `mobile`, `designation`, `department`, `is_primary_contact`",
           "message": "フィールド（`salutation`、`first_name`、`last_name`、`email`、`phone`、`mobile`、`designation`、`department`、`is_primary_contact`）を含む連絡担当者のリスト"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Y29udGFjdF9wZXJzb25faWQ.display_name": {
+          "source": "Contact person ID",
+          "message": "担当者ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Y29udGFjdF9wZXJzb25faWQ.short_desc": {
+          "source": "The contact person to update",
+          "message": "更新する担当者"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Y29udGFjdF9wZXJzb25faWQ.desc": {
+          "source": "The contact person to update",
+          "message": "更新する担当者"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVwYXJ0bWVudA.display_name": {
+          "source": "Department",
+          "message": "部署"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVwYXJ0bWVudA.short_desc": {
+          "source": "Department",
+          "message": "部署"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVwYXJ0bWVudA.desc": {
+          "source": "Department",
+          "message": "部署"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVzaWduYXRpb24.display_name": {
+          "source": "Designation",
+          "message": "役職"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVzaWduYXRpb24.short_desc": {
+          "source": "Designation",
+          "message": "役職"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZGVzaWduYXRpb24.desc": {
+          "source": "Designation",
+          "message": "役職"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.display_name": {
+          "source": "Email",
+          "message": "メール"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.short_desc": {
+          "source": "Email address",
+          "message": "メール アドレス"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.desc": {
+          "source": "Email address",
+          "message": "メール アドレス"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.display_name": {
+          "source": "First name",
+          "message": "名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.short_desc": {
+          "source": "First name of the contact person",
+          "message": "担当者の名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.desc": {
+          "source": "First name of the contact person",
+          "message": "担当者の名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.display_name": {
+          "source": "Primary contact",
+          "message": "主な連絡先"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.short_desc": {
+          "source": "Primary contact person",
+          "message": "主担当者"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.desc": {
+          "source": "Primary contact person",
+          "message": "主担当者"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.display_name": {
+          "source": "Last name",
+          "message": "姓"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.short_desc": {
+          "source": "Last name of the contact person",
+          "message": "担当者の姓"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.desc": {
+          "source": "Last name of the contact person",
+          "message": "担当者の姓"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.display_name": {
+          "source": "Mobile",
+          "message": "携帯電話"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.short_desc": {
+          "source": "Mobile phone number",
+          "message": "携帯電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.desc": {
+          "source": "Mobile phone number",
+          "message": "携帯電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.display_name": {
+          "source": "Salutation",
+          "message": "敬称"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.short_desc": {
+          "source": "Salutation",
+          "message": "敬称"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.desc": {
+          "source": "Salutation",
+          "message": "敬称"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.d2Vic2l0ZQ.display_name": {
           "source": "Website",
@@ -2167,6 +2863,114 @@
           "source": "Billing address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
           "message": "フィールド（`attention`、`address`、`street2`、`city`、`state`、`zip`、`country`、`phone`、`fax`）を含む請求先住所"
         },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "住所"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "町名・番地"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "町名・番地"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "市区町村"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "市区町村名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "市区町村名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "国"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "国名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "国名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.display_name": {
+          "source": "Fax",
+          "message": "FAX"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.short_desc": {
+          "source": "Fax number",
+          "message": "FAX番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.desc": {
+          "source": "Fax number",
+          "message": "FAX番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "町名・番地2"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "住所行 2"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "住所行 2"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "郵便番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "郵便番号"
+        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.display_name": {
           "source": "Shipping address",
           "message": "配送先住所"
@@ -2179,6 +2983,114 @@
           "source": "Shipping address with fields: `attention`, `address`, `street2`, `city`, `state`, `zip`, `country`, `phone`, `fax`",
           "message": "フィールド（`attention`、`address`、`street2`、`city`、`state`、`zip`、`country`、`phone`、`fax`）を含む配送先住所"
         },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "住所"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "町名・番地"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "町名・番地"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "宛名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "市区町村"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "市区町村名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "市区町村名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "国"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "国名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "国名"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.display_name": {
+          "source": "Fax",
+          "message": "FAX"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.short_desc": {
+          "source": "Fax number",
+          "message": "FAX番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.desc": {
+          "source": "Fax number",
+          "message": "FAX番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.desc": {
+          "source": "Phone number",
+          "message": "電話番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "都道府県または州"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "町名・番地2"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "住所行 2"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "住所行 2"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "郵便番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "郵便番号"
+        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
           "source": "Payment terms",
           "message": "支払条件"
@@ -2187,6 +3099,10 @@
           "source": "Payment terms in days",
           "message": "支払条件（日数）"
         },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.desc": {
+          "source": "Number of days within which payment must be made",
+          "message": "支払いを行う必要がある日数"
+        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.display_name": {
           "source": "Currency",
           "message": "通貨"
@@ -2194,6 +3110,10 @@
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.short_desc": {
           "source": "Currency for transactions",
           "message": "取引通貨"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.desc": {
+          "source": "Currency ID for transactions with this contact",
+          "message": "この連絡先との取引に使用する通貨ID"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWNvbnRhY3Q.option.bm90ZXM.display_name": {
           "source": "Notes",
@@ -2295,13 +3215,13 @@
           "source": "Expense account",
           "message": "経費勘定"
         },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWV4cGVuc2U.option.YW1vdW50.display_name": {
-          "source": "Amount",
-          "message": "金額"
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWV4cGVuc2U.option.cGFpZF90aHJvdWdoX2FjY291bnRfaWQ.display_name": {
+          "source": "Payment account",
+          "message": "支払勘定"
         },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWV4cGVuc2U.option.YW1vdW50.short_desc": {
-          "source": "Expense amount",
-          "message": "経費金額"
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWV4cGVuc2U.option.cGFpZF90aHJvdWdoX2FjY291bnRfaWQ.short_desc": {
+          "source": "Payment account",
+          "message": "支払勘定"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWV4cGVuc2U.option.ZGF0ZQ.display_name": {
           "source": "Date",
@@ -2314,6 +3234,14 @@
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWV4cGVuc2U.option.ZGF0ZQ.desc": {
           "source": "Date in `yyyy-mm-dd` format",
           "message": "`yyyy-mm-dd`形式の日付"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWV4cGVuc2U.option.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "金額"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWV4cGVuc2U.option.YW1vdW50.short_desc": {
+          "source": "Expense amount",
+          "message": "経費金額"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWV4cGVuc2U.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -2368,8 +3296,8 @@
           "message": "既存の経費を更新"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.desc": {
-          "source": "Update an existing expense record",
-          "message": "既存の経費レコードを更新"
+          "source": "Update an existing expense record. An option without a value is not sent, so an update does not clear a field.",
+          "message": "既存の経費レコードを更新。値のないオプションは送信されないため、更新によってフィールドが空になることはありません。"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -2395,13 +3323,13 @@
           "source": "Expense account",
           "message": "経費勘定"
         },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.YW1vdW50.display_name": {
-          "source": "Amount",
-          "message": "金額"
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.cGFpZF90aHJvdWdoX2FjY291bnRfaWQ.display_name": {
+          "source": "Payment account",
+          "message": "支払勘定"
         },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.YW1vdW50.short_desc": {
-          "source": "Expense amount",
-          "message": "経費金額"
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.cGFpZF90aHJvdWdoX2FjY291bnRfaWQ.short_desc": {
+          "source": "Payment account",
+          "message": "支払勘定"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.ZGF0ZQ.display_name": {
           "source": "Date",
@@ -2414,6 +3342,14 @@
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.ZGF0ZQ.desc": {
           "source": "Date in `yyyy-mm-dd` format",
           "message": "`yyyy-mm-dd`形式の日付"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "金額"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.YW1vdW50.short_desc": {
+          "source": "Expense amount",
+          "message": "経費金額"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -2454,6 +3390,10 @@
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tZXJfaWQ.short_desc": {
           "source": "Customer to bill",
           "message": "請求先顧客"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tZXJfaWQ.desc": {
+          "source": "Customer to bill if the expense is billable",
+          "message": "経費が請求可能な場合に請求する顧客"
         },
         "app.Wm9ob0Jvb2tz.action.bGlzdC1leHBlbnNlcw.display_name": {
           "source": "List expenses",
@@ -2554,18 +3494,6 @@
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWl0ZW0.option.c2t1.short_desc": {
           "source": "Stock keeping unit code",
           "message": "SKUコード"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWl0ZW0.option.dW5pdA.display_name": {
-          "source": "Unit",
-          "message": "単位"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWl0ZW0.option.dW5pdA.short_desc": {
-          "source": "Unit of measurement",
-          "message": "測定単位"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWl0ZW0.option.dW5pdA.desc": {
-          "source": "Unit of measurement (e.g., `pcs`, `kg`, `hrs`)",
-          "message": "測定単位（例: `pcs`、`kg`、`hrs`）"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.display_name": {
           "source": "Product type",
@@ -2675,6 +3603,114 @@
           "source": "The customer for the estimate",
           "message": "見積書の顧客"
         },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.display_name": {
+          "source": "Line items",
+          "message": "品目"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.short_desc": {
+          "source": "Estimate line items",
+          "message": "見積明細項目"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.desc": {
+          "source": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `tax_id`",
+          "message": "フィールド（`item_id`、`name`、`description`、`quantity`、`rate`、`tax_id`）を含む明細行のリスト"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "割引"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "割引額または割引率"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "この明細行に割引が適用されました"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "アイテムID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品目の識別子"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "明細行の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "料金"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "単価"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "このアイテムの単位あたりの価格"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "納税者番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "税率ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "適用する税率のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "測定単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "単位（例：個、時間、kg）"
+        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
           "source": "Date",
           "message": "日付"
@@ -2699,25 +3735,13 @@
           "source": "Date in `yyyy-mm-dd` format",
           "message": "`yyyy-mm-dd`形式の日付"
         },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.display_name": {
-          "source": "Line items",
-          "message": "品目"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.short_desc": {
-          "source": "Estimate line items",
-          "message": "見積明細項目"
-        },
-        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `tax_id`",
-          "message": "フィールド（`item_id`、`name`、`description`、`quantity`、`rate`、`tax_id`）を含む明細行のリスト"
-        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
           "message": "割引"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.ZGlzY291bnQ.short_desc": {
-          "source": "Discount amount",
-          "message": "割引額"
+          "source": "Discount amount or percentage",
+          "message": "割引額または割引率"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLWVzdGltYXRl.option.bm90ZXM.display_name": {
           "source": "Notes",
@@ -2752,8 +3776,8 @@
           "message": "既存の見積もりを更新"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.desc": {
-          "source": "Update an existing quote/estimate",
-          "message": "既存の見積書を更新"
+          "source": "Update an existing quote/estimate. An option without a value is not sent, so an update does not clear a field.",
+          "message": "既存の見積書を更新。値のないオプションは送信されないため、更新によってフィールドが空になることはありません。"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -2779,6 +3803,126 @@
           "source": "The customer for the estimate",
           "message": "見積書の顧客"
         },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.display_name": {
+          "source": "Line items",
+          "message": "品目"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.short_desc": {
+          "source": "Estimate line items",
+          "message": "見積明細項目"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.desc": {
+          "source": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `tax_id`",
+          "message": "フィールド（`item_id`、`name`、`description`、`quantity`、`rate`、`tax_id`）を含む明細行のリスト"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "割引"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "割引額または割引率"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "この明細行に割引が適用されました"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "アイテムID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品目の識別子"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
+          "source": "Line item ID",
+          "message": "行アイテムID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.short_desc": {
+          "source": "ID of an existing line item to update",
+          "message": "更新する既存の明細項目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.desc": {
+          "source": "ID of an existing line item to update",
+          "message": "更新する既存の明細項目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "明細行の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "料金"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "単価"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "このアイテムの単位あたりの価格"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "納税者番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "税率ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "適用する税率のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "測定単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "単位（例：個、時間、kg）"
+        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
           "source": "Date",
           "message": "日付"
@@ -2803,25 +3947,13 @@
           "source": "Date in `yyyy-mm-dd` format",
           "message": "`yyyy-mm-dd`形式の日付"
         },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.display_name": {
-          "source": "Line items",
-          "message": "品目"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.short_desc": {
-          "source": "Estimate line items",
-          "message": "見積明細項目"
-        },
-        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of line items",
-          "message": "明細項目のリスト"
-        },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
           "message": "割引"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.ZGlzY291bnQ.short_desc": {
-          "source": "Discount amount",
-          "message": "割引額"
+          "source": "Discount amount or percentage",
+          "message": "割引額または割引率"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLWVzdGltYXRl.option.bm90ZXM.display_name": {
           "source": "Notes",
@@ -2959,13 +4091,121 @@
           "source": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `tax_id`",
           "message": "フィールド（`item_id`、`name`、`description`、`quantity`、`rate`、`tax_id`）を含む明細行のリスト"
         },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "割引"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "割引額または割引率"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "この明細行に割引が適用されました"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "アイテムID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品目の識別子"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "明細行の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.display_name": {
+          "source": "Project ID",
+          "message": "プロジェクト ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.short_desc": {
+          "source": "Associated project",
+          "message": "関連プロジェクト"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.desc": {
+          "source": "The project ID this line item is associated with",
+          "message": "この行項目に関連するプロジェクトID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "料金"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "単価"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "このアイテムの単位あたりの価格"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "納税者番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "税率ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "適用する税率のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "測定単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "単位（例：個、時間、kg）"
+        },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
           "message": "割引"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.ZGlzY291bnQ.short_desc": {
-          "source": "Discount amount",
-          "message": "割引額"
+          "source": "Discount amount or percentage",
+          "message": "割引額または割引率"
         },
         "app.Wm9ob0Jvb2tz.action.Y3JlYXRlLXNhbGVzb3JkZXI.option.bm90ZXM.display_name": {
           "source": "Notes",
@@ -3008,8 +4248,8 @@
           "message": "既存の受注を更新"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.desc": {
-          "source": "Update an existing sales order",
-          "message": "既存の受注を更新"
+          "source": "Update an existing sales order. An option without a value is not sent, so an update does not clear a field.",
+          "message": "既存の受注を更新。値のないオプションは送信されないため、更新によってフィールドが空になることはありません。"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -3068,16 +4308,136 @@
           "message": "受注明細行"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.desc": {
-          "source": "List of line items",
-          "message": "明細項目のリスト"
+          "source": "List of line items with fields: `item_id`, `name`, `description`, `quantity`, `rate`, `tax_id`",
+          "message": "フィールド（`item_id`、`name`、`description`、`quantity`、`rate`、`tax_id`）を含む明細行のリスト"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目の説明"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "割引"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "割引額または割引率"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "この明細行に割引が適用されました"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "アイテムID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品目の識別子"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.display_name": {
+          "source": "Line item ID",
+          "message": "行アイテムID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.short_desc": {
+          "source": "ID of an existing line item to update",
+          "message": "更新する既存の明細項目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.bGluZV9pdGVtX2lk.desc": {
+          "source": "ID of an existing line item to update",
+          "message": "更新する既存の明細項目のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "明細行の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目の名前"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.display_name": {
+          "source": "Project ID",
+          "message": "プロジェクト ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.short_desc": {
+          "source": "Associated project",
+          "message": "関連プロジェクト"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.desc": {
+          "source": "The project ID this line item is associated with",
+          "message": "この行項目に関連するプロジェクトID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "アイテムの数量"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "料金"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "単価"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "このアイテムの単位あたりの価格"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "納税者番号"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "税率ID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "適用する税率のID"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "測定単位"
+        },
+        "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "単位（例：個、時間、kg）"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
           "message": "割引"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.ZGlzY291bnQ.short_desc": {
-          "source": "Discount amount",
-          "message": "割引額"
+          "source": "Discount amount or percentage",
+          "message": "割引額または割引率"
         },
         "app.Wm9ob0Jvb2tz.action.dXBkYXRlLXNhbGVzb3JkZXI.option.bm90ZXM.display_name": {
           "source": "Notes",

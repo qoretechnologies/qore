@@ -149,7 +149,7 @@ public class ZohoInvoiceRefundPaymentDataProvider inherits ZohoInvoiceDataProvid
             "amount": req.amount,
             "date": req.date.format("YYYY-MM-DD"),
         };
-        if (req.description) {
+        if (req.description.val()) {
             body.description = req.description;
         }
 

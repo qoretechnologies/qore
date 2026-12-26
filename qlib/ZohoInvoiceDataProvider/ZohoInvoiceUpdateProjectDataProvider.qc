@@ -77,7 +77,7 @@ public class ZohoInvoiceUpdateProjectDataProvider inherits ZohoInvoiceDataProvid
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInvoiceCreateProjectRequestDataType();
+        return new ZohoInvoiceUpdateProjectRequestDataType();
     }
 
     #! Returns the response type
@@ -87,11 +87,11 @@ public class ZohoInvoiceUpdateProjectDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = request_options.project_id ?? project_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "project_id is required for update operation";
-        }
-        hash<auto> response = doPut(sprintf("/projects/%s", id), req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("project_id",
+            (remove req.project_id) ?? request_options.project_id ?? project_id,
+            "update");
+        hash<auto> response = doPut("/projects/" + id, req, org_id);
         return response.project;
     }
 

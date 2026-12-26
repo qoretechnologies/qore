@@ -87,14 +87,16 @@ public class ZohoBooksUpdateInvoiceDataProvider inherits ZohoBooksDataProviderBa
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        # Extract invoice_id from request body, request_options, or constructor
-        string id = req.invoice_id ?? request_options.invoice_id ?? invoice_id;
-        if (!id) {
-            throw "ZOHOBOOKS-ERROR", "invoice_id is required for update operation";
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("invoice_id",
+            (remove req.invoice_id) ?? request_options.invoice_id ?? invoice_id,
+            "update");
+        # the API takes a number that it did not make itself only with this argument
+        string path = "/invoices/" + id;
+        if (req.invoice_number.val()) {
+            path += "?ignore_auto_number_generation=true";
         }
-        # Remove invoice_id from request body before sending to API
-        hash<auto> body = req - "invoice_id";
-        hash<auto> response = doPut(sprintf("/invoices/%s", id), body);
+        hash<auto> response = doPut(path, req, org_id);
         return response.invoice;
     }
 

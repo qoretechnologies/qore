@@ -77,7 +77,7 @@ public class ZohoInvoiceUpdateItemDataProvider inherits ZohoInvoiceDataProviderB
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInvoiceCreateItemRequestDataType();
+        return new ZohoInvoiceUpdateItemRequestDataType();
     }
 
     #! Returns the response type
@@ -87,11 +87,9 @@ public class ZohoInvoiceUpdateItemDataProvider inherits ZohoInvoiceDataProviderB
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = request_options.item_id ?? item_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "item_id is required for update operation";
-        }
-        hash<auto> response = doPut(sprintf("/items/%s", id), req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("item_id", (remove req.item_id) ?? request_options.item_id ?? item_id, "update");
+        hash<auto> response = doPut("/items/" + id, req, org_id);
         return response.item;
     }
 

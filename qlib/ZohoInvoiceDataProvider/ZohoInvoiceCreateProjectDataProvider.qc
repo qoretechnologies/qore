@@ -67,7 +67,8 @@ public class ZohoInvoiceCreateProjectDataProvider inherits ZohoInvoiceDataProvid
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> response = doPost("/projects", req);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/projects", req, org_id);
         return response.project;
     }
 

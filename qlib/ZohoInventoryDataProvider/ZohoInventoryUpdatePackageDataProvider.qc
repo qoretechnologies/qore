@@ -77,7 +77,7 @@ public class ZohoInventoryUpdatePackageDataProvider inherits ZohoInventoryDataPr
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryPackageUpdateDataType();
+        return new ZohoInventoryUpdatePackageRequestDataType();
     }
 
     #! Returns the response type
@@ -87,14 +87,12 @@ public class ZohoInventoryUpdatePackageDataProvider inherits ZohoInventoryDataPr
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = remove req.package_id ?? request_options.package_id ?? package_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "package_id is required for update operation";
-        }
-        hash<auto> body = req - "package_id";
-        hash<auto> response = doPut(sprintf("/packages/%s", id), body, org_id);
-        return response."package";
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("package_id",
+            (remove req.package_id) ?? request_options.package_id ?? package_id,
+            "update");
+        hash<auto> response = doPut("/packages/" + id, req, org_id);
+        return getAnsweredRecord(response, "package");
     }
 
     #! Returns static provider info

@@ -42,8 +42,8 @@
 
 #! The reply types of FreshBooks, Zoho Books, Zoho Inventory and Zoho Invoice take the services' replies (qore#10125)
 /** The services can add a field to a reply at any time, so every type of a reply accepts fields that it does not
-    name, in nested records as well; the request types still refuse them.  The identifiers of FreshBooks' replies are
-    soft integers.
+    name, in nested records as well; a request still refuses them.  A part of a Zoho request, such as a line item, can
+    have other fields of the API, too.  The identifiers of FreshBooks' replies are soft integers.
 */
 public class InvoicingAppRepliesTest inherits QUnit::Test {
     public {
@@ -72,7 +72,7 @@ public class InvoicingAppRepliesTest inherits QUnit::Test {
     }
 
     constructor() : Test("InvoicingAppRepliesTest", "1.0", \ARGV) {
-        addTestCase("every reply type accepts unknown fields, every request type refuses them", \walkTest());
+        addTestCase("every reply type accepts unknown fields, every request refuses them", \walkTest());
         addTestCase("whole example replies", \exampleReplyTest());
         addTestCase("identifiers and requests", \idAndRequestTest());
         set_return_value(main());
@@ -96,13 +96,16 @@ public class InvoicingAppRepliesTest inherits QUnit::Test {
             assertFalse(requests.hasKey(i.key), "reply type " + i.key + " is a request type too");
         }
         foreach hash<auto> i in (requests.pairIterator()) {
-            assertFalse(exists i.value.type.getDefaultOtherFieldType(), "request type " + i.key + " (" + i.value.loc + ")");
+            # a part of a request of the Zoho applications can have other fields of the API, too
+            bool part = i.value.loc =~ / request\// && i.value.type.className() =~ /^Zoho\w+RequestDataType$/;
+            assertEq(part, exists i.value.type.getDefaultOtherFieldType(),
+                "request type " + i.key + " (" + i.value.loc + ")");
         }
-        # the line items of an invoice are a reply type in the invoice of a reply, and a request type in a request
+        # the line items of an invoice have one type in a reply and another one in a request
         assertTrue(replies.hasKey("ZohoInvoice:ZohoInvoiceLineItemDataType"));
-        assertTrue(requests.hasKey("ZohoInvoice:ZohoInvoiceLineItemDataType(request)"));
+        assertTrue(requests.hasKey("ZohoInvoice:ZohoInvoiceInvoiceLineItemRequestDataType"));
         assertTrue(replies.hasKey("ZohoBooks:ZohoBooksLineItemDataType"));
-        assertTrue(requests.hasKey("ZohoBooks:ZohoBooksLineItemDataType(request)"));
+        assertTrue(requests.hasKey("ZohoBooks:ZohoBooksInvoiceLineItemRequestDataType"));
         # the anonymous response types of the actions
         assertTrue(replies.hasKey("ZohoInvoice:DeleteInvoiceResponse"));
         assertTrue(replies.hasKey("ZohoBooks:DeleteInvoiceResponse"));
@@ -146,10 +149,6 @@ public class InvoicingAppRepliesTest inherits QUnit::Test {
             return;
         }
         string name = app + ":" + (cls == "HashDataType" || cls =~ /ReplyDataType$/ ? type.getName() : cls);
-        # a type used in both: the line items, which are made for a request or for a reply
-        if (request && name =~ /LineItemDataType$/) {
-            name += "(request)";
-        }
         if (found{name}) {
             return;
         }
@@ -194,18 +193,20 @@ public class InvoicingAppRepliesTest inherits QUnit::Test {
         assertThrows("TYPE-VALUE-ERROR", \client_type.acceptsValue(), {"id": "not a number"});
         assertThrows("MISSING-VALUE-ERROR", \client_type.acceptsValue(), {"fname": "x"});
 
-        # requests still refuse fields that their types do not name, in nested records as well
+        # requests still refuse fields that their types do not name
         FreshBooksClientCreateDataType fb_create();
         assertEq("Ada", fb_create.acceptsValue({"account_id": "a2", "fname": "Ada"}).fname);
         assertThrows("TYPE-VALUE-ERROR", "invented", \fb_create.acceptsValue(), {"account_id": "a2", "fname": "Ada",
             "invented": 1});
         ZohoInvoiceCreateInvoiceRequestDataType zi_create();
-        hash<auto> req = {"customer_id": "982000000567001", "line_items": ({"name": "Hard Drive", "rate": 120.0,
-            "quantity": 1.0, "account_id": "982000000000388"},)};
+        hash<auto> req = {"customer_id": "982000000567001", "date": "2026-12-26",
+            "line_items": ({"item_id": "982000000030049", "name": "Hard Drive", "rate": 120.0, "quantity": 1.0,
+                "account_id": "982000000000388"},)};
         assertEq("982000000567001", zi_create.acceptsValue(req).customer_id);
         assertThrows("TYPE-VALUE-ERROR", "invented", \zi_create.acceptsValue(), req + {"invented": 1});
+        # a line item of a request can have other fields of the API, too
         req.line_items[0].invented = 1;
-        assertThrows("TYPE-VALUE-ERROR", "invented", \zi_create.acceptsValue(), req);
+        assertEq(1, zi_create.acceptsValue(req).line_items[0].invented);
         # the line items of a reply accept them
         assertEq(1, new ZohoInvoiceLineItemDataType(True).acceptsValue(req.line_items[0]).invented);
         assertThrows("TYPE-VALUE-ERROR", "invented", \(new ZohoInvoiceLineItemDataType()).acceptsValue(),

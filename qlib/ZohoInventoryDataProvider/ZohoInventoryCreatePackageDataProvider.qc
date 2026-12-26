@@ -57,7 +57,7 @@ public class ZohoInventoryCreatePackageDataProvider inherits ZohoInventoryDataPr
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryPackageCreateDataType();
+        return new ZohoInventoryCreatePackageRequestDataType();
     }
 
     #! Returns the response type
@@ -67,9 +67,11 @@ public class ZohoInventoryCreatePackageDataProvider inherits ZohoInventoryDataPr
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        hash<auto> response = doPost("/packages", req, org_id);
-        return response."package";
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        # the API takes this ID in the address
+        string path = "/packages?salesorder_id=" + getPathId("salesorder_id", remove req.salesorder_id, "create");
+        hash<auto> response = doPost(path, req, org_id);
+        return getAnsweredRecord(response, "package");
     }
 
     #! Returns static provider info

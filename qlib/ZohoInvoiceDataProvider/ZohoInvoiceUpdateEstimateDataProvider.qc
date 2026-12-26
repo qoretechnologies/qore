@@ -77,7 +77,7 @@ public class ZohoInvoiceUpdateEstimateDataProvider inherits ZohoInvoiceDataProvi
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInvoiceCreateEstimateRequestDataType();
+        return new ZohoInvoiceUpdateEstimateRequestDataType();
     }
 
     #! Returns the response type
@@ -87,11 +87,16 @@ public class ZohoInvoiceUpdateEstimateDataProvider inherits ZohoInvoiceDataProvi
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = request_options.estimate_id ?? estimate_id;
-        if (!id) {
-            throw "ZOHOINVOICE-ERROR", "estimate_id is required for update operation";
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("estimate_id",
+            (remove req.estimate_id) ?? request_options.estimate_id ?? estimate_id,
+            "update");
+        # the API takes a number that it did not make itself only with this argument
+        string path = "/estimates/" + id;
+        if (req.estimate_number.val()) {
+            path += "?ignore_auto_number_generation=true";
         }
-        hash<auto> response = doPut(sprintf("/estimates/%s", id), req);
+        hash<auto> response = doPut(path, req, org_id);
         return response.estimate;
     }
 

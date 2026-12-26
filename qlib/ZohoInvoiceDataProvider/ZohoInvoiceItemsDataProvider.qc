@@ -49,7 +49,8 @@ public class ZohoInvoiceItemsDataProvider inherits ZohoInvoiceDataProviderBase {
                 "display_name": "Organization",
                 "short_desc": "Zoho Invoice organization",
                 "type": AbstractDataProviderType::get(SoftStringOrNothingType),
-                "desc": "The Zoho Invoice organization ID (handled automatically by REST client)",
+                "desc": "The ID of the Zoho Invoice organization whose records are returned; if there is none, that of "
+                    "the REST client is used. A search for one record requires one of them",
             },
             "item_id": <DataProviderOptionInfo>{
                 "display_name": "Item ID",
@@ -112,7 +113,8 @@ public class ZohoInvoiceItemsDataProvider inherits ZohoInvoiceDataProviderBase {
     #! Returns an iterator for records matching the search criteria
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        # the ID is given for one record (DPAT_FIND_SINGLE); without a value, no other record may be returned
+        # a search with the key of the ID is for one record (DPAT_FIND_SINGLE): an ID without a value is refused, so
+        # that no other record is returned; without the key, it is a search for all records
         if (search_options.hasKey("item_id")) {
             string id = getPathId("item_id", search_options.item_id, "get");
             hash<auto> response = doGet(sprintf("/items/%s", id), NOTHING,

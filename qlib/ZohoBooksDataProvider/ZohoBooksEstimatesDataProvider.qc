@@ -43,9 +43,13 @@ public class ZohoBooksCreateEstimateDataProvider inherits ZohoBooksDataProviderB
     public { const ProviderInfo = <DataProviderInfo>{"name": "create-estimate", "desc": "Creates an estimate", "type": "ZohoBooksCreateEstimateDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "create-estimate"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksCreateEstimateRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksEstimateDataType(); }
-    private auto doRequestImpl(auto req, *hash<auto> request_options) { return doPost("/estimates", req).estimate; }
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/estimates", req, org_id);
+        return response.estimate;
+    }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
 
@@ -53,12 +57,13 @@ public class ZohoBooksUpdateEstimateDataProvider inherits ZohoBooksDataProviderB
     public { const ProviderInfo = <DataProviderInfo>{"name": "update-estimate", "desc": "Updates an estimate", "type": "ZohoBooksUpdateEstimateDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "update-estimate"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksUpdateEstimateRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksEstimateDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.estimate_id ?? request_options.estimate_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "estimate_id required";
-        return doPut(sprintf("/estimates/%s", id), req).estimate;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("estimate_id", (remove req.estimate_id) ?? request_options.estimate_id, "update");
+        hash<auto> response = doPut("/estimates/" + id, req, org_id);
+        return response.estimate;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
@@ -67,12 +72,16 @@ public class ZohoBooksGetEstimateDataProvider inherits ZohoBooksDataProviderBase
     public { const ProviderInfo = <DataProviderInfo>{"name": "get-estimate", "desc": "Gets an estimate", "type": "ZohoBooksGetEstimateDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "get-estimate"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new ZohoBooksRecordRequestDataType("ZohoBooksGetEstimateRequest", "estimate_id", "Estimate ID",
+            "The estimate to retrieve");
+    }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksEstimateDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.estimate_id ?? request_options.estimate_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "estimate_id required";
-        return doGet(sprintf("/estimates/%s", id)).estimate;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("estimate_id", req.estimate_id ?? request_options.estimate_id, "get");
+        hash<auto> response = doGet("/estimates/" + id, NOTHING, org_id);
+        return response.estimate;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }

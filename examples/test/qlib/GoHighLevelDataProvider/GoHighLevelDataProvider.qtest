@@ -270,6 +270,38 @@ public class GoHighLevelDataProviderTest inherits QUnit::Test {
         assertEq(({"id": "c1", "firstName": "Jane"},), recs);
         assertEq(2, handler.requests.size());
 
+        # an action that creates or updates a contact sends each option of its form
+        hash<auto> values = {
+            "firstName": "Jane", "lastName": "Doe", "email": "jane@example.com", "tags": ("new",), "dnd": True,
+            "customFields": ({"id": "f1", "field_value": "gold"}, {"id": "f2", "field_value": 5}),
+        };
+        foreach string name in ("create-contact", "update-contact") {
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+                GoHighLevelDataProvider::AppName, name);
+            hash<auto> options = name == "update-contact" ? {"contact_id": "c1"} : {};
+            assertEq((), (select keys options + keys values, !action.options{$1}),
+                name + ": the form has the options");
+            AbstractDataProvider prov = contacts.getChildProviderEx(name.split("-")[0]);
+            hash<string, AbstractDataField> fields = prov.getRequestType().getFields();
+            assertEq((), (select keys action.options, !fields{$1}), name + ": the request takes each option");
+            handler.requests = ();
+            prov.doRequest(options + values);
+            assertEq(1, handler.requests.size(), name);
+            assertEq(name == "update-contact" ? "PUT" : "POST", handler.requests[0].method, name);
+            assertEq(name == "update-contact" ? "contacts/c1" : "contacts", handler.requests[0].path.split("?")[0],
+                name);
+            assertEq(values, handler.requests[0].body - "locationId", name);
+            # one custom field that is not in a list
+            handler.requests = ();
+            prov.doRequest(options + {"firstName": "Jane", "customFields": values.customFields[0]});
+            assertEq((values.customFields[0],), handler.requests[0].body.customFields, name);
+            # a custom field without its ID
+            handler.requests = ();
+            assertThrows("TYPE-VALUE-ERROR", "MISSING-VALUE-ERROR", \prov.doRequest(),
+                options + {"customFields": ({"field_value": 1},)});
+            assertEq((), handler.requests, name + ": nothing is sent");
+        }
+
         # an error response is raised with the response
         handler.requests = ();
         try {

@@ -43,9 +43,13 @@ public class ZohoBooksCreateSalesOrderDataProvider inherits ZohoBooksDataProvide
     public { const ProviderInfo = <DataProviderInfo>{"name": "create-salesorder", "desc": "Creates a sales order", "type": "ZohoBooksCreateSalesOrderDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "create-salesorder"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksCreateSalesorderRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksSalesOrderDataType(); }
-    private auto doRequestImpl(auto req, *hash<auto> request_options) { return doPost("/salesorders", req).salesorder; }
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        hash<auto> response = doPost("/salesorders", req, org_id);
+        return response.salesorder;
+    }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
 
@@ -53,12 +57,13 @@ public class ZohoBooksUpdateSalesOrderDataProvider inherits ZohoBooksDataProvide
     public { const ProviderInfo = <DataProviderInfo>{"name": "update-salesorder", "desc": "Updates a sales order", "type": "ZohoBooksUpdateSalesOrderDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "update-salesorder"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() { return new ZohoBooksUpdateSalesorderRequestDataType(); }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksSalesOrderDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.salesorder_id ?? request_options.salesorder_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "salesorder_id required";
-        return doPut(sprintf("/salesorders/%s", id), req).salesorder;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("salesorder_id", (remove req.salesorder_id) ?? request_options.salesorder_id, "update");
+        hash<auto> response = doPut("/salesorders/" + id, req, org_id);
+        return response.salesorder;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
@@ -67,12 +72,15 @@ public class ZohoBooksDeleteSalesOrderDataProvider inherits ZohoBooksDataProvide
     public { const ProviderInfo = <DataProviderInfo>{"name": "delete-salesorder", "desc": "Deletes a sales order", "type": "ZohoBooksDeleteSalesOrderDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "delete-salesorder"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
-    private *AbstractDataProviderType getResponseTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new ZohoBooksRecordRequestDataType("ZohoBooksDeleteSalesOrderRequest", "salesorder_id",
+            "Sales order ID", "The sales order to delete");
+    }
+    private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksMessageDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.salesorder_id ?? request_options.salesorder_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "salesorder_id required";
-        return doDelete(sprintf("/salesorders/%s", id));
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("salesorder_id", req.salesorder_id ?? request_options.salesorder_id, "delete");
+        return doDelete("/salesorders/" + id, org_id);
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }
@@ -81,12 +89,16 @@ public class ZohoBooksGetSalesOrderDataProvider inherits ZohoBooksDataProviderBa
     public { const ProviderInfo = <DataProviderInfo>{"name": "get-salesorder", "desc": "Gets a sales order", "type": "ZohoBooksGetSalesOrderDataProvider", "supports_request": True}; }
     constructor(ZohoBooksRestClient::ZohoBooksRestClientIo rest) : ZohoBooksDataProviderBase(rest) {}
     string getName() { return "get-salesorder"; }
-    private *AbstractDataProviderType getRequestTypeImpl() { return AbstractDataProviderTypeMap."hash"; }
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return new ZohoBooksRecordRequestDataType("ZohoBooksGetSalesOrderRequest", "salesorder_id", "Sales order ID",
+            "The sales order to retrieve");
+    }
     private *AbstractDataProviderType getResponseTypeImpl() { return new ZohoBooksSalesOrderDataType(); }
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.salesorder_id ?? request_options.salesorder_id;
-        if (!id) throw "ZOHOBOOKS-ERROR", "salesorder_id required";
-        return doGet(sprintf("/salesorders/%s", id)).salesorder;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("salesorder_id", req.salesorder_id ?? request_options.salesorder_id, "get");
+        hash<auto> response = doGet("/salesorders/" + id, NOTHING, org_id);
+        return response.salesorder;
     }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 }

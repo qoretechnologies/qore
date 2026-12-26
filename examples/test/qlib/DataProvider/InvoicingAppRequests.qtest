@@ -50,6 +50,9 @@ class InvoicingServiceHandler inherits AbstractHttpRequestHandler {
     public {
         #! the requests received
         list<hash<auto>> requests = ();
+
+        #! the answer to all requests instead of the one with the address of the request
+        *hash<auto> answer;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -64,6 +67,13 @@ class InvoicingServiceHandler inherits AbstractHttpRequestHandler {
             "organization": hdr."x-com-zoho-invoice-organizationid",
             "body": body ? parse_json(body.toString()) : NOTHING,
         };
+        if (answer) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(answer),
+            };
+        }
         # the ID is returned with the name of the record, as the services do
         hash<auto> rv = {"code": 0, "message": "done"};
         # each organization has records of its own: their IDs end with the organization's ID
@@ -73,7 +83,7 @@ class InvoicingServiceHandler inherits AbstractHttpRequestHandler {
             string organization = (query =~ x/organization_id=([^&]*)/)[0] ?? "none";
             rv{records.name} = ({records.id: "460000-" + organization},);
         }
-        if (hdr.method == "GET" || hdr.method == "PUT") {
+        if (hdr.method != "DELETE") {
             rv += map {$1: {"answer": path}}, InvoicingAppRequestsTest::RecordNames;
             rv.response.result = map {$1: {"answer": path}}, InvoicingAppRequestsTest::RecordNames;
         }
@@ -85,15 +95,16 @@ class InvoicingServiceHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-/** Sends the requests of 57 actions of FreshBooks, Zoho Books, Zoho Inventory, and Zoho Invoice that address one
-    record to a local server: each action gets its option values as an application passes them (qore#10125)
+/** Sends the requests of the actions of FreshBooks, Zoho Books, Zoho Inventory, and Zoho Invoice that address one
+    record, and of those that create a record, to a local server: each action gets its option values as an application
+    passes them (qore#10125)
 */
 public class InvoicingAppRequestsTest inherits QUnit::Test {
     public {
         #! The keys that a record has in the answers
         const RecordNames = (
-            "client", "contact", "contact_person", "estimate", "expense", "inventory_adjustment", "invoice", "item",
-            "group_info", "item_group", "package", "payment", "project", "purchaseorder", "salesorder",
+            "bill", "client", "contact", "contact_person", "estimate", "expense", "inventory_adjustment", "invoice",
+            "item", "group_info", "item_group", "package", "payment", "project", "purchaseorder", "salesorder",
             "recurring_expense", "recurring_invoice", "service", "shipmentorder", "shipment_order",
         );
 
@@ -174,7 +185,10 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 "delete-service": ({"business_id": "b2", "id": 7}, "DELETE", "comments/business/b2/service/7"),
             },
             "ZohoBooks": {
+                "delete-bill": ({"bill_id": "b7"}, "DELETE", "books/v3/bills/b7"),
                 "delete-invoice": ({"invoice_id": "v7"}, "DELETE", "books/v3/invoices/v7"),
+                "delete-payment": ({"payment_id": "y7"}, "DELETE", "books/v3/customerpayments/y7"),
+                "delete-salesorder": ({"salesorder_id": "s7"}, "DELETE", "books/v3/salesorders/s7"),
                 "email-invoice": ({
                     "invoice_id": "v7",
                     "to_mail_ids": ("ada@example.com", "bob@example.com"),
@@ -185,7 +199,15 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                     "subject": "Your invoice",
                     "body": "Hello",
                 }),
+                "get-bill": ({"bill_id": "b7"}, "GET", "books/v3/bills/b7"),
+                "get-contact": ({"contact_id": "c7"}, "GET", "books/v3/contacts/c7"),
+                "get-estimate": ({"estimate_id": "e7"}, "GET", "books/v3/estimates/e7"),
+                "get-expense": ({"expense_id": "x7"}, "GET", "books/v3/expenses/x7"),
                 "get-invoice": ({"invoice_id": "v7"}, "GET", "books/v3/invoices/v7"),
+                "get-item": ({"item_id": "i7"}, "GET", "books/v3/items/i7"),
+                "get-payment": ({"payment_id": "y7"}, "GET", "books/v3/customerpayments/y7"),
+                "get-purchaseorder": ({"purchaseorder_id": "u7"}, "GET", "books/v3/purchaseorders/u7"),
+                "get-salesorder": ({"salesorder_id": "s7"}, "GET", "books/v3/salesorders/s7"),
             },
             "ZohoInventory": {
                 "delete-contact": ({"contact_id": "c7"}, "DELETE", "inventory/v1/contacts/c7"),
@@ -268,6 +290,680 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 }),
             },
         };
+
+        #! The actions that create or update a record: a value for each option of the form, and the request
+        /** The body of the request has the values as they are here, without the IDs that are in the address; those
+            are the fourth element, and the fifth is what the address has before the organization
+        */
+        const WriteActions = {
+            "ZohoBooks": {
+                "create-bill": ({
+                    "vendor_id": "vi7",
+                    "bill_number": "Bill number A",
+                    "date": "2026-12-26",
+                    "due_date": "2027-01-25",
+                    "reference_number": "Reference number A",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "account_id": "ai7",
+                            "quantity": 12.5, "rate": 12.5, "unit": "Unit A", "tax_id": "ti7",
+                        },
+                    ),
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                }, "POST", "books/v3/bills"),
+                "create-contact": ({
+                    "contact_name": "Contact name A",
+                    "contact_type": "customer",
+                    "company_name": "Company name A",
+                    "contact_persons": (
+                        {
+                            "salutation": "Salutation A", "first_name": "First name A", "last_name": "Last name A",
+                            "email": "ada@example.com", "phone": "Phone A", "mobile": "Mobile A",
+                            "designation": "Designation A", "department": "Department A", "is_primary_contact": True,
+                        },
+                    ),
+                    "website": "https://example.com/",
+                    "billing_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State A", "zip": "ZIP A", "country": "Country A",
+                        "phone": "Phone A", "fax": "Fax A",
+                    },
+                    "shipping_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State A", "zip": "ZIP A", "country": "Country A",
+                        "phone": "Phone A", "fax": "Fax A",
+                    },
+                    "payment_terms": 3,
+                    "currency_id": "ci7",
+                    "notes": "Notes A",
+                }, "POST", "books/v3/contacts"),
+                "create-estimate": ({
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 12.5,
+                            "rate": 12.5, "unit": "Unit A", "discount": "10%", "tax_id": "ti7",
+                        },
+                    ),
+                    "date": "2026-12-26",
+                    "expiry_date": "2027-01-31",
+                    "discount": "10%",
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                    "reference_number": "Reference number A",
+                }, "POST", "books/v3/estimates"),
+                "create-expense": ({
+                    "account_id": "ai7",
+                    "paid_through_account_id": "ptai7",
+                    "date": "2026-12-26",
+                    "amount": 12.5,
+                    "description": "Description A",
+                    "vendor_id": "vi7",
+                    "reference_number": "Reference number A",
+                    "is_billable": True,
+                    "customer_id": "ci7",
+                }, "POST", "books/v3/expenses"),
+                "create-invoice": ({
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 12.5,
+                            "rate": 12.5, "unit": "Unit A", "discount": "10%", "tax_id": "ti7", "project_id": "pi7",
+                        },
+                        {"item_id": "ii8"},
+                    ),
+                    "date": "2026-12-26",
+                    "due_date": "2027-01-25",
+                    "reference_number": "Reference number A",
+                    "payment_terms": 3,
+                    "discount": "10%",
+                    "discount_type": "entity_level",
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                    "salesperson_name": "Salesperson A",
+                    "template_id": "ti7",
+                    "invoice_number": "Invoice number A",
+                    "is_discount_before_tax": True,
+                    "shipping_charge": 12.5,
+                    "adjustment": 12.5,
+                    "adjustment_description": "Adjustment description A",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "POST", "books/v3/invoices", NOTHING, "ignore_auto_number_generation=true"),
+                "create-item": ({
+                    "name": "Item name A",
+                    "rate": 12.5,
+                    "description": "Description A",
+                    "sku": "SKU A",
+                    "product_type": "goods",
+                    "is_taxable": True,
+                    "tax_id": "ti7",
+                }, "POST", "books/v3/items"),
+                "create-payment": ({
+                    "customer_id": "ci7",
+                    "payment_mode": "cash",
+                    "amount": 12.5,
+                    "date": "2026-12-26",
+                    "invoices": (
+                        {"invoice_id": "ii7", "amount_applied": 12.5},
+                        {"invoice_id": "ii8", "amount_applied": 7.25},
+                    ),
+                    "reference_number": "Reference number A",
+                    "description": "Description A",
+                    "account_id": "ai7",
+                }, "POST", "books/v3/customerpayments"),
+                "create-salesorder": ({
+                    "customer_id": "ci7",
+                    "date": "2026-12-26",
+                    "shipment_date": "2027-01-02",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 12.5,
+                            "rate": 12.5, "unit": "Unit A", "discount": "10%", "tax_id": "ti7", "project_id": "pi7",
+                        },
+                    ),
+                    "discount": "10%",
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                    "reference_number": "Reference number A",
+                    "delivery_method": "Delivery method A",
+                }, "POST", "books/v3/salesorders"),
+                "update-bill": ({
+                    "bill_id": "bi9",
+                    "vendor_id": "vi7",
+                    "bill_number": "Bill number A",
+                    "date": "2026-12-26",
+                    "due_date": "2027-01-25",
+                    "reference_number": "Reference number A",
+                    "line_items": (
+                        {
+                            "line_item_id": "lii7", "item_id": "ii7", "name": "Name A",
+                            "description": "Description A", "account_id": "ai7", "quantity": 12.5, "rate": 12.5,
+                            "unit": "Unit A", "tax_id": "ti7",
+                        },
+                    ),
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                }, "PUT", "books/v3/bills/bi9", "bill_id"),
+                "update-contact": ({
+                    "contact_id": "ci9",
+                    "contact_name": "Contact name A",
+                    "contact_type": "customer",
+                    "company_name": "Company name A",
+                    "contact_persons": (
+                        {
+                            "contact_person_id": "cpi7", "salutation": "Salutation A", "first_name": "First name A",
+                            "last_name": "Last name A", "email": "ada@example.com", "phone": "Phone A",
+                            "mobile": "Mobile A", "designation": "Designation A", "department": "Department A",
+                            "is_primary_contact": True,
+                        },
+                    ),
+                    "website": "https://example.com/",
+                    "billing_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State A", "zip": "ZIP A", "country": "Country A",
+                        "phone": "Phone A", "fax": "Fax A",
+                    },
+                    "shipping_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State A", "zip": "ZIP A", "country": "Country A",
+                        "phone": "Phone A", "fax": "Fax A",
+                    },
+                    "payment_terms": 3,
+                    "currency_id": "ci7",
+                    "notes": "Notes A",
+                }, "PUT", "books/v3/contacts/ci9", "contact_id"),
+                "update-estimate": ({
+                    "estimate_id": "ei9",
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "line_item_id": "lii7", "item_id": "ii7", "name": "Name A",
+                            "description": "Description A", "quantity": 12.5, "rate": 12.5, "unit": "Unit A",
+                            "discount": "10%", "tax_id": "ti7",
+                        },
+                    ),
+                    "date": "2026-12-26",
+                    "expiry_date": "2027-01-31",
+                    "discount": "10%",
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                    "reference_number": "Reference number A",
+                }, "PUT", "books/v3/estimates/ei9", "estimate_id"),
+                "update-expense": ({
+                    "expense_id": "ei9",
+                    "account_id": "ai7",
+                    "paid_through_account_id": "ptai7",
+                    "date": "2026-12-26",
+                    "amount": 12.5,
+                    "description": "Description A",
+                    "vendor_id": "vi7",
+                    "reference_number": "Reference number A",
+                    "is_billable": True,
+                    "customer_id": "ci7",
+                }, "PUT", "books/v3/expenses/ei9", "expense_id"),
+                "update-invoice": ({
+                    "invoice_id": "ii9",
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 12.5,
+                            "rate": 12.5, "unit": "Unit A", "discount": "10%", "tax_id": "ti7", "project_id": "pi7",
+                        },
+                        {"item_id": "ii8"},
+                    ),
+                    "date": "2026-12-26",
+                    "due_date": "2027-01-25",
+                    "reference_number": "Reference number A",
+                    "payment_terms": 3,
+                    "discount": "10%",
+                    "discount_type": "entity_level",
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                    "salesperson_name": "Salesperson A",
+                    "template_id": "ti7",
+                    "invoice_number": "Invoice number A",
+                    "is_discount_before_tax": True,
+                    "shipping_charge": 12.5,
+                    "adjustment": 12.5,
+                    "adjustment_description": "Adjustment description A",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "PUT", "books/v3/invoices/ii9", "invoice_id", "ignore_auto_number_generation=true"),
+                "update-payment": ({
+                    "payment_id": "pi9",
+                    "customer_id": "ci7",
+                    "payment_mode": "cash",
+                    "amount": 12.5,
+                    "date": "2026-12-26",
+                    "invoices": (
+                        {"invoice_id": "ii7", "amount_applied": 12.5},
+                        {"invoice_id": "ii8", "amount_applied": 7.25},
+                    ),
+                    "reference_number": "Reference number A",
+                    "description": "Description A",
+                    "account_id": "ai7",
+                }, "PUT", "books/v3/customerpayments/pi9", "payment_id"),
+                "update-salesorder": ({
+                    "salesorder_id": "si9",
+                    "customer_id": "ci7",
+                    "date": "2026-12-26",
+                    "shipment_date": "2027-01-02",
+                    "line_items": (
+                        {
+                            "line_item_id": "lii7", "item_id": "ii7", "name": "Name A",
+                            "description": "Description A", "quantity": 12.5, "rate": 12.5, "unit": "Unit A",
+                            "discount": "10%", "tax_id": "ti7", "project_id": "pi7",
+                        },
+                    ),
+                    "discount": "10%",
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                    "reference_number": "Reference number A",
+                    "delivery_method": "Delivery method A",
+                }, "PUT", "books/v3/salesorders/si9", "salesorder_id"),
+            },
+            "ZohoInventory": {
+                "create-invoice": ({
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 12.5,
+                            "rate": 12.5, "unit": "Unit A", "discount": "10%", "tax_id": "ti7",
+                            "salesorder_item_id": "sii7",
+                        },
+                    ),
+                    "invoice_number": "Invoice number A",
+                    "date": "2026-12-26",
+                    "due_date": "2027-01-25",
+                    "payment_terms": 3,
+                    "discount": "10%",
+                    "shipping_charge": 12.5,
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                    "reference_number": "Reference number A",
+                }, "POST", "inventory/v1/invoices", NOTHING, "ignore_auto_number_generation=true"),
+                "create-item": ({
+                    "name": "Name A",
+                    "rate": 12.5,
+                    "description": "Description A",
+                    "sku": "SKU A",
+                    "unit": "Unit A",
+                    "item_type": "inventory",
+                    "purchase_rate": 12.5,
+                    "purchase_description": "Purchase description A",
+                    "purchase_account_id": "pai7",
+                    "inventory_account_id": "iai7",
+                    "reorder_level": 12.5,
+                    "vendor_id": "vi7",
+                }, "POST", "inventory/v1/items"),
+                "create-package": ({
+                    "salesorder_id": "si7",
+                    "date": "2026-12-26",
+                    "line_items": ({"so_line_item_id": "slii7", "quantity": 12.5},),
+                    "notes": "Notes A",
+                    "package_number": "Package number A",
+                }, "POST", "inventory/v1/packages", "salesorder_id", "salesorder_id=si7"),
+                "create-shipment-order": ({
+                    "shipment_number": "Shipment number A",
+                    "date": "2026-12-26",
+                    "delivery_method": "Delivery method A",
+                    "salesorder_id": "si7",
+                    "package_ids": ("pi7", "pi8"),
+                    "tracking_number": "Tracking number A",
+                    "shipping_charge": 12.5,
+                    "notes": "Notes A",
+                }, "POST", "inventory/v1/shipmentorders",
+                    ("package_ids", "salesorder_id"), "package_ids=pi7,pi8&salesorder_id=si7"),
+                "update-contact-person": ({
+                    "contact_person_id": "cpi9",
+                    "contact_id": "ci7",
+                    "first_name": "First name A",
+                    "last_name": "Last name A",
+                    "salutation": "Salutation A",
+                    "email": "ada@example.com",
+                    "phone": "Phone A",
+                    "mobile": "Mobile A",
+                    "designation": "Designation A",
+                    "department": "Department A",
+                }, "PUT", "inventory/v1/contacts/contactpersons/cpi9", "contact_person_id"),
+                "update-package": ({
+                    "package_id": "pi9",
+                    "date": "2026-12-26",
+                    "line_items": ({"line_item_id": "lii7", "so_line_item_id": "slii7", "quantity": 12.5},),
+                    "notes": "Notes A",
+                    "package_number": "Package number A",
+                }, "PUT", "inventory/v1/packages/pi9", "package_id"),
+                "update-shipment-order": ({
+                    "shipment_id": "si9",
+                    "shipment_number": "Shipment number A",
+                    "date": "2026-12-26",
+                    "delivery_method": "Delivery method A",
+                    "salesorder_id": "si7",
+                    "package_ids": ("pi7", "pi8"),
+                    "tracking_number": "Tracking number A",
+                    "shipping_charge": 12.5,
+                    "notes": "Notes A",
+                }, "PUT", "inventory/v1/shipmentorders/si9",
+                    ("shipment_id", "package_ids", "salesorder_id"), "package_ids=pi7,pi8&salesorder_id=si7"),
+            },
+            "ZohoInvoice": {
+                "create-contact": ({
+                    "contact_name": "Contact name A",
+                    "company_name": "Company name A",
+                    "contact_persons": (
+                        {
+                            "salutation": "Salutation A", "first_name": "First name A", "last_name": "Last name A",
+                            "email": "ada@example.com", "phone": "Phone A", "mobile": "Mobile A",
+                            "is_primary_contact": True,
+                        },
+                    ),
+                    "website": "https://example.com/",
+                    "billing_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State A", "zip": "ZIP A", "country": "Country A",
+                        "phone": "Phone A", "fax": "Fax A",
+                    },
+                    "payment_terms": 3,
+                    "notes": "Notes A",
+                    "currency_id": "ci7",
+                    "shipping_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State A", "zip": "ZIP A", "country": "Country A",
+                        "phone": "Phone A", "fax": "Fax A",
+                    },
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "POST", "invoice/v3/contacts"),
+                "create-estimate": ({
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 12.5,
+                            "rate": 12.5, "unit": "Unit A", "discount": "10%", "tax_id": "ti7",
+                        },
+                        {"item_id": "ii8", "quantity": 7.25, "rate": 7.25},
+                    ),
+                    "date": "2026-12-26",
+                    "expiry_date": "2027-01-31",
+                    "reference_number": "Reference number A",
+                    "discount": "10%",
+                    "discount_type": "entity_level",
+                    "notes": "Notes A",
+                    "terms": "Terms & conditions A",
+                    "salesperson_name": "Salesperson A",
+                    "template_id": "ti7",
+                    "estimate_number": "Estimate number A",
+                    "project_id": "pi7",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "POST", "invoice/v3/estimates", NOTHING, "ignore_auto_number_generation=true"),
+                "create-expense": ({
+                    "account_id": "ai7",
+                    "amount": 12.5,
+                    "reference_number": "Reference number A",
+                    "date": "2026-12-26",
+                    "description": "Description A",
+                    "customer_id": "ci7",
+                    "project_id": "pi7",
+                    "tax_id": "ti7",
+                    "is_billable": True,
+                    "currency_id": "ci7",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "POST", "invoice/v3/expenses"),
+                "create-invoice": ({
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 12.5,
+                            "rate": 12.5, "unit": "Unit A", "discount": "10%", "tax_id": "ti7", "project_id": "pi7",
+                        },
+                        {"item_id": "ii8", "quantity": 7.25, "rate": 7.25},
+                    ),
+                    "date": "2026-12-26",
+                    "due_date": "2027-01-25",
+                    "reference_number": "Reference number A",
+                    "payment_terms": 3,
+                    "discount": "10%",
+                    "discount_type": "entity_level",
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                    "salesperson_name": "Salesperson A",
+                    "template_id": "ti7",
+                    "project_id": "pi7",
+                    "invoice_number": "Invoice number A",
+                    "is_discount_before_tax": True,
+                    "shipping_charge": 12.5,
+                    "adjustment": 12.5,
+                    "adjustment_description": "Adjustment description A",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "POST", "invoice/v3/invoices", NOTHING, "ignore_auto_number_generation=true"),
+                "create-item": ({
+                    "name": "Item name A",
+                    "rate": 12.5,
+                    "description": "Description A",
+                    "sku": "SKU A",
+                    "tax_id": "ti7",
+                    "product_type": "goods",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "POST", "invoice/v3/items"),
+                "create-payment": ({
+                    "customer_id": "ci7",
+                    "payment_mode": "cash",
+                    "amount": 12.5,
+                    "date": "2026-12-26",
+                    "invoices": (
+                        {"invoice_id": "ii7", "amount_applied": 12.5},
+                        {"invoice_id": "ii8", "amount_applied": 7.25},
+                    ),
+                    "description": "Description A",
+                    "reference_number": "Reference number A",
+                    "bank_charges": 12.5,
+                    "exchange_rate": 12.5,
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "POST", "invoice/v3/customerpayments"),
+                "create-project": ({
+                    "project_name": "Project name A",
+                    "customer_id": "ci7",
+                    "billing_type": "fixed_cost_for_project",
+                    "user_id": "ui7",
+                    "description": "Description A",
+                    "rate": "Rate A",
+                    "budget_type": "total_project_cost",
+                    "budget_hours": "Budget hours A",
+                    "budget_amount": "Budget amount A",
+                }, "POST", "invoice/v3/projects"),
+                "create-recurring-expense": ({
+                    "account_id": "ai7",
+                    "recurrence_name": "Profile name A",
+                    "start_date": "2026-12-26",
+                    "recurrence_frequency": "days",
+                    "repeat_every": "Interval count A",
+                    "amount": 12.5,
+                    "end_date": "2027-12-26",
+                    "customer_id": "ci7",
+                    "project_id": "pi7",
+                    "tax_id": "ti7",
+                    "is_billable": True,
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "POST", "invoice/v3/recurringexpenses"),
+                "create-recurring-invoice": ({
+                    "customer_id": "ci7",
+                    "recurrence_name": "Profile name A",
+                    "recurrence_frequency": "days",
+                    "repeat_every": 3,
+                    "start_date": "2026-12-26",
+                    "end_date": "2027-12-26",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 3,
+                            "rate": 12.5, "discount": "10%", "tax_id": "ti7", "project_id": "pi7",
+                        },
+                    ),
+                    "reference_number": "Reference number A",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "POST", "invoice/v3/recurringinvoices"),
+                "update-contact": ({
+                    "contact_id": "ci9",
+                    "contact_name": "Contact name A",
+                    "company_name": "Company name A",
+                    "contact_persons": (
+                        {
+                            "salutation": "Salutation A", "first_name": "First name A", "last_name": "Last name A",
+                            "email": "ada@example.com", "phone": "Phone A", "mobile": "Mobile A",
+                            "is_primary_contact": True,
+                        },
+                    ),
+                    "website": "https://example.com/",
+                    "billing_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State A", "zip": "ZIP A", "country": "Country A",
+                        "phone": "Phone A", "fax": "Fax A",
+                    },
+                    "payment_terms": 3,
+                    "notes": "Notes A",
+                    "currency_id": "ci7",
+                    "shipping_address": {
+                        "attention": "Attention to A", "address": "Address A", "street2": "Street 2 A",
+                        "city": "City A", "state": "State A", "zip": "ZIP A", "country": "Country A",
+                        "phone": "Phone A", "fax": "Fax A",
+                    },
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "PUT", "invoice/v3/contacts/ci9", "contact_id"),
+                "update-estimate": ({
+                    "estimate_id": "ei9",
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 12.5,
+                            "rate": 12.5, "unit": "Unit A", "discount": "10%", "tax_id": "ti7",
+                        },
+                        {"item_id": "ii8", "quantity": 7.25, "rate": 7.25},
+                    ),
+                    "date": "2026-12-26",
+                    "expiry_date": "2027-01-31",
+                    "reference_number": "Reference number A",
+                    "discount": "10%",
+                    "discount_type": "entity_level",
+                    "notes": "Notes A",
+                    "terms": "Terms & conditions A",
+                    "salesperson_name": "Salesperson A",
+                    "template_id": "ti7",
+                    "estimate_number": "Estimate number A",
+                    "project_id": "pi7",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "PUT", "invoice/v3/estimates/ei9", "estimate_id", "ignore_auto_number_generation=true"),
+                "update-expense": ({
+                    "expense_id": "ei9",
+                    "account_id": "ai7",
+                    "amount": 12.5,
+                    "reference_number": "Reference number A",
+                    "date": "2026-12-26",
+                    "description": "Description A",
+                    "customer_id": "ci7",
+                    "project_id": "pi7",
+                    "tax_id": "ti7",
+                    "is_billable": True,
+                    "currency_id": "ci7",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "PUT", "invoice/v3/expenses/ei9", "expense_id"),
+                "update-invoice": ({
+                    "invoice_id": "ii9",
+                    "customer_id": "ci7",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 12.5,
+                            "rate": 12.5, "unit": "Unit A", "discount": "10%", "tax_id": "ti7", "project_id": "pi7",
+                        },
+                        {"item_id": "ii8", "rate": 7.25},
+                    ),
+                    "date": "2026-12-26",
+                    "due_date": "2027-01-25",
+                    "reference_number": "Reference number A",
+                    "payment_terms": 3,
+                    "discount": "10%",
+                    "discount_type": "entity_level",
+                    "notes": "Notes A",
+                    "terms": "Terms A",
+                    "salesperson_name": "Salesperson A",
+                    "template_id": "ti7",
+                    "project_id": "pi7",
+                    "invoice_number": "Invoice number A",
+                    "is_discount_before_tax": True,
+                    "shipping_charge": 12.5,
+                    "adjustment": 12.5,
+                    "adjustment_description": "Adjustment description A",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "PUT", "invoice/v3/invoices/ii9", "invoice_id", "ignore_auto_number_generation=true"),
+                "update-item": ({
+                    "item_id": "ii9",
+                    "name": "Item name A",
+                    "rate": 12.5,
+                    "description": "Description A",
+                    "sku": "SKU A",
+                    "tax_id": "ti7",
+                    "product_type": "goods",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "PUT", "invoice/v3/items/ii9", "item_id"),
+                "update-payment": ({
+                    "payment_id": "pi9",
+                    "customer_id": "ci7",
+                    "payment_mode": "cash",
+                    "amount": 12.5,
+                    "date": "2026-12-26",
+                    "invoices": (
+                        {"invoice_id": "ii7", "amount_applied": 12.5},
+                        {"invoice_id": "ii8", "amount_applied": 7.25},
+                    ),
+                    "description": "Description A",
+                    "reference_number": "Reference number A",
+                    "bank_charges": 12.5,
+                    "exchange_rate": 12.5,
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "PUT", "invoice/v3/customerpayments/pi9", "payment_id"),
+                "update-project": ({
+                    "project_id": "pi9",
+                    "project_name": "Project name A",
+                    "customer_id": "ci7",
+                    "billing_type": "fixed_cost_for_project",
+                    "user_id": "ui7",
+                    "description": "Description A",
+                    "rate": "Rate A",
+                    "budget_type": "total_project_cost",
+                    "budget_hours": "Budget hours A",
+                    "budget_amount": "Budget amount A",
+                }, "PUT", "invoice/v3/projects/pi9", "project_id"),
+                "update-recurring-expense": ({
+                    "recurring_expense_id": "rei9",
+                    "account_id": "ai7",
+                    "recurrence_name": "Profile name A",
+                    "start_date": "2026-12-26",
+                    "recurrence_frequency": "days",
+                    "repeat_every": "Interval count A",
+                    "amount": 12.5,
+                    "end_date": "2027-12-26",
+                    "customer_id": "ci7",
+                    "project_id": "pi7",
+                    "tax_id": "ti7",
+                    "is_billable": True,
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "POST", "invoice/v3/recurringexpenses/rei9", "recurring_expense_id"),
+                "update-recurring-invoice": ({
+                    "recurring_invoice_id": "rii9",
+                    "customer_id": "ci7",
+                    "recurrence_name": "Profile name A",
+                    "recurrence_frequency": "days",
+                    "repeat_every": 3,
+                    "start_date": "2026-12-26",
+                    "end_date": "2027-12-26",
+                    "line_items": (
+                        {
+                            "item_id": "ii7", "name": "Name A", "description": "Description A", "quantity": 3,
+                            "rate": 12.5, "discount": "10%", "tax_id": "ti7", "project_id": "pi7",
+                        },
+                    ),
+                    "reference_number": "Reference number A",
+                    "custom_fields": ({"customfield_id": "ci7", "label": "Label A", "value": "Value A"},),
+                }, "PUT", "invoice/v3/recurringinvoices/rii9", "recurring_invoice_id"),
+            },
+        };
     }
 
     private {
@@ -288,7 +984,8 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         startServer();
         on_exit server.stop();
 
-        foreach hash<auto> app in (Actions.pairIterator()) {
+        hash<auto> all_actions = map {$1.key: $1.value + WriteActions{$1.key}}, Actions.pairIterator();
+        foreach hash<auto> app in (all_actions.pairIterator()) {
             # each action has its own test cases, as the first failure ends a test case
             foreach string name in (keys app.value) {
                 addTestCase(sprintf("%s %s: sends its values", app.key, name), \sentTest(), (app.key, name));
@@ -301,15 +998,30 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 addTestCase(sprintf("%s %s: an ID is URL-encoded", app.key, name), \idTest(),
                     (app.key, name));
                 addTestCase(sprintf("%s %s: requires an account", app.key, name), \accountTest(), (app.key, name));
+                if (WriteActions{app.key}{name}) {
+                    addTestCase(sprintf("%s %s: a value that is empty is not sent", app.key, name), \emptyTest(),
+                        (app.key, name));
+                    addTestCase(sprintf("%s %s: sends dates, numbers, and lists as the API takes them", app.key, name),
+                        \valuesTest(), (app.key, name));
+                    addTestCase(sprintf("%s %s: sends a value of 0", app.key, name), \zeroTest(), (app.key, name));
+                    addTestCase(sprintf("%s %s: sends all digits of a number", app.key, name), \digitsTest(),
+                        (app.key, name));
+                }
             }
         }
         addTestCase("ZohoInvoice refund-payment: sends the date that is given", \refundDateTest());
+        addTestCase("ZohoInventory: returns the record of each documented answer", \inventoryAnswerTest());
+        addTestCase("ZohoInventory update-shipment-order: sends the ID with one field and nothing else",
+            \shipmentOneFieldTest());
+        addTestCase("ZohoInventory update-shipment-order: sends the documented fields if all are given",
+            \shipmentDocumentedFieldsTest());
         foreach string name in (keys ListActions) {
             addTestCase(sprintf("ZohoInvoice %s: sends the organization that is chosen", name), \listTest(), name);
             addTestCase(sprintf("ZohoInvoice %s: gets a record of the list", GetActions{name}), \recordOfListTest(),
                 (name, GetActions{name}));
         }
         foreach string app in (keys providers) {
+            addTestCase(app + ": each action that makes a request has an output type", \outputTypeTest(), app);
             if (app == "FreshBooks") {
                 # its forms have no lists of records
                 continue;
@@ -397,14 +1109,27 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         return (map {$1.key: $1.value}, AccountOptions{app}.pairIterator(), action.options{$1.key}) + values;
     }
 
+    #! Returns the option values of an action and the request that it sends
+    /** @return the option values, the method, the address, the body, and what the address has before the organization
+    */
+    private static list<auto> getExpected(string app, string name) {
+        *list<auto> write = WriteActions{app}{name};
+        return write
+            ? (write[0], write[1], write[2], write[3] ? write[0] - write[3] : write[0], write[4])
+            : Actions{app}{name};
+    }
+
     #! The action sends one request with the values
     private sentTest(string app, string name) {
-        list<auto> expected = Actions{app}{name};
+        list<auto> expected = getExpected(app, name);
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
         hash<auto> options = getOptions(app, action, expected[0]);
         # the test gives a value for each option that must have one
         assertEq((), (map $1.key, action.options.pairIterator(), $1.value.required && !exists options{$1.key}),
             "all required options have a value");
+        if (WriteActions{app}{name}) {
+            assertEq((), keys (action.options - keys options), "the test has a value for each option");
+        }
         # a form makes a time in the time zone of the user of such an option, which can have another date in UTC
         assertEq((), (map $1.key, action.options.pairIterator(), $1.value.type.getBaseTypeCode() == NT_DATE),
             "no option has a date type");
@@ -429,7 +1154,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         }
         rv = request(prov, options);
         checkRequest(app, expected);
-        if (expected[1] == "GET") {
+        if (expected[1] == "GET" || WriteActions{app}{name}) {
             assertEq(handler.requests[0].path, rv.answer, "the record is returned");
         }
 
@@ -443,7 +1168,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         address and in the headers can only be the one of the options
     */
     private searchTest(string app, string name) {
-        list<auto> expected = Actions{app}{name};
+        list<auto> expected = getExpected(app, name);
         hash<auto> options = getOptions(app, DataProviderActionCatalog::getAppActionEx(app, name), expected[0]);
         AbstractDataProvider search = getActionProviders(app, name, False)[1];
         assertFalse(search.supportsRequest(), "the data provider of the search");
@@ -599,7 +1324,10 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         assertEq(expected[1], request.method, "method");
         (string path, *string query) = request.path.split("?");
         assertEq(expected[2], path, "address");
-        assertEq(app == "FreshBooks" ? NOTHING : "organization_id=" + encode_url(organization, True), query, "account");
+        assertEq(app == "FreshBooks"
+            ? NOTHING
+            : (expected[4] ? expected[4] + "&" : "") + "organization_id=" + encode_url(organization, True), query,
+            "account");
         # Zoho Invoice has the organization of the request as a header, too
         assertEq(app == "ZohoInvoice" ? organization : NOTHING, request.organization, "account in the headers");
         assertEq(expected[3], request.body, "body");
@@ -609,14 +1337,19 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
     private refusedTest(string app, string name) {
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
         AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
-        hash<auto> options = getOptions(app, action, Actions{app}{name}[0]);
-        foreach string option in (keys Actions{app}{name}[0]) {
+        hash<auto> options = getOptions(app, action, getExpected(app, name)[0]);
+        foreach string option in (keys getExpected(app, name)[0]) {
             if (action.options{option}.required) {
                 refused(prov, options + {option: NOTHING}, option + " without a value");
                 refused(prov, options - option, "no " + option);
                 refused(prov, options + {option: ""}, "an empty string as " + option);
             }
-            refused(prov, options + {option: {"a": 1}}, "a hash as " + option);
+            # a part of a request, such as an address or a line item, can have other fields of the API, too
+            int code = action.options{option}.type.getBaseTypeCode();
+            refused(prov, options + {option: (code == NT_HASH || code == NT_LIST) && option !~ /_ids$/
+                    ? "a"
+                    : {"a": 1}},
+                "a value of another type as " + option);
         }
         if (name == "email-invoice") {
             refused(prov, options + {"to_mail_ids": ()}, "no recipients");
@@ -627,20 +1360,62 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
     #! Returns the expected request with another ID in the address
     private static list<auto> replaceId(list<auto> expected, string old, string id) {
         expected[2] = (map $1 == old ? id : $1, expected[2].split("/")).join("/");
+        if (expected[4]) {
+            expected[4] = (map $1 =~ /=/ && $1.split("=")[1] == old ? $1.split("=")[0] + "=" + id : $1,
+                expected[4].split("&")).join("&");
+        }
+        return expected;
+    }
+
+    #! Returns what is expected without the given argument in the address
+    private static list<auto> withoutArg(list<auto> expected, string name) {
+        expected[4] = (foldl $1 + "&" + $2, (select expected[4].split("&"), $1.split("=")[0] != name)) ?? "";
         return expected;
     }
 
     #! An ID is sent URL-encoded, without whitespace around it; a value that is no ID is refused
     private idTest(string app, string name) {
-        list<auto> expected = Actions{app}{name};
-        hash<auto> options = getOptions(app, DataProviderActionCatalog::getAppActionEx(app, name), expected[0]);
+        list<auto> expected = getExpected(app, name);
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
+        hash<auto> options = getOptions(app, action, expected[0]);
+        hash<string, bool> optional = map {$1.key: True}, action.options.pairIterator(), !$1.value.required;
         foreach AbstractDataProvider prov in (getActionProviders(app, name)) {
-            checkIds(app, prov, options, expected);
+            checkIds(app, prov, options, expected, optional);
+            if (options.package_ids) {
+                checkPackageIds(app, prov, options, expected, optional);
+            }
+        }
+    }
+
+    #! Checks the IDs of the packages of a shipment order: the address has them as a list
+    private checkPackageIds(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected,
+            hash<string, bool> optional) {
+        string old = options.package_ids.join(",");
+        foreach hash<auto> i in ((
+            {"given": ("pi7",), "sent": "pi7"},
+            {"given": "pi7", "sent": "pi7"},
+            {"given": (" pi7\n", 460000000026049), "sent": "pi7,460000000026049"},
+            {"given": ("pi7", SpecialId), "sent": "pi7," + encode_url(SpecialId, True)},
+        )) {
+            sent(app, prov, options + {"package_ids": i.given}, replaceId(expected, old, i.sent),
+                sprintf("package_ids: %y", i.given));
+        }
+        foreach auto value in ((NOTHING, "", " ", (), ("",))) {
+            if (optional.package_ids) {
+                sent(app, prov, options + {"package_ids": value}, withoutArg(expected, "package_ids"),
+                    sprintf("package_ids: %y", value));
+            } else {
+                refused(prov, options + {"package_ids": value}, sprintf("package_ids: %y", value), "package_ids");
+            }
+        }
+        foreach auto value in ((("pi7", ""), ("pi7", " "), ("pi7", NOTHING), ("pi7", ".."), ("pi7", {"a": 1}))) {
+            refused(prov, options + {"package_ids": value}, sprintf("package_ids: %y", value), "package_ids");
         }
     }
 
     #! Checks the IDs in the requests of a data provider
-    private checkIds(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected) {
+    private checkIds(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected,
+            hash<string, bool> optional) {
         foreach string option in (keys options) {
             string what = option + ": ";
             if (option == "status") {
@@ -665,6 +1440,14 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 continue;
             }
             string id = options{option};
+            if (expected[3]{option}) {
+                # an ID in the body
+                sent(app, prov, options + {option: " " + id + "\n"}, expected, what + "whitespace around it");
+                expected[3]{option} = "460000000026049";
+                sent(app, prov, options + {option: 460000000026049}, expected, what + "a number");
+                expected[3]{option} = id;
+                continue;
+            }
             sent(app, prov, options + {option: " " + id + "\n"}, expected, what + "whitespace around it");
             if (app != "FreshBooks") {
                 # an ID that another step has read as a number
@@ -679,7 +1462,12 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             }
             if (option != "organization_id") {
                 foreach auto value in ((" ", "\t\r\n", "", NOTHING)) {
-                    refused(prov, options + {option: value}, sprintf("%s%y", what, value), option);
+                    if (optional{option}) {
+                        sent(app, prov, options + {option: value}, withoutArg(expected, option),
+                            sprintf("%s%y", what, value));
+                    } else {
+                        refused(prov, options + {option: value}, sprintf("%s%y", what, value), option);
+                    }
                 }
             }
         }
@@ -690,7 +1478,7 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
         delete a record, so they do not use the account of the REST client instead of an empty one
     */
     private accountTest(string app, string name) {
-        list<auto> expected = Actions{app}{name};
+        list<auto> expected = getExpected(app, name);
         hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
         hash<auto> options = getOptions(app, action, expected[0]);
         string option = (select ("organization_id", "account_id", "business_id"), action.options{$1})[0];
@@ -717,6 +1505,358 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
                 }
             }
         }
+    }
+
+    #! An option without a value is left out of the request, also if it has an empty value; a required one is refused
+    private emptyTest(string app, string name) {
+        list<auto> expected = getExpected(app, name);
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
+        hash<auto> options = getOptions(app, action, expected[0]);
+        AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
+        foreach string option in (keys expected[3]) {
+            list<auto> without = expected;
+            remove without[3]{option};
+            if (option == "invoice_number" || option == "estimate_number") {
+                remove without[4];
+            }
+            int code = action.options{option}.type.getBaseTypeCode();
+            foreach auto value in ((NOTHING, NULL, "", " ", "\t\r\n") + (code == NT_LIST || code == NT_HASH
+                    ? ((), {}, ({},), {"name": "", "phone": NOTHING})
+                    : ())) {
+                string what = sprintf("%s: %y", option, value);
+                if (action.options{option}.required) {
+                    refused(prov, options + {option: value}, what, option);
+                } else {
+                    sent(app, prov, options + {option: value}, without, what);
+                }
+            }
+            if (code == NT_LIST && expected[3]{option}[0].typeCode() == NT_HASH) {
+                # an empty line beside a filled one is not sent
+                foreach auto value in (({}, {"name": "", "phone": NOTHING}, {"name": " ", "line": {"number": NULL}})) {
+                    list<auto> filled = expected[3]{option};
+                    map sent(app, prov, options + {option: $1}, expected, sprintf("%s with an empty line: %y",
+                        option, $1)), (filled + (value,), (value,) + filled, (value,) + filled + (value, value));
+                }
+            }
+        }
+        # only the options that the form requires
+        hash<auto> required = map {$1.key: $1.value}, options.pairIterator(), action.options{$1.key}.required;
+        expected[3] = map {$1.key: $1.value}, expected[3].pairIterator(), action.options{$1.key}.required;
+        if (expected[4] =~ /^ignore_auto_number_generation/) {
+            remove expected[4];
+        }
+        foreach string option in (keys (options - keys required)) {
+            if (expected[4]) {
+                expected = withoutArg(expected, option);
+            }
+        }
+        sent(app, prov, required, expected, "only the required options");
+    }
+
+    #! Dates, numbers, percentages, and the elements of lists are sent as the API takes them
+    private valuesTest(string app, string name) {
+        list<auto> expected = getExpected(app, name);
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
+        hash<auto> options = getOptions(app, action, expected[0]);
+        AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
+        foreach string option in (keys expected[3]) {
+            hash<auto> element;
+            if (option =~ /(^|_)date$/) {
+                assertRegex("YYYY-MM-DD", (action.options{option}.desc + action.options{option}.example_value).upr(),
+                    option + ": the form names the format");
+                checkDates(app, prov, options, expected, option);
+            } else if (option == "discount") {
+                checkSent(app, prov, options, expected, option, {"10%": "10%", "2.5 %": "2.5%"});
+                # an amount is a number, but a text for a sales order
+                bool text = name =~ /salesorder$/;
+                checkSent(app, prov, options, expected, option, {"7.25": text ? "7.25" : 7.25});
+                list<auto> number = expected;
+                number[3].discount = text ? "5" : 5;
+                sent(app, prov, options + {"discount": 5}, number, "a number as the discount");
+                map refused(prov, options + {option: $1}, sprintf("%s %y", option, $1), option),
+                    ("abc", "%", "10%%", "1,5", "-1", "-1%", -1, -0.5);
+            } else if (action.options{option}.type.getBaseTypeCode() == NT_FLOAT) {
+                checkSent(app, prov, options, expected, option, {"7.25": 7.25, "0": 0, "3": 3});
+                map refused(prov, options + {option: $1}, sprintf("%s %y", option, $1), option),
+                    ("abc", "1,5", "5 EUR");
+            } else if (action.options{option}.type.getBaseTypeCode() == NT_INT) {
+                checkSent(app, prov, options, expected, option, {"30": 30, "0": 0});
+                map refused(prov, options + {option: $1}, sprintf("%s %y", option, $1), option), ("abc", "30 days");
+            } else if (*list<auto> allowed = action.options{option}.allowed_values) {
+                map checkSent(app, prov, options, expected, option, {$1.value: $1.value}), allowed;
+            } else if (action.options{option}.type.getBaseTypeCode() == NT_LIST) {
+                checkElements(app, prov, options, expected, option);
+            }
+        }
+    }
+
+    #! A value of 0 is a value: it is sent, and it is what takes a discount away in an update
+    /** The text \c "0" is @ref False in Qore, like the empty text, which is not sent
+    */
+    private zeroTest(string app, string name) {
+        list<auto> expected = getExpected(app, name);
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
+        hash<auto> options = getOptions(app, action, expected[0]);
+        AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
+        hash<string, AbstractDataField> request_fields = prov.getRequestType().getFields();
+        foreach string option in (keys expected[3]) {
+            foreach hash<auto> i in (getZeros(request_fields{option}, name =~ /salesorder$/)) {
+                list<auto> zero = expected;
+                zero[3]{option} = i.sent;
+                sent(app, prov, options + {option: i.value}, zero, sprintf("%s: %y", option, i.value));
+            }
+            if (option =~ /(^|_)date$/) {
+                map refused(prov, options + {option: $1}, sprintf("%s: %y", option, $1), option), ("0", 0, 0.0);
+            }
+            if (expected[3]{option}.typeCode() != NT_LIST || expected[3]{option}[0].typeCode() != NT_HASH) {
+                continue;
+            }
+            hash<string, AbstractDataField> fields = request_fields{option}.getType().getElementType().getFields();
+            foreach string field in (keys expected[3]{option}[0]) {
+                foreach hash<auto> i in (getZeros(fields{field}, name =~ /(salesorder|recurring-invoice)$/)) {
+                    list<auto> zero = expected;
+                    zero[3]{option}[0]{field} = i.sent;
+                    hash<auto> given = options;
+                    given{option}[0]{field} = i.value;
+                    sent(app, prov, given, zero, sprintf("%s: %s: %y", option, field, i.value));
+                }
+            }
+        }
+    }
+
+    #! Returns the forms of the value 0 for a field, with what is sent for each
+    /** @param field the field
+        @param discount_as_text if the API takes the amount of a discount as text
+
+        @return a hash for each form with the keys \c value and \c sent
+    */
+    private static list<hash<auto>> getZeros(AbstractDataField field, bool discount_as_text) {
+        if (field.getName() == "discount") {
+            return map ("value": $1[0], "sent": discount_as_text ? $1[1] : $1[2]), (
+                (0, "0", 0), (0.0, "0", 0), ("0", "0", 0), (" 0\n", "0", 0), ("0.0", "0.0", 0), ("0%", "0%", "0%"),
+                ("0 %", "0%", "0%"), ("0.00%", "0.00%", "0.00%"),
+            );
+        }
+        switch (field.getType().getBaseTypeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                return map ("value": $1, "sent": 0), (0, 0.0, "0", "0.0");
+            case NT_STRING:
+                return field.getName() =~ /(^|_)date$/ || field.getAllowedValues()
+                    ? ()
+                    : ({"value": "0", "sent": "0"},);
+        }
+        return ();
+    }
+
+    #! A large or a small number is sent with all its digits, also where the API takes a text
+    private digitsTest(string app, string name) {
+        list<auto> expected = getExpected(app, name);
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, name);
+        hash<auto> options = getOptions(app, action, expected[0]);
+        AbstractDataProvider prov = providers{app}.getChildProviderEx(name);
+        hash<string, AbstractDataField> request_fields = prov.getRequestType().getFields();
+        foreach string option in (keys expected[3]) {
+            foreach hash<auto> i in (getNumbers(request_fields{option}, name =~ /salesorder$/)) {
+                list<auto> number = expected;
+                number[3]{option} = i.sent;
+                sent(app, prov, options + {option: i.value}, number, sprintf("%s: %y", option, i.value));
+            }
+            if (expected[3]{option}.typeCode() != NT_LIST || expected[3]{option}[0].typeCode() != NT_HASH) {
+                continue;
+            }
+            hash<string, AbstractDataField> fields = request_fields{option}.getType().getElementType().getFields();
+            foreach string field in (keys expected[3]{option}[0]) {
+                foreach hash<auto> i in (getNumbers(fields{field}, name =~ /(salesorder|recurring-invoice)$/)) {
+                    list<auto> number = expected;
+                    number[3]{option}[0]{field} = i.sent;
+                    hash<auto> given = options;
+                    given{option}[0]{field} = i.value;
+                    sent(app, prov, given, number, sprintf("%s: %s: %y", option, field, i.value));
+                }
+            }
+        }
+    }
+
+    #! Returns numbers with many digits for a field, with what is sent for each
+    /** @param field the field
+        @param discount_as_text if the API takes the amount of a discount as text
+
+        @return a hash for each number with the keys \c value and \c sent
+    */
+    private static list<hash<auto>> getNumbers(AbstractDataField field, bool discount_as_text) {
+        string name = field.getName();
+        # the number, the same as a text, and what a number field sends
+        list<auto> numbers = (
+            (123456789012.12, "123456789012.12", 123456789012.12),
+            (123456789012.12n, "123456789012.12", 123456789012.12),
+            ("123456789012.12", "123456789012.12", 123456789012.12),
+            (9999999999999.99, "9999999999999.99", 9999999999999.99),
+            (1234567890, "1234567890", 1234567890),
+            (1500000000.0, "1500000000", 1500000000),
+            (0.00001, "0.00001", 0.00001),
+            (0.07, "0.07", 0.07),
+            (0.1 + 0.2, "0.3", 0.3),
+        );
+        if (name == "discount" || name =~ /^(rate|budget_hours|budget_amount)$/ || field.getType()
+                .getBaseTypeCode() == NT_FLOAT) {
+            bool as_text = name == "discount" ? discount_as_text : field.getType().getBaseTypeCode() == NT_STRING;
+            return map ("value": $1[0], "sent": as_text ? $1[1] : $1[2]), numbers;
+        }
+        return ();
+    }
+
+    #! An action that makes a request has the type of its answer, so that a mapping can take the values from it
+    private outputTypeTest(string app) {
+        int count = 0;
+        foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app)) {
+            if (action.action_code != DPAT_API) {
+                continue;
+            }
+            *AbstractDataProviderType type = action.output_type
+                ?? (action.get_output_type ? action.get_output_type() : NOTHING);
+            assertTrue(exists type, action.action + ": the action has an output type");
+            assertGt(0, type.getFields().size(), action.action + ": the output type has fields");
+            AbstractDataProviderType answer = getProvider(app, action).getResponseType();
+            assertEq(keys answer.getFields(), keys type.getFields(), action.action + ": the fields of the answer");
+            ++count;
+        }
+        assertGt(20, count, "premise: the application has actions that make a request");
+    }
+
+    #! Checks what is sent for the given texts
+    private checkSent(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected, string option,
+            hash<auto> values) {
+        foreach hash<auto> i in (values.pairIterator()) {
+            expected[3]{option} = i.value;
+            sent(app, prov, options + {option: i.key}, expected, sprintf("%s: %y", option, i.key));
+        }
+    }
+
+    #! A date is sent as YYYY-MM-DD: a text or a date with a time gives the date in its own time zone
+    private checkDates(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected, string option) {
+        expected[3]{option} = "2026-12-26";
+        TimeZone tz = TimeZone::get();
+        on_exit set_thread_tz(tz);
+        foreach string zone in (("Asia/Tokyo", "America/Los_Angeles")) {
+            set_thread_tz(new TimeZone(zone));
+            foreach auto value in (("2026-12-26", " 2026-12-26\n", "20261226", "2026-12-26T23:30:00-08:00", 2026-12-26,
+                    2026-12-26T00:30:00+09:00, 2026-12-26T23:30:00Z)) {
+                sent(app, prov, options + {option: value}, expected, sprintf("%s: %s: %y", zone, option, value));
+            }
+            # a number is no date: it would be taken as seconds; 1798243200 are the seconds of 2026-12-26
+            foreach auto value in (("26.12.2026", "2026-02-30", "tomorrow", 20261226, 0, 1798243200, 1798243200.0,
+                    "1999-12-31", "2101-01-01", 1D)) {
+                refused(prov, options + {option: value}, sprintf("%s: %s: %y", zone, option, value), option);
+            }
+        }
+    }
+
+    #! The elements of a list have their own required fields, and can have other fields of the API
+    private checkElements(string app, AbstractDataProvider prov, hash<auto> options, list<auto> expected,
+            string option) {
+        hash<auto> element = expected[3]{option}[0];
+        expected[3]{option} = (element + {"other_field": "a"},);
+        sent(app, prov, options + {option: expected[3]{option}}, expected, option + ": another field");
+        sent(app, prov, options + {option: expected[3]{option}[0]}, expected, option + ": one element, not in a list");
+        hash<string, AbstractDataField> fields = prov.getRequestType().getFields(){option}.getType().getElementType()
+            .getFields();
+        assertEq((), (select keys element, !fields{$1}), option + ": the form shows the fields");
+        foreach string field in (keys element) {
+            hash<auto> other = expected[3]{option}[0];
+            remove other{field};
+            foreach auto value in ((NOTHING, "", " ")) {
+                string what = sprintf("%s: %s %y", option, field, value);
+                if (fields{field}.isMandatory()) {
+                    refused(prov, options + {option: (element + {field: value},)}, what, field);
+                } else {
+                    list<auto> without = expected;
+                    without[3]{option} = (other,);
+                    sent(app, prov, options + {option: (expected[3]{option}[0] + {field: value},)}, without, what);
+                }
+            }
+        }
+    }
+
+    #! Zoho Inventory answers with a record or with a list that has the record as its only element
+    /** The documentation of a shipment order has the key "shipment_order" for a new one, and "shipmentorder" for an
+        update
+    */
+    private inventoryAnswerTest() {
+        on_exit remove handler.answer;
+        foreach list<auto> i in ((
+            ("create-package", "package", {"package_id": "k7"}),
+            ("update-package", "package", {"package_id": "k7"}),
+            ("update-contact-person", "contact_person", {"contact_person_id": "p7"}),
+            ("create-item", "item", {"item_id": "i7"}),
+            ("create-invoice", "invoice", {"invoice_id": "v7"}),
+            ("create-shipment-order", "shipment_order", {"shipment_id": "h7"}),
+            ("update-shipment-order", "shipmentorder", {"shipment_id": "h7"}),
+        )) {
+            hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory", i[0]);
+            hash<auto> options = getOptions("ZohoInventory", action, getExpected("ZohoInventory", i[0])[0]);
+            AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx(i[0]);
+            foreach auto record in ((i[2], (i[2],))) {
+                handler.answer = {"code": 0, "message": "done", i[1]: record};
+                assertEq(i[2], request(prov, options), sprintf("%s: %y", i[0], record));
+            }
+            foreach hash<auto> none in (({}, {i[1]: ()}, {i[1]: NOTHING})) {
+                handler.answer = {"code": 0, "message": "done"} + none;
+                assertNothing(request(prov, options), sprintf("%s: no record: %y", i[0], none));
+            }
+        }
+    }
+
+    #! The update of a shipment order needs only its ID; each other field can be given alone
+    private shipmentOneFieldTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory",
+            "update-shipment-order");
+        AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx("update-shipment-order");
+        hash<string, AbstractDataField> fields = prov.getRequestType().getFields();
+        assertEq(("organization_id", "shipment_id"),
+            sort(map $1.key, action.options.pairIterator(), $1.value.required), "the form");
+        assertEq(("shipment_id",), (map $1.key, fields.pairIterator(), $1.value.isMandatory()
+            && $1.key != "organization_id"), "the request type");
+
+        list<auto> all = getExpected("ZohoInventory", "update-shipment-order");
+        hash<auto> id = all[0]{"shipment_id",};
+        # the ID alone, and with values that are empty
+        foreach hash<auto> none in (({}, {"package_ids": ()}, {"salesorder_id": ""}, {"date": ""},
+                {"shipment_number": NOTHING})) {
+            sent("ZohoInventory", prov, getOptions("ZohoInventory", action, id) + none, (id, all[1], all[2], {}, ""),
+                sprintf("ID and %y", none));
+        }
+        hash<string, string> args = {
+            "package_ids": "package_ids=pi7,pi8",
+            "salesorder_id": "salesorder_id=si7",
+        };
+        int count = 0;
+        foreach hash<auto> i in ((all[0] - "shipment_id").pairIterator()) {
+            hash<auto> values = id + {i.key: i.value};
+            sent("ZohoInventory", prov, getOptions("ZohoInventory", action, values), (values, all[1], all[2],
+                args{i.key} ? {} : {i.key: i.value}, args{i.key} ?? ""), "ID and " + i.key);
+            ++count;
+        }
+        assertEq(8, count, "each field was given alone");
+    }
+
+    #! What the documentation requires is sent as documented if it is given
+    private shipmentDocumentedFieldsTest() {
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("ZohoInventory",
+            "update-shipment-order");
+        AbstractDataProvider prov = providers.ZohoInventory.getChildProviderEx("update-shipment-order");
+        list<auto> all = getExpected("ZohoInventory", "update-shipment-order");
+        hash<auto> values = all[0]{"shipment_id", "shipment_number", "date", "delivery_method", "salesorder_id",
+            "package_ids"};
+        assertEq(6, values.size());
+        sent("ZohoInventory", prov, getOptions("ZohoInventory", action, values), (values, all[1], all[2],
+            values{"shipment_number", "date", "delivery_method"}, all[4]), "the documented fields");
+        # the new one needs all of them
+        assertEq(("date", "delivery_method", "organization_id", "package_ids", "salesorder_id", "shipment_number",
+                "tracking_number"),
+            sort(map $1.key, DataProviderActionCatalog::getAppActionEx("ZohoInventory", "create-shipment-order")
+                .options.pairIterator(), $1.value.required), "the form of a new shipment order");
     }
 
     #! The refund is made for the date that is given, in all time zones; what has no date is refused
@@ -758,6 +1898,10 @@ public class InvoicingAppRequestsTest inherits QUnit::Test {
             }
             expected[3].date = "2026-12-26";
         }
+        expected[3].description = "0";
+        sent("ZohoInvoice", prov, options + {"description": "0"}, expected, "a description of 0");
+        remove expected[3].description;
+        sent("ZohoInvoice", prov, options + {"description": ""}, expected, "an empty description");
     }
 
     #! Checks that a request is sent as expected

@@ -77,7 +77,7 @@ public class ZohoInventoryUpdateContactPersonDataProvider inherits ZohoInventory
 
     #! Returns the request type
     private *AbstractDataProviderType getRequestTypeImpl() {
-        return new ZohoInventoryContactPersonUpdateDataType();
+        return new ZohoInventoryUpdateContactPersonRequestDataType();
     }
 
     #! Returns the response type
@@ -87,14 +87,12 @@ public class ZohoInventoryUpdateContactPersonDataProvider inherits ZohoInventory
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = remove req.contact_person_id ?? request_options.contact_person_id ?? contact_person_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "contact_person_id is required for update operation";
-        }
-        hash<auto> body = req - "contact_person_id";
-        hash<auto> response = doPut(sprintf("/contacts/contactpersons/%s", id), body, org_id);
-        return response.contact_person;
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("contact_person_id",
+            (remove req.contact_person_id) ?? request_options.contact_person_id ?? contact_person_id,
+            "update");
+        hash<auto> response = doPut("/contacts/contactpersons/" + id, req, org_id);
+        return getAnsweredRecord(response, "contact_person");
     }
 
     #! Returns static provider info

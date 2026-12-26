@@ -367,6 +367,154 @@
           "source": "The customer for the invoice",
           "message": "發票的客戶"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tZXJfaWQ.desc": {
+          "source": "The ID of the customer for this invoice",
+          "message": "此發票的客戶 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.display_name": {
+          "source": "Line items",
+          "message": "明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.short_desc": {
+          "source": "Invoice line items",
+          "message": "發票明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
+          "source": "The line items on the invoice",
+          "message": "發票上的明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "折扣金額或百分比"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "套用於此明細項目的折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "項目 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品項識別碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品項的 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "項目名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目的名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.display_name": {
+          "source": "Project ID",
+          "message": "專案 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.short_desc": {
+          "source": "Associated project",
+          "message": "關聯專案"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.desc": {
+          "source": "The project ID this line item is associated with",
+          "message": "此明細項關聯的專案 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "物品數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "物品的數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "費率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "單價"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "此項目每單位價格"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "稅號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "要套用的稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "單位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "度量單位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "單位（例如：件、小時、公斤）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
+          "source": "Invoice date",
+          "message": "發票日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
+          "source": "Date of the invoice",
+          "message": "發票日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.desc": {
+          "source": "The date of the invoice (`YYYY-MM-DD` format)",
+          "message": "發票日期（`YYYY-MM-DD` 格式）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
+          "source": "Due date",
+          "message": "到期日"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
+          "source": "Payment due date",
+          "message": "付款到期日"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.desc": {
+          "source": "The date payment is due (`YYYY-MM-DD` format)",
+          "message": "付款到期日（`YYYY-MM-DD` 格式）"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
           "source": "Reference number",
           "message": "參考編號"
@@ -378,30 +526,6 @@
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.desc": {
           "source": "External reference such as purchase order number or contract number",
           "message": "外部參考編號，例如採購單號或合約編號"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
-          "source": "Invoice date",
-          "message": "發票日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
-          "source": "Date of the invoice",
-          "message": "發票日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZGF0ZQ.desc": {
-          "source": "The date of the invoice (defaults to today if not specified)",
-          "message": "發票日期（若未指定，則預設為今天）"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due date",
-          "message": "到期日"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
-          "source": "Payment due date",
-          "message": "付款到期日"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.ZHVlX2RhdGU.desc": {
-          "source": "The date payment is due",
-          "message": "付款截止日期"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
           "source": "Payment terms",
@@ -495,6 +619,118 @@
           "source": "ID of the PDF template to use for this invoice",
           "message": "用於此發票的 PDF 範本 ID"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cHJvamVjdF9pZA.display_name": {
+          "source": "Project",
+          "message": "專案"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.cHJvamVjdF9pZA.short_desc": {
+          "source": "Associated project",
+          "message": "關聯專案"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.display_name": {
+          "source": "Invoice number",
+          "message": "發票號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.short_desc": {
+          "source": "Custom invoice number",
+          "message": "自訂發票號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.desc": {
+          "source": "Custom invoice number (auto-generated if not provided)",
+          "message": "自訂發票號碼（若未提供則自動產生）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.aXNfZGlzY291bnRfYmVmb3JlX3RheA.display_name": {
+          "source": "Discount before tax",
+          "message": "稅前折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.aXNfZGlzY291bnRfYmVmb3JlX3RheA.short_desc": {
+          "source": "Apply discount before tax",
+          "message": "稅前套用折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.aXNfZGlzY291bnRfYmVmb3JlX3RheA.desc": {
+          "source": "Whether to apply discount before calculating tax",
+          "message": "是否在計算稅金前套用折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
+          "source": "Shipping charge",
+          "message": "運費"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
+          "source": "Shipping charges",
+          "message": "運費"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.desc": {
+          "source": "Shipping charges on the invoice",
+          "message": "發票上的運費"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.YWRqdXN0bWVudA.display_name": {
+          "source": "Adjustment",
+          "message": "調整"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.YWRqdXN0bWVudA.short_desc": {
+          "source": "Adjustment amount",
+          "message": "調整金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.YWRqdXN0bWVudA.desc": {
+          "source": "Any adjustment to the invoice total",
+          "message": "對發票總額的任何調整"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.YWRqdXN0bWVudF9kZXNjcmlwdGlvbg.display_name": {
+          "source": "Adjustment description",
+          "message": "調整說明"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.YWRqdXN0bWVudF9kZXNjcmlwdGlvbg.short_desc": {
+          "source": "Description of adjustment",
+          "message": "調整說明"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.YWRqdXN0bWVudF9kZXNjcmlwdGlvbg.desc": {
+          "source": "Description for the adjustment",
+          "message": "調整說明"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.display_name": {
           "source": "Update invoice",
           "message": "更新發票"
@@ -504,8 +740,8 @@
           "message": "更新現有發票"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.desc": {
-          "source": "Update an existing invoice in Zoho Invoice",
-          "message": "更新 Zoho Invoice 中的現有發票"
+          "source": "Update an existing invoice in Zoho Invoice. An option without a value is not sent, so an update does not clear a field.",
+          "message": "更新 Zoho Invoice 中的現有發票。沒有值的選項不會傳送，因此更新不會清除欄位。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -523,6 +759,166 @@
           "source": "The invoice to update",
           "message": "要更新的發票"
         },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9pZA.desc": {
+          "source": "The ID of the invoice to update",
+          "message": "要更新的發票 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tZXJfaWQ.display_name": {
+          "source": "Customer",
+          "message": "客戶"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tZXJfaWQ.short_desc": {
+          "source": "The customer for the invoice",
+          "message": "發票的客戶"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tZXJfaWQ.desc": {
+          "source": "The ID of the customer for this invoice",
+          "message": "此發票的客戶 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.display_name": {
+          "source": "Line items",
+          "message": "明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.short_desc": {
+          "source": "Invoice line items",
+          "message": "發票明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.desc": {
+          "source": "The line items on the invoice (replaces existing line items if provided)",
+          "message": "發票上的明細項目（若有提供則替換現有明細項目）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "折扣金額或百分比"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "套用於此明細項目的折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "項目 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品項識別碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品項的 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "項目名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目的名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.display_name": {
+          "source": "Project ID",
+          "message": "專案 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.short_desc": {
+          "source": "Associated project",
+          "message": "關聯專案"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.desc": {
+          "source": "The project ID this line item is associated with",
+          "message": "此明細項關聯的專案 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "物品數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "物品的數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "費率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "單價"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "此項目每單位價格"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "稅號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "要套用的稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "單位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "度量單位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "單位（例如：件、小時、公斤）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
+          "source": "Invoice date",
+          "message": "發票日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
+          "source": "Date of the invoice",
+          "message": "發票日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.desc": {
+          "source": "The date of the invoice (`YYYY-MM-DD` format)",
+          "message": "發票日期（`YYYY-MM-DD` 格式）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
+          "source": "Due date",
+          "message": "到期日"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
+          "source": "Payment due date",
+          "message": "付款到期日"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.desc": {
+          "source": "The date payment is due (`YYYY-MM-DD` format)",
+          "message": "付款到期日（`YYYY-MM-DD` 格式）"
+        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
           "source": "Reference number",
           "message": "參考編號"
@@ -534,30 +930,6 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cmVmZXJlbmNlX251bWJlcg.desc": {
           "source": "External reference such as purchase order number or contract number",
           "message": "外部參考編號，例如採購單號或合約編號"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.display_name": {
-          "source": "Invoice date",
-          "message": "發票日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.short_desc": {
-          "source": "Date of the invoice",
-          "message": "發票日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZGF0ZQ.desc": {
-          "source": "The date of the invoice",
-          "message": "發票日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.display_name": {
-          "source": "Due date",
-          "message": "到期日"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.short_desc": {
-          "source": "Payment due date",
-          "message": "付款到期日"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.ZHVlX2RhdGU.desc": {
-          "source": "The date payment is due",
-          "message": "付款截止日期"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cGF5bWVudF90ZXJtcw.display_name": {
           "source": "Payment terms",
@@ -650,6 +1022,118 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.dGVtcGxhdGVfaWQ.desc": {
           "source": "ID of the PDF template to use for this invoice",
           "message": "用於此發票的 PDF 範本 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cHJvamVjdF9pZA.display_name": {
+          "source": "Project",
+          "message": "專案"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.cHJvamVjdF9pZA.short_desc": {
+          "source": "Associated project",
+          "message": "關聯專案"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.display_name": {
+          "source": "Invoice number",
+          "message": "發票號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.short_desc": {
+          "source": "Custom invoice number",
+          "message": "自訂發票號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.aW52b2ljZV9udW1iZXI.desc": {
+          "source": "Custom invoice number (auto-generated if not provided)",
+          "message": "自訂發票號碼（若未提供則自動產生）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.aXNfZGlzY291bnRfYmVmb3JlX3RheA.display_name": {
+          "source": "Discount before tax",
+          "message": "稅前折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.aXNfZGlzY291bnRfYmVmb3JlX3RheA.short_desc": {
+          "source": "Apply discount before tax",
+          "message": "稅前套用折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.aXNfZGlzY291bnRfYmVmb3JlX3RheA.desc": {
+          "source": "Whether to apply discount before calculating tax",
+          "message": "是否在計算稅金前套用折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.display_name": {
+          "source": "Shipping charge",
+          "message": "運費"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.short_desc": {
+          "source": "Shipping charges",
+          "message": "運費"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.c2hpcHBpbmdfY2hhcmdl.desc": {
+          "source": "Shipping charges on the invoice",
+          "message": "發票上的運費"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.YWRqdXN0bWVudA.display_name": {
+          "source": "Adjustment",
+          "message": "調整"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.YWRqdXN0bWVudA.short_desc": {
+          "source": "Adjustment amount",
+          "message": "調整金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.YWRqdXN0bWVudA.desc": {
+          "source": "Any adjustment to the invoice total",
+          "message": "對發票總額的任何調整"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.YWRqdXN0bWVudF9kZXNjcmlwdGlvbg.display_name": {
+          "source": "Adjustment description",
+          "message": "調整說明"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.YWRqdXN0bWVudF9kZXNjcmlwdGlvbg.short_desc": {
+          "source": "Description of adjustment",
+          "message": "調整說明"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.YWRqdXN0bWVudF9kZXNjcmlwdGlvbg.desc": {
+          "source": "Description for the adjustment",
+          "message": "調整說明"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWludm9pY2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLWludm9pY2U.display_name": {
           "source": "Delete invoice",
@@ -939,85 +1423,237 @@
           "source": "The customer for the recurring invoice",
           "message": "定期發票的客戶"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment terms",
-          "message": "付款條件"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9uYW1l.display_name": {
+          "source": "Profile name",
+          "message": "設定檔名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.short_desc": {
-          "source": "Net payment terms in days",
-          "message": "以天數計的淨付款條件"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9uYW1l.short_desc": {
+          "source": "Name of the recurring invoice",
+          "message": "週期性發票的名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.desc": {
-          "source": "Net payment terms in days (e.g., Net 30, Net 60)",
-          "message": "以天數計的淨付款條件（例如：Net 30、Net 60）"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.display_name": {
+          "source": "Frequency",
+          "message": "頻率"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnQ.display_name": {
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.short_desc": {
+          "source": "Recurrence pattern",
+          "message": "循環模式"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOmRheXM.desc": {
+          "source": "Days",
+          "message": "天數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOndlZWtz.desc": {
+          "source": "Weeks",
+          "message": "週數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOm1vbnRocw.desc": {
+          "source": "Months",
+          "message": "月數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOnllYXJz.desc": {
+          "source": "Years",
+          "message": "年"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVwZWF0X2V2ZXJ5.display_name": {
+          "source": "Interval count",
+          "message": "間隔次數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVwZWF0X2V2ZXJ5.short_desc": {
+          "source": "Interval count",
+          "message": "間隔次數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVwZWF0X2V2ZXJ5.desc": {
+          "source": "Integer used with the unit e.g. 1 (every 1 week), 2 (every 2 months)",
+          "message": "與單位搭配使用的整數，例如 1（每 1 週一次）、2（每 2 個月一次）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 格式的日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZW5kX2RhdGU.display_name": {
+          "source": "End date",
+          "message": "結束日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZW5kX2RhdGU.short_desc": {
+          "source": "End date",
+          "message": "結束日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZW5kX2RhdGU.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 格式的日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.display_name": {
+          "source": "Line items",
+          "message": "明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.short_desc": {
+          "source": "Invoice line items",
+          "message": "發票明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.desc": {
+          "source": "The line items on the invoice",
+          "message": "發票上的明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
           "source": "Discount",
           "message": "折扣"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnQ.short_desc": {
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
           "source": "Discount amount or percentage",
           "message": "折扣金額或百分比"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnQ.desc": {
-          "source": "Discount amount or percentage to apply to the invoice",
-          "message": "要套用至發票的折扣金額或百分比"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "套用於此明細項目的折扣"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount type",
-          "message": "折扣類型"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "項目 ID"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
-          "source": "How discount is applied",
-          "message": "折扣套用方式"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品項識別碼"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.desc": {
-          "source": "Whether discount is applied at entity level or item level",
-          "message": "折扣是在實體層級還是項目層級套用"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品項的 ID"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.allowed-value.c3RyaW5nOmVudGl0eV9sZXZlbA.desc": {
-          "source": "Apply discount to entire invoice total",
-          "message": "將折扣套用至整張發票總額"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.allowed-value.c3RyaW5nOml0ZW1fbGV2ZWw.desc": {
-          "source": "Apply discount at line item level",
-          "message": "在明細行項目層級套用折扣"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "項目名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bm90ZXM.display_name": {
-          "source": "Notes",
-          "message": "備註"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目的名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bm90ZXM.short_desc": {
-          "source": "Customer-visible notes",
-          "message": "客戶可見備註"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.display_name": {
+          "source": "Project ID",
+          "message": "專案 ID"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bm90ZXM.desc": {
-          "source": "Notes that will be visible to the customer on each invoice",
-          "message": "每張發票上客戶可見的備註"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.short_desc": {
+          "source": "Associated project",
+          "message": "關聯專案"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.display_name": {
-          "source": "Terms & conditions",
-          "message": "條款與條件"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.desc": {
+          "source": "The project ID this line item is associated with",
+          "message": "此明細項關聯的專案 ID"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.short_desc": {
-          "source": "Terms and conditions",
-          "message": "條款與條件"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "數量"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.desc": {
-          "source": "Terms and conditions for this recurring invoice",
-          "message": "此定期發票的條款及細則"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "物品數量"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVtcGxhdGVfaWQ.display_name": {
-          "source": "Template",
-          "message": "範本"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "物品的數量"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVtcGxhdGVfaWQ.short_desc": {
-          "source": "PDF template to use",
-          "message": "要使用的 PDF 範本"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "費率"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVtcGxhdGVfaWQ.desc": {
-          "source": "ID of the PDF template to use for generated invoices",
-          "message": "用於所產生發票的 PDF 範本 ID"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "單價"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "此項目每單位價格"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "稅號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "要套用的稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
+          "source": "Reference number",
+          "message": "參考編號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
+          "source": "PO number or external reference",
+          "message": "採購單號或外部參考編號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVmZXJlbmNlX251bWJlcg.desc": {
+          "source": "External reference such as purchase order number or contract number",
+          "message": "外部參考編號，例如採購單號或合約編號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.display_name": {
           "source": "Update recurring invoice",
@@ -1028,8 +1664,8 @@
           "message": "更新現有定期發票"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.desc": {
-          "source": "Update an existing recurring invoice profile",
-          "message": "更新現有的定期發票設定檔"
+          "source": "Update an existing recurring invoice profile. An option without a value is not sent, so an update does not clear a field.",
+          "message": "更新現有的定期發票設定檔。沒有值的選項不會傳送，因此更新不會清除欄位。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -1047,85 +1683,245 @@
           "source": "The recurring invoice to update",
           "message": "要更新的定期發票"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment terms",
-          "message": "付款條件"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tZXJfaWQ.display_name": {
+          "source": "Customer",
+          "message": "客戶"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.short_desc": {
-          "source": "Net payment terms in days",
-          "message": "以天數計的淨付款條件"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tZXJfaWQ.short_desc": {
+          "source": "The customer for the recurring invoice",
+          "message": "定期發票的客戶"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cGF5bWVudF90ZXJtcw.desc": {
-          "source": "Net payment terms in days (e.g., Net 30, Net 60)",
-          "message": "以天數計的淨付款條件（例如：Net 30、Net 60）"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9uYW1l.display_name": {
+          "source": "Profile name",
+          "message": "設定檔名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnQ.display_name": {
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9uYW1l.short_desc": {
+          "source": "Name of the recurring invoice",
+          "message": "週期性發票的名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.display_name": {
+          "source": "Frequency",
+          "message": "頻率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.short_desc": {
+          "source": "Recurrence pattern",
+          "message": "循環模式"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOmRheXM.desc": {
+          "source": "Days",
+          "message": "天數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOndlZWtz.desc": {
+          "source": "Weeks",
+          "message": "週數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOm1vbnRocw.desc": {
+          "source": "Months",
+          "message": "月數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOnllYXJz.desc": {
+          "source": "Years",
+          "message": "年"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVwZWF0X2V2ZXJ5.display_name": {
+          "source": "Interval count",
+          "message": "間隔次數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVwZWF0X2V2ZXJ5.short_desc": {
+          "source": "Interval count",
+          "message": "間隔次數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVwZWF0X2V2ZXJ5.desc": {
+          "source": "Integer used with the unit e.g. 1 (every 1 week), 2 (every 2 months)",
+          "message": "與單位搭配使用的整數，例如 1（每 1 週一次）、2（每 2 個月一次）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 格式的日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZW5kX2RhdGU.display_name": {
+          "source": "End date",
+          "message": "結束日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZW5kX2RhdGU.short_desc": {
+          "source": "End date",
+          "message": "結束日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZW5kX2RhdGU.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 格式的日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.display_name": {
+          "source": "Line items",
+          "message": "明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.short_desc": {
+          "source": "Invoice line items",
+          "message": "發票明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.desc": {
+          "source": "The line items on the invoice",
+          "message": "發票上的明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
           "source": "Discount",
           "message": "折扣"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnQ.short_desc": {
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
           "source": "Discount amount or percentage",
           "message": "折扣金額或百分比"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnQ.desc": {
-          "source": "Discount amount or percentage to apply to the invoice",
-          "message": "要套用至發票的折扣金額或百分比"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "套用於此明細項目的折扣"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.display_name": {
-          "source": "Discount type",
-          "message": "折扣類型"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "項目 ID"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.short_desc": {
-          "source": "How discount is applied",
-          "message": "折扣套用方式"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品項識別碼"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.desc": {
-          "source": "Whether discount is applied at entity level or item level",
-          "message": "折扣是在實體層級還是項目層級套用"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品項的 ID"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.allowed-value.c3RyaW5nOmVudGl0eV9sZXZlbA.desc": {
-          "source": "Apply discount to entire invoice total",
-          "message": "將折扣套用至整張發票總額"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.ZGlzY291bnRfdHlwZQ.allowed-value.c3RyaW5nOml0ZW1fbGV2ZWw.desc": {
-          "source": "Apply discount at line item level",
-          "message": "在明細行項目層級套用折扣"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "項目名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bm90ZXM.display_name": {
-          "source": "Notes",
-          "message": "備註"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目的名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bm90ZXM.short_desc": {
-          "source": "Customer-visible notes",
-          "message": "客戶可見備註"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.display_name": {
+          "source": "Project ID",
+          "message": "專案 ID"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bm90ZXM.desc": {
-          "source": "Notes that will be visible to the customer on each invoice",
-          "message": "每張發票上客戶可見的備註"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.short_desc": {
+          "source": "Associated project",
+          "message": "關聯專案"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.display_name": {
-          "source": "Terms & conditions",
-          "message": "條款與條件"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cHJvamVjdF9pZA.desc": {
+          "source": "The project ID this line item is associated with",
+          "message": "此明細項關聯的專案 ID"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.short_desc": {
-          "source": "Terms and conditions",
-          "message": "條款與條件"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "數量"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVybXM.desc": {
-          "source": "Terms and conditions for this recurring invoice",
-          "message": "此定期發票的條款及細則"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "物品數量"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVtcGxhdGVfaWQ.display_name": {
-          "source": "Template",
-          "message": "範本"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "物品的數量"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVtcGxhdGVfaWQ.short_desc": {
-          "source": "PDF template to use",
-          "message": "要使用的 PDF 範本"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "費率"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.dGVtcGxhdGVfaWQ.desc": {
-          "source": "ID of the PDF template to use for generated invoices",
-          "message": "用於所產生發票的 PDF 範本 ID"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "單價"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "此項目每單位價格"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "稅號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "要套用的稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
+          "source": "Reference number",
+          "message": "參考編號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
+          "source": "PO number or external reference",
+          "message": "採購單號或外部參考編號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.cmVmZXJlbmNlX251bWJlcg.desc": {
+          "source": "External reference such as purchase order number or contract number",
+          "message": "外部參考編號，例如採購單號或合約編號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1pbnZvaWNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXJlY3VycmluZy1pbnZvaWNl.display_name": {
           "source": "Get recurring invoice",
@@ -1267,41 +2063,97 @@
           "source": "The name of the contact's company or organization",
           "message": "聯絡人的公司或組織名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWw.display_name": {
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
+          "source": "Contact persons",
+          "message": "聯絡人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
+          "source": "List of contact persons",
+          "message": "聯絡人清單"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.display_name": {
           "source": "Email",
           "message": "電子郵件"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWw.short_desc": {
-          "source": "Primary email address",
-          "message": "主要電子郵件地址"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.short_desc": {
+          "source": "Email address",
+          "message": "電子郵件地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.ZW1haWw.desc": {
-          "source": "Primary email address for the contact",
-          "message": "聯絡人的主要電子郵件地址"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.desc": {
+          "source": "Email address of the contact person",
+          "message": "聯絡人的電子郵件地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmU.display_name": {
-          "source": "Phone",
-          "message": "電話"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.display_name": {
+          "source": "First name",
+          "message": "名字"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmU.short_desc": {
-          "source": "Phone number",
-          "message": "電話號碼"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.short_desc": {
+          "source": "First name of the contact person",
+          "message": "聯絡人的名字"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGhvbmU.desc": {
-          "source": "Primary phone number for the contact",
-          "message": "聯絡人的主要電話號碼"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.desc": {
+          "source": "First name of the contact person",
+          "message": "聯絡人的名字"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.bW9iaWxl.display_name": {
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.display_name": {
+          "source": "Primary contact",
+          "message": "主要聯絡人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.short_desc": {
+          "source": "Primary contact person",
+          "message": "主要聯絡人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.desc": {
+          "source": "Mark as the primary contact person",
+          "message": "標記為主要聯絡人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.display_name": {
+          "source": "Last name",
+          "message": "姓氏"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.short_desc": {
+          "source": "Last name of the contact person",
+          "message": "聯絡人的姓氏"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.desc": {
+          "source": "Last name of the contact person",
+          "message": "聯絡人的姓氏"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.display_name": {
           "source": "Mobile",
           "message": "行動電話"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.bW9iaWxl.short_desc": {
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.short_desc": {
           "source": "Mobile phone number",
           "message": "行動電話號碼"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.bW9iaWxl.desc": {
-          "source": "Mobile phone number",
-          "message": "行動電話號碼"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.desc": {
+          "source": "Mobile phone number of the contact person",
+          "message": "聯絡人的行動電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.desc": {
+          "source": "Phone number of the contact person",
+          "message": "聯絡人的電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.display_name": {
+          "source": "Salutation",
+          "message": "稱謂"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.short_desc": {
+          "source": "Salutation",
+          "message": "稱謂"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.desc": {
+          "source": "Salutation",
+          "message": "稱謂"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.d2Vic2l0ZQ.display_name": {
           "source": "Website",
@@ -1315,65 +2167,121 @@
           "source": "Website URL for the contact or company",
           "message": "聯絡人或公司的網站 URL"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.display_name": {
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.display_name": {
           "source": "Billing address",
           "message": "帳單地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.short_desc": {
-          "source": "Billing street address",
-          "message": "帳單街道地址"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.short_desc": {
+          "source": "Billing address",
+          "message": "帳單地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.desc": {
-          "source": "Street address for billing",
-          "message": "帳單街道地址"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.display_name": {
-          "source": "Billing city",
-          "message": "帳單城市"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "街道地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.short_desc": {
-          "source": "Billing city",
-          "message": "帳單城市"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "街道地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.desc": {
-          "source": "City for billing address",
-          "message": "帳單地址的城市"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "收件人"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.display_name": {
-          "source": "Billing state",
-          "message": "帳單州/省"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "收件人"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.short_desc": {
-          "source": "Billing state/province",
-          "message": "帳單州/省"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "收件人"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.desc": {
-          "source": "State or province for billing address",
-          "message": "帳單地址的州或省"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "城市"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3ppcA.display_name": {
-          "source": "Billing ZIP",
-          "message": "帳單郵遞區號"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "城市名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3ppcA.short_desc": {
-          "source": "Billing ZIP/postal code",
-          "message": "帳單郵遞區號"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "城市名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3ppcA.desc": {
-          "source": "ZIP or postal code for billing address",
-          "message": "帳單地址的郵遞區號"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "國家"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.display_name": {
-          "source": "Billing country",
-          "message": "帳單國家/地區"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "國家名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.short_desc": {
-          "source": "Billing country",
-          "message": "帳單國家/地區"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "國家名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.desc": {
-          "source": "Country for billing address",
-          "message": "帳單地址的國家/地區"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.display_name": {
+          "source": "Fax",
+          "message": "傳真"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.short_desc": {
+          "source": "Fax number",
+          "message": "傳真號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.desc": {
+          "source": "Fax number",
+          "message": "傳真號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.desc": {
+          "source": "Phone number",
+          "message": "電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "街道地址 2"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "街道地址第 2 行"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "街道地址第 2 行"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "郵遞區號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "郵遞區號"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
           "source": "Payment terms",
@@ -1399,6 +2307,178 @@
           "source": "Internal notes about this contact (not visible to customer)",
           "message": "關於此聯絡人的內部備註（對客戶不可見）"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.display_name": {
+          "source": "Currency",
+          "message": "貨幣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.short_desc": {
+          "source": "Currency for transactions",
+          "message": "交易幣別"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.desc": {
+          "source": "Currency ID for transactions with this contact",
+          "message": "與此聯絡人交易使用的幣別 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.display_name": {
+          "source": "Shipping address",
+          "message": "收件地址"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.short_desc": {
+          "source": "Shipping address details",
+          "message": "運送地址詳細資料"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "地址"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "街道地址"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "街道地址"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "收件人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "收件人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "收件人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "城市"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "城市名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "城市名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "國家"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "國家名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "國家名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.display_name": {
+          "source": "Fax",
+          "message": "傳真"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.short_desc": {
+          "source": "Fax number",
+          "message": "傳真號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.desc": {
+          "source": "Fax number",
+          "message": "傳真號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.desc": {
+          "source": "Phone number",
+          "message": "電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "街道地址 2"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "街道地址第 2 行"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "街道地址第 2 行"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "郵遞區號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "郵遞區號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.display_name": {
           "source": "Update contact",
           "message": "更新聯絡人"
@@ -1408,8 +2488,8 @@
           "message": "更新現有聯絡人"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.desc": {
-          "source": "Update an existing contact's information",
-          "message": "更新現有聯絡人的資訊"
+          "source": "Update an existing contact's information. An option without a value is not sent, so an update does not clear a field.",
+          "message": "更新現有聯絡人的資訊。沒有值的選項不會傳送，因此更新不會清除欄位。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -1427,6 +2507,14 @@
           "source": "The contact to update",
           "message": "要更新的聯絡人"
         },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9uYW1l.display_name": {
+          "source": "Contact name",
+          "message": "聯絡人姓名"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9uYW1l.short_desc": {
+          "source": "Name of the contact",
+          "message": "聯絡人姓名"
+        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29tcGFueV9uYW1l.display_name": {
           "source": "Company name",
           "message": "公司名稱"
@@ -1439,41 +2527,97 @@
           "source": "The name of the contact's company or organization",
           "message": "聯絡人的公司或組織名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWw.display_name": {
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.display_name": {
+          "source": "Contact persons",
+          "message": "聯絡人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.short_desc": {
+          "source": "List of contact persons",
+          "message": "聯絡人清單"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.display_name": {
           "source": "Email",
           "message": "電子郵件"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWw.short_desc": {
-          "source": "Primary email address",
-          "message": "主要電子郵件地址"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.short_desc": {
+          "source": "Email address",
+          "message": "電子郵件地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.ZW1haWw.desc": {
-          "source": "Primary email address for the contact",
-          "message": "聯絡人的主要電子郵件地址"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.ZW1haWw.desc": {
+          "source": "Email address of the contact person",
+          "message": "聯絡人的電子郵件地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmU.display_name": {
-          "source": "Phone",
-          "message": "電話"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.display_name": {
+          "source": "First name",
+          "message": "名字"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmU.short_desc": {
-          "source": "Phone number",
-          "message": "電話號碼"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.short_desc": {
+          "source": "First name of the contact person",
+          "message": "聯絡人的名字"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGhvbmU.desc": {
-          "source": "Primary phone number for the contact",
-          "message": "聯絡人的主要電話號碼"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.Zmlyc3RfbmFtZQ.desc": {
+          "source": "First name of the contact person",
+          "message": "聯絡人的名字"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.bW9iaWxl.display_name": {
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.display_name": {
+          "source": "Primary contact",
+          "message": "主要聯絡人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.short_desc": {
+          "source": "Primary contact person",
+          "message": "主要聯絡人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.aXNfcHJpbWFyeV9jb250YWN0.desc": {
+          "source": "Mark as the primary contact person",
+          "message": "標記為主要聯絡人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.display_name": {
+          "source": "Last name",
+          "message": "姓氏"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.short_desc": {
+          "source": "Last name of the contact person",
+          "message": "聯絡人的姓氏"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bGFzdF9uYW1l.desc": {
+          "source": "Last name of the contact person",
+          "message": "聯絡人的姓氏"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.display_name": {
           "source": "Mobile",
           "message": "行動電話"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.bW9iaWxl.short_desc": {
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.short_desc": {
           "source": "Mobile phone number",
           "message": "行動電話號碼"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.bW9iaWxl.desc": {
-          "source": "Mobile phone number",
-          "message": "行動電話號碼"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.bW9iaWxl.desc": {
+          "source": "Mobile phone number of the contact person",
+          "message": "聯絡人的行動電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.cGhvbmU.desc": {
+          "source": "Phone number of the contact person",
+          "message": "聯絡人的電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.display_name": {
+          "source": "Salutation",
+          "message": "稱謂"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.short_desc": {
+          "source": "Salutation",
+          "message": "稱謂"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y29udGFjdF9wZXJzb25z.field.c2FsdXRhdGlvbg.desc": {
+          "source": "Salutation",
+          "message": "稱謂"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.d2Vic2l0ZQ.display_name": {
           "source": "Website",
@@ -1487,65 +2631,121 @@
           "source": "Website URL for the contact or company",
           "message": "聯絡人或公司的網站 URL"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.display_name": {
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.display_name": {
           "source": "Billing address",
           "message": "帳單地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.short_desc": {
-          "source": "Billing street address",
-          "message": "帳單街道地址"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.short_desc": {
+          "source": "Billing address",
+          "message": "帳單地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0cmVldA.desc": {
-          "source": "Street address for billing",
-          "message": "帳單街道地址"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.display_name": {
-          "source": "Billing city",
-          "message": "帳單城市"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "街道地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.short_desc": {
-          "source": "Billing city",
-          "message": "帳單城市"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "街道地址"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NpdHk.desc": {
-          "source": "City for billing address",
-          "message": "帳單地址的城市"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "收件人"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.display_name": {
-          "source": "Billing state",
-          "message": "帳單州/省"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "收件人"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.short_desc": {
-          "source": "Billing state/province",
-          "message": "帳單州/省"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "收件人"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3N0YXRl.desc": {
-          "source": "State or province for billing address",
-          "message": "帳單地址的州或省"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "城市"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3ppcA.display_name": {
-          "source": "Billing ZIP",
-          "message": "帳單郵遞區號"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "城市名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3ppcA.short_desc": {
-          "source": "Billing ZIP/postal code",
-          "message": "帳單郵遞區號"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "城市名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX3ppcA.desc": {
-          "source": "ZIP or postal code for billing address",
-          "message": "帳單地址的郵遞區號"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "國家"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.display_name": {
-          "source": "Billing country",
-          "message": "帳單國家/地區"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "國家名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.short_desc": {
-          "source": "Billing country",
-          "message": "帳單國家/地區"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "國家名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNzX2NvdW50cnk.desc": {
-          "source": "Country for billing address",
-          "message": "帳單地址的國家/地區"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.display_name": {
+          "source": "Fax",
+          "message": "傳真"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.short_desc": {
+          "source": "Fax number",
+          "message": "傳真號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.ZmF4.desc": {
+          "source": "Fax number",
+          "message": "傳真號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.cGhvbmU.desc": {
+          "source": "Phone number",
+          "message": "電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "街道地址 2"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "街道地址第 2 行"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "街道地址第 2 行"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "郵遞區號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.YmlsbGluZ19hZGRyZXNz.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "郵遞區號"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.cGF5bWVudF90ZXJtcw.display_name": {
           "source": "Payment terms",
@@ -1570,6 +2770,178 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.bm90ZXM.desc": {
           "source": "Internal notes about this contact (not visible to customer)",
           "message": "關於此聯絡人的內部備註（對客戶不可見）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.display_name": {
+          "source": "Currency",
+          "message": "貨幣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.short_desc": {
+          "source": "Currency for transactions",
+          "message": "交易幣別"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VycmVuY3lfaWQ.desc": {
+          "source": "Currency ID for transactions with this contact",
+          "message": "與此聯絡人交易使用的幣別 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.display_name": {
+          "source": "Shipping address",
+          "message": "收件地址"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.short_desc": {
+          "source": "Shipping address details",
+          "message": "運送地址詳細資料"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.display_name": {
+          "source": "Address",
+          "message": "地址"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.short_desc": {
+          "source": "Street address",
+          "message": "街道地址"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YWRkcmVzcw.desc": {
+          "source": "Street address",
+          "message": "街道地址"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.display_name": {
+          "source": "Attention to",
+          "message": "收件人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.short_desc": {
+          "source": "Attention to",
+          "message": "收件人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.YXR0ZW50aW9u.desc": {
+          "source": "Attention to",
+          "message": "收件人"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.display_name": {
+          "source": "City",
+          "message": "城市"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.short_desc": {
+          "source": "City name",
+          "message": "城市名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y2l0eQ.desc": {
+          "source": "City name",
+          "message": "城市名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.display_name": {
+          "source": "Country",
+          "message": "國家"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.short_desc": {
+          "source": "Country name",
+          "message": "國家名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.Y291bnRyeQ.desc": {
+          "source": "Country name",
+          "message": "國家名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.display_name": {
+          "source": "Fax",
+          "message": "傳真"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.short_desc": {
+          "source": "Fax number",
+          "message": "傳真號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.ZmF4.desc": {
+          "source": "Fax number",
+          "message": "傳真號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.display_name": {
+          "source": "Phone",
+          "message": "電話"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.short_desc": {
+          "source": "Phone number",
+          "message": "電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.cGhvbmU.desc": {
+          "source": "Phone number",
+          "message": "電話號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.display_name": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.short_desc": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RhdGU.desc": {
+          "source": "State or province",
+          "message": "州或省"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.display_name": {
+          "source": "Street 2",
+          "message": "街道地址 2"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.short_desc": {
+          "source": "Street address line 2",
+          "message": "街道地址第 2 行"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.c3RyZWV0Mg.desc": {
+          "source": "Street address line 2",
+          "message": "街道地址第 2 行"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.display_name": {
+          "source": "ZIP",
+          "message": "ZIP"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.short_desc": {
+          "source": "ZIP or postal code",
+          "message": "郵遞區號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.c2hpcHBpbmdfYWRkcmVzcw.field.emlw.desc": {
+          "source": "ZIP or postal code",
+          "message": "郵遞區號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWNvbnRhY3Q.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLWNvbnRhY3Q.display_name": {
           "source": "Delete contact",
@@ -1779,6 +3151,18 @@
           "source": "Expense amount",
           "message": "費用金額"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
+          "source": "Reference number",
+          "message": "參考編號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
+          "source": "Receipt or reference number",
+          "message": "收據或參考編號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.desc": {
+          "source": "Receipt number or other reference",
+          "message": "收據號碼或其他參考編號"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.ZGF0ZQ.display_name": {
           "source": "Expense date",
           "message": "費用日期"
@@ -1788,8 +3172,8 @@
           "message": "費用日期"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.ZGF0ZQ.desc": {
-          "source": "The date the expense was incurred (defaults to today if not specified)",
-          "message": "費用發生的日期（如果未指定，則預設為今天）"
+          "source": "Expense date in YYYY-MM-DD format",
+          "message": "YYYY-MM-DD 格式的費用日期"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -1802,18 +3186,6 @@
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.ZGVzY3JpcHRpb24.desc": {
           "source": "Description of the expense",
           "message": "費用的描述"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor name",
-          "message": "廠商名稱"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.short_desc": {
-          "source": "Vendor or supplier name",
-          "message": "廠商或供應商名稱"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.desc": {
-          "source": "Name of the vendor or supplier",
-          "message": "廠商或供應商名稱"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tZXJfaWQ.display_name": {
           "source": "Customer",
@@ -1863,17 +3235,57 @@
           "source": "Whether this expense should be billed to a customer",
           "message": "是否應向客戶收取此費用"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference number",
-          "message": "參考編號"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VycmVuY3lfaWQ.display_name": {
+          "source": "Currency",
+          "message": "貨幣"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
-          "source": "Receipt or reference number",
-          "message": "收據或參考編號"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VycmVuY3lfaWQ.short_desc": {
+          "source": "Currency ID",
+          "message": "貨幣 ID"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.desc": {
-          "source": "Receipt number or other reference",
-          "message": "收據號碼或其他參考編號"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.display_name": {
           "source": "Update expense",
@@ -1884,8 +3296,8 @@
           "message": "更新現有費用"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.desc": {
-          "source": "Update an existing expense record",
-          "message": "更新現有費用記錄"
+          "source": "Update an existing expense record. An option without a value is not sent, so an update does not clear a field.",
+          "message": "更新現有費用記錄。沒有值的選項不會傳送，因此更新不會清除欄位。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -1903,6 +3315,34 @@
           "source": "The expense to update",
           "message": "要更新的費用"
         },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.YWNjb3VudF9pZA.display_name": {
+          "source": "Account",
+          "message": "帳戶"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.YWNjb3VudF9pZA.short_desc": {
+          "source": "Expense account",
+          "message": "費用帳戶"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.YW1vdW50.short_desc": {
+          "source": "Expense amount",
+          "message": "費用金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
+          "source": "Reference number",
+          "message": "參考編號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
+          "source": "Receipt or reference number",
+          "message": "收據或參考編號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.desc": {
+          "source": "Receipt number or other reference",
+          "message": "收據號碼或其他參考編號"
+        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.ZGF0ZQ.display_name": {
           "source": "Expense date",
           "message": "費用日期"
@@ -1912,8 +3352,8 @@
           "message": "費用日期"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.ZGF0ZQ.desc": {
-          "source": "The date the expense was incurred (defaults to today if not specified)",
-          "message": "費用發生的日期（如果未指定，則預設為今天）"
+          "source": "Expense date in YYYY-MM-DD format",
+          "message": "YYYY-MM-DD 格式的費用日期"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -1926,18 +3366,6 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.ZGVzY3JpcHRpb24.desc": {
           "source": "Description of the expense",
           "message": "費用的描述"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor name",
-          "message": "廠商名稱"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.short_desc": {
-          "source": "Vendor or supplier name",
-          "message": "廠商或供應商名稱"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.dmVuZG9yX25hbWU.desc": {
-          "source": "Name of the vendor or supplier",
-          "message": "廠商或供應商名稱"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tZXJfaWQ.display_name": {
           "source": "Customer",
@@ -1987,17 +3415,57 @@
           "source": "Whether this expense should be billed to a customer",
           "message": "是否應向客戶收取此費用"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
-          "source": "Reference number",
-          "message": "參考編號"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VycmVuY3lfaWQ.display_name": {
+          "source": "Currency",
+          "message": "貨幣"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.short_desc": {
-          "source": "Receipt or reference number",
-          "message": "收據或參考編號"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VycmVuY3lfaWQ.short_desc": {
+          "source": "Currency ID",
+          "message": "貨幣 ID"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.cmVmZXJlbmNlX251bWJlcg.desc": {
-          "source": "Receipt number or other reference",
-          "message": "收據號碼或其他參考編號"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWV4cGVuc2U.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLWV4cGVuc2U.display_name": {
           "source": "Delete expense",
@@ -2167,6 +3635,62 @@
           "source": "Expense account",
           "message": "費用帳戶"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9uYW1l.display_name": {
+          "source": "Profile name",
+          "message": "設定檔名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9uYW1l.short_desc": {
+          "source": "Name of the recurring expense",
+          "message": "週期性費用的名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 格式的日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.display_name": {
+          "source": "Frequency",
+          "message": "頻率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.short_desc": {
+          "source": "Recurrence pattern",
+          "message": "循環模式"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOmRheXM.desc": {
+          "source": "Days",
+          "message": "天數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOndlZWtz.desc": {
+          "source": "Weeks",
+          "message": "週數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOm1vbnRocw.desc": {
+          "source": "Months",
+          "message": "月數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOnllYXJz.desc": {
+          "source": "Years",
+          "message": "年"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVwZWF0X2V2ZXJ5.display_name": {
+          "source": "Interval count",
+          "message": "間隔次數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVwZWF0X2V2ZXJ5.short_desc": {
+          "source": "Interval count",
+          "message": "間隔次數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVwZWF0X2V2ZXJ5.desc": {
+          "source": "Integer used with the unit e.g. 1 (every 1 week), 2 (every 2 months)",
+          "message": "與單位搭配使用的整數，例如 1（每 1 週一次）、2（每 2 個月一次）"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.YW1vdW50.display_name": {
           "source": "Amount",
           "message": "數量"
@@ -2175,29 +3699,17 @@
           "source": "Expense amount",
           "message": "費用金額"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "描述"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZW5kX2RhdGU.display_name": {
+          "source": "End date",
+          "message": "結束日期"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZGVzY3JpcHRpb24.short_desc": {
-          "source": "Expense description",
-          "message": "費用說明"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZW5kX2RhdGU.short_desc": {
+          "source": "End date",
+          "message": "結束日期"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZGVzY3JpcHRpb24.desc": {
-          "source": "Description of the recurring expense",
-          "message": "定期支出的說明"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor name",
-          "message": "廠商名稱"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.short_desc": {
-          "source": "Vendor or supplier name",
-          "message": "廠商或供應商名稱"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.desc": {
-          "source": "Name of the vendor or supplier",
-          "message": "廠商或供應商名稱"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZW5kX2RhdGU.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 格式的日期"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tZXJfaWQ.display_name": {
           "source": "Customer",
@@ -2247,6 +3759,50 @@
           "source": "Whether this expense should be billed to a customer",
           "message": "是否應向客戶收取此費用"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.display_name": {
           "source": "Update recurring expense",
           "message": "更新定期費用"
@@ -2256,8 +3812,8 @@
           "message": "更新現有定期費用"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.desc": {
-          "source": "Update an existing recurring expense profile",
-          "message": "更新現有的定期費用設定檔"
+          "source": "Update an existing recurring expense profile. An option without a value is not sent, so an update does not clear a field.",
+          "message": "更新現有的定期費用設定檔。沒有值的選項不會傳送，因此更新不會清除欄位。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -2275,29 +3831,89 @@
           "source": "The recurring expense to update",
           "message": "要更新的定期費用"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "描述"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.YWNjb3VudF9pZA.display_name": {
+          "source": "Account",
+          "message": "帳戶"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZGVzY3JpcHRpb24.short_desc": {
-          "source": "Expense description",
-          "message": "費用說明"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.YWNjb3VudF9pZA.short_desc": {
+          "source": "Expense account",
+          "message": "費用帳戶"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZGVzY3JpcHRpb24.desc": {
-          "source": "Description of the recurring expense",
-          "message": "定期支出的說明"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9uYW1l.display_name": {
+          "source": "Profile name",
+          "message": "設定檔名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.display_name": {
-          "source": "Vendor name",
-          "message": "廠商名稱"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9uYW1l.short_desc": {
+          "source": "Name of the recurring expense",
+          "message": "週期性費用的名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.short_desc": {
-          "source": "Vendor or supplier name",
-          "message": "廠商或供應商名稱"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.c3RhcnRfZGF0ZQ.display_name": {
+          "source": "Start date",
+          "message": "開始日期"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.dmVuZG9yX25hbWU.desc": {
-          "source": "Name of the vendor or supplier",
-          "message": "廠商或供應商名稱"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.c3RhcnRfZGF0ZQ.short_desc": {
+          "source": "Start date",
+          "message": "開始日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.c3RhcnRfZGF0ZQ.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 格式的日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.display_name": {
+          "source": "Frequency",
+          "message": "頻率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.short_desc": {
+          "source": "Recurrence pattern",
+          "message": "循環模式"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOmRheXM.desc": {
+          "source": "Days",
+          "message": "天數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOndlZWtz.desc": {
+          "source": "Weeks",
+          "message": "週數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOm1vbnRocw.desc": {
+          "source": "Months",
+          "message": "月數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVjdXJyZW5jZV9mcmVxdWVuY3k.allowed-value.c3RyaW5nOnllYXJz.desc": {
+          "source": "Years",
+          "message": "年"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVwZWF0X2V2ZXJ5.display_name": {
+          "source": "Interval count",
+          "message": "間隔次數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVwZWF0X2V2ZXJ5.short_desc": {
+          "source": "Interval count",
+          "message": "間隔次數"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.cmVwZWF0X2V2ZXJ5.desc": {
+          "source": "Integer used with the unit e.g. 1 (every 1 week), 2 (every 2 months)",
+          "message": "與單位搭配使用的整數，例如 1（每 1 週一次）、2（每 2 個月一次）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.YW1vdW50.short_desc": {
+          "source": "Expense amount",
+          "message": "費用金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZW5kX2RhdGU.display_name": {
+          "source": "End date",
+          "message": "結束日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZW5kX2RhdGU.short_desc": {
+          "source": "End date",
+          "message": "結束日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.ZW5kX2RhdGU.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 格式的日期"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tZXJfaWQ.display_name": {
           "source": "Customer",
@@ -2346,6 +3962,50 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.aXNfYmlsbGFibGU.desc": {
           "source": "Whether this expense should be billed to a customer",
           "message": "是否應向客戶收取此費用"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXJlY3VycmluZy1leHBlbnNl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLXJlY3VycmluZy1leHBlbnNl.display_name": {
           "source": "Delete recurring expense",
@@ -2451,26 +4111,6 @@
           "source": "The customer making the payment",
           "message": "進行付款的客戶"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YW1vdW50.display_name": {
-          "source": "Amount",
-          "message": "數量"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YW1vdW50.short_desc": {
-          "source": "Payment amount",
-          "message": "付款金額"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
-          "source": "Payment date",
-          "message": "付款日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
-          "source": "Date of payment",
-          "message": "付款日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.desc": {
-          "source": "The date the payment was received (defaults to today if not specified)",
-          "message": "收到款項的日期（若未指定，則預設為今天）"
-        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
           "source": "Payment mode",
           "message": "付款方式"
@@ -2506,6 +4146,66 @@
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.allowed-value.c3RyaW5nOm90aGVy.desc": {
           "source": "Other payment method",
           "message": "其他付款方式"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YW1vdW50.short_desc": {
+          "source": "Payment amount",
+          "message": "付款金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.YW1vdW50.desc": {
+          "source": "The amount of the payment",
+          "message": "付款金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
+          "source": "Payment date",
+          "message": "付款日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
+          "source": "Date of payment",
+          "message": "付款日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGF0ZQ.desc": {
+          "source": "Payment date in YYYY-MM-DD format",
+          "message": "YYYY-MM-DD 格式的付款日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.display_name": {
+          "source": "Invoices",
+          "message": "發票"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.short_desc": {
+          "source": "Invoices to apply payment to",
+          "message": "要套用付款的發票"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.desc": {
+          "source": "List of invoices with fields: `invoice_id`, `amount_applied`",
+          "message": "包含以下欄位的發票清單：`invoice_id`、`amount_applied`"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.display_name": {
+          "source": "Amount applied",
+          "message": "套用金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.short_desc": {
+          "source": "Amount to apply to the invoice",
+          "message": "要套用至發票的金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.desc": {
+          "source": "The amount being applied to the invoice",
+          "message": "套用至發票的金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.display_name": {
+          "source": "Invoice ID",
+          "message": "發票 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.short_desc": {
+          "source": "Invoice identifier",
+          "message": "發票識別碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.desc": {
+          "source": "The ID of the invoice",
+          "message": "發票的 ID"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -2555,6 +4255,50 @@
           "source": "Exchange rate if payment is in different currency",
           "message": "如果付款使用不同貨幣時的匯率"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.display_name": {
           "source": "Update payment",
           "message": "更新付款"
@@ -2564,8 +4308,8 @@
           "message": "更新現有付款"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.desc": {
-          "source": "Update an existing payment record",
-          "message": "更新現有付款記錄"
+          "source": "Update an existing payment record. An option without a value is not sent, so an update does not clear a field.",
+          "message": "更新現有付款記錄。沒有值的選項不會傳送，因此更新不會清除欄位。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -2583,17 +4327,13 @@
           "source": "The payment to update",
           "message": "要更新的付款"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
-          "source": "Payment date",
-          "message": "付款日期"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tZXJfaWQ.display_name": {
+          "source": "Customer",
+          "message": "客戶"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
-          "source": "Date of payment",
-          "message": "付款日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.desc": {
-          "source": "The date the payment was received (defaults to today if not specified)",
-          "message": "收到款項的日期（若未指定，則預設為今天）"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tZXJfaWQ.short_desc": {
+          "source": "The customer making the payment",
+          "message": "進行付款的客戶"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.display_name": {
           "source": "Payment mode",
@@ -2630,6 +4370,66 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.cGF5bWVudF9tb2Rl.allowed-value.c3RyaW5nOm90aGVy.desc": {
           "source": "Other payment method",
           "message": "其他付款方式"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.YW1vdW50.display_name": {
+          "source": "Amount",
+          "message": "數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.YW1vdW50.short_desc": {
+          "source": "Payment amount",
+          "message": "付款金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.YW1vdW50.desc": {
+          "source": "The amount of the payment",
+          "message": "付款金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.display_name": {
+          "source": "Payment date",
+          "message": "付款日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.short_desc": {
+          "source": "Date of payment",
+          "message": "付款日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGF0ZQ.desc": {
+          "source": "Payment date in YYYY-MM-DD format",
+          "message": "YYYY-MM-DD 格式的付款日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.display_name": {
+          "source": "Invoices",
+          "message": "發票"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.short_desc": {
+          "source": "Invoices to apply payment to",
+          "message": "要套用付款的發票"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.desc": {
+          "source": "List of invoices with fields: `invoice_id`, `amount_applied`",
+          "message": "包含以下欄位的發票清單：`invoice_id`、`amount_applied`"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.display_name": {
+          "source": "Amount applied",
+          "message": "套用金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.short_desc": {
+          "source": "Amount to apply to the invoice",
+          "message": "要套用至發票的金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.YW1vdW50X2FwcGxpZWQ.desc": {
+          "source": "The amount being applied to the invoice",
+          "message": "套用至發票的金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.display_name": {
+          "source": "Invoice ID",
+          "message": "發票 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.short_desc": {
+          "source": "Invoice identifier",
+          "message": "發票識別碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.aW52b2ljZXM.field.aW52b2ljZV9pZA.desc": {
+          "source": "The ID of the invoice",
+          "message": "發票的 ID"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -2678,6 +4478,50 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.ZXhjaGFuZ2VfcmF0ZQ.desc": {
           "source": "Exchange rate if payment is in different currency",
           "message": "如果付款使用不同貨幣時的匯率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXBheW1lbnQ.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLXBheW1lbnQ.display_name": {
           "source": "Delete payment",
@@ -2915,6 +4759,134 @@
           "source": "The customer for the estimate",
           "message": "此估價單的客戶"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.display_name": {
+          "source": "Line items",
+          "message": "明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.short_desc": {
+          "source": "Estimate line items",
+          "message": "估價單明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "折扣金額或百分比"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "套用於此明細項目的折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "項目 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品項識別碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品項的 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "項目名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目的名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "物品數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "物品的數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "費率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "單價"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "此項目每單位價格"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "稅號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "要套用的稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "單位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "度量單位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "單位（例如：件、小時、公斤）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
+          "source": "Estimate date",
+          "message": "估價單日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.short_desc": {
+          "source": "Date of the estimate",
+          "message": "估價單日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.desc": {
+          "source": "Estimate date in YYYY-MM-DD format",
+          "message": "YYYY-MM-DD 格式的估價單日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.display_name": {
+          "source": "Expiry date",
+          "message": "到期日"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.short_desc": {
+          "source": "When the estimate expires",
+          "message": "估價單到期時間"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 格式的日期"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
           "source": "Reference number",
           "message": "參考編號"
@@ -2926,42 +4898,6 @@
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.desc": {
           "source": "External reference such as purchase order number or contract number",
           "message": "外部參考編號，例如採購單號或合約編號"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
-          "source": "Estimate date",
-          "message": "估價單日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.short_desc": {
-          "source": "Date of the estimate",
-          "message": "估價單日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGF0ZQ.desc": {
-          "source": "The date of the estimate (defaults to today if not specified)",
-          "message": "估價單日期（若未指定，則預設為今天）"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.display_name": {
-          "source": "Expiry date",
-          "message": "到期日"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.short_desc": {
-          "source": "When the estimate expires",
-          "message": "估價單到期時間"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.desc": {
-          "source": "The date when this estimate expires and is no longer valid",
-          "message": "此估價單到期且失效的日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment terms",
-          "message": "付款條件"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.short_desc": {
-          "source": "Net payment terms in days",
-          "message": "以天數計的淨付款條件"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.desc": {
-          "source": "Net payment terms in days (e.g., Net 30, Net 60)",
-          "message": "以天數計的淨付款條件（例如：Net 30、Net 60）"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
@@ -3043,6 +4979,66 @@
           "source": "ID of the PDF template to use for this estimate",
           "message": "用於此估價單的 PDF 範本 ID"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXN0aW1hdGVfbnVtYmVy.display_name": {
+          "source": "Estimate number",
+          "message": "估價單號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.ZXN0aW1hdGVfbnVtYmVy.short_desc": {
+          "source": "Estimate number",
+          "message": "估價單號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cHJvamVjdF9pZA.display_name": {
+          "source": "Project",
+          "message": "專案"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.cHJvamVjdF9pZA.short_desc": {
+          "source": "Associated project",
+          "message": "關聯專案"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.display_name": {
           "source": "Update estimate",
           "message": "更新估價單"
@@ -3052,8 +5048,8 @@
           "message": "更新現有估價單"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.desc": {
-          "source": "Update an existing quote/estimate",
-          "message": "更新現有報價單/估價單"
+          "source": "Update an existing quote/estimate. An option without a value is not sent, so an update does not clear a field.",
+          "message": "更新現有報價單/估價單。沒有值的選項不會傳送，因此更新不會清除欄位。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -3071,6 +5067,142 @@
           "source": "The estimate to update",
           "message": "要更新的估價單"
         },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tZXJfaWQ.display_name": {
+          "source": "Customer",
+          "message": "客戶"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tZXJfaWQ.short_desc": {
+          "source": "The customer for the estimate",
+          "message": "此估價單的客戶"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.display_name": {
+          "source": "Line items",
+          "message": "明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.short_desc": {
+          "source": "Estimate line items",
+          "message": "估價單明細項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGVzY3JpcHRpb24.desc": {
+          "source": "Description of the line item",
+          "message": "明細項目的描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.display_name": {
+          "source": "Discount",
+          "message": "折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.short_desc": {
+          "source": "Discount amount or percentage",
+          "message": "折扣金額或百分比"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.ZGlzY291bnQ.desc": {
+          "source": "Discount applied to this line item",
+          "message": "套用於此明細項目的折扣"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.display_name": {
+          "source": "Item ID",
+          "message": "項目 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.short_desc": {
+          "source": "Item identifier",
+          "message": "品項識別碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.aXRlbV9pZA.desc": {
+          "source": "The ID of the item",
+          "message": "品項的 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.display_name": {
+          "source": "Name",
+          "message": "名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.short_desc": {
+          "source": "Name of the line item",
+          "message": "項目名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.bmFtZQ.desc": {
+          "source": "The name of the line item",
+          "message": "明細項目的名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.display_name": {
+          "source": "Quantity",
+          "message": "數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.short_desc": {
+          "source": "Quantity of items",
+          "message": "物品數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cXVhbnRpdHk.desc": {
+          "source": "The quantity of items",
+          "message": "物品的數量"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "費率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.short_desc": {
+          "source": "Price per unit",
+          "message": "單價"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.cmF0ZQ.desc": {
+          "source": "The price per unit for this item",
+          "message": "此項目每單位價格"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.display_name": {
+          "source": "Tax ID",
+          "message": "稅號"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.short_desc": {
+          "source": "Tax rate ID",
+          "message": "稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dGF4X2lk.desc": {
+          "source": "The ID of the tax rate to apply",
+          "message": "要套用的稅率 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.display_name": {
+          "source": "Unit",
+          "message": "單位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.short_desc": {
+          "source": "Unit of measurement",
+          "message": "度量單位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.bGluZV9pdGVtcw.field.dW5pdA.desc": {
+          "source": "The unit of measurement (e.g., pcs, hrs, kg)",
+          "message": "單位（例如：件、小時、公斤）"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
+          "source": "Estimate date",
+          "message": "估價單日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.short_desc": {
+          "source": "Date of the estimate",
+          "message": "估價單日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.desc": {
+          "source": "Estimate date in YYYY-MM-DD format",
+          "message": "YYYY-MM-DD 格式的估價單日期"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.display_name": {
+          "source": "Expiry date",
+          "message": "到期日"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.short_desc": {
+          "source": "When the estimate expires",
+          "message": "估價單到期時間"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.desc": {
+          "source": "Date in `yyyy-mm-dd` format",
+          "message": "`yyyy-mm-dd` 格式的日期"
+        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.display_name": {
           "source": "Reference number",
           "message": "參考編號"
@@ -3082,42 +5214,6 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cmVmZXJlbmNlX251bWJlcg.desc": {
           "source": "External reference such as purchase order number or contract number",
           "message": "外部參考編號，例如採購單號或合約編號"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.display_name": {
-          "source": "Estimate date",
-          "message": "估價單日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.short_desc": {
-          "source": "Date of the estimate",
-          "message": "估價單日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGF0ZQ.desc": {
-          "source": "The date of the estimate (defaults to today if not specified)",
-          "message": "估價單日期（若未指定，則預設為今天）"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.display_name": {
-          "source": "Expiry date",
-          "message": "到期日"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.short_desc": {
-          "source": "When the estimate expires",
-          "message": "估價單到期時間"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXhwaXJ5X2RhdGU.desc": {
-          "source": "The date when this estimate expires and is no longer valid",
-          "message": "此估價單到期且失效的日期"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.display_name": {
-          "source": "Payment terms",
-          "message": "付款條件"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.short_desc": {
-          "source": "Net payment terms in days",
-          "message": "以天數計的淨付款條件"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cGF5bWVudF90ZXJtcw.desc": {
-          "source": "Net payment terms in days (e.g., Net 30, Net 60)",
-          "message": "以天數計的淨付款條件（例如：Net 30、Net 60）"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZGlzY291bnQ.display_name": {
           "source": "Discount",
@@ -3198,6 +5294,66 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.dGVtcGxhdGVfaWQ.desc": {
           "source": "ID of the PDF template to use for this estimate",
           "message": "用於此估價單的 PDF 範本 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXN0aW1hdGVfbnVtYmVy.display_name": {
+          "source": "Estimate number",
+          "message": "估價單號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.ZXN0aW1hdGVfbnVtYmVy.short_desc": {
+          "source": "Estimate number",
+          "message": "估價單號碼"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cHJvamVjdF9pZA.display_name": {
+          "source": "Project",
+          "message": "專案"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.cHJvamVjdF9pZA.short_desc": {
+          "source": "Associated project",
+          "message": "關聯專案"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWVzdGltYXRl.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLWVzdGltYXRl.display_name": {
           "source": "Delete estimate",
@@ -3387,6 +5543,10 @@
           "source": "Name of the project",
           "message": "專案名稱"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.cHJvamVjdF9uYW1l.desc": {
+          "source": "The name of the project",
+          "message": "專案名稱"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.Y3VzdG9tZXJfaWQ.display_name": {
           "source": "Customer",
           "message": "客戶"
@@ -3394,18 +5554,6 @@
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.Y3VzdG9tZXJfaWQ.short_desc": {
           "source": "The customer for the project",
           "message": "該專案的客戶"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "描述"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.short_desc": {
-          "source": "Project description",
-          "message": "專案描述"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.desc": {
-          "source": "Detailed description of the project",
-          "message": "專案的詳細描述"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.display_name": {
           "source": "Billing type",
@@ -3434,6 +5582,26 @@
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.allowed-value.c3RyaW5nOmJhc2VkX29uX3Rhc2tfaG91cnM.desc": {
           "source": "Based on task hours",
           "message": "基於任務工時"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "使用者 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.dXNlcl9pZA.short_desc": {
+          "source": "The user to add to the project",
+          "message": "要新增至專案的使用者"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Project description",
+          "message": "專案描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.desc": {
+          "source": "Detailed description of the project",
+          "message": "專案的詳細描述"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.cmF0ZQ.display_name": {
           "source": "Rate",
@@ -3475,17 +5643,21 @@
           "source": "Hours per staff budget",
           "message": "每位員工工時預算"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.display_name": {
-          "source": "Budget value",
-          "message": "預算值"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X2hvdXJz.display_name": {
+          "source": "Budget hours",
+          "message": "預算時數"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.short_desc": {
-          "source": "Budget amount or hours",
-          "message": "預算金額或工時"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X2hvdXJz.short_desc": {
+          "source": "Budget hours",
+          "message": "預算時數"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.desc": {
-          "source": "Budget value (amount or hours depending on budget type)",
-          "message": "預算值（視預算類型而定的金額或工時）"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X2Ftb3VudA.display_name": {
+          "source": "Budget amount",
+          "message": "預算金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLXByb2plY3Q.option.YnVkZ2V0X2Ftb3VudA.short_desc": {
+          "source": "Budget amount",
+          "message": "預算金額"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.display_name": {
           "source": "Update project",
@@ -3496,8 +5668,8 @@
           "message": "更新現有專案"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.desc": {
-          "source": "Update an existing project",
-          "message": "更新現有專案"
+          "source": "Update an existing project. An option without a value is not sent, so an update does not clear a field.",
+          "message": "更新現有專案。沒有值的選項不會傳送，因此更新不會清除欄位。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -3515,17 +5687,25 @@
           "source": "The project to update",
           "message": "要更新的專案"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.display_name": {
-          "source": "Description",
-          "message": "描述"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.cHJvamVjdF9uYW1l.display_name": {
+          "source": "Project name",
+          "message": "專案名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.short_desc": {
-          "source": "Project description",
-          "message": "專案描述"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.cHJvamVjdF9uYW1l.short_desc": {
+          "source": "Name of the project",
+          "message": "專案名稱"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.desc": {
-          "source": "Detailed description of the project",
-          "message": "專案的詳細描述"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.cHJvamVjdF9uYW1l.desc": {
+          "source": "The name of the project",
+          "message": "專案名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.Y3VzdG9tZXJfaWQ.display_name": {
+          "source": "Customer",
+          "message": "客戶"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.Y3VzdG9tZXJfaWQ.short_desc": {
+          "source": "The customer for the project",
+          "message": "該專案的客戶"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.display_name": {
           "source": "Billing type",
@@ -3554,6 +5734,26 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YmlsbGluZ190eXBl.allowed-value.c3RyaW5nOmJhc2VkX29uX3Rhc2tfaG91cnM.desc": {
           "source": "Based on task hours",
           "message": "基於任務工時"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.dXNlcl9pZA.display_name": {
+          "source": "User ID",
+          "message": "使用者 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.dXNlcl9pZA.short_desc": {
+          "source": "The user to add to the project",
+          "message": "要新增至專案的使用者"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.display_name": {
+          "source": "Description",
+          "message": "描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.short_desc": {
+          "source": "Project description",
+          "message": "專案描述"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.ZGVzY3JpcHRpb24.desc": {
+          "source": "Detailed description of the project",
+          "message": "專案的詳細描述"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.cmF0ZQ.display_name": {
           "source": "Rate",
@@ -3595,17 +5795,21 @@
           "source": "Hours per staff budget",
           "message": "每位員工工時預算"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.display_name": {
-          "source": "Budget value",
-          "message": "預算值"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X2hvdXJz.display_name": {
+          "source": "Budget hours",
+          "message": "預算時數"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.short_desc": {
-          "source": "Budget amount or hours",
-          "message": "預算金額或工時"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X2hvdXJz.short_desc": {
+          "source": "Budget hours",
+          "message": "預算時數"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X3ZhbHVl.desc": {
-          "source": "Budget value (amount or hours depending on budget type)",
-          "message": "預算值（視預算類型而定的金額或工時）"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X2Ftb3VudA.display_name": {
+          "source": "Budget amount",
+          "message": "預算金額"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLXByb2plY3Q.option.YnVkZ2V0X2Ftb3VudA.short_desc": {
+          "source": "Budget amount",
+          "message": "預算金額"
         },
         "app.Wm9ob0ludm9pY2U.action.Z2V0LXByb2plY3Q.display_name": {
           "source": "Get project",
@@ -3763,6 +5967,10 @@
           "source": "Name of the item",
           "message": "品項名稱"
         },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.bmFtZQ.desc": {
+          "source": "The name of the item",
+          "message": "項目名稱"
+        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.cmF0ZQ.display_name": {
           "source": "Rate",
           "message": "費率"
@@ -3770,6 +5978,10 @@
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.cmF0ZQ.short_desc": {
           "source": "Price/rate of the item",
           "message": "項目的價格/費率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.cmF0ZQ.desc": {
+          "source": "The price per unit of this item",
+          "message": "此項目的每單位價格"
         },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -3795,18 +6007,6 @@
           "source": "Stock keeping unit code for inventory tracking",
           "message": "用於庫存追蹤的庫存單位代碼"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.dW5pdA.display_name": {
-          "source": "Unit",
-          "message": "單位"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.dW5pdA.short_desc": {
-          "source": "Unit of measure",
-          "message": "計量單位"
-        },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.dW5pdA.desc": {
-          "source": "Unit of measure (e.g., pcs, hours, kg, box)",
-          "message": "度量單位（例如：件、小時、公斤、箱）"
-        },
         "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.dGF4X2lk.display_name": {
           "source": "Tax",
           "message": "稅金"
@@ -3819,25 +6019,69 @@
           "source": "Default tax rate to apply to this item",
           "message": "要套用至此項目的預設稅率"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.display_name": {
-          "source": "Item type",
-          "message": "項目類型"
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.display_name": {
+          "source": "Product type",
+          "message": "產品類型"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.short_desc": {
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.short_desc": {
           "source": "Type of item",
           "message": "項目類型"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.desc": {
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.desc": {
           "source": "Whether this is a physical good or a service",
           "message": "此項目為實體商品還是服務"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.allowed-value.c3RyaW5nOmdvb2Rz.desc": {
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.allowed-value.c3RyaW5nOmdvb2Rz.desc": {
           "source": "Physical goods or products",
           "message": "實體商品或產品"
         },
-        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.aXRlbV90eXBl.allowed-value.c3RyaW5nOnNlcnZpY2U.desc": {
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.allowed-value.c3RyaW5nOnNlcnZpY2U.desc": {
           "source": "Services",
           "message": "服務"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.Y3JlYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.display_name": {
           "source": "Update item",
@@ -3848,8 +6092,8 @@
           "message": "更新現有品項"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.desc": {
-          "source": "Update an existing item",
-          "message": "更新現有品項"
+          "source": "Update an existing item. An option without a value is not sent, so an update does not clear a field.",
+          "message": "更新現有品項。沒有值的選項不會傳送，因此更新不會清除欄位。"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.b3JnYW5pemF0aW9uX2lk.display_name": {
           "source": "Organization",
@@ -3866,6 +6110,30 @@
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV9pZA.short_desc": {
           "source": "The item to update",
           "message": "要更新的項目"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.display_name": {
+          "source": "Item name",
+          "message": "品項名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.short_desc": {
+          "source": "Name of the item",
+          "message": "品項名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.bmFtZQ.desc": {
+          "source": "The name of the item",
+          "message": "項目名稱"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.cmF0ZQ.display_name": {
+          "source": "Rate",
+          "message": "費率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.cmF0ZQ.short_desc": {
+          "source": "Price/rate of the item",
+          "message": "項目的價格/費率"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.cmF0ZQ.desc": {
+          "source": "The price per unit of this item",
+          "message": "此項目的每單位價格"
         },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.ZGVzY3JpcHRpb24.display_name": {
           "source": "Description",
@@ -3891,18 +6159,6 @@
           "source": "Stock keeping unit code for inventory tracking",
           "message": "用於庫存追蹤的庫存單位代碼"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.dW5pdA.display_name": {
-          "source": "Unit",
-          "message": "單位"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.dW5pdA.short_desc": {
-          "source": "Unit of measure",
-          "message": "計量單位"
-        },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.dW5pdA.desc": {
-          "source": "Unit of measure (e.g., pcs, hours, kg, box)",
-          "message": "度量單位（例如：件、小時、公斤、箱）"
-        },
         "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.dGF4X2lk.display_name": {
           "source": "Tax",
           "message": "稅金"
@@ -3915,25 +6171,69 @@
           "source": "Default tax rate to apply to this item",
           "message": "要套用至此項目的預設稅率"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.display_name": {
-          "source": "Item type",
-          "message": "項目類型"
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.display_name": {
+          "source": "Product type",
+          "message": "產品類型"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.short_desc": {
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.short_desc": {
           "source": "Type of item",
           "message": "項目類型"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.desc": {
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.desc": {
           "source": "Whether this is a physical good or a service",
           "message": "此項目為實體商品還是服務"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.allowed-value.c3RyaW5nOmdvb2Rz.desc": {
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.allowed-value.c3RyaW5nOmdvb2Rz.desc": {
           "source": "Physical goods or products",
           "message": "實體商品或產品"
         },
-        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.aXRlbV90eXBl.allowed-value.c3RyaW5nOnNlcnZpY2U.desc": {
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.cHJvZHVjdF90eXBl.allowed-value.c3RyaW5nOnNlcnZpY2U.desc": {
           "source": "Services",
           "message": "服務"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.display_name": {
+          "source": "Custom fields",
+          "message": "自訂欄位"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.short_desc": {
+          "source": "Custom field values",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.display_name": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.short_desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.Y3VzdG9tZmllbGRfaWQ.desc": {
+          "source": "Custom field ID",
+          "message": "自訂欄位 ID"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.display_name": {
+          "source": "Label",
+          "message": "標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.short_desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.bGFiZWw.desc": {
+          "source": "Custom field label",
+          "message": "自訂欄位標籤"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.display_name": {
+          "source": "Value",
+          "message": "值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.short_desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
+        },
+        "app.Wm9ob0ludm9pY2U.action.dXBkYXRlLWl0ZW0.option.Y3VzdG9tX2ZpZWxkcw.field.dmFsdWU.desc": {
+          "source": "Custom field value",
+          "message": "自訂欄位值"
         },
         "app.Wm9ob0ludm9pY2U.action.ZGVsZXRlLWl0ZW0.display_name": {
           "source": "Delete item",
