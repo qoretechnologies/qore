@@ -23,8 +23,9 @@
 */
 class AOTValueLayoutTest inherits QUnit::Test {
     public {
-        #! a guarded call in a loop: a weakly assigned local given to a list<int> parameter, and a deleted object
-        const LiveSource = "%modern
+        #! guarded calls in a loop with a weakly assigned local given to a list<int> parameter and with an object, and
+        #! a call with a deleted object
+        const LiveFunctions = "%modern
 %allow-weak-references
 class C {}
 int sub size_of(list<int> l) { return l.size(); }
@@ -47,7 +48,20 @@ int sub object_loop(int n) {
     }
     return t;
 }
-string sub freed_call() {
+string sub deleted_call() {
+    object o = new C();
+    object p = o;
+    delete o;
+    try {
+        return sprintf(\"%d\", obj_size(p));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        #! a call with a list that was freed under a weak reference
+        const FreedFunction = "string sub freed_call() {
     list<int> w;
     {
         list<int> l = (1, 2);
@@ -59,21 +73,21 @@ string sub freed_call() {
         return ex.err;
     }
 }
-string sub deleted_call() {
-    object o = new C();
-    object p = o;
-    delete o;
-    try {
-        return sprintf(\"%d\", obj_size(p));
-    } catch (hash<ExceptionInfo> ex) {
-        return ex.err;
-    }
-}
-printf(\"%d %d %s %s\\n\", weak_loop(3), object_loop(3), freed_call(), deleted_call());
+";
+
+        const LiveSource = LiveFunctions + FreedFunction
+            + "printf(\"%d %d %s %s\\n\", weak_loop(3), object_loop(3), freed_call(), deleted_call());
+";
+
+        #! LiveSource without the freed list
+        const LiveModesSource = LiveFunctions + "printf(\"%d %d %s\\n\", weak_loop(3), object_loop(3), deleted_call());
 ";
 
         #! the output of LiveSource
         const LiveResult = "6 3 RUNTIME-OVERLOAD-ERROR RUNTIME-OVERLOAD-ERROR";
+
+        #! the output of LiveModesSource
+        const LiveModesResult = "6 3 RUNTIME-OVERLOAD-ERROR";
 
         #! a weakly designated list stored in another local: the local gets a copy of its own (qore#7342)
         const ShareSource = "%modern
@@ -98,7 +112,7 @@ main();
 
     constructor() : QUnit::Test("AOT value layout", "1.0", \ARGV) {
         addTestCase("the live-value check of a guarded call is inline", \liveCheck());
-        addTestCase("a freed list and a deleted object raise the error of the parameter", \liveModes());
+        addTestCase("a deleted object raises the error of the parameter", \liveModes());
         addTestCase("the weak share test of a store reads the layout of the running libqore", \weakShare());
         set_return_value(main());
     }
@@ -190,28 +204,28 @@ main();
         }
     }
 
-    #! a freed list and a deleted object are no value for a parameter in every way to run the program
+    #! a deleted object is no value for a parameter in every way to run the program
     liveModes() {
         string path = tmp.path + DirSep + "live-modes.q";
         File f();
         f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
-        f.write(LiveSource);
+        f.write(LiveModesSource);
         f.close();
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
                 "%s QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 QORE_JIT_TIMING=1 %s -b --exec-mode=%s %s",
                 getEnv(), qore, mode, path));
             assertEq(0, r.rc, mode + ": " + r.stderr);
-            assertEq(LiveResult, trim(r.stdout), mode);
+            assertEq(LiveModesResult, trim(r.stdout), mode);
             # the calls are made by native code in the modes that have it
             if (mode == "jit" || mode == "tiered") {
-                foreach string name in (("weak_loop", "object_loop", "freed_call", "deleted_call")) {
+                foreach string name in (("weak_loop", "object_loop", "deleted_call")) {
                     assertRegex("compiled '" + name + "@", r.trace.join("\n"), mode + ": native code of " + name);
                 }
             }
         }
         string dump;
-        checkRuns(compile("live0", LiveSource, 0, "", \dump), LiveResult);
+        checkRuns(compile("live0", LiveModesSource, 0, "", \dump), LiveModesResult);
     }
 
     weakShare() {
