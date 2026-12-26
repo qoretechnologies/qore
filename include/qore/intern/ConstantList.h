@@ -297,6 +297,9 @@ public:
     //! in their context, whatever code reads the constant first; no class for a constant of a namespace
     const qore_class_private* init_class = nullptr;
     qore_ns_private* init_ns = nullptr;
+    //! the ID of the Program that declares the constant, in which the initializer runs (ConstantInitProgramHelper), or
+    //! QORE_NO_PROGRAM_ID; the copies of the entry keep it, as they keep the expression
+    qore_program_id_t declaring_pgm_id;
     std::atomic<bool> aot_parse_shell_value_set; // a preloaded `.qo` shell supplied a compile-time value
     //! the values were moved to a ConstantReleaseList, which deletes the entry only after releasing them: a
     //! destructor run by their release that reads the constant gets no value, and no initializer runs (qore#8590)

@@ -142,9 +142,11 @@ record may hold rather than whether it exists:
   may be given a Program the host later destroys, while a record lives for the
   process (it is reachable from every copy of the entry, and nothing can say
   when the last copy is gone). **A script record therefore names no Program at
-  all.** The first read already runs in the Program that owns the entry, which
-  is the only Program its initializer may touch, so it needs none; path 1 has
-  no module entry to adopt from and is simply skipped.
+  all.** The entry has the ID of the Program that owns it, which is the only
+  Program its initializer may touch, and the first read enters that Program
+  (`ConstantInitProgramHelper`), also when a child Program that inherited the
+  constant reads it; path 1 has no module entry to adopt from and is simply
+  skipped.
 - A retained execution context is bound to the Program whose objects and locals
   its slots name. A script load hands its contexts to that Program
   (`AotScriptPendingConstantState`, attached as Program external data), so

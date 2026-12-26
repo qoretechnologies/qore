@@ -14590,8 +14590,9 @@ struct AOTPendingConstantInit {
     /** A module Program lives for the process, so a record can name it and adopt its value.  A script Program
         cannot be named: `qore_aot_script_register()` is a host API that may be given a Program the host later
         destroys, and the record outlives this call.  A script record therefore keeps no Program pointer at all —
-        the first read already runs in the Program that owns the entry, which is the only Program its initializer
-        may touch — and its retained context is owned by that Program (see AotScriptPendingConstantState).
+        the constant has the ID of the Program that owns it, which is the only Program its initializer may touch
+        (ConstantInitProgramHelper) — and its retained context is owned by that Program (see
+        AotScriptPendingConstantState).
     */
     QoreProgram* pgm = nullptr;
     //! the module's own Program, or nullptr for a script load; see @ref pgm
@@ -14679,6 +14680,10 @@ static AOTPendingConstantInit* aotRegisterPendingConstantInit(std::unique_ptr<AO
     }
     if (target_ce) {
         target_ce->aot_pending_init = raw;
+        if (!raw->pgm) {
+            // the Program that a script is loaded into declares its constants
+            target_ce->declaring_pgm_id = lookup_pgm->getProgramId();
+        }
     }
     if (shadow_ce && shadow_ce != target_ce) {
         shadow_ce->aot_pending_init = raw;
@@ -14968,8 +14973,8 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
             rec->mod_name.c_str(), rec->desc.ns_path.c_str(), rec->desc.item_name.c_str());
     }
 
-    // A script record names no Program (see AOTPendingConstantInit::pgm): the read that got here already runs in
-    // the Program that owns the entry, which is the only Program the initializer may touch.
+    // A script record names no Program (see AOTPendingConstantInit::pgm): the initializer runs in the Program that the
+    // script was loaded into, also if a child Program that inherited the constant reads it first
     auto* eager_programs = aotEagerConstantInitPrograms_tls::getIfExists();
     QoreProgram* eager_init_pgm = nullptr;
     if (eager_programs) {
@@ -14979,6 +14984,10 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
         }
     }
     bool eager_init = eager_init_pgm != nullptr;
+    ConstantInitProgramHelper declaring_pgm(xsink);
+    if (!eager_init && !rec->pgm && declaring_pgm.enter(*ce, true)) {
+        return -1;
+    }
     QoreProgram* init_pgm = eager_init ? eager_init_pgm : (rec->pgm ? rec->pgm : ::getProgram());
     if (!init_pgm) {
         return 0;

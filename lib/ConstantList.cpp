@@ -210,6 +210,7 @@ ConstantEntry::ConstantEntry(const QoreProgramLocation* loc, const char* n, Qore
         init_seq(n_init ? qore_next_constant_init_seq() : 0),
         access(n_access) {
     QoreProgram* pgm = getProgram();
+    declaring_pgm_id = pgm ? pgm->getProgramId() : QORE_NO_PROGRAM_ID;
     if (pgm)
         pwo = qore_program_private::getParseWarnOptions(pgm);
 
@@ -271,6 +272,7 @@ ConstantEntry::ConstantEntry(const ConstantEntry& old)
     delayed_init = old.hasDelayedInit();
     init_class = old.init_class;
     init_ns = old.init_ns;
+    declaring_pgm_id = old.declaring_pgm_id;
     aot_shell_pending = old.aot_shell_pending.load();
     // the copy keeps the original's sequence: importing a module must not reorder its constants relative
     // to each other, or the AOT writer would pick a different owner for a shared value in the importing
@@ -804,15 +806,73 @@ bool ConstantEntry::inDelayedInit() const {
     return false;
 }
 
+#ifdef DEBUG
+//! Records a refusal by ConstantInitProgramHelper::enter() in the file that the variable names, if it is set
+/** Shows for a whole test run that ordinary code is not refused
+*/
+static void qore_dbg_trace_constant_refusal(const char* name) {
+    if (const char* path = getenv("QORE_TEST_CONSTANT_REFUSALS")) {
+        if (FILE* f = fopen(path, "a")) {
+            fprintf(f, "%d %s\n", static_cast<int>(getpid()), name);
+            fclose(f);
+        }
+    }
+}
+#endif
+
+bool ConstantInitProgramHelper::readerIsRestricted() {
+    return qore_caller_is_untrusted_module_loader() || qore_caller_is_sandboxed();
+}
+
+int ConstantInitProgramHelper::enter(const ConstantEntry& ce, bool compiled) {
+    assert(!pgm);
+    const QoreProgram* current = getProgram();
+    if (ce.declaring_pgm_id == QORE_NO_PROGRAM_ID || (current && current->getProgramId() == ce.declaring_pgm_id)) {
+        return 0;
+    }
+    pgm = qore_program_private::getReferencedProgram(ce.declaring_pgm_id);
+    if (!pgm) {
+        xsink->raiseException("PROGRAM-ERROR", "the value of constant '%s' cannot be initialized: the Program that "
+            "declares it has been deleted", ce.getName());
+        return -1;
+    }
+    if (!compiled && !qore_program_is_module_inline(*pgm) && readerIsRestricted()) {
+#ifdef DEBUG
+        qore_dbg_trace_constant_refusal(ce.getName());
+#endif
+        constant_init_not_now();
+        xsink->raiseException("CONSTANT-NOT-INITIALIZED", "constant '%s' has no value yet, and restricted code of "
+            "another Program cannot initialize it; it can be read once the Program that declares it has initialized it",
+            ce.getName());
+        return -1;
+    }
+    context.emplace(xsink, *pgm, true);
+    if (*xsink) {
+        constant_init_not_now();
+        xsink->appendLastDescription(" (the value of constant '%s' is not available yet, as the Program that declares "
+            "it cannot be entered now, for example because code is parsed in it; a later read can succeed)",
+            ce.getName());
+        return -1;
+    }
+    return 0;
+}
+
 int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
-    qore_program_private* pgm_priv = qore_program_private::get(*getProgram());
     ExceptionSink xsink;
+    // declared before the expression and the value, which are released before the Program is left
+    ConstantInitProgramHelper init_pgm(&xsink);
     // the expression, with a reference, as another thread can finish the initializer first
     ValueHolder init_expr(&xsink);
     bool stub_dependent = false;
     if (inDelayedInit()) {
         xsink.raiseException("RECURSIVE-CONSTANT-REFERENCE", "recursive reference detected while initializing the "
             "runtime value of constant '%s'", name.c_str());
+    } else if (init_pgm.enter(*this)) {
+        // another thread can have completed the value in the meantime
+        if (!hasDelayedInit()) {
+            xsink.clear();
+            return 0;
+        }
     } else {
         // in a parse commit, only one thread runs the initializer
         bool in_progress;
@@ -823,7 +883,8 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
             }
             assert(saved_val_set);
             assert(saved_val.needsEval());
-            in_progress = delayed_init_runners && pgm_priv->commit_entry_restricted;
+            in_progress = delayed_init_runners
+                && qore_program_private::get(*getProgram())->commit_entry_restricted;
             if (!in_progress) {
                 ++delayed_init_runners;
                 stub_dependent = external_stub_dependent;
@@ -942,7 +1003,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
         // records the class, as it does for a call of a method of the class (qore#7795)
         ClassOnlySubstitutionHelper class_helper(init_class);
         NamespaceParseContextHelper ns_helper(init_ns);
-        ParseCommitInProgressHelper pcih(pgm_priv->parse_commit_in_progress);
+        ParseCommitInProgressHelper pcih(qore_program_private::get(*getProgram())->parse_commit_in_progress);
         ValueEvalOptimizedRefHolder v(*init_expr, &xsink);
 
         //printd(5, "ConstantEntry::parseInit() this: %p %s evaluated to node: %p (%s)\n", this, name.c_str(), *v,
@@ -986,12 +1047,15 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
         new_val = QoreValue();
         // the failure of a thread that was ended is not the failure of the constant: the constant keeps its expression,
         // the run ends with this function, and the next read runs the initializer again; neither is a failure after the
-        // read of a constant that could not be initialized now, nor that of an initializer that reads this constant
+        // read of a constant that could not be initialized now, nor that of an initializer that reads this constant; and
+        // neither is a failure that restrictions other than those of the declaring Program itself can have caused
         const bool not_now = run_helper.run.not_now;
         if (not_now && run_helper.run.prev) {
             run_helper.run.prev->not_now = true;
         }
-        if (!not_now && !constant_init_ended_by_thread(xsink) && !publish(true, new_type, true)) {
+        if (!not_now && !constant_init_ended_by_thread(xsink)
+                && !(runtime_xsink && !ConstantInitProgramHelper::restrictionsAreOwn())
+                && !publish(true, new_type, true)) {
             // another thread has completed the value in the meantime, which this thread reads as well
             xsink.clear();
             return 0;

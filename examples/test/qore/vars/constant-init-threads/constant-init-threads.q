@@ -55,6 +55,28 @@ nothing sub meet_once() {
     }
 }
 
+# returns the result of the function in the Program, or the error; "later" for an error that says that a later read can
+# succeed
+auto sub call(Program p, string name) {
+    try {
+        return p.callFunction(name);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + (ex.desc =~ /a later read can succeed/ ? ", later" : "");
+    }
+}
+
+# calls the function for restricted code
+auto sub call_getter(code f) {
+    return f();
+}
+
+# a sandbox that allows no access to files
+SandboxManager sub no_files() {
+    SandboxManager sm();
+    sm.setFilesystemDefaultPolicy(False);
+    return sm;
+}
+
 # returns the result of get() in the Program, or the error
 auto sub read(Program p) {
     try {
@@ -267,6 +289,110 @@ sub main() {
             "r.importFunction(\"get_a\"); r.parse(\"auto sub go() { return get_a(); }\", \"restricted\"); "
             "return (r.callFunction(\"go\"), A); }");
         printf("later parse, restricted reader: %y, %d\n", read(p), Calls);
+    }
+    # a child Program that inherited the constant reads it first: names are looked up in the declaring Program
+    {
+        Program p = later_program("public const A = call_function(\"where\") + next_call(); "
+            "string sub where() { return \"declaring\"; } auto sub get() { return A; } "
+            "Program sub child() { Program c(PO_NEW_STYLE); c.parse(\"string sub where() { return \\\"reader\\\"; } "
+            "auto sub go() { return A; }\", \"child\"); return c; }");
+        Program c = p.callFunction("child");
+        printf("child reads first: %y, %d\n", (call(c, "go"), read(p)), Calls);
+        delete c;
+    }
+    # restricted code of another Program does not initialize the constant, which stays as it is for other code; the
+    # restrictions of the declaring Program apply, also if they were set after the constant was parsed; each child Program
+    # is deleted before the declaring one
+    {
+        string open = "auto sub open_file() { File f(); f.open2(\"/etc/hosts\"); return True; } ";
+        string source = "public const A = open_file(); " + open + "auto sub get() { return A; } "
+            "Program sub child(string code, int po = 0) { Program c(PO_NEW_STYLE | po); c.parse(code, \"child\"); "
+            "return c; }";
+        string child = "auto sub go() { return A; } ";
+        string child_open = child + replace(open, "open_file", "open_own");
+        Program p = later_program(source);
+        Program c = p.callFunction("child", child_open);
+        c.setSandboxManager(no_files());
+        printf("restricted child reads first: %y\n", (call(c, "go"), read(p), call(c, "go"), call(c, "open_own")));
+        delete c;
+
+        p = later_program(source);
+        c = p.callFunction("child", child, PO_NO_FILESYSTEM);
+        printf("child with a parse option reads first: %y\n", (call(c, "go"), read(p), call(c, "go")));
+        delete c;
+
+        p = later_program(source);
+        c = p.callFunction("child", child_open);
+        p.setSandboxManager(no_files());
+        printf("restricted declaring Program: %y\n", (call(c, "go"), read(p), call(c, "open_own")));
+        delete c;
+
+        p = later_program(source);
+        p.setSandboxManager(no_files());
+        printf("restricted, same Program: %y\n", read(p));
+
+        # the failure of its own initializer is the failure of the constant
+        p = later_program("const A = f(); int sub f() { next_call(); throw \"FIRST\"; } "
+            "auto sub get() { return A; }");
+        p.setSandboxManager(no_files());
+        printf("restricted, same Program, fails: %y, %d\n", (read(p), read(p)), Calls);
+
+        # a function of the declaring Program that restricted code calls: a refusal is not the value of the constant
+        p = later_program(source + " code sub getter() { return \\get(); }");
+        c = new Program(PO_NEW_STYLE);
+        c.importFunction("call_getter");
+        c.setSandboxManager(no_files());
+        c.parse("auto sub go(code f) { return call_getter(f); }", "reader");
+        code f = p.callFunction("getter");
+        auto first;
+        try {
+            first = c.callFunction("go", f);
+        } catch (hash<ExceptionInfo> ex) {
+            first = ex.err;
+        }
+        printf("restricted caller of the declaring Program: %y\n", (first, read(p)));
+
+        # a call reference that restricted code created, called by other code
+        p = later_program(source + " nothing sub give(Program c) { c.importFunction(\"get\"); }");
+        c = new Program(PO_NEW_STYLE);
+        p.callFunction("give", c);
+        c.setSandboxManager(no_files());
+        c.parse("code sub ref() { return \\get(); }", "reader");
+        f = c.callFunction("ref");
+        try {
+            first = f();
+        } catch (hash<ExceptionInfo> ex) {
+            first = ex.err;
+        }
+        printf("restricted call reference: %y\n", (first, read(p)));
+
+        # constants of a restricted child whose initializers read the constant are not initialized either, until it is
+        p = later_program(source);
+        c = p.callFunction("child", child, PO_NO_FILESYSTEM | PO_ALLOW_REPARSE);
+        c.parse("const B = own_b(); const D = own_d(); auto sub own_b() { return A; } auto sub own_d() { return B; } "
+            "auto sub go_d() { return (D, B); }", "later");
+        printf("nested in a restricted child: %y\n", (call(c, "go_d"), read(p), call(c, "go_d")));
+        delete c;
+    }
+    # while the declaring Program is parsed in another thread, a child Program gets the values that are complete, and an
+    # error for a constant that has none yet
+    {
+        Calls = 0;
+        Program p(PO_NEW_STYLE);
+        map p.importFunction($1), ("next_call", "finished", "wait_release");
+        code parse = sub () {
+            p.parse("public const E = next_call(); public const X = g(); public const A = next_call(); int sub g() { "
+                "Program c(PO_NEW_STYLE); c.parse(\"auto sub go_e() { return E; } auto sub go() { return A; }\", "
+                "\"child\"); finished(c); wait_release(); return 1; }", "code");
+            Done.push(True);
+        };
+        background parse();
+        Program c = Done.get(60s);
+        list<auto> l = (call(c, "go_e"), call(c, "go"));
+        Release.push(True);
+        Done.get(60s);
+        printf("child, declaring Program is parsed: %y, %d\n", l + call(c, "go"), Calls);
+        delete c;
     }
     # many first reads without any order between the threads
     {

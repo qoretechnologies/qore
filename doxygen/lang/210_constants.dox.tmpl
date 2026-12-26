@@ -32,7 +32,23 @@ const *string LABEL = NOTHING;
     constant is initialized.
 
     An initializer runs with the access of the place where the constant is declared, whoever reads it first: that of
-    the class that declares it, and no private access for a constant that is declared outside a class.
+    the class that declares it, and no private access for a constant that is declared outside a class.  It also runs in
+    the @ref Qore::Program "Program" that declares the constant, with the restrictions of that Program, if code of a
+    child Program that inherited the constant reads it first.  Such a first read raises an exception, and the constant
+    can still be read later, if the reading code is restricted (by a sandbox or by @ref parse_options "parse options" that
+    restrict a functional domain; \c CONSTANT-NOT-INITIALIZED) or while another thread parses code in the declaring
+    Program (\c PROGRAM-ERROR); it also raises \c PROGRAM-ERROR if the declaring Program was deleted.  A constant is
+    normally initialized by the parse that declares it, so this concerns constants of a later parse with
+    @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE" and constants whose initializer was interrupted.
+
+    If the initializer raises an exception and restrictions other than those of the declaring Program itself apply, for
+    example because restricted code calls a function of the declaring Program, or because a closure that restricted code
+    created is called, the next read runs it again.  The same holds if the initializer fails after it read another
+    constant that could not be initialized at that moment.
+
+    The restrictions above apply also to a child Program that an initializer creates and that reads another constant of
+    the parse while the parse is still committed; create such a Program after the parse, or give it the value as an
+    argument.
 
     While a parse is committed, the initializer of a constant runs in one thread: if another thread that was started by
     an initializer of the same parse reads the constant before its value is complete, the read raises

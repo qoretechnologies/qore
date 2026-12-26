@@ -44,9 +44,20 @@ later parse, cycle: [\"RECURSIVE-CONSTANT-REFERENCE\", \"RECURSIVE-CONSTANT-REFE
 later parse, fails: [\"FIRST\", null], 1
 later parse, cancelled: [\"THREAD-CANCELLED\", 2, 2], 2
 later parse, restricted reader: [True, True], 1
+child reads first: [\"declaring1\", \"declaring1\"], 1
+restricted child reads first: [\"CONSTANT-NOT-INITIALIZED\", True, True, \"FILESYSTEM-ACCESS-DENIED\"]
+child with a parse option reads first: [\"CONSTANT-NOT-INITIALIZED\", True, True]
+restricted declaring Program: [\"FILESYSTEM-ACCESS-DENIED\", null, True]
+restricted, same Program: \"FILESYSTEM-ACCESS-DENIED\"
+restricted, same Program, fails: [\"FIRST\", null], 1
+restricted caller of the declaring Program: [\"FILESYSTEM-ACCESS-DENIED\", True]
+restricted call reference: [\"FILESYSTEM-ACCESS-DENIED\", True]
+nested in a restricted child: [\"CONSTANT-NOT-INITIALIZED\", True, [True, True]]
+child, declaring Program is parsed: [1, \"PROGRAM-ERROR, later\", 2], 2
 later parse, rounds: 200
 ";
         const ExpectedModuleOutput = "module: [5, 6, 6]\n";
+        const ExpectedChildOutput = "child: [\"declaring\", \"declaring\"]\n";
     }
 
     constructor() : QUnit::Test("constant initializers and threads", "1.0", \ARGV) {
@@ -100,5 +111,16 @@ later parse, rounds: 200
             script));
         assertEq(0, r.rc, sprintf("compiled: %s", r.out));
         check("compiled", bin + " -b");
+
+        # a constant whose compiled initializer has not run when a child Program reads it
+        bin = tmp.path + "/child";
+        r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            get_script_dir() + "/constant-init-child.q"));
+        assertEq(0, r.rc, sprintf("compiled child: %s", r.out));
+        foreach string env in ("", "QORE_AOT_TEST_DEFER_CONSTANT_INIT=1 ") {
+            r = ExecModeHarness::run_command(env + bin + " -b");
+            assertEq(0, r.rc, sprintf("compiled child: exit code: %s", r.stderr));
+            assertEq(ExpectedChildOutput, r.stdout, "compiled child: " + env);
+        }
     }
 }
