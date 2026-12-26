@@ -810,6 +810,58 @@ static QoreValue takeWeakReferenceTarget(const QoreValue& value) {
     }
 }
 
+// The members of an element of a list of hashes that is not a hash: no value, or a weak reference to a hash.  A weak
+// reference does not keep its hash, so the hash is held with a reference of its own while it is read; the hash of which
+// the last reference was released reads as empty (qore#7198).  Out of line, so that a hash costs only the test of its
+// type and the frame of QoreIRInterpreter::execute() has no holder.
+
+// Returns member \a key of the hash as an integer, or no value if there is none or it has no value.  The declared type
+// does not prove that the values of the hash are integers: if another thread releases its reference meanwhile, this
+// releases the last one and runs the destructors of the values.  The instructions that call this are lowered as code
+// that raises nothing, so an exception of a destructor is reported when the sink here is destroyed
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue getWeakHashIntMember(const QoreValue& elem, const char* key) {
+    if (elem.getType() != NT_WEAKREF_HASH) {
+        return QoreValue();
+    }
+    ExceptionSink xsink;
+    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), &xsink);
+    // a key can have no value
+    QoreValue val = h->getKeyValue(key);
+    return val.isNothing() ? QoreValue() : QoreValue(val.getAsBigInt());
+}
+
+// Returns the integer member \a key of the hash or hashdecl, or 0 if there is none; the release and its exceptions are
+// as in getWeakHashIntMember()
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD int64_t getWeakHashInt(const QoreValue& elem, const char* key) {
+    if (elem.getType() != NT_WEAKREF_HASH) {
+        return 0;
+    }
+    ExceptionSink xsink;
+    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), &xsink);
+    return h->getKeyValue(key).getAsBigInt();
+}
+
+// Adds the hash to \a result if its member \a key is greater than zero; the reference that holds the hash goes into the
+// result.  Returns false if there is an exception in \a xsink
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool selectWeakHashPositive(QoreListNode& result, const QoreValue& elem,
+        const char* key, ExceptionSink* xsink) {
+    if (elem.getType() != NT_WEAKREF_HASH) {
+        return true;
+    }
+    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), xsink);
+    QoreValue value = h->getKeyValue(key, xsink);
+    if (*xsink) {
+        return false;
+    }
+    if (value.getAsBigInt() > 0) {
+        qore_list_private::pushCanonical(result, h.release(), xsink);
+    } else {
+        // this can be the last reference: the destructors of the values can raise an exception
+        h = nullptr;
+    }
+    return !*xsink;
+}
+
 // Replaces a weak reference held by the caller in \a value with a reference to its target, as the AST interpreter
 // reads it; see getWeakReferenceTarget().  \a holder holds the reference to the target, and \a value is borrowed
 // from it.
@@ -3544,7 +3596,9 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_ir_exec_read_reference_th
     return false;
 }
 
-static inline void setOwnedValueSlot(IRValueSlots& values, IRCleanupSlots& cleanup,
+// always inlined: the compiler otherwise stops inlining it into the interpreter's loop when the unit grows, which makes
+// every instruction that stores an owned value slower
+static QORE_INTERN_ALWAYS_INLINE void setOwnedValueSlot(IRValueSlots& values, IRCleanupSlots& cleanup,
         uint32_t id, QoreValue new_val, ExceptionSink* xsink) {
     setValueSlot(values, id, new_val, xsink);
     if (new_val.needsRef()) {
@@ -17084,6 +17138,11 @@ dispatch_folded_step_host:
             case QoreIROpcode::ListGetValueNoRefUnchecked: {
                 // Read-only list element access — borrowed reference (no refSelf)
                 // Safe when the list outlives the use of the returned element
+                // a value left in the slot, borrowed or owned (see below), is released as it is held, before the
+                // element is read: the release can run code that changes the list
+                if (values[inst->result.id].hasNode()) {
+                    clearSlotForOverwrite(inst->result.id);
+                }
                 QoreValue list_val = getIRValue(values, inst->operands[0]);
                 QoreValue idx_val = getIRValue(values, inst->operands[1]);
                 int64_t index = idx_val.getAsBigInt();
@@ -17096,7 +17155,6 @@ dispatch_folded_step_host:
                         if (entry_type == NT_WEAKREF_HASH || entry_type == NT_WEAKREF_LIST) {
                             // the list or hash of a weak reference is read with a reference of its own, as a
                             // consumer can keep it (qore#7198); the slot is owned, and released by the cleanup
-                            clearSlotForOverwrite(inst->result.id);
                             setValueSlotDirect(values, inst->result.id, takeWeakReferenceTarget(entry));
                             cleanup.push_back(inst->result.id);
                             ++ip;
@@ -17104,10 +17162,6 @@ dispatch_folded_step_host:
                         }
                         result = getBorrowedListElement(l, static_cast<size_t>(index));
                     }
-                }
-                // a value left in the slot, borrowed or owned (see above), is released as it is held
-                if (values[inst->result.id].hasNode()) {
-                    clearSlotForOverwrite(inst->result.id);
                 }
                 setValueSlotDirect(values, inst->result.id, result);
                 // Do NOT add to cleanup — no owned reference (borrowed from list)
@@ -19897,7 +19951,8 @@ load_local_done:
                             qore_list_private::pushCanonical(**result, exists ? QoreValue(val.getAsBigInt()) : QoreValue(),
                                 xsink);
                         } else {
-                            qore_list_private::pushCanonical(**result, QoreValue(), xsink);
+                            qore_list_private::pushCanonical(**result,
+                                getWeakHashIntMember(elem, mhk->key1.c_str()), xsink);
                         }
                     }
                     out = result.release();
@@ -19923,14 +19978,15 @@ load_local_done:
                         QoreValue elem = l->retrieveEntry(i);
                         if (elem.getType() == NT_HASH) {
                             // note: this opcode is only selected when the list element type is
-                            // statically a hash with int values, so a hashdecl-typed element
-                            // cannot reach it; the non-checking accessor cannot raise here
+                            // statically a hash with int values or a hashdecl with an int member of
+                            // this name; the non-checking accessor cannot raise here
                             qore_list_private::pushCanonical(**result,
                                 qore_int_add(elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt(),
                                     offset),
                                 xsink);
                         } else {
-                            qore_list_private::pushCanonical(**result, offset, xsink);
+                            qore_list_private::pushCanonical(**result,
+                                qore_int_add(getWeakHashInt(elem, mhk->key1.c_str()), offset), xsink);
                         }
                     }
                     out = result.release();
@@ -19977,14 +20033,15 @@ load_local_done:
                         QoreValue elem = l->retrieveEntry(i);
                         if (elem.getType() == NT_HASH) {
                             // note: this opcode is only selected when the list element type is
-                            // statically a hash with int values, so a hashdecl-typed element
-                            // cannot reach it; the non-checking accessor cannot raise here
+                            // statically a hash with int values or a hashdecl with an int member of
+                            // this name; the non-checking accessor cannot raise here
                             qore_list_private::pushCanonical(**result,
                                 qore_int_mul(elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt(),
                                     scale),
                                 xsink);
                         } else {
-                            qore_list_private::pushCanonical(**result, 0ll, xsink);
+                            qore_list_private::pushCanonical(**result,
+                                qore_int_mul(getWeakHashInt(elem, mhk->key1.c_str()), scale), xsink);
                         }
                     }
                     out = result.release();
@@ -20012,6 +20069,10 @@ load_local_done:
                     for (size_t i = 0; i < sz; ++i) {
                         QoreValue elem = l->retrieveEntry(i);
                         if (elem.getType() != NT_HASH) {
+                            if (!selectWeakHashPositive(**result, elem, select_inst->key1.c_str(), xsink)) {
+                                failed = true;
+                                break;
+                            }
                             continue;
                         }
                         // note: the checking accessor is used here so that accessing an unknown

@@ -211,6 +211,10 @@ class qore_hash_private;
 typedef void (*qore_dbg_hash_release_step_hook_t)(qore_hash_private* h);
 DLLLOCAL extern std::atomic<qore_dbg_hash_release_step_hook_t> qore_dbg_hash_release_step_hook;
 
+//! called by qore_hash_private::dbgAccess() at each access to the members of a hash; set by dbg_watch_container()
+typedef void (*qore_dbg_hash_access_hook_t)(const qore_hash_private* h);
+DLLLOCAL extern std::atomic<qore_dbg_hash_access_hook_t> qore_dbg_hash_access_hook;
+
 //! called by qore_object_private::customDeref() when a dereference has decided to collect the object as part of a
 //! recursive set, before it takes the object's lock to start deleting it; set by dbg_hold_deref_collect()
 typedef void (*qore_dbg_deref_collect_hook_t)(const char* class_name);

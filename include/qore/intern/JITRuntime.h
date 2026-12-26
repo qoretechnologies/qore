@@ -834,8 +834,8 @@ uint64_t qore_rt_load_local_raw(LocalVar* var, ExceptionSink* xsink);
 uint64_t qore_rt_read_access_base(uint64_t value, ExceptionSink* xsink);
 //! Reads a cached value that can be a reference: the referenced value, or the value itself, with a reference
 uint64_t qore_rt_read_reference_local(uint64_t value, ExceptionSink* xsink);
-//! Reads the cache of an untyped IR-only variable of a foreach loop; a value read through a reference is held in
-//! \a current, whose value moves to \a previous, whose value is released, and \a held is set
+//! Reads the cache of an IR-only variable of a foreach loop; a value read through a reference and the list or hash of a
+//! weak reference are held in \a current, whose value moves to \a previous, whose value is released, and \a held is set
 uint64_t qore_rt_read_element_local_held(uint64_t val, uint64_t* current, uint64_t* previous, uint8_t* held,
     ExceptionSink* xsink);
 //! Assigns a value (whose reference is taken) through the reference in the native cache of an IR-only local
@@ -2159,7 +2159,17 @@ void qore_rt_list_set_scanned_type_from_source(uint64_t list_val, uint64_t sourc
 uint64_t qore_rt_list_get_value(uint64_t list_val, int64_t index, ExceptionSink* xsink);
 
 //! Return a list element borrowed from the source list without incrementing its reference count.
+/** The list or hash of a weak reference is borrowed too: code that keeps the value uses
+    qore_rt_list_get_value_noref_held()
+*/
 uint64_t qore_rt_list_get_value_noref(uint64_t list_val, int64_t index, ExceptionSink* xsink);
+
+//! As qore_rt_list_get_value_noref(); the list or hash of a weak reference is held by the read
+/** It is stored with a reference of its own in \a slot (a new empty one if it is released, as the interpreters read
+    it), whose value is released, and \a held is set.  Any other element leaves both as they are.
+*/
+uint64_t qore_rt_list_get_value_noref_held(uint64_t list_val, int64_t index, uint64_t* slot, uint8_t* held,
+        ExceptionSink* xsink);
 
 //! Append a value whose exact element type was proven by the compiler.
 void qore_rt_list_append_exact(uint64_t list_bits, uint64_t value_bits);

@@ -180,6 +180,14 @@ void qore_hash_private::dbgReleaseStep() {
         hook(this);
     }
 }
+
+std::atomic<qore_dbg_hash_access_hook_t> qore_dbg_hash_access_hook{nullptr};
+
+void qore_hash_private::dbgAccess() const {
+    if (qore_dbg_hash_access_hook_t hook = qore_dbg_hash_access_hook.load(std::memory_order_relaxed)) {
+        hook(this);
+    }
+}
 #endif
 
 bool qore_hash_private::freeRunsNoCode(const QoreValue& v) {

@@ -58,6 +58,7 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/QoreTeardownSafeTls.h"
+#include "qore/intern/QoreTypeDeclPin.h"
 
 // Macro for JIT runtime functions: check xsink and throw C++ exception
 // if a Qore exception was raised. Used at return points of qore_rt_*
@@ -351,6 +352,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_read_access_base", reinterpret_cast<void*>(&qore_rt_read_access_base) },
     { "qore_rt_read_reference_local", reinterpret_cast<void*>(&qore_rt_read_reference_local) },
     { "qore_rt_read_element_local_held", reinterpret_cast<void*>(&qore_rt_read_element_local_held) },
+    { "qore_rt_list_get_value_noref_held", reinterpret_cast<void*>(&qore_rt_list_get_value_noref_held) },
     { "qore_rt_reference_slot_write", reinterpret_cast<void*>(&qore_rt_reference_slot_write) },
     { "qore_rt_element_local_replace", reinterpret_cast<void*>(&qore_rt_element_local_replace) },
     { "qore_rt_element_local_replace_real", reinterpret_cast<void*>(&qore_rt_element_local_replace_real) },
@@ -3049,14 +3051,17 @@ static inline bool qore_rt_is_weak_reference_type(qore_type_t type) {
     return type == NT_WEAKREF || type == NT_WEAKREF_HASH || type == NT_WEAKREF_LIST;
 }
 
+static inline bool qore_rt_is_weak_container_type(qore_type_t type) {
+    return type == NT_WEAKREF_HASH || type == NT_WEAKREF_LIST;
+}
+
 // Returns the target of a weak reference without a new reference: a weak reference reads as its target, as the AST
 // interpreter reads it (AbstractQoreNode::eval()), which for a weak reference to an object that has been destroyed is
 // the destroyed object, so that it exists and a method call through it raises OBJECT-ALREADY-DELETED; any other value
 // is returned as it is.  The weak reference keeps the target allocated.
-// The list or hash of a weak reference is returned borrowed only to the reads of native code that the code generator
-// expects borrowed (qore_rt_read_element_local(), qore_rt_get_borrowed_list_element()), whose ownership change is left
-// to the AOT batch (qore#7198), and to reads that keep nothing; qore_rt_take_weak_reference_target() gives it with a
-// reference of its own.
+// The list or hash of a weak reference is returned borrowed only to reads that keep nothing, and to the reads of native
+// code compiled before it gave the slots that hold it (qore_rt_read_element_local(), qore_rt_list_get_value_noref());
+// qore_rt_take_weak_reference_target() gives it with a reference of its own.
 static QoreValue qore_rt_get_weak_reference_target(const QoreValue& val) {
     switch (val.getType()) {
         case NT_WEAKREF:
@@ -3134,6 +3139,39 @@ static QORE_ALWAYS_INLINE QoreValue qore_rt_get_owned_list_element(const QoreLis
 // as well: the weak reference held by the list keeps it allocated
 static QoreValue qore_rt_get_borrowed_list_element(const QoreListNode* l, size_t i) {
     return qore_rt_get_weak_reference_target(l->retrieveEntry(i));
+}
+
+//! Returns member \a key of an element of a list of hashes with integer values that is not a hash, as an integer
+/** The element is no value or a weak reference to a hash.  A weak reference does not keep its hash, so the hash is held
+    with a reference of its own while it is read; the hash of which the last reference was released reads as empty
+    (qore#7198).  The declared type does not prove that its values are integers.  If another thread releases its
+    reference meanwhile, this releases the last one and runs the destructors of the values: the callers have no
+    exception sink and are lowered as code that raises nothing, so an exception of a destructor is reported when the
+    sink here is destroyed.
+
+    @return the member, or no value if there is none or it has no value
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue qore_rt_get_weak_hash_int_member(const QoreValue& elem,
+        const char* key) {
+    if (elem.getType() != NT_WEAKREF_HASH) {
+        return QoreValue();
+    }
+    ExceptionSink xsink;
+    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), &xsink);
+    // a key can have no value
+    QoreValue val = h->getKeyValue(key);
+    return val.isNothing() ? QoreValue() : QoreValue(val.getAsBigInt());
+}
+
+//! As qore_rt_get_weak_hash_int_member() for a hash or hashdecl with an integer member \a key; gives 0 for no value
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD int64_t qore_rt_get_weak_hash_int(const QoreValue& elem,
+        const char* key) {
+    if (elem.getType() != NT_WEAKREF_HASH) {
+        return 0;
+    }
+    ExceptionSink xsink;
+    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), &xsink);
+    return h->getKeyValue(key).getAsBigInt();
 }
 
 //! Returns the value of a weak or opaque assignment that the lvalue helper made (qore#7084)
@@ -4407,7 +4445,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_deref_if_reference(uint64_t val, Exception
     borrowed: the weak reference in the cache keeps the target allocated, and a reference taken here would let the
     frame run the target's destructor.  A reference held by an untyped variable is dereferenced as by
     qore_rt_deref_if_reference(); any other value is returned as it is.  Native code calls it only for a value that
-    can be one of them (see qore_rt_element_value_read_flag() and QoreIRToLLVM::loadLocalCacheValue()).
+    can be one of them (see qore_rt_element_value_read_flag() and QoreIRToLLVM::loadLocalCacheValue()), and reads a
+    variable that can hold a weak reference to a list or a hash with qore_rt_read_element_local_held() instead.
 */
 extern "C" DLLEXPORT uint64_t qore_rt_read_element_local(uint64_t val, ExceptionSink* xsink) {
     QoreValue v = fromBits(val);
@@ -4421,10 +4460,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_read_element_local(uint64_t val, Exception
     return type == NT_REFERENCE ? qore_rt_deref_if_reference(val, xsink) : val;
 }
 
-//! The read through a reference of qore_rt_read_element_local_held(), out of its fast path for any other value
+//! The read of a reference or of a weak reference to a list or a hash of qore_rt_read_element_local_held(), out of its
+//! fast path for any other value
 static __attribute__((noinline)) uint64_t qore_rt_read_element_local_held_reference(uint64_t val, uint64_t* current,
         uint64_t* previous, uint8_t* held, ExceptionSink* xsink) {
-    uint64_t rv = qore_rt_deref_if_reference(val, xsink);
+    QoreValue v = fromBits(val);
+    uint64_t rv = qore_rt_is_weak_container_type(v.getType()) ? toBits(qore_rt_take_weak_reference_target(v))
+        : qore_rt_deref_if_reference(val, xsink);
     uint64_t old_previous = *previous;
     *previous = *current;
     *current = rv;
@@ -4433,25 +4475,27 @@ static __attribute__((noinline)) uint64_t qore_rt_read_element_local_held_refere
     return rv;
 }
 
-//! As qore_rt_read_element_local(), for an untyped variable: the value read through a reference is held by the read
-/** The value that a reference held by the variable reads as is owned by the read: it is stored in \a current, whose
+//! As qore_rt_read_element_local(); the value read through a reference and the list or hash of a weak reference are
+//! held by the read
+/** The value that a reference held by the variable reads as, and the list or hash that a weak reference designates (a
+    new empty one if it is released, as the interpreters read it), are owned by the read: stored in \a current, whose
     value moves to \a previous, and the value that \a previous held is released, as for a read through a reference by
     a local with a reference flag (QoreIRToLLVM::emitReferenceLocalRead()).  Native code releases the slots at the
     end of the statement and at the exit of the function, or gives \a current to a call that takes the value as an
-    argument (issue #6441: the value was never released).  A weak reference reads as its target, borrowed, and any
-    other value is returned as it is.  \a held, the flag of the frame, is set when the slots are given a value, so
-    that the end of a statement tests the slots only in a frame that has read a reference.
+    argument (issue #6441: the value was never released).  A weak reference to an object reads as its target, borrowed,
+    and any other value is returned as it is.  \a held, the flag of the frame, is set when the slots are given a value,
+    so that the end of a statement tests the slots only in a frame that has read such a value.
 */
 extern "C" DLLEXPORT uint64_t qore_rt_read_element_local_held(uint64_t val, uint64_t* current, uint64_t* previous,
         uint8_t* held, ExceptionSink* xsink) {
     // the fast path decodes the value itself, with no QoreValue on the stack: a reference is a plain pointer to a node
     // (an opaque reference refers to an object); any other value that qore_rt_read_element_local() reads (a weak
-    // reference) is given to it, and every other value is read as it is
+    // reference to an object) is given to it, and every other value is read as it is
     if ((val & TAG_MASK) != TAG_POINTER || !(val & PAYLOAD_MASK)) {
         return qore_rt_read_element_local(val, xsink);
     }
     qore_type_t type = reinterpret_cast<const AbstractQoreNode*>(val & PAYLOAD_MASK)->getType();
-    if (type == NT_REFERENCE) {
+    if (type == NT_REFERENCE || qore_rt_is_weak_container_type(type)) {
         return qore_rt_read_element_local_held_reference(val, current, previous, held, xsink);
     }
     return qore_rt_is_weak_reference_type(type) ? qore_rt_read_element_local(val, xsink) : val;
@@ -4464,7 +4508,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_read_element_local_held(uint64_t val, uint
     (qore_object_private::startCall()), so that a method that removes the last strong reference to its object can
     still use it (qore#6594); qore_rt_end_weak_receiver_call() releases it when the call returns, and the exception
     edge of the call releases the slot.  Any other value is read as qore_rt_read_element_local_held() reads it when
-    \a current is not null (an untyped variable that can be given a reference, issue #6441), and as
+    \a current is not null (a variable that can be given a reference, issue #6441, or a list or a hash), and as
     qore_rt_read_element_local() reads it otherwise; \a slot and \a owned_out are then left as they are.  Native code
     calls it for every pointer value of an untyped variable (see QoreIRToLLVM::loadLocalCacheValue()), so a value that
     is not a weak reference or a reference is returned after inline tests only.
@@ -4486,7 +4530,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_read_element_local_receiver(uint64_t val, 
         *owned_out = 2;
         return toBits(target);
     }
-    if (type == NT_REFERENCE) {
+    if (type == NT_REFERENCE || qore_rt_is_weak_container_type(type)) {
         return current
             ? qore_rt_read_element_local_held_reference(val, current, previous, held, xsink)
             : qore_rt_read_element_local(val, xsink);
@@ -12335,6 +12379,39 @@ extern "C" DLLEXPORT uint64_t qore_rt_list_get_value_noref(uint64_t list_val, in
     return toBits(QoreValue());
 }
 
+extern "C" DLLEXPORT uint64_t qore_rt_list_get_value_noref_held(uint64_t list_val, int64_t index, uint64_t* slot,
+        uint8_t* held, ExceptionSink* xsink) {
+    QoreValue v = fromBits(list_val);
+    if (v.getType() != NT_LIST) {
+        return toBits(QoreValue());
+    }
+    const QoreListNode* l = v.get<const QoreListNode>();
+    if (index < 0 || static_cast<size_t>(index) >= l->size()) {
+        return toBits(QoreValue());
+    }
+    QoreValue entry = l->retrieveEntry(static_cast<size_t>(index));
+    // the values of qore_rt_take_weak_reference_target() for the list or hash of a weak reference, and of
+    // qore_rt_get_weak_reference_target() for any other element, with one read of the element's type
+    uint64_t rv;
+    switch (entry.getType()) {
+        case NT_WEAKREF_HASH:
+            rv = toBits(QoreValue(entry.get<const WeakHashReferenceNode>()->lock()));
+            break;
+        case NT_WEAKREF_LIST:
+            rv = toBits(QoreValue(entry.get<const WeakListReferenceNode>()->lock()));
+            break;
+        case NT_WEAKREF:
+            return toBits(QoreValue(entry.get<const WeakReferenceNode>()->get()));
+        [[likely]] default:
+            return toBits(entry);
+    }
+    uint64_t old = *slot;
+    *slot = rv;
+    *held = 1;
+    qore_rt_decref(old, xsink);
+    return rv;
+}
+
 extern "C" DLLEXPORT uint64_t qore_rt_create_sized_list(int64_t capacity, ExceptionSink* xsink) {
     return qore_rt_create_sized_list_typed(capacity, autoTypeInfo, xsink);
 }
@@ -13352,7 +13429,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int(uint64_t list_val, const 
             qore_rt_append_map_result(result_priv, **result,
                 exists ? QoreValue(val.getAsBigInt()) : QoreValue(), nullptr);
         } else {
-            qore_rt_append_map_result(result_priv, **result, QoreValue(), nullptr);
+            qore_rt_append_map_result(result_priv, **result, qore_rt_get_weak_hash_int_member(elem, key), nullptr);
         }
     }
     return toBits(result.release());
@@ -13374,7 +13451,8 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_offset_int(uint64_t list_val,
             qore_rt_append_map_result(result_priv, **result,
                 QoreValue(qore_int_add(elem.get<const QoreHashNode>()->getKeyValue(key).getAsBigInt(), offset)), nullptr);
         } else {
-            qore_rt_append_map_result(result_priv, **result, QoreValue(offset), nullptr);
+            qore_rt_append_map_result(result_priv, **result,
+                QoreValue(qore_int_add(qore_rt_get_weak_hash_int(elem, key), offset)), nullptr);
         }
     }
     return toBits(result.release());
@@ -13462,10 +13540,79 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_scale_int(uint64_t list_val, 
             qore_rt_append_map_result(result_priv, **result,
                 QoreValue(qore_int_mul(elem.get<const QoreHashNode>()->getKeyValue(key).getAsBigInt(), scale)), nullptr);
         } else {
-            qore_rt_append_map_result(result_priv, **result, QoreValue(0ll), nullptr);
+            qore_rt_append_map_result(result_priv, **result,
+                QoreValue(qore_int_mul(qore_rt_get_weak_hash_int(elem, key), scale)), nullptr);
         }
     }
     return toBits(result.release());
+}
+
+//! The keys of a hash map with a member of each element as the key and another one as the value
+struct QoreRtHashMapKeys {
+    const char* key1;
+    size_t key1_hash;
+    const char* key2;
+    size_t key2_hash;
+    bool prehashed;
+};
+
+//! Adds what element \a i gives to the result of a hash map; \a h is its hash, or nullptr for no value
+/** The caller holds the hash until this returns
+
+    @return true, or false if there is an exception in \a xsink
+*/
+static QORE_ALWAYS_INLINE bool qore_rt_hash_map_two_keys_element(QoreHashNode& result, const QoreHashNode* h,
+        const QoreRtHashMapKeys& keys, size_t i, int64_t& type_state, ExceptionSink* xsink) {
+    QoreValue key_value;
+    QoreValue mapped;
+    if (h) {
+        const qore_hash_private* input_priv = qore_hash_private::get(*h);
+        bool exists;
+        // note: the checking accessors are used here so that accessing an unknown member of a hashdecl-typed
+        // hash raises INVALID-MEMBER, as with the reference (AST) implementation
+        key_value = keys.prehashed
+            ? input_priv->getKeyValueExistencePrehashed(keys.key1, keys.key1_hash, exists, xsink)
+            : h->getKeyValue(keys.key1, xsink);
+        if (!*xsink) {
+            mapped = keys.prehashed
+                ? input_priv->getKeyValueExistencePrehashed(keys.key2, keys.key2_hash, exists, xsink)
+                : h->getKeyValue(keys.key2, xsink);
+        }
+        if (*xsink) {
+            return false;
+        }
+    }
+    QoreHashKeyHelper key_string(key_value, xsink);
+    if (*xsink) {
+        return false;
+    }
+    type_state = qore_common_type_fold(type_state, mapped.getTypeInfo(), static_cast<int64_t>(i));
+    qore_hash_private::setKeyValueCanonicalBorrowed(result, key_string.c_str(), mapped, xsink);
+    return !*xsink;
+}
+
+//! As qore_rt_hash_map_two_keys_element() for an element that is not a hash: no value, or a weak reference to a hash
+/** The hash of a weak reference is held while it is read, see qore_rt_get_weak_hash_int_member().  The source list does
+    not keep its values, so the common type is kept by \a type_pin when it comes from one of them, as in the AST
+    interpreter (issue #6419)
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_rt_hash_map_two_keys_no_hash(QoreHashNode& result,
+        const QoreValue& elem, const QoreRtHashMapKeys& keys, size_t i, int64_t& type_state,
+        QoreTypeDeclPin& type_pin, ExceptionSink* xsink) {
+    // the element type is a hash or an optional hash
+    assert(elem.isNothing() || elem.getType() == NT_WEAKREF_HASH);
+    ReferenceHolder<QoreHashNode> h(elem.getType() == NT_WEAKREF_HASH
+        ? elem.get<const WeakHashReferenceNode>()->lock() : nullptr, xsink);
+    const int64_t old_type_state = type_state;
+    if (!qore_rt_hash_map_two_keys_element(result, *h, keys, i, type_state, xsink)) {
+        return false;
+    }
+    if (type_state != old_type_state) {
+        type_pin.set(qore_common_type_decode(type_state));
+    }
+    // this can be the last reference: the destructors of the values can raise an exception
+    h = nullptr;
+    return !*xsink;
 }
 
 // map {$1.k1: $1.k2}, l as the AST interpreter evaluates it (QoreHashMapOperatorNode::evalImpl()) for a list whose
@@ -13486,39 +13633,14 @@ static uint64_t qore_rt_hash_map_two_keys_impl(uint64_t list_val, const char* ke
     qore_hash_private* result_priv = qore_hash_private::get(*result);
     result_priv->hm.reserve(size);
     int64_t type_state = QORE_COMMON_TYPE_NO_VALUE;
+    QoreTypeDeclPin type_pin;
+    const QoreRtHashMapKeys keys = {key1, key1_hash, key2, key2_hash, prehashed};
     for (size_t i = 0; i < size; ++i) {
-
-        QoreValue element = list->retrieveEntry(i);
-        QoreValue key_value;
-        QoreValue mapped;
-        if (element.getType() == NT_HASH) {
-            const QoreHashNode* h = element.get<const QoreHashNode>();
-            const qore_hash_private* input_priv = qore_hash_private::get(*h);
-            bool exists;
-            // note: the checking accessors are used here so that accessing an unknown member of a hashdecl-typed
-            // hash raises INVALID-MEMBER, as with the reference (AST) implementation
-            key_value = prehashed
-                ? input_priv->getKeyValueExistencePrehashed(key1, key1_hash, exists, xsink)
-                : h->getKeyValue(key1, xsink);
-            if (!*xsink) {
-                mapped = prehashed
-                    ? input_priv->getKeyValueExistencePrehashed(key2, key2_hash, exists, xsink)
-                    : h->getKeyValue(key2, xsink);
-            }
-            if (*xsink) {
-                return toBits(QoreValue());
-            }
-        } else {
-            // the element type is a hash or an optional hash
-            assert(element.isNothing());
-        }
-        QoreHashKeyHelper key_string(key_value, xsink);
-        if (*xsink) {
-            return toBits(QoreValue());
-        }
-        type_state = qore_common_type_fold(type_state, mapped.getTypeInfo(), static_cast<int64_t>(i));
-        qore_hash_private::setKeyValueCanonicalBorrowed(**result, key_string.c_str(), mapped, xsink);
-        if (*xsink) {
+        QoreValue elem = list->retrieveEntry(i);
+        if (!(elem.getType() == NT_HASH
+                ? qore_rt_hash_map_two_keys_element(**result, elem.get<const QoreHashNode>(), keys, i, type_state,
+                    xsink)
+                : qore_rt_hash_map_two_keys_no_hash(**result, elem, keys, i, type_state, type_pin, xsink))) {
             return toBits(QoreValue());
         }
     }
@@ -13560,6 +13682,31 @@ extern "C" DLLEXPORT uint64_t qore_rt_select_positive_int(uint64_t list_val) {
     return toBits(result.release());
 }
 
+//! Adds the hash of an element that is not a hash to \a result if its member \a key is greater than zero
+/** The element is no value or a weak reference to a hash, which is held while it is read, see
+    qore_rt_get_weak_hash_int_member(); the reference that holds it goes into the result
+
+    @return true, or false if there is an exception in \a xsink
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool qore_rt_select_weak_hash_positive(QoreListNode& result,
+        const QoreValue& elem, const char* key, ExceptionSink* xsink) {
+    if (elem.getType() != NT_WEAKREF_HASH) {
+        return true;
+    }
+    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), xsink);
+    QoreValue value = h->getKeyValue(key, xsink);
+    if (*xsink) {
+        return false;
+    }
+    if (value.getAsBigInt() > 0) {
+        qore_list_private::pushCanonical(result, h.release(), xsink);
+    } else {
+        // this can be the last reference: the destructors of the values can raise an exception
+        h = nullptr;
+    }
+    return !*xsink;
+}
+
 static uint64_t qore_rt_select_hash_key_positive_int_impl(uint64_t list_val,
         const char* key, size_t key_hash, bool prehashed, ExceptionSink* xsink) {
     QoreValue v = fromBits(list_val);
@@ -13575,6 +13722,9 @@ static uint64_t qore_rt_select_hash_key_positive_int_impl(uint64_t list_val,
     for (size_t i = 0; i < sz; ++i) {
         QoreValue elem = l->retrieveEntry(i);
         if (elem.getType() != NT_HASH) {
+            if (!qore_rt_select_weak_hash_positive(**result, elem, key, xsink)) {
+                return toBits(QoreValue());
+            }
             continue;
         }
         const qore_hash_private* hash_priv = qore_hash_private::get(*elem.get<const QoreHashNode>());

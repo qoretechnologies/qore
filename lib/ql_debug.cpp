@@ -55556,6 +55556,67 @@ static QoreValue f_dbg_enum_decl_reference_count(const QoreListNode* params, Run
     return qore_enum_decl_private::get(*v.getEnumMember()->getEnumDecl())->referenceCount();
 }
 
+#ifdef DEBUG
+//! the list or hash that dbg_watch_container() watches
+static QoreNeverDestroyed<std::mutex> dbg_watched_lock_storage;
+static std::mutex& dbg_watched_lock = dbg_watched_lock_storage.value;
+static const AbstractQoreNode* dbg_watched_node = nullptr;
+static const qore_hash_private* dbg_watched_hash = nullptr;
+//! the number of references to it at each access to its members, if it is a hash
+static QoreNeverDestroyed<std::vector<int>> dbg_watched_access_counts_storage;
+static std::vector<int>& dbg_watched_access_counts = dbg_watched_access_counts_storage.value;
+
+static void dbg_record_hash_access(const qore_hash_private* h) {
+    std::lock_guard<std::mutex> lg(dbg_watched_lock);
+    if (h == dbg_watched_hash) {
+        dbg_watched_access_counts.push_back(dbg_watched_node->reference_count());
+    }
+}
+#endif
+
+//! watches the references to a list or a hash until the next call; no value ends the watch
+/** Tests use this to verify that code that reads a list or a hash through a weak reference holds a reference of its own
+    while it uses it.  The watch takes no reference: the caller keeps the list or hash and ends the watch before it
+    releases it.
+*/
+static QoreValue f_dbg_watch_container(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreValue v = get_param_value(params, 0);
+    std::lock_guard<std::mutex> lg(dbg_watched_lock);
+    dbg_watched_node = v.getType() == NT_LIST || v.getType() == NT_HASH ? v.getInternalNode() : nullptr;
+    dbg_watched_hash = v.getType() == NT_HASH ? qore_hash_private::get(*v.get<const QoreHashNode>()) : nullptr;
+    dbg_watched_access_counts.clear();
+    qore_dbg_hash_access_hook.store(dbg_watched_hash ? dbg_record_hash_access : nullptr);
+#endif
+    return QoreValue();
+}
+
+//! returns the number of references to the list or hash that dbg_watch_container() watches, or -1 if there is none
+static QoreValue f_dbg_watched_references(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    std::lock_guard<std::mutex> lg(dbg_watched_lock);
+    return dbg_watched_node ? static_cast<int64>(dbg_watched_node->reference_count()) : -1;
+#else
+    return -1;
+#endif
+}
+
+//! returns the number of references to the watched hash at each access to its members since the last call
+static QoreValue f_dbg_watched_accesses(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+#ifdef DEBUG
+    std::vector<int> counts;
+    {
+        std::lock_guard<std::mutex> lg(dbg_watched_lock);
+        counts.swap(dbg_watched_access_counts);
+    }
+    for (int i : counts) {
+        rv->push(static_cast<int64>(i), xsink);
+    }
+#endif
+    return rv.release();
+}
+
 //! returns the number of dereferences in the current thread that took the locking path
 /** A dereference of an object or captured variable that has nothing to decide releases its reference with a single
     atomic operation and no lock; tests use this to verify that calling methods on a shared object outside a cycle
@@ -69095,6 +69156,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_enum_decl_reference_count", f_dbg_enum_decl_reference_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_watch_container", f_dbg_watch_container, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_watched_references", f_dbg_watched_references, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_watched_accesses", f_dbg_watched_accesses, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        listTypeInfo);
     qns.addBuiltinVariant("dbg_scan_wait_notify", f_dbg_scan_wait_notify, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "c");
     qns.addBuiltinVariant("dbg_wait_scan_done_waiters", f_dbg_wait_scan_done_waiters, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
