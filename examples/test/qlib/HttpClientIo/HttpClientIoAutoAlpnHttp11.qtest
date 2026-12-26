@@ -437,72 +437,6 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertEq({"refused": 1, "completed": 0}, server.getCounts(), "HTTP/2 was refused with the alert");
     }
 
-    private hash<auto> runRequest(HttpClientIo::HttpClientConnectionManager mgr, string api, string url) {
-        switch (api) {
-            case "request":
-                return mgr.request(url, "GET", "/");
-            case "request_async":
-                return mgr.requestAsync(url, "GET", "/").get(30s);
-            case "submit_async":
-                return mgr.submitRequestAsync(url, "GET", "/").future.get();
-            case "poll_op": {
-                HttpClientIo::HttpClientRequestPollOperation op(mgr, url, "GET");
-                return op.startAsync().get(30s);
-            }
-            case "stream": {
-                HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
-                return stream.request("GET", "/");
-            }
-        }
-        throw "TEST-ERROR", sprintf("unknown API %y", api);
-    }
-
-    #! issue #9096: HTTP/1.1 is tried after the refusal of HTTP/2, which is then not the reason of the timeout
-    testPendingHttp11NoUdp(string api) {
-        SilentServer server(CertPem, KeyPem);
-        on_exit server.stop();
-        # the server negotiates no protocol on the first connection and does not answer on the next one
-        server.refuseOnce();
-        HandOverManager mgr();
-        on_exit mgr.closeAll();
-
-        hash<ExceptionInfo> ex = getException(sub () { runRequest(mgr, api, server.url); });
-        server.checkRefused();
-        assertEq("HTTPCLIENT-TIMEOUT", ex.err, ex.desc);
-        assertNothing(ex.arg.failed_leg_error);
-        assertNRegex("ALPN", ex.desc);
-    }
-
-    #! issue #9096: the race goes on in the background after the time of the request, and its end closes the losers
-    testClosedAfterHandOver() {
-        SilentServer server(CertPem, KeyPem);
-        on_exit server.stop();
-        HandOverManager mgr(True);
-        on_exit mgr.closeAll();
-
-        hash<ExceptionInfo> ex = getException(sub () { runRequest(mgr, "request", server.url); });
-        assertEq(1, mgr.closed, "the HTTP/2 connection was closed after the race was handed over");
-        assertEq("HTTPCLIENT-TIMEOUT", ex.err, ex.desc);
-        assertNothing(ex.arg.failed_leg_error);
-        assertNRegex("HTTP2-ABORT", ex.desc);
-    }
-
-    #! returns a UDP socket on the given port of 127.0.0.1 that nobody reads, as a firewall that drops the packets
-    static Socket getSilentUdp(int port) {
-        Socket udp();
-        udp.bindINET("127.0.0.1", port.toString(), False, AF_INET, SOCK_DGRAM);
-        return udp;
-    }
-
-    private hash<ExceptionInfo> getException(code c) {
-        try {
-            c();
-        } catch (hash<ExceptionInfo> ex) {
-            return ex;
-        }
-        throw "TEST-ERROR", "no exception was raised";
-    }
-
     private HttpClientIo::HttpClientConnectionManager getManager(string protocol) {
         return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": protocol,
@@ -549,6 +483,72 @@ l50Xb2GWQesIt9k5jF5IOw==
         return server;
     }
 %endif
+
+    #! issue #9096: HTTP/1.1 is tried after the refusal of HTTP/2, which is then not the reason of the timeout
+    testPendingHttp11NoUdp(string api) {
+        SilentServer server(CertPem, KeyPem);
+        on_exit server.stop();
+        # the server negotiates no protocol on the first connection and does not answer on the next one
+        server.refuseOnce();
+        HandOverManager mgr();
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex = getException(sub () { runRequest(mgr, api, server.url); });
+        server.checkRefused();
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err, ex.desc);
+        assertNothing(ex.arg.failed_leg_error);
+        assertNRegex("ALPN", ex.desc);
+    }
+
+    #! issue #9096: the race goes on in the background after the time of the request, and its end closes the losers
+    testClosedAfterHandOver() {
+        SilentServer server(CertPem, KeyPem);
+        on_exit server.stop();
+        HandOverManager mgr(True);
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex = getException(sub () { runRequest(mgr, "request", server.url); });
+        assertEq(1, mgr.closed, "the HTTP/2 connection was closed after the race was handed over");
+        assertEq("HTTPCLIENT-TIMEOUT", ex.err, ex.desc);
+        assertNothing(ex.arg.failed_leg_error);
+        assertNRegex("HTTP2-ABORT", ex.desc);
+    }
+
+    #! returns a UDP socket on the given port of 127.0.0.1 that nobody reads, as a firewall that drops the packets
+    static Socket getSilentUdp(int port) {
+        Socket udp();
+        udp.bindINET("127.0.0.1", port.toString(), False, AF_INET, SOCK_DGRAM);
+        return udp;
+    }
+
+    private hash<auto> runRequest(HttpClientIo::HttpClientConnectionManager mgr, string api, string url) {
+        switch (api) {
+            case "request":
+                return mgr.request(url, "GET", "/");
+            case "request_async":
+                return mgr.requestAsync(url, "GET", "/").get(30s);
+            case "submit_async":
+                return mgr.submitRequestAsync(url, "GET", "/").future.get();
+            case "poll_op": {
+                HttpClientIo::HttpClientRequestPollOperation op(mgr, url, "GET");
+                return op.startAsync().get(30s);
+            }
+            case "stream": {
+                HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+                return stream.request("GET", "/");
+            }
+        }
+        throw "TEST-ERROR", sprintf("unknown API %y", api);
+    }
+
+    private hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no exception was raised";
+    }
 }
 
 %ifndef NoProcess
@@ -720,6 +720,19 @@ class StrictAlpnManager inherits HttpClientIo::HttpClientConnectionManager {
         return sprintf("%s:%d", info.host, info.port ?? 443);
     }
 }
+
+#! a connection manager that never gets the end of an HTTP/2 connection, as if the callback came after the response
+class LateCallbackManager inherits StrictAlpnManager {
+    constructor(string proxy_url) : StrictAlpnManager(proxy_url) {
+    }
+
+    handleConnectionResult(string key, HttpClientIo::HttpClientConnection conn,
+            hash<SocketPollResultInfo> result) {
+        if (conn.getProtocol() != "h2") {
+            StrictAlpnManager::handleConnectionResult(key, conn, result);
+        }
+    }
+}
 %endif
 
 #! a server that accepts connections but does not answer over TCP or UDP
@@ -818,19 +831,6 @@ class HandOverManager inherits HttpClientIo::HttpClientConnectionManager {
         if (close_h2) {
             h2conn.close();
             ++closed;
-        }
-    }
-}
-
-#! a connection manager that never gets the end of an HTTP/2 connection, as if the callback came after the response
-class LateCallbackManager inherits StrictAlpnManager {
-    constructor(string proxy_url) : StrictAlpnManager(proxy_url) {
-    }
-
-    handleConnectionResult(string key, HttpClientIo::HttpClientConnection conn,
-            hash<SocketPollResultInfo> result) {
-        if (conn.getProtocol() != "h2") {
-            StrictAlpnManager::handleConnectionResult(key, conn, result);
         }
     }
 }
