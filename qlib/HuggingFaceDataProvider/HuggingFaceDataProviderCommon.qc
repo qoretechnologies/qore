@@ -278,7 +278,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
                 return False;
             }
             redirect_path = ex.arg.headers.location;
-            debug("Following redirect to %y", get_masked_url(redirect_path));
+            debug("Following redirect to %y", mask_diagnostic_url(redirect_path));
             return True;
         }
         # retry on rate limit (429), unless retries are suppressed (see DataProviderRetryUtil::runWithoutRetries())

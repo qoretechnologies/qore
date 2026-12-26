@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.12";
+    version = "3.13";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -88,6 +88,7 @@ module Util {
     - @ref Util::is_number()
     - @ref Util::lpad()
     - @ref Util::make_uri_query()
+    - @ref Util::mask_diagnostic_url()
     - @ref Util::normalize_dir()
       - @ref Util::normalize_dir_unix()
       - @ref Util::normalize_dir_windows()
@@ -115,6 +116,12 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_13 Util 3.13
+    - added @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" to mask credentials, user-name-only tokens, and
+      all query, fragment, and path parameter values in URLs formatted into errors and logs, and updated URL retrieval
+      and path error helpers in %Util to use it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @section util_3_12 Util 3.12
     - @ref Util::format_url_host() "format_url_host()" raises \c PARSE-URL-ERROR for a host with a character that a host
@@ -3670,7 +3677,7 @@ public data sub get_file_from_sftp(string url, string path, *hash<UrlRetrievalOp
     parse_url(url);
     string file = basename(path);
     if (!file) {
-        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_masked_url(url));
+        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", mask_diagnostic_url(url));
     }
     # the key files are read from the local file system for the caller, when the private key is given, as below
     # (qore#6954)
@@ -3714,7 +3721,7 @@ public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOpt
     parse_url(url);
     string file = basename(path);
     if (!file) {
-        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", get_masked_url(url));
+        throw "GET-FILE-FROM-URL-ERROR", sprintf("missing file name in URL %y", mask_diagnostic_url(url));
     }
     FtpClient f(url);
     f.connect();
@@ -4049,6 +4056,81 @@ public string sub format_safe_url_host(*string host) {
         }
         return "<masked>";
     }
+}
+
+#! Returns a URL or request target with credentials and query, fragment and path parameter values masked for errors and logs
+/** Formats a single URL or request target so it can be placed safely in an exception message or log entry:
+    - If \a url is not valid in its encoding, contains a NUL character, is refused by @ref Qore::parse_url()
+      "parse_url()", or has a host that can hold credentials (see @ref Qore::get_masked_url() "get_masked_url()"),
+      \c "<masked>" is returned.
+    - User information: any password is replaced with \c "<masked>" (keeping the user name as \c "user:<masked>@"
+      when \a mask_userinfo is @ref False "False"); user-name-only user information (such as \c "https://token@host",
+      \c "//token@host", or schemeless \c "token@host:port") is replaced with \c "<masked>@"; when \a mask_userinfo
+      is @ref True "True", all user information (including \c "user:password@") is replaced with \c "<masked>@".
+    - Percent-encoded separators (\c "%3F", \c "%3B", \c "%23") in path segments are treated as path text and left
+      unchanged, with one exception: a nested percent-encoded URL carrying user information in a path segment (such as
+      \c "/r/https%3A%2F%2Fuser%3Apass%40host") has its encoded user information replaced with \c "<masked>%40".
+    - Query (\c "?" and \c "&"), fragment (\c "#"), and path parameters (\c ";", such as \c ";jsessionid=..." or
+      matrix parameters \c ";k=v"): every non-empty parameter value is replaced with \c "<masked>", keeping the
+      parameter name (an empty value such as \c "?k=" is kept, and a value already equal to \c "<masked>" is
+      unchanged).  Because a path parameter value extends to the next \c "&", \c "#", \c ";" or end of string, any
+      subsequent path segment or query after a path parameter is masked with it (for example,
+      \c "/a;jsessionid=SECRET/b?x=1" becomes \c "/a;jsessionid=<masked>").
+
+    @par Example:
+    @code{.py}
+# "https://user:<masked>@example.com/p;jsessionid=<masked>&page=<masked>#frag=<masked>"
+string s = mask_diagnostic_url("https://user:pass@example.com/p;jsessionid=S1?token=T1&page=2#frag=F1");
+# "https://<masked>@example.com/p?k=<masked>"
+string t = mask_diagnostic_url("https://TOKEN@example.com/p?k=secret");
+    @endcode
+
+    @param url the URL or request target to mask
+    @param mask_userinfo if @ref True "True", mask all user information (including the user name when a password is
+    also present) as \c "<masked>@"; by default (@ref False "False"), passwords and user-name-only credentials are
+    masked while a user name paired with a masked password is kept
+
+    @return the masked URL or request target, or \c "<masked>" if \a url cannot be safely masked
+
+    @note This function does not throw exceptions for any value of \a url and runs in time linear in the length of
+    \a url.
+
+    @see Qore::get_masked_url(), Logger::log_mask_url()
+
+    @since Util 3.13
+*/
+public string sub mask_diagnostic_url(string url, bool mask_userinfo = False) {
+    if (!url.val()) {
+        return url;
+    }
+    if (!url.isEncodingValid()) {
+        return "<masked>";
+    }
+    string masked = get_masked_url(url);
+    if (masked == "<masked>" || !masked.isEncodingValid()) {
+        return "<masked>";
+    }
+    try {
+        if (mask_userinfo) {
+            # Mask all userinfo in authority (//...@) or schemeless authority before any /, ?, #
+            masked =~ s/(\/\/)[^\/?#]*@/$1<masked>@/g;
+            masked =~ s/^[^\/?#]*@/<masked>@/;
+        } else {
+            # Mask user-name-only credentials (excluding only "user:<masked>@" already produced by get_masked_url())
+            # in authority (//token@host, //token:@host) or schemeless authority (token@host:port), including tokens
+            # containing whitespace, double quotes, '<', or '>'
+            masked =~ s/(\/\/)(?![^\/?#]*:<masked>@)[^\/?#]*@/$1<masked>@/g;
+            masked =~ s/^(?![^\/?#]*:<masked>@)[^\/?#]*@/<masked>@/;
+        }
+        # Mask userinfo inside a nested percent-encoded URL in a path segment (e.g. /r/https%3A%2F%2Fa%3AV%40b)
+        masked =~ s/([A-Za-z][A-Za-z0-9+.-]*%3[Aa]%2[Ff]%2[Ff])(?:(?!%2[Ff]|%3[Ff]|%23|[\/?#]).)*%40/$1<masked>%40/g;
+        # Mask every non-empty query (?, &), fragment (#), and path parameter (;) value, keeping parameter names;
+        # all quantifiers are possessive so matching is strictly linear in the length of masked
+        masked =~ s/([?&#;])((?:[^=?&#;]*+=)?+)(?!<masked>(?:[&#;]|$))(?=[^&#;])[^&#;]*+/$1$2<masked>/g;
+    } catch () {
+        return "<masked>";
+    }
+    return masked;
 }
 
 #! Returns an IPv6 address with an optional zone after a single "%" in brackets with the zone after "%25", or NOTHING
@@ -4417,14 +4499,14 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
 
         case /^ftp(s)?$/: {
             if (!url_info.path.val()) {
-                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_masked_url(url));
+                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", mask_diagnostic_url(url));
             }
             return get_file_from_ftp(url, url_info.path, options);
         }
 
         case "sftp": {
             if (!url_info.path.val()) {
-                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", get_masked_url(url));
+                throw "GET-FILE-FROM-URL-ERROR", sprintf("missing path in URL %y", mask_diagnostic_url(url));
             }
             return get_file_from_sftp(url, url_info.path, options);
         }
@@ -4432,7 +4514,7 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
         default:
             # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
             throw "GET-FILE-FROM-URL-ERROR", sprintf("do not know how to retrieve data with scheme %y given in "
-                "URL %y", get_masked_url_scheme(url_info.protocol), get_masked_url(url));
+                "URL %y", get_masked_url_scheme(url_info.protocol), mask_diagnostic_url(url));
     }
 }
 
@@ -4607,7 +4689,7 @@ public *hash<auto> sub get_expanded_path_error(string given, string path, hash<E
     }
     return {
         "err": ex.err,
-        "desc": sprintf("%y: %s", get_masked_url(given), reason),
+        "desc": sprintf("%y: %s", mask_diagnostic_url(given), reason),
         "arg": ex.arg.typeCode() == NT_INT ? ex.arg : NOTHING,
     };
 }

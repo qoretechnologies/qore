@@ -67,7 +67,7 @@ class FileLocationHandlerDataProvider inherits AbstractFileLocationHandler {
     constructor(object conn, string conn_name, string app, hash<auto> file_api) {
         self.conn = conn;
         # the name is given as for display in every message, with any password masked (qore#9022)
-        self.conn_name = get_masked_url(conn_name);
+        self.conn_name = mask_diagnostic_url(conn_name);
         self.app = app;
         self.file_api = file_api;
     }
@@ -81,7 +81,7 @@ class FileLocationHandlerDataProvider inherits AbstractFileLocationHandler {
         # user information (qore#9022)
         return AbstractFileLocationHandler::checkTextEncoding(AbstractFileLocationHandler::forceEncoding(str,
             opts.encoding), opts.encoding_errors, sprintf("%s://%s/%s", scheme, conn_name,
-            get_masked_url(location)));
+            mask_diagnostic_url(location)));
     }
 
     #! Retrieves a binary file from the given location

@@ -1,0 +1,135 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires SmtpClient
+%requires Pop3Client
+%requires ImapClient
+%requires TelnetClient
+%requires UrlDownloader
+%requires FileLocationHandler
+%requires McpClient
+%requires OneRecordClient
+%requires AgUi
+%requires Connect
+%requires YamlRpcClientIo
+%requires JsonRpcClientIo
+%requires DebugMcpServer
+
+%exec-class TransportClientsMaskDiagnosticUrlTest
+
+class TransportClientsMaskDiagnosticUrlTest inherits QUnit::Test {
+    private {
+        const Secret = "SECRET_TRANS_9104_VAL";
+        const TokenUser = "TOKEN_TRANS_9104";
+        const Jsess = "JSESS_TRANS_9104";
+    }
+
+    constructor() : Test("TransportClientsMaskDiagnosticUrlTest", "1.0") {
+        addTestCase("SmtpClient masks query, path param, and user token", \testSmtpClient());
+        addTestCase("Pop3Client masks query, path param, and user token", \testPop3Client());
+        addTestCase("ImapClient masks query, path param, and user token", \testImapClient());
+        addTestCase("TelnetClient masks query, path param, and user token", \testTelnetClient());
+        addTestCase("UrlDownloader masks query, path param, and user token", \testUrlDownloader());
+        addTestCase("FileLocationHandler masks query, path param, and user token", \testFileLocationHandler());
+        addTestCase("McpClient masks URI query, path param, and user token", \testMcpClient());
+        addTestCase("DebugMcpRemoteSession masks URL query, path param, and user token", \testDebugMcp());
+        set_return_value(main());
+    }
+
+    private assertNoSecrets(string msg, string label) {
+        assertEq(False, msg.find(Secret) >= 0, label + ": query secret leaked in: " + msg);
+        assertEq(False, msg.find(TokenUser) >= 0, label + ": user-only token leaked in: " + msg);
+        assertEq(False, msg.find(Jsess) >= 0, label + ": path param leaked in: " + msg);
+    }
+
+    testSmtpClient() {
+        try {
+            new SmtpClient(sprintf("badscheme://%s@smtp.example.com/p;jsessionid=%s?token=%s",
+                TokenUser, Jsess, Secret));
+            assertEq(True, False, "expected SMTP-UNKNOWN-PROTOCOL");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "SmtpClient");
+        }
+    }
+
+    testPop3Client() {
+        try {
+            new Pop3Client(sprintf("badscheme://%s@pop3.example.com/p;jsessionid=%s?token=%s",
+                TokenUser, Jsess, Secret));
+            assertEq(True, False, "expected POP3-URL-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "Pop3Client");
+        }
+    }
+
+    testImapClient() {
+        try {
+            new ImapClient(sprintf("badscheme://%s@imap.example.com/p;jsessionid=%s?token=%s",
+                TokenUser, Jsess, Secret));
+            assertEq(True, False, "expected IMAP-URL-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "ImapClient");
+        }
+    }
+
+    testTelnetClient() {
+        try {
+            new TelnetClient(sprintf("badscheme://%s@telnet.example.com/p;jsessionid=%s?token=%s",
+                TokenUser, Jsess, Secret));
+            assertEq(True, False, "expected INVALID-TARGET");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "TelnetClient");
+        }
+    }
+
+    testUrlDownloader() {
+        try {
+            UrlDownloader dl();
+            dl.download(sprintf("badscheme://%s@example.com/file;jsessionid=%s?token=%s",
+                TokenUser, Jsess, Secret));
+            assertEq(True, False, "expected DOWNLOAD-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DOWNLOAD-URL-ERROR", ex.err);
+            assertNoSecrets(ex.desc, "UrlDownloader");
+        }
+    }
+
+    testFileLocationHandler() {
+        try {
+            FileLocationHandler::getTextFileFromLocation(
+                sprintf("unknown9104://%s@example.com/file;jsessionid=%s?token=%s", TokenUser, Jsess, Secret));
+            assertEq(True, False, "expected LOCATION-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("LOCATION-ERROR", ex.err);
+            assertNoSecrets(ex.desc, "FileLocationHandler");
+        }
+    }
+
+    testMcpClient() {
+        McpClient mcp("http://127.0.0.1:1/mcp");
+        try {
+            mcp.getUiResource(sprintf("https://%s@example.com/ui;jsessionid=%s?token=%s",
+                TokenUser, Jsess, Secret));
+            assertEq(True, False, "expected MCP-UI-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("MCP-UI-ERROR", ex.err);
+            assertNoSecrets(ex.desc, "McpClient::getUiResource");
+        }
+    }
+
+    testDebugMcp() {
+        try {
+            new DebugMcpServer::DebugMcpRemoteSession(
+                sprintf("http://%s@127.0.0.1:1/dbg;jsessionid=%s?token=%s", TokenUser, Jsess, Secret));
+            assertEq(True, False, "expected error for non-ws DebugMcpRemoteSession URL");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "DebugMcpRemoteSession");
+        }
+    }
+}

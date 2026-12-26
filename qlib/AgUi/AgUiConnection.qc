@@ -261,7 +261,7 @@ public class AgUiHttpAgent {
         }
         if (!client.isFinished()) {
             throw "AGUI-RUN-ERROR", sprintf("the AG-UI event stream from %y ended before the "
-                "run did; no %s or %s event was received", http_mask_url(get_masked_url(url)), AGUI_RunFinished,
+                "run did; no %s or %s event was received", mask_diagnostic_url(url), AGUI_RunFinished,
                 AGUI_RunError);
         }
     }

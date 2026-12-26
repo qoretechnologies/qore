@@ -28,7 +28,7 @@
 %modern
 
 %requires json
-%requires Util
+%requires Util >= 3.13
 %requires Mime
 %requires(reexport) JsonPatch
 %requires ConnectionProvider >= 3.2
@@ -131,6 +131,8 @@ printf("state: %y\n", st.state);
       @ref AgUi::AgUiHttpAgent::runIntern() "AgUiHttpAgent::runIntern()" give the HTTP status in the
       \c AGUI-RUN-ERROR exception for a response with a status other than 200
       (<a href="https://github.com/qoretechnologies/qore/issues/9770">issue 9770</a>)
+    - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection agui_1_5 AgUi 1.5
     - @ref AgUi::AgUiHttpAgent "AgUiHttpAgent" and @ref AgUi::AgUiConnection "AgUiConnection" send the login of

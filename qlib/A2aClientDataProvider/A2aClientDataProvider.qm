@@ -34,7 +34,7 @@
 module A2aClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -75,6 +75,10 @@ module A2aClientDataProvider {
       - @ref A2aClientDataProvider::A2aTaskResultDataType "A2aTaskResultDataType"
 
     @section a2aclientdataprovider_relnotes Release Notes
+
+    @subsection a2aclientdataprovider_v1_2 A2aClientDataProvider v1.2
+    - client URLs in debug logs are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection a2aclientdataprovider_v1_1 A2aClientDataProvider v1.1
     - added the \c tls_options constructor option accepting the standard TLS client options validated by

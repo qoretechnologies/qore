@@ -37,7 +37,7 @@
 %endtry
 
 %requires(reexport) Mime >= 1.11
-%requires(reexport) Util >= 3.0
+%requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.17
 %requires(reexport) FileLocationHandler
@@ -160,6 +160,8 @@ RestHandler handler(NOTHING, swagger);
       @ref Swagger::PathsObject::tryMatch() "PathsObject::tryMatch()"
     - the items of an array parameter can refer to a definition of the document; before, the document was refused
       (<a href="https://github.com/qoretechnologies/qore/issues/10153">issue 10153</a>)
+    - schema URLs in loader error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @section swagger_2_19 Swagger v2.19
     - the external references of a document that comes from a location other than a local file, such as an HTTP server,
@@ -858,7 +860,7 @@ public class SwaggerLoader {
         on_error {
             # get_masked_url() gives a location that parse_url() refuses as "<masked>", as the credentials in it cannot
             # be found reliably (qore#8959)
-            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_masked_url(url));
+            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, mask_diagnostic_url(url));
         }
         return SwaggerLoader::fromString(FileLocationHandler::getTextFileFromLocation(url), json,
             {} + opts + {"document_location": url});

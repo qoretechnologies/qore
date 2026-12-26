@@ -153,7 +153,7 @@ public class FhirRestClientBase {
     static validateRelativePath(string path) {
         if (!path || path =~ /^(?:[A-Za-z][A-Za-z0-9+.-]*:|\/\/|\/)/ || path =~ /(?:^|\/)\.\.(?:\/|$)/
                 || path =~ /[\r\n]/) {
-            throw "FHIR-PATH-ERROR", sprintf("invalid FHIR REST path: %y", path);
+            throw "FHIR-PATH-ERROR", sprintf("invalid FHIR REST path: %y", mask_diagnostic_url(path));
         }
     }
 
@@ -1012,7 +1012,7 @@ hash<auto> oauth2_options = FhirRestClient::FhirRestClient::makeSmartBackendOAut
             if (link.protocol.lwr() != base.protocol.lwr() || link.host.lwr() != base.host.lwr()
                     || getUrlPort(link) != getUrlPort(base)) {
                 throw "FHIR-PAGINATION-ERROR",
-                    sprintf("FHIR Bundle pagination link targets a different endpoint: %y", get_masked_url(url));
+                    sprintf("FHIR Bundle pagination link targets a different endpoint: %y", mask_diagnostic_url(url));
             }
 
             path = link.path;

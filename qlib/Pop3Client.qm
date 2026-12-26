@@ -26,7 +26,7 @@
 %requires qore >= 3.0
 
 %requires Mime >= 1.7
-%requires Util >= 3.1
+%requires Util >= 3.13
 %requires(reexport) MailMessage >= 1.5
 %requires(reexport) ConnectionProvider >= 3.10
 %requires(reexport) Logger >= 1.3
@@ -37,7 +37,7 @@
 %modern
 
 module Pop3Client {
-    version = "2.4";
+    version = "2.5";
     desc = "POP3 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -96,6 +96,10 @@ if (!h) {
     @note based on http://tools.ietf.org/html/rfc1939 (POP3)
 
     @section pop3client_relnotes Pop3Client Module Release Notes
+
+    @subsection pop3client_v2_5 Pop3Client 2.5
+    - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection pop3client_v2_4 Pop3Client 2.4
     - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
@@ -424,7 +428,7 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
             if (!exists conf) {
                 # the scheme is given only if it is one: it can hold the password of a URL without one (qore#8912)
                 throw "POP3-URL-ERROR", sprintf("unknown scheme %y in %y; known schemes: %y",
-                    get_masked_url_scheme(hurl.protocol), get_masked_url(url), keys Protocols);
+                    get_masked_url_scheme(hurl.protocol), mask_diagnostic_url(url), keys Protocols);
             }
             tls = conf.tls;
             if (!hurl.port && hurl.host[0] != "/") {
@@ -433,7 +437,7 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
         }
 
         if (!hurl.host.val()) {
-            throw "POP3-URL-ERROR", sprintf("no hostname was given in URL %y", get_masked_url(url));
+            throw "POP3-URL-ERROR", sprintf("no hostname was given in URL %y", mask_diagnostic_url(url));
         }
 
         # if the hostname is an integer, then assume the given port on localhost
@@ -460,40 +464,40 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
 
         if (hurl.username) {
             if (!exists hurl.password) {
-                throw "POP3-URL-ERROR", sprintf("Have username but not password in POP3 URL: %y", get_masked_url(url));
+                throw "POP3-URL-ERROR", sprintf("Have username but not password in POP3 URL: %y", mask_diagnostic_url(url));
             }
             if (username.val()) {
                 throw "POP3-URL-ERROR", sprintf("Have username in URL: %y and also as an option: %y",
-                    get_masked_url(url), username);
+                    mask_diagnostic_url(url), username);
             }
             if (password.val()) {
                 throw "POP3-URL-ERROR", sprintf("Have password in URL: %y and also as an option",
-                    get_masked_url(url));
+                    mask_diagnostic_url(url));
             }
             if (token) {
                 throw "POP3-CONFIG-ERROR", sprintf("Have a username in the URL but a token was also provided as a "
                     "option; to use a token for SASL XOAUTH2 logins, you must provide the username as an option and "
                     "not in the URL: "
-                    "%y", get_masked_url(url));
+                    "%y", mask_diagnostic_url(url));
             }
             user = hurl.username;
             pass = hurl.password;
         } else {
             if (!username.val()) {
-                throw "POP3-URL-ERROR", sprintf("Missing username option for POP3 connection: %y", get_masked_url(url));
+                throw "POP3-URL-ERROR", sprintf("Missing username option for POP3 connection: %y", mask_diagnostic_url(url));
             }
             user = username;
             if (password.val()) {
                 if (token.val()) {
                     throw "POP3-CONFIG-ERROR", sprintf("Cannot provide both a password and a token for login for "
-                        "connection: %y", get_masked_url(url));
+                        "connection: %y", mask_diagnostic_url(url));
                 }
                 pass = password;
             } else if (token.val()) {
                 self.token = token;
             } else {
                 throw "POP3-URL-ERROR", sprintf("Missing both password and token in POP3 connection: %y",
-                    get_masked_url(url));
+                    mask_diagnostic_url(url));
             }
         }
 

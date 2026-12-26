@@ -281,13 +281,13 @@ public class GoogleCloudStorageCreateSignedUrlDataProvider inherits GoogleCloudS
         } catch (hash<ExceptionInfo> ex) {
             throw "GCS-SIGNED-URL-ERROR", sprintf("cannot read the service-account key at %y to "
                 "determine the signing service account: %s: %s",
-                get_masked_url(location), ex.err, ex.desc), ex;
+                mask_diagnostic_url(location), ex.err, ex.desc), ex;
         }
         try {
             return parse_json(text).client_email;
         } catch (hash<ExceptionInfo> ex) {
             throw "GCS-SIGNED-URL-ERROR", sprintf("the service-account key at %y is not valid JSON: "
-                "%s", get_masked_url(location), ex.desc), ex;
+                "%s", mask_diagnostic_url(location), ex.desc), ex;
         }
     }
 

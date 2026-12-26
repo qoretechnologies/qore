@@ -44,7 +44,7 @@
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
-%requires Util
+%requires Util >= 3.13
 
 # supports logging with the Logger module
 %requires(reexport) Logger >= 1.5
@@ -117,6 +117,8 @@ module RestSchemaValidator {
     @subsection restschemavalidator_2_17 RestSchemaValidator v2.17
     - the error for an external reference that needs the \c def_path option says that the schema is built with it and
       given to a client or to a data provider
+    - schema URLs in loader error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection restschemavalidator_2_16 RestSchemaValidator v2.16
     - the external references of a schema document that comes from a location other than a local file read files only
@@ -6796,7 +6798,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             on_error {
                 # get_masked_url() gives a location that parse_url() refuses as "<masked>", as the credentials in it cannot
                 # be found reliably (qore#8959)
-                rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_masked_url(url));
+                rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, mask_diagnostic_url(url));
             }
             return RestSchemaLoader::fromString(FileLocationHandler::getTextFileFromLocation(url), json,
                 {} + opts + {"document_location": url});

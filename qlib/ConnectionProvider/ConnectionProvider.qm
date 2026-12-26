@@ -28,7 +28,7 @@
 
 %modern
 
-%requires(reexport) Util >= 3.12
+%requires(reexport) Util >= 3.13
 %requires Logger >= 1.8
 %requires(reexport) DataProvider >= 3.25
 %requires AsyncSocketIo
@@ -434,6 +434,11 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - sandboxed code that is lent a connection changes the public members of the connection only with data: storing code
       or an object in them raises \c SANDBOX-OBJECT-ACCESS-ERROR, as the connection's other users would run it (see
       @ref sandbox_lent_members; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
+    - connection lookup and URL error messages mask credentials, user-name-only tokens, query values, fragments, and
+      path parameters with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()", and
+      @ref ConnectionProvider::AbstractConnection::userNameIsCredential() "AbstractConnection::userNameIsCredential()" allows a scheme
+      whose user name is a credential to mask it in \c safe_url
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @section connectionprovider_3_28 ConnectionProvider 3.28
     - an error that names a file of an option with an absolute path gives the path as the option gives it also if more
@@ -1632,7 +1637,7 @@ public AbstractConnection sub get_connection(string conn) {
         }
         if (host) {
             throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection; "
-                "tried the following connection provider modules: %y; errors: %y", get_masked_url(conn), pl, el);
+                "tried the following connection provider modules: %y; errors: %y", mask_diagnostic_url(conn), pl, el);
         }
         priv_throw_unknown_connection(conn, el);
     }
@@ -1642,7 +1647,7 @@ public AbstractConnection sub get_connection(string conn) {
     }
     throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection; no "
         "connection provider modules are set in the QORE_CONNECTION_PROVIDERS environment variable",
-        get_masked_url(conn));
+        mask_diagnostic_url(conn));
 }
 
 #! returns all known connections as a hash keyed by connection identifier; values are AbstractConnection objects; @ref nothing is returned if no connections are known
@@ -1738,7 +1743,7 @@ bool sub priv_is_caller_scoped(Program p) {
 # code are given (qore#6844)
 sub priv_throw_unknown_connection(string conn, *list<string> el) {
     throw "CONNECTION-ERROR", sprintf("connection identifier %y could not be matched to a known connection%s",
-        get_masked_url(conn), el ? sprintf("; errors: %y", el) : "");
+        mask_diagnostic_url(conn), el ? sprintf("; errors: %y", el) : "");
 }
 
 # creates the Programs of the connection provider modules that the host configured with QORE_CONNECTION_PROVIDERS
@@ -1856,7 +1861,7 @@ class PrivProviderProgramLoader {
 *ConnectionProvider::AbstractConnection sub priv_try_get_connection(string mod, string conn, bool host) {
     # the script path is given in the positions of the errors of the module: the identifier, which can be a URL, is
     # given with any password masked (qore#8912)
-    *Program p = priv_load_provider(mod, sprintf("Qore::ConnectionProvider(%s,%s)", mod, get_masked_url(conn)), host);
+    *Program p = priv_load_provider(mod, sprintf("Qore::ConnectionProvider(%s,%s)", mod, mask_diagnostic_url(conn)), host);
     return p ? p.callFunction("get_mod_connection", conn) : NOTHING;
 }
 } # Priv nsmrspace

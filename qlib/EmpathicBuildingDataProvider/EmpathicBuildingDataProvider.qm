@@ -42,7 +42,7 @@
 module EmpathicBuildingDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "user module providing a data provider API for Haltian EmpathicBuilding services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -192,6 +192,11 @@ module EmpathicBuildingDataProvider {
     @endverbatim
 
     @section empathicbuildingdataprovider_relnotes Release Notes
+
+    @subsection empathicbuildingdataprovider_v1_10 EmpathicBuildingDataProvider v1.10
+    - request paths in login and response error messages are masked with
+      @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection empathicbuildingdataprovider_v1_9 EmpathicBuildingDataProvider v1.9
     - fixed data provider constructors so the default \c url option no longer replaces the URL of a supplied

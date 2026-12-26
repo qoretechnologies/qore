@@ -34,7 +34,7 @@
 
 %allow-weak-references
 
-%requires Util >= 3.0
+%requires Util >= 3.13
 %requires Mime >= 1.7
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.16
@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.37";
+    version = "2.38";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_38 RestClient v2.38
+    - origin-TLS error messages and schema ping debug logs mask URLs with
+      @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @section restclientv2_37 RestClient v2.37
     - an error code of an exception is treated as its other values by the masking of the client, unless it has the form
@@ -8302,7 +8307,7 @@ hash<auto> ans = rest.del("/orders/1");
             if (hasOriginBoundClientCertificate()) {
                 throw "REST-ORIGIN-TLS-ERROR", sprintf("%s: the client has a client certificate, which applies "
                     "only to the origin of its URL, and is not presented to %y, which a server gave the client",
-                    self.className(), get_masked_url(url));
+                    self.className(), mask_diagnostic_url(url));
             }
             # stricter settings first; restored if the URL is not changed and the client was not on such an origin
             *string old_url = HTTPClient::getURL();
@@ -11017,7 +11022,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     throw "REST-ORIGIN-TLS-ERROR", sprintf("%s: the server gave the client the URL %y of another "
                         "origin than its URL, to which its client certificate, which applies only to the origin of its "
                         "URL, is not presented; give the URL of the other origin as the URL of the client",
-                        self.className(), get_masked_url(url));
+                        self.className(), mask_diagnostic_url(url));
                 }
                 server_given_origins{getOriginKey(url)} = True;
             }
@@ -11201,7 +11206,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (exists configured_origin_tls) {
             throw "REST-ORIGIN-TLS-ERROR", sprintf("%s::%s(): the client is on %y, which a server gave it: a client "
                 "certificate applies only to the origin of the client and can be set only while the client is on "
-                "it", self.className(), method, get_masked_url(HTTPClient::getURL() ?? ""));
+                "it", self.className(), method, mask_diagnostic_url(HTTPClient::getURL() ?? ""));
         }
     }
 
@@ -15696,7 +15701,8 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
                     RestClient::getSchemaText(poller.getOutput()), NOTHING, loader_opts);
                 RestClientSignerAccess::setPingValidator(rc, v,
                     real_opts.swagger_base_path ?? real_opts.validator_base_path);
-                rc.debug("RestConnection ping: set OpenApi 3 schema for %y", rc.getValidator().getTargetUrl());
+                rc.debug("RestConnection ping: set OpenApi 3 schema for %y",
+                    mask_diagnostic_url(rc.getValidator().getTargetUrl() ?? ""));
                 if (rc.requiresOAuth2Token()) {
                     doStartGetToken();
                 } else if (rc.requiresRefresh()) {
@@ -15715,7 +15721,8 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
                     RestClient::getSchemaText(poller.getOutput()), NOTHING, loader_opts);
                 RestClientSignerAccess::setPingValidator(rc, v,
                     real_opts.swagger_base_path ?? real_opts.validator_base_path);
-                rc.debug("RestConnection ping: set Swagger schema for %y", rc.getValidator().getTargetUrl());
+                rc.debug("RestConnection ping: set Swagger schema for %y",
+                    mask_diagnostic_url(rc.getValidator().getTargetUrl() ?? ""));
                 if (rc.requiresOAuth2Token()) {
                     doStartGetToken();
                 } else if (rc.requiresRefresh()) {

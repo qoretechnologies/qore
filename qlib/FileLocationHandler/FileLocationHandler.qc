@@ -297,7 +297,7 @@ string sub location_error_text(auto value) {
     The error names the location (masked) and the option, and for a value of another type the type, but never the
     value
 
-    @param location the location, for the error; it is masked with @ref Qore::get_masked_url() "get_masked_url()"
+    @param location the location, for the error; it is masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
     @param opt the name of the option
     @param val the value of the option
 
@@ -321,7 +321,7 @@ bool sub location_bool_option(string location, string opt, auto val) {
                 # the value is not given, as for a value of another type below
                 throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a string that is not a "
                     "boolean value; expecting for example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"",
-                    get_masked_url(location), opt);
+                    mask_diagnostic_url(location), opt);
             }
             return b;
         }
@@ -331,7 +331,7 @@ bool sub location_bool_option(string location, string opt, auto val) {
     # (qore#8897)
     throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a value of type %y, which is not a "
         "boolean value; expecting a bool, an int or a string such as \"true\", \"false\", \"yes\", \"no\", \"1\" or "
-        "\"0\"", get_masked_url(location), opt, val.type());
+        "\"0\"", mask_diagnostic_url(location), opt, val.type());
 }
 
 #! Returns the value of an \c int location option, which must be an integer; not exported
@@ -355,7 +355,7 @@ bool sub location_bool_option(string location, string opt, auto val) {
     The error names the location (masked) and the option, and for a value of another type the type, but never the
     value
 
-    @param location the location, for the error; it is masked with @ref Qore::get_masked_url() "get_masked_url()"
+    @param location the location, for the error; it is masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
     @param opt the name of the option
     @param val the value of the option
     @param octal @ref True if a string with a leading zero is an octal number (a file mode)
@@ -385,12 +385,12 @@ int sub location_int_option(string location, string opt, auto val, bool octal = 
             }
             throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a string that is not an "
                 "integer in decimal notation (no leading zero, sign other than \"-\", white space or other "
-                "characters)%s", get_masked_url(location), opt,
+                "characters)%s", mask_diagnostic_url(location), opt,
                 octal ? "; a file mode is also an octal number with a leading zero, such as 0660" : "");
         }
     }
     throw "LOCATION-ERROR", sprintf("file location %y option %y was passed with a value of type %y, which is not an "
-        "integer; expecting an int or a string of digits", get_masked_url(location), opt, val.type());
+        "integer; expecting an int or a string of digits", mask_diagnostic_url(location), opt, val.type());
 }
 
 #! The abstract file location handler class
@@ -991,7 +991,7 @@ public class AbstractFileLocationHandler {
             return location;
         }
         # the result is built from the fields of parse_url(), which the connection uses, and never from the text of
-        # get_masked_url(), which is for display only and can be masked more than the location's user information
+        # mask_diagnostic_url(), which is for display only and can be masked more than the location's user information
         # (qore#8959)
         hash<UrlInfo> url;
         try {
@@ -1136,7 +1136,7 @@ public class AbstractFileLocationHandler {
     }
 
     #! Returns the texts that callMasked() masks: those of the location and the path that may hold a password
-    /** A text that get_masked_url() cannot check is masked too, and each text is checked in UTF-8 as well, so that
+    /** A text that mask_diagnostic_url() cannot check is masked too, and each text is checked in UTF-8 as well, so that
         a text in an encoding whose bytes are not those of its characters in UTF-8 (such as EBCDIC or UTF-16) is
         masked even if get_masked_url() read its bytes
     */
@@ -1293,7 +1293,7 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
         @throw LOCATION-ERROR the URI is not an absolute \c file URI of a supported form: it has another scheme, an
         authority other than \c localhost, a query (even an empty one), a relative path, a malformed
         percent-encoded octet, or an encoded NUL character; the message gives the URI as
-        @ref Qore::get_masked_url() "get_masked_url()" masks it, or \c "<masked>" if @ref Qore::parse_url()
+        @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" masks it, or \c "<masked>" if @ref Qore::parse_url()
         "parse_url()" refuses it
 
         @since FileLocationHandler 3.0
@@ -1301,27 +1301,27 @@ string path = AbstractFileLocationHandler::getPathFromFileUri("file:///var/data/
     static string getPathFromFileUri(string uri) {
         *list<*string> parts = (uri =~ x/^[Ff][Ii][Ll][Ee]:(\/\/([^\/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/s);
         if (!parts) {
-            throw "LOCATION-ERROR", sprintf("%y is not a file URI", get_masked_url(uri));
+            throw "LOCATION-ERROR", sprintf("%y is not a file URI", mask_diagnostic_url(uri));
         }
         if (exists parts[0] && parts[1].val() && parts[1].lwr() != "localhost") {
             # the authority is not given: it can hold user information
             throw "LOCATION-ERROR", sprintf("file URI %y names a host; only local files can be read",
-                get_masked_url(uri));
+                mask_diagnostic_url(uri));
         }
         if (exists parts[3]) {
             throw "LOCATION-ERROR", sprintf("file URI %y has a query, which cannot name a local file",
-                get_masked_url(uri));
+                mask_diagnostic_url(uri));
         }
         string path = parts[2] ?? "";
         if (path !~ /^\//) {
-            throw "LOCATION-ERROR", sprintf("file URI %y does not have an absolute path", get_masked_url(uri));
+            throw "LOCATION-ERROR", sprintf("file URI %y does not have an absolute path", mask_diagnostic_url(uri));
         }
         if (path =~ /%(?![0-9A-Fa-f]{2})/) {
             throw "LOCATION-ERROR", sprintf("file URI %y has a malformed percent-encoded octet",
-                get_masked_url(uri));
+                mask_diagnostic_url(uri));
         }
         if (path =~ /%00/) {
-            throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", get_masked_url(uri));
+            throw "LOCATION-ERROR", sprintf("file URI %y has an encoded NUL character", mask_diagnostic_url(uri));
         }
         path = decode_url(path);
         # a path below the virtual working directory of getFileUri() (qore#7586)
@@ -2380,7 +2380,7 @@ hash<FileResourceResult> res = op.getOutput();
             list<string> names = map (erropts{$1} instanceof hash<FileLocationWordOption>
                 || $1 !~ /^[A-Za-z_][A-Za-z0-9_-]*$/) ? "<masked>" : $1, keys erropts;
             throw "LOCATION-ERROR", sprintf("file location %y has unsupported %s option(s): %y; supported "
-                "options: %y", get_masked_url(location), read ? "read" : "write", names, keys handler_opts);
+                "options: %y", mask_diagnostic_url(location), read ? "read" : "write", names, keys handler_opts);
         }
 
         # check for required and default option values; fix types
@@ -2404,7 +2404,7 @@ hash<FileResourceResult> res = op.getOutput();
                     }
                 } else if (i.value.required) {
                     throw "LOCATION-ERROR", sprintf("file location %y is missing required option %y",
-                        get_masked_url(location), i.key);
+                        mask_diagnostic_url(location), i.key);
                 }
             }
         }
@@ -2601,7 +2601,7 @@ hash<FileResourceResult> res = op.getOutput();
                 rethrow;
             }
             throw ex.err, sprintf("the option string of file location %y cannot be parsed%s",
-                get_masked_url(location.substr(0, location.length() - opt_str.length())), ex.desc);
+                mask_diagnostic_url(location.substr(0, location.length() - opt_str.length())), ex.desc);
         }
         # a single word is taken as the name of a flag, which is named in no error (qore#8827)
         return exists v.word ? {v.word: <FileLocationWordOption>{}} : v.opts;

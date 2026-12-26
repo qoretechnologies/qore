@@ -4442,6 +4442,18 @@ conn.checkSandboxAccess(True);
         return Qore::parse_url(url);
     }
 
+    #! Returns @ref True "True" if this connection scheme treats the URL user name itself as a credential
+    /** Subclasses for schemes where a token or key is carried in the user-name position of a URL override this
+        method to return @ref True "True" so @ref getSafeUrl() masks the user name as \c "<masked>"
+
+        @return @ref False "False" by default
+
+        @since ConnectionProvider 3.28
+    */
+    private bool userNameIsCredential() {
+        return False;
+    }
+
     #! creates a "safe" URL string with no credentials, rebuilt from the parts of a parsed URL
     /** @param urlh a parsed hash (as returned from parseUrl())
         @return string with safe URL
@@ -4475,7 +4487,7 @@ scheme://user:pass@hostname:port/path
         if (!AbstractConnection::isUrlParsed(self.url)) {
             return SafeUrlMask;
         }
-        string url = AbstractConnection::buildSafeUrl(urlh, self.url);
+        string url = AbstractConnection::buildSafeUrl(urlh, self.url, userNameIsCredential());
         # where get_masked_url() of the URL's text hides more than the password that parse_url() found in it, and
         # parse_url() found user information in it or the URL rebuilt from the parts shows the text that
         # get_masked_url() hides (ex: the path "/SECRET@host" of "http://u:x:8080/SECRET@host"), the URL is given as
@@ -4504,7 +4516,7 @@ scheme://user:pass@hostname:port/path
         @return the URL rebuilt from the parts of \a urlh, with no credentials; \c "<masked>" for a hash with no host
         and no path
     */
-    private:internal static string buildSafeUrl(hash<auto> urlh, *string url_text) {
+    private:internal static string buildSafeUrl(hash<auto> urlh, *string url_text, bool mask_userinfo = False) {
         if (!AbstractConnection::hasText(urlh.host) && !AbstractConnection::hasText(urlh.path)) {
             return SafeUrlMask;
         }
@@ -4523,11 +4535,13 @@ scheme://user:pass@hostname:port/path
         string url = scheme_url;
         bool has_user_or_pass;
         if (urlh.username) {
-            url += h.username;
+            url += mask_userinfo ? SafeUrlMask : h.username;
             has_user_or_pass = True;
         }
         if (urlh.password) {
-            url += ":" + SafeUrlMask;
+            if (!mask_userinfo || !urlh.username) {
+                url += ":" + SafeUrlMask;
+            }
             has_user_or_pass = True;
         }
         if (has_user_or_pass) {
@@ -5350,7 +5364,7 @@ scheme://user:pass@hostname:port/path
             # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throw "CONNECTION-URL-ERROR", sprintf("Connection url %y is invalid, because it contains control "
-                "characters", get_masked_url(url));
+                "characters", mask_diagnostic_url(url));
         }
         urlh = parseUrl(self.url);
         # cleared by the base getSafeUrl(hash): a connection whose safe URL a reimplementation makes without it has its

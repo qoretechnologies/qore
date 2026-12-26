@@ -30,6 +30,7 @@
 %requires(reexport) FileLocationHandler
 
 %requires json
+%requires Util >= 3.13
 
 module GcpAuth {
     version = "1.3";
@@ -153,6 +154,8 @@ string token = GcpAuth::getAccessTokenFromServiceAccountFile(
       when the token expires (<a href="https://github.com/qoretechnologies/qore/issues/10148">issue 10148</a>)
     - a limit of a sandbox that ends a token request is raised as it is
       (<a href="https://github.com/qoretechnologies/qore/issues/10148">issue 10148</a>)
+    - token endpoint URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection gcpauth_v1_2 GcpAuth v1.2
     - for code that may not read external information, the implicit credentials are off and
@@ -263,7 +266,7 @@ string sub tokenCacheKey(list<string> parts) {
 sub checkEndpointAccess(string endpoint) {
     hash<auto> url = parse_url(endpoint);
     if (!url.host.val()) {
-        throw "GCP-AUTH-ERROR", sprintf("token endpoint %y has no host", get_masked_url(endpoint));
+        throw "GCP-AUTH-ERROR", sprintf("token endpoint %y has no host", mask_diagnostic_url(endpoint));
     }
     # the port of the scheme that the HTTP client connects with: a URL without a scheme is reached over https
     SandboxManager::checkNetworkConnect(url.host, url.port

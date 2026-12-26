@@ -53,6 +53,7 @@ ConnectionProvider::AbstractConnection method startCustomizationImpl()
 ConnectionProvider::AbstractConnection method supportsFileLocationsImpl()
 ConnectionProvider::AbstractConnection method syncClientNeedsFileAccess()
 ConnectionProvider::AbstractConnection method takeLentTargetSnapshot()
+ConnectionProvider::AbstractConnection method userNameIsCredential()
 ConnectionProvider::AbstractConnection method throwPathError(hash<::Qore::ExceptionInfo> ex)
 ConnectionProvider::AbstractConnection method validateOptions(hash<auto> options, bool check_required = True)
 HttpServer::HttpServer member alt_svc_max_age

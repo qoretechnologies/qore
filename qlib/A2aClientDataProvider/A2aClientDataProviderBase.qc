@@ -100,7 +100,7 @@ public class A2aClientDataProviderBase inherits DataProvider::AbstractDataProvid
             return options.a2a;
         }
         if (options.url) {
-            @debug("Creating A2A client from URL: %y", get_masked_url(options.url));
+            @debug("Creating A2A client from URL: %y", mask_diagnostic_url(options.url));
             # the TLS client options of the tls_options option; the server's TLS certificate and host name are
             # verified unless they opt out (qore#9130)
             return new A2aClient(options.url, HttpClientIo::http_client_tls_client_options(options.tls_options));

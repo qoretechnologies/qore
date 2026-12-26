@@ -26,7 +26,7 @@
 %requires qore >= 2.0
 %requires json
 %requires Mime
-%requires Util
+%requires Util >= 3.13
 %requires Logger >= 1.3
 %requires DataProvider >= 3.3
 %requires HttpClientIo >= 1.29
@@ -200,6 +200,8 @@ module McpClient {
     - documented the \c proxy option of @ref McpClient::McpClient "McpClient" and
       @ref McpClient::McpConnection "McpConnection", which routes all connections of the client through an HTTP
       proxy (<a href="https://github.com/qoretechnologies/qore/issues/9722">issue 9722</a>)
+    - URI and endpoint URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection McpClient_1_6 McpClient v1.6
     - @ref McpClient::McpClient "McpClient" and @ref McpClient::McpConnection "McpConnection" send the login of their

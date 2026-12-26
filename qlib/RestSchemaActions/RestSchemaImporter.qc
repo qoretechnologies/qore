@@ -363,7 +363,7 @@ public class RestSchemaImporter {
         # get_masked_url() gives a source that parse_url() refuses as "<masked>": the user information in it cannot be
         # found reliably (qore#8959)
         on_error rethrow $1.err, sprintf("%s (while importing the %s schema from %y)", $1.desc, doc.name,
-            get_masked_url(doc.source));
+            mask_diagnostic_url(doc.source));
 
         hash<RestSchemaSourceInfo> src = RestSchemaImporter::fetch(doc.source);
 
@@ -650,18 +650,18 @@ public class RestSchemaImporter {
 
         auto parsed;
         {
-            on_error rethrow $1.err, sprintf("%s (while parsing %y as %s)", $1.desc, get_masked_url(source),
+            on_error rethrow $1.err, sprintf("%s (while parsing %y as %s)", $1.desc, mask_diagnostic_url(source),
                 json ? "JSON" : "YAML");
             parsed = json ? parse_json(text) : RestSchemaImporter::parseYamlDocument(text);
         }
         if (parsed.typeCode() != NT_HASH) {
             throw "REST-SCHEMA-IMPORT-ERROR", sprintf("%y parsed as %s, not as a schema document",
-                get_masked_url(source), parsed.type());
+                mask_diagnostic_url(source), parsed.type());
         }
         hash<auto> schema = parsed;
         if (!schema.paths) {
             throw "REST-SCHEMA-IMPORT-ERROR", sprintf("%y declares no paths, so it is not a usable REST "
-                "schema; top-level members: %y", get_masked_url(source), keys schema);
+                "schema; top-level members: %y", mask_diagnostic_url(source), keys schema);
         }
 
         int operations = 0;
@@ -851,7 +851,7 @@ public class RestSchemaImporter {
             }
             if (!found) {
                 throw "REST-SCHEMA-IMPORT-ERROR", sprintf("operation %s %s does not declare server %y",
-                    op.method, op.path, get_masked_url(server_url));
+                    op.method, op.path, mask_diagnostic_url(server_url));
             }
             remove rv.paths{op.path}{method}.servers;
             remove rv.paths{op.path}.servers;
@@ -1295,7 +1295,7 @@ public class RestSchemaImporter {
     static string getReport(softlist<hash<RestSchemaImportResultInfo>> res) {
         string rv = "";
         foreach hash<RestSchemaImportResultInfo> r in (res) {
-            rv += sprintf("%s: %s\n", r.name, r.source);
+            rv += sprintf("%s: %s\n", r.name, mask_diagnostic_url(r.source));
             rv += sprintf("  upstream: %d bytes, %d path(s), %d operation(s), %d schema(s), %d webhook(s)\n",
                 r.source_size, r.source_paths, r.source_operations, r.source_schemas, r.source_webhooks);
             rv += sprintf("  sha-256:  %s\n", r.source_sha256);

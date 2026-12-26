@@ -783,7 +783,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             hash<UrlInfo> url_info = parse_url(url);
             if (!url_info.path) {
                 throw "LOCATION-ERROR", sprintf("HTTP location %y missing URI path",
-                    AbstractFileLocationHandler::removeUserInfo(url));
+                    mask_diagnostic_url(AbstractFileLocationHandler::removeUserInfo(url)));
             }
             # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
             # the bool options are read only as boolean values (qore#8909)
@@ -1161,7 +1161,7 @@ class HttpIoSupport {
         *hash<HttpUrlReading> r = get_http_url_reading(url);
         if (!r) {
             throw "LOCATION-ERROR", sprintf("HTTP location %y has no host",
-                AbstractFileLocationHandler::removeUserInfo(url));
+                mask_diagnostic_url(AbstractFileLocationHandler::removeUserInfo(url)));
         }
         info.origin = r.origin;
         info.path = r.target.val() ? r.target : "/";
