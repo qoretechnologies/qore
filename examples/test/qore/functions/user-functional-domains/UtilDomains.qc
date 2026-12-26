@@ -6,12 +6,12 @@
 # together they run every case (see addPartCase())
 
 #! Util declares the functional domains of its own code, and its members do not hand them to restricted callers
-/** Util declares \c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO, \c EMBEDDED_LOGIC and \c REFLECTION in its module
+/** Util declares \c NETWORK, \c FILESYSTEM, \c EXTERNAL_INFO and \c REFLECTION in its module
     header, so a Program restricted from them (alone, together, or with \c PO_LOCKDOWN without \c PO_NO_MODULES) can
     load it first; its members that would hand a domain to a restricted caller declare it (\c [dom=NETWORK]:
     get_free_port(), get_file_from_ftp(), get_file_from_sftp(), get_file_from_http()) or check the calling code
     (\c PERMISSION-DENIED: get_local_file(), the \c file URLs of get_file_from_url(), the key files of
-    get_file_from_sftp(), tmp_location() and \c %EVAL= in parse_to_qore_value()), the same whether the restricted
+    get_file_from_sftp() and tmp_location()), the same whether the restricted
     Program or the host loaded Util first, also when the call is made by other library code for the caller or by a
     method of an object that the host lent; a capability that library code created in its initialization still gets
     the temporary directory.  An unrestricted Program that uses Util after a restricted Program loaded it first gets
@@ -187,7 +187,7 @@ class UtilDomainsBase inherits QUnit::Test {
                     "f.lent.tmp=" + (dom.EXTERNAL_INFO ? "/tmp" : tmp_dir),
                     # Util loads FileLocationHandler into its own Program, which has Util's own options whatever
                     # Program loaded Util first (qore#6874)
-                    "f.placeholder=PERMISSION-DENIED",
+                    "f.placeholder=LITERAL-VALUE-ERROR",
                     "x.normalize_dir=./x",
                 );
                 normalized = True;
@@ -204,11 +204,11 @@ class UtilDomainsBase inherits QUnit::Test {
             }
             if (dom.EMBEDDED_LOGIC) {
                 l += (
-                    "l.eval=PERMISSION-DENIED",
-                    "l.eval.hash=PERMISSION-DENIED",
-                    "l.eval.yaml=PERMISSION-DENIED",
-                    "l.helper.eval=PERMISSION-DENIED",
-                    "l.lent.eval=PERMISSION-DENIED",
+                    "l.eval=LITERAL-VALUE-ERROR",
+                    "l.eval.hash=LITERAL-VALUE-ERROR",
+                    "l.eval.yaml=LITERAL-VALUE-ERROR",
+                    "l.helper.eval=LITERAL-VALUE-ERROR",
+                    "l.lent.eval=LITERAL-VALUE-ERROR",
                     "l.str=x",
                     "l.plain={a: 1}",
                 );
@@ -224,7 +224,7 @@ class UtilDomainsBase inherits QUnit::Test {
         # an unrestricted Program gets the host's data and capabilities, whichever Program loaded Util first
         l += (
             "u.f.get_local_file=" + FileContent,
-            "u.l.eval=int",
+            "u.l.eval=LITERAL-VALUE-ERROR",
             "u.n.helper.port=int",
             "u.e.tmp_location=" + tmp_dir,
             "u.e.substitute=" + DummyValue,

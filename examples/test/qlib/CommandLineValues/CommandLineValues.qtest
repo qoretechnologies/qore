@@ -1,0 +1,341 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires CommandLineValues
+%requires QUnit
+%requires FsUtil
+%requires DebugCmdLine
+
+%modern
+%enable-all-warnings
+
+%requires yaml
+
+%requires json
+
+# the Programs that the test makes have only the restrictions that it gives them
+%no-child-restrictions
+
+%exec-class CommandLineValuesTest
+
+#! a debugger that does not override how the values in its commands are read
+class PlainDebugCommandLine inherits DebugCommandLine {
+    constructor() : DebugCommandLine(NOTHING, False) {
+    }
+
+    public printfImpl(string fmt, ...) {
+    }
+
+    public *hash<auto> doCommandImpl(hash<auto> data) {
+        return {};
+    }
+}
+
+#! The values on the command line of a tool are read in every form, and nothing else uses the module
+/** The expressions are constants, and the only file that is read is this test
+*/
+public class CommandLineValuesTest inherits QUnit::Test {
+    constructor() : Test ("CommandLineValuesTest", "1.0") {
+        addTestCase("placeholders", \testPlaceholders());
+        addTestCase("issue 3483", \issue3483());
+        addTestCase("issue 3138", \issue3138());
+        addTestCase("nested lists (issue 7897)", \nestedListsTest());
+        addTestCase("Tests for evaluate_command_line_value()", \parseToQoreValueTest());
+        addTestCase("Tests for evaluate_command_line_value_with_yaml()", \parseToQoreValueWithYamlTest());
+        addTestCase("restricted callers", \restrictedTest());
+        addTestCase("only the tools use the module", \usersTest());
+        addTestCase("debugger commands", \debuggerTest());
+        set_return_value(main());
+    }
+
+    #! a function of the host that reads a value for its caller
+    static auto readForCaller(string text) {
+        return CommandLineValuesTest::readForCallerIntern(text);
+    }
+
+    private static auto readForCallerIntern(string text) {
+        return evaluate_command_line_value_with_yaml(text);
+    }
+
+    #! code that is restricted from embedded logic or the file system cannot call the functions
+    restrictedTest() {
+        const string Code = "%modern
+auto sub direct() { return CommandLineValues::evaluate_command_line_value('1'); }
+";
+        const string CodeAtRunTime = "%modern
+auto sub by_name() { return call_function('CommandLineValues::evaluate_command_line_value', '1'); }
+auto sub by_name_yaml() { return call_function('CommandLineValues::evaluate_command_line_value_with_yaml', '1'); }
+";
+        foreach hash<auto> i in ({
+            "embedded logic": PO_NO_EMBEDDED_LOGIC,
+            "file system": PO_NO_FILESYSTEM,
+            "lockdown": PO_LOCKDOWN & ~PO_NO_MODULES,
+        }.pairIterator()) {
+            Program p(PO_NEW_STYLE | i.value | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.loadModule("CommandLineValues");
+            assertThrows("PARSE-EXCEPTION", "evaluate_command_line_value", \p.parse(), (Code, "direct"), i.key);
+            Program p1(PO_NEW_STYLE | i.value | PO_NO_CHILD_PO_RESTRICTIONS);
+            p1.loadModule("CommandLineValues");
+            p1.parse(CodeAtRunTime, "by name");
+            assertThrows("INVALID-FUNCTION-ACCESS", \p1.callFunction(), "by_name", i.key);
+            assertThrows("INVALID-FUNCTION-ACCESS", \p1.callFunction(), "by_name_yaml", i.key);
+        }
+        # code that a sandbox governs is refused before the text is read, also with a call reference or closure that the
+        # host's own code made and gave it
+        Program p4(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC | PO_NO_FILESYSTEM | PO_NO_UNCONTROLLED_APIS
+            | PO_NO_CHILD_PO_RESTRICTIONS);
+        p4.setSandboxManager(new SandboxManager());
+        p4.loadModule("CommandLineValues");
+        p4.parse("%modern
+auto sub use(code f, string s) { return f(s); }
+auto sub own_ref(string s) { code f = \\CommandLineValues::evaluate_command_line_value(); return f(s); }
+" + CodeAtRunTime, "governed");
+        foreach string text in ("1", "%EVAL=1+2", "$<no-such-file>") {
+            assertThrows("PERMISSION-DENIED", "command line", \p4.callFunction(),
+                ("use", \CommandLineValues::evaluate_command_line_value(), text), text);
+            assertThrows("PERMISSION-DENIED", "command line", \p4.callFunction(),
+                ("use", \CommandLineValues::evaluate_command_line_value_with_yaml(), text), text);
+            assertThrows("PERMISSION-DENIED", "command line", \p4.callFunction(),
+                ("use", auto sub (string s) { return CommandLineValues::evaluate_command_line_value(s); }, text), text);
+            # through a second function of the host, which calls it by name with an argument list
+            code second = auto sub (string s) {
+                return call_function_args("CommandLineValues::evaluate_command_line_value", (s,));
+            };
+            code first = auto sub (string s) { return second(s); };
+            assertThrows("PERMISSION-DENIED", "command line", \p4.callFunction(), ("use", first, text), text);
+            assertThrows("PERMISSION-DENIED", "command line", \p4.callFunction(),
+                ("use", \CommandLineValuesTest::readForCaller(), text), text);
+            assertThrows("INVALID-FUNCTION-ACCESS", \p4.callFunction(), ("own_ref", text), text);
+        }
+        assertThrows("INVALID-FUNCTION-ACCESS", \p4.callFunction(), "by_name");
+        # the host's own code cannot call them in a governed call, whatever the text is
+        foreach string text in ("1", "%EVAL=1+2") {
+            assertThrows("PERMISSION-DENIED", "command line", \SandboxManager::callGoverned(),
+                (auto sub () { return evaluate_command_line_value(text); }, p4), text);
+        }
+        # each of the two domains alone refuses there, also for a sandbox that is trusted with uncontrolled APIs
+        code governed = auto sub () { return evaluate_command_line_value("%EVAL=1+2"); };
+        foreach hash<auto> i in ({
+            "embedded logic": PO_NO_EMBEDDED_LOGIC,
+            "file system": PO_NO_FILESYSTEM,
+            "no restriction": 0,
+        }.pairIterator()) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            Program p5(PO_NEW_STYLE | i.value | PO_NO_CHILD_PO_RESTRICTIONS);
+            p5.setSandboxManager(sm);
+            if (i.value) {
+                assertThrows("PERMISSION-DENIED", "command line", \SandboxManager::callGoverned(), (governed, p5),
+                    i.key);
+            } else {
+                assertEq(3, SandboxManager::callGoverned(governed, p5), i.key);
+            }
+        }
+        # the same references work for the host itself
+        code own = \CommandLineValues::evaluate_command_line_value();
+        assertEq(3, own("%EVAL=1+2"));
+        # a Program that may not load modules cannot get it
+        Program p2(PO_NEW_STYLE | PO_NO_MODULES);
+        assertThrows("PARSE-EXCEPTION", "PO_NO_MODULES", \p2.parse(), ("%requires CommandLineValues\n", "no modules"));
+        # code without restrictions can
+        Program p3(PO_NEW_STYLE);
+        p3.parse("%modern\n%requires CommandLineValues\n" + CodeAtRunTime + Code, "free");
+        assertEq(1, p3.callFunction("direct"));
+        assertEq(1, p3.callFunction("by_name"));
+        assertEq(1, p3.callFunction("by_name_yaml"));
+    }
+
+    #! no module of the repository uses the module, and only the command-line tools do
+    usersTest() {
+        string root = normalize_dir(get_script_dir() + "/../../../..");
+        if (!is_dir(root + "/bin") || !is_dir(root + "/modules")) {
+            testSkip("the sources of the tools and modules are not here");
+        }
+        # code that names the module or one of its functions, without comments
+        code uses = bool sub (string path) {
+            string text = ReadOnlyFile::readTextFile(path) ?? "";
+            if (text.find("CommandLineValues") < 0 && text.find("evaluate_command_line_value") < 0) {
+                return False;
+            }
+            text =~ s/\/\*.*?\*\///sg;
+            text =~ s/^[ \t]*#.*$//mg;
+            return text.find("CommandLineValues") >= 0 || text.find("evaluate_command_line_value") >= 0;
+        };
+        list<string> users = ();
+        int files = 0;
+        code walk = sub (string dir) {
+            Dir d();
+            d.chdir(dir);
+            foreach string f in (d.listFiles()) {
+                if (f =~ /\.(qm|qc|q|ql|qpp|cpp|h|py|java)$/) {
+                    ++files;
+                    if (uses(dir + "/" + f)) {
+                        users += (dir + "/" + f).substr(root.size() + 1);
+                    }
+                }
+            }
+            map walk(dir + "/" + $1), d.listDirs(), $1 !~ /^(\.|test$)/;
+        };
+        walk(root + "/qlib");
+        walk(root + "/modules");
+        assertGt(1000, files, "files searched");
+        assertEq(("qlib/CommandLineValues.qm",), users, "users in modules");
+        Dir b();
+        b.chdir(root + "/bin");
+        list<string> tools = sort(map $1, b.listFiles(), uses(root + "/bin/" + $1));
+        assertEq(("qdbg", "qdbg-remote", "qdbg-vsc-adapter", "qdp", "rest", "saprest", "sfrest", "sqlutil"), tools,
+            "tools");
+        # a tool that uses it is no server
+        assertFalse(tools.contains("qdbg-server"));
+        assertFalse(tools.contains("qdbg-mcp"));
+    }
+
+    #! the debugger's module reads plain values; its command-line tools override the method
+    debuggerTest() {
+        PlainDebugCommandLine d();
+        on_exit delete d;
+        assertEq({"a": 1}, d.readCommandValue("a=1"));
+        assertThrows("LITERAL-VALUE-ERROR", "is read as literal values only", \d.readCommandValue(), "%EVAL=1+2");
+        assertThrows("LITERAL-VALUE-ERROR", "is read as literal values only", \d.readCommandValue(),
+            "a=$<no-such-file>");
+        string root = normalize_dir(get_script_dir() + "/../../../..");
+        foreach string t in ("qdbg", "qdbg-remote", "qdbg-vsc-adapter") {
+            *string text = is_file(root + "/bin/" + t) ? ReadOnlyFile::readTextFile(root + "/bin/" + t) : NOTHING;
+            if (text) {
+                int classes = (text =~ x/(class [A-Za-z]+ inherits (?:DebugLinenoiseCommandLine|VscDebugAdapter) )/g)
+                    .size();
+                assertGt(0, classes, t);
+                assertEq(classes, (text =~ x/(return evaluate_command_line_value\(str\);)/g).size(), t);
+            }
+        }
+    }
+
+    testPlaceholders() {
+        assertThrows("PARSE-ERROR", "Unterminated placeholder", \evaluate_command_line_value(), "$<path");
+        assertThrows("PARSE-ERROR", "Unterminated placeholder", \evaluate_command_line_value(), "$yaml<path");
+
+        assertGt(100, evaluate_command_line_value("$<" + get_script_path() + ">").size());
+        string path = get_script_path();
+        assertGt(100, parse_base64_string_to_string(evaluate_command_line_value("$base64<" + path + ">")).size());
+        assertGt(100, parse_base64_url_string_to_string(evaluate_command_line_value("$base64url<" + path + ">"))
+            .size());
+        assertGt(100, evaluate_command_line_value("a=$<" + get_script_path() + ">").a.size());
+        assertGt(100, evaluate_command_line_value("a={b=$<" + get_script_path() + ">}").a.b.size());
+
+        assertEq(<abcd>, evaluate_command_line_value("$hexdata<abcd>"));
+        assertEq(<abcd>, evaluate_command_line_value("$base64data<q80=>"));
+        assertEq(<abcdef>, evaluate_command_line_value("$base64urldata<q83v>"));
+    }
+
+    issue3483() {
+        auto l = evaluate_command_line_value("(1,2,(3,4))");
+        assertEq((1, 2, (3, 4)), l);
+        assertEq("list<int>", l[2].fullType());
+    }
+
+    issue3138() {
+        assertEq((), evaluate_command_line_value("()"));
+        assertEq({"a": ()}, evaluate_command_line_value("a=()"));
+        assertEq({}, evaluate_command_line_value("{}"));
+        assertEq({"a": {}}, evaluate_command_line_value("a={}"));
+        assertEq((1,), evaluate_command_line_value("(1,)"));
+        assertEq({"a": NOTHING}, evaluate_command_line_value("a="));
+        assertEq({"a": ("x",)}, evaluate_command_line_value("a=(x,)"));
+        assertThrows("PARSE-ERROR", \evaluate_command_line_value(), "a,=x");
+    }
+
+    #! lists of lists of each depth, the one-element forms, and in a hash (issue #7897)
+    nestedListsTest() {
+        # two levels
+        assertEq(((1, 2), (3, 4)), evaluate_command_line_value("((1,2),(3,4))"));
+        assertEq(((1, 2), (3, 4)), evaluate_command_line_value("(1,2),(3,4)"));
+        assertEq(((1, 2), (3, 4), (5, 6)), evaluate_command_line_value("((1,2),(3,4),(5,6))"));
+        # three levels
+        assertEq((((1, 2), (3, 4)), ((5, 6), (7, 8))), evaluate_command_line_value("(((1,2),(3,4)),((5,6),(7,8)))"));
+        # four levels
+        assertEq(((((1,),),),), evaluate_command_line_value("((((1,),),),)"));
+        # one-element forms
+        assertEq(((1, 2),), evaluate_command_line_value("((1,2),)"));
+        assertEq(((1, 2),), evaluate_command_line_value("(1,2),"));
+        assertEq(((1,), (2,)), evaluate_command_line_value("(1,),(2,)"));
+        assertEq((((1, 2),),), evaluate_command_line_value("(((1,2),),)"));
+        # a list in parentheses followed by other values, as a value after other values already was
+        assertEq(((1, 2), 3), evaluate_command_line_value("(1,2),3"));
+        assertEq(((1, 2), "x", (3,)), evaluate_command_line_value("(1,2),x,(3,)"));
+        assertEq((1, (2, 3)), evaluate_command_line_value("1,(2,3)"));
+        # a list in parentheses alone is the list, also in more parentheses
+        assertEq((1, 2), evaluate_command_line_value("(1,2)"));
+        assertEq((1, 2), evaluate_command_line_value("((1,2))"));
+        # empty lists
+        assertEq(((), ()), evaluate_command_line_value("(),()"));
+        assertEq(((), (1,)), evaluate_command_line_value("((),(1,))"));
+        # in a hash and with hashes
+        assertEq({"a": ((1, 2), (3, 4))}, evaluate_command_line_value("a=((1,2),(3,4))"));
+        assertEq({"a": ((1, 2),), "b": 1}, evaluate_command_line_value("a=((1,2),),b=1"));
+        assertEq(((1, 2), {"a": 1}), evaluate_command_line_value("(1,2),(a=1)"));
+        assertEq(({"a": 1}, (1, 2)), evaluate_command_line_value("(a=1),(1,2)"));
+        # strings and the types of the elements
+        assertEq((("a", "b"), ("c",)), evaluate_command_line_value("((a,b),(\"c\",))"));
+        auto v = evaluate_command_line_value("((1,2),(3,4))");
+        assertEq("list<int>", v[0].fullType());
+        # round trips for nested multi-element lists
+        foreach auto val in (((1, 2), (3, 4)), (((1, 2), (3, 4)), ((5, 6), (7, 8))), ((1, 2), 3),
+                {"a": ((1, 2), (3, 4))}) {
+            assertEq(val, evaluate_command_line_value(Util::serialize_to_string(val)), Util::serialize_to_string(val));
+        }
+    }
+
+    parseToQoreValueTest() {
+        assertThrows("PARSE-ERROR", "Unterminated quoted string", \evaluate_command_line_value(), "\"hi");
+
+        assertEq(-3.409, evaluate_command_line_value("-3.4090"));
+        assertEq(-3.0, evaluate_command_line_value("-3.00000"));
+        assertEq(3.0, evaluate_command_line_value("3.0"));
+
+        assertEq(0, evaluate_command_line_value("%EVAL=int i = 0"));
+        assertEq(3.3, evaluate_command_line_value("%EVAL=auto f = 3.3"));
+        assertEq(1, evaluate_command_line_value("1"));
+        assertEq("two", evaluate_command_line_value("two"));
+        assertEq("three", evaluate_command_line_value("\"three\""));
+        assertEq(2016-05-09, evaluate_command_line_value("2016-05-09"));
+        assertEq("a: 1", evaluate_command_line_value("a: 1"));
+
+        # test %STR=
+        assertEq("hello, there, a=b", evaluate_command_line_value("%STR=hello, there, a=b"));
+
+        # test %EVAL=
+        assertEq(("a": 1, "b": (2, 3)), evaluate_command_line_value("%EVAL=('a':1, 'b': (2, 3))"));
+
+        # test support of parentheses
+        assertEq((1, 2, 3, ("a": "num", "b": "txt", "c": (1, 2, "three")), 5),
+            evaluate_command_line_value("1,2,3,(a=num, b=txt, c=(1, 2, \"three\")),5"));
+        assertEq((("a": (1, 2, 3, "num"), "b": "txt", "c": (1, 2, "three")), 5),
+            evaluate_command_line_value("(a=(1,2,3,num), b= txt , c=(1, 2, \"three\")),5"));
+        assertEq(("o": ("v": 10, "s": 11)), evaluate_command_line_value("o=(v=10,s=11)"));
+        assertEq((("a": ("b": (("c": "x"), 2016-05-18, 3))), "x"),
+            evaluate_command_line_value("a=(b=(c=x, 2016-05-18, 3)),x"));
+        assertEq((("a": ("b": (("c": "x"), 2016-05-18T20:47, 3))), False),
+            evaluate_command_line_value(" a = ( b = ( c = x , 2016-05-18T20:47, 3) ) , False "));
+        assertEq((("a": ("b ": (("c": "x"), 2016-05-18T20:47:16.356788, 3))), True),
+            evaluate_command_line_value(" a = ( \"b \" = ( c = x , 2016-05-18T20:47:16.356788 , 3) ) , true "));
+        assertEq((("a": 500), ("a": 1.234)), evaluate_command_line_value("(a = 500),a=1.234"));
+
+        assertEq({"a": 1, "b": (1, 2)}, evaluate_command_line_value("{a=1,b=(1,2)}"));
+    }
+
+    parseToQoreValueWithYamlTest() {
+        assertEq(("name": "test", "enabled": True, "tags": ("a", "b")),
+            evaluate_command_line_value_with_yaml("name=test,enabled=True,tags=(a,b)"));
+        assertEq("a: 1", evaluate_command_line_value_with_yaml("%STR=a: 1"));
+        assertEq("a: 1", evaluate_command_line_value_with_yaml("\"a: 1\""));
+
+        assertEq(("name": "test", "enabled": True, "tags": ("a", "b")),
+            evaluate_command_line_value_with_yaml("name: test\nenabled: true\ntags:\n  - a\n  - b\n"));
+        assertEq(("a": 1), evaluate_command_line_value_with_yaml("# comment\na: 1"));
+        assertEq(("a": (1, 2)), evaluate_command_line_value_with_yaml("{\"a\":[1,2]}"));
+        assertThrows("PARSE-ERROR", "YAML parser", \evaluate_command_line_value_with_yaml(), "a: [1,");
+        assertThrows("PARSE-ERROR", "YAML parser", \evaluate_command_line_value_with_yaml(), "a: ]");
+    }
+}

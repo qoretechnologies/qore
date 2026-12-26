@@ -1,0 +1,238 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file CommandLineValues.qm Qore user module that reads the values given on the command line of a tool
+
+/*  CommandLineValues.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+# minimum Qore version
+%requires qore >= 3.0
+
+%modern
+
+%requires yaml
+%requires json
+%requires reflection
+
+%requires Util >= 3.14
+
+module CommandLineValues {
+    version = "1.0";
+    desc    = "user module that reads values given on the command line of a tool";
+    author  = "David Nichols <david@qore.org>";
+    url     = "http://qore.org";
+    license = "MIT";
+    # the functional domains are declared on the functions, not here, so that code that is restricted from them can
+    # neither load the module nor call the functions
+}
+
+/** @mainpage CommandLineValues Module
+
+    @tableofcontents
+
+    @section commandlinevaluesintro CommandLineValues Module Introduction
+
+    The %CommandLineValues module reads the values that the user of a command-line tool gives on the command line.  As
+    the text is the user's own input, it can also have an expression to be evaluated or the location of a file or a URL
+    to be read.
+
+    @warning Only command-line tools use this module, and only for their own command line.  Never use it for text from
+    outside, such as a request, a message, a file, a stored option or a setting, and never in a server or in a module
+    that a server can load; use @ref Util::parse_to_qore_value() "parse_to_qore_value()" and
+    @ref Util::parse_to_qore_value_with_yaml() "parse_to_qore_value_with_yaml()" from the @ref utilintro "Util" module
+    there, which read plain values only.
+
+    A %Program that is restricted from embedded logic or the file system cannot load the module, and restricted code
+    cannot call the functions: they raise an exception before the text is read, also if the code got a call reference to
+    one of them from its host.  A call reference or closure that the host gives to a %Program
+    that is restricted only by its parse options (with no @ref Qore::SandboxManager "SandboxManager", or with one that
+    allows uncontrolled APIs) runs as the host's own code, so the host must not give one to such a %Program.
+
+    Functions:
+    - @ref CommandLineValues::evaluate_command_line_value()
+    - @ref CommandLineValues::evaluate_command_line_value_with_yaml()
+
+    @par Example:
+    @code{.py}
+%requires CommandLineValues
+
+auto v = evaluate_command_line_value(shift ARGV);
+    @endcode
+
+    @section commandlinevaluesrelnotes Release Notes
+
+    @subsection commandlinevalues_1_0 CommandLineValues 1.0
+    - initial release: the functions read every form that @ref Util::parse_to_qore_value() "parse_to_qore_value()" and
+      @ref Util::parse_to_qore_value_with_yaml() "parse_to_qore_value_with_yaml()" from the @ref utilintro "Util"
+      module read before %Util 3.14, which limits those functions to plain values
+*/
+
+#! main CommandLineValues namespace
+public namespace CommandLineValues {
+# private, non-exported function: refuses a caller that may not evaluate expressions or read files itself
+/* The functional domains of the functions refuse the restricted code that calls them; a call reference or closure that
+   the host's own code created runs for the host, also when code governed by a sandbox calls it, so a governing sandbox
+   counts here too.  Called before the text is read.
+*/
+nothing sub check_tool_caller() {
+    if (SandboxManager::isCallerOrGovernedRestricted(DOM_EMBEDDED_LOGIC)
+            || SandboxManager::isCallerOrGovernedRestricted(DOM_FILESYSTEM) || SandboxManager::isRestricted()) {
+        throw "PERMISSION-DENIED", "values from a command line cannot be read here: the calling code is restricted";
+    }
+}
+
+# private, non-exported function: evaluates an expression of the command line in a Program of its own
+auto sub evaluate_expression(string arg) {
+    Program prog(PO_LOCKDOWN);
+    try {
+        prog.setScriptPath("CommandLineValues::evaluate_expression");
+        prog.parse(sprintf("auto sub get() { return %s; }", arg), "main");
+        return prog.callFunction("get");
+    } catch (hash<ExceptionInfo> ex) {
+        throw "EVAL-ERROR", sprintf("error in EVAL cmd: %s: %s (arg: %s)\n", ex.err, ex.desc, arg);
+    }
+}
+
+# private, non-exported function: reads the text of a file or a URL
+string sub read_text(string location) {
+    load_module("FileLocationHandler");
+    return Class::forName("FileLocationHandler").getStaticMethod("getTextFileFromLocation").call(location);
+}
+
+# private, non-exported function: reads the data of a file or a URL
+binary sub read_data(string location) {
+    load_module("FileLocationHandler");
+    return Class::forName("FileLocationHandler").getStaticMethod("getBinaryFileFromLocation").call(location);
+}
+
+# private, non-exported function: the reader of the forms that Util does not read itself
+auto sub read_form(string form, string text) {
+    switch (form) {
+        case "eval": return evaluate_expression(text);
+        case "string": return read_text(text);
+        case "yaml": return parse_yaml(read_text(text));
+        case "json": return parse_json(read_text(text));
+        case "bin": return read_data(text);
+        case "base64": return make_base64_string(read_data(text));
+        case "base64url": return make_base64_url_string(read_data(text));
+    }
+    throw "PARSE-ERROR", sprintf("Do not know how to handle placeholder type %y", form);
+}
+
+#! converts a value given on the command line of a tool to a Qore value; can evaluate an expression and read files
+/** This function recognizes two special prefixes in the string:
+    - \c %STR= this prefix indicates that the rest of the string should be passed literally and not parsed
+    - \c %EVAL= this prefix indicates that the rest of the string should be taken as a %Qore expression and executed and
+      the value returned
+
+    Strings are interpreted as in the following table.
+
+    <b>String Parsing</b>
+    |!Format|!Description
+    |<tt><i>key_string</i> = <i>value</i>[, ...]</tt>|a @ref hash "hash"
+    |<tt><i>value</i>, [...]</tt>|a @ref list "list"
+    |<tt>$&lt;</tt><i>location</i><tt>&gt;</tt>|a string file reference; <i>location</i> can be a URL
+    |<tt>$base64&lt;</tt><i>location</i><tt>&gt;</tt>|a file reference returning base64-encoded string; \
+        <i>location</i> can be a URL
+    |<tt>$base64data&lt;</tt><i>base64 string</i><tt>&gt;</tt>|parse <i>base64 string</i> and return the binary \
+        value for it
+    |<tt>$base64url&lt;</tt><i>location</i><tt>&gt;</tt>|a file reference returning base64-URL-encoded string; \
+        <i>location</i> can be a URL
+    |<tt>$base64urldata&lt;</tt><i>base64 URL string</i><tt>&gt;</tt>|parse <i>base64 URL string</i> and return the \
+        binary value for it
+    |<tt>$bin&lt;</tt><i>location</i><tt>&gt;</tt>|a binary file reference; <i>location</i> can be a URL
+    |<tt>$hexdata&lt;</tt><i>hex digits</i><tt>&gt;</tt>|parse <i>hex digits</i> and return the binary value for it
+    |<tt>$json&lt;</tt><i>location</i><tt>&gt;</tt>|a JSON file reference; the result of parsing the JSON data at \
+        the given location will be used as the value; <i>location</i> can be a URL
+    |<tt>$yaml&lt;</tt><i>location</i><tt>&gt;</tt>|a YAML file reference; the result of parsing the YAML data at \
+        the given location will be used as the value; <i>location</i> can be a URL
+    |integers|an @ref integer "integer"
+    |floats|a @ref float "float"
+    |arbitrary-numeric value|a @ref number "number"
+    |\c True, \c true, \c False, \c false|a @ref boolean "bool"
+    |<tt>YYYY-MM-DD[[-T ]HH:mm[:SS[.uu]]]</tt>|a @ref date "date"
+    |a %Qore expression|the value evaluated
+    |a quoted string|a @ref string "string"
+
+    Parentheses around a single value only group it: <tt>(1)</tt> is \c 1 and <tt>(1,2)</tt> and <tt>((1,2))</tt> are
+    the list <tt>(1, 2)</tt>; a comma makes a list, also with one element: <tt>(1,)</tt> is <tt>(1,)</tt>.  A list in
+    parentheses is an element of a list: <tt>((1,2),(3,4))</tt> is a list of two lists and <tt>((1,2),)</tt> a list of
+    one list; <tt>()</tt> and <tt>{}</tt> are an empty list and an empty hash.
+
+    @par Examples:
+    @verbatim
+prompt% qore -l CommandLineValues -X 'evaluate_command_line_value("(a=(b=(c=x, 2, 3)))")'
+hash: (1 member)
+a : hash: (1 member)
+b : list: (3 elements)
+    [0]=hash: (1 member)
+    c : "x"
+    [1]=2
+    [2]=3
+    @endverbatim
+
+    @param arg a string to convert to a Qore value according to the rules documented above
+
+    @return the Qore value corresponding to the input string
+
+    @throw PARSE-ERROR cannot parse the string given
+    @throw INVALID-DATE a value that is read as a date is not a valid date (ex: \c 2020-13-01)
+    @throw PARSE-HEX-ERROR the hex digits of <tt>$hexdata&lt;...&gt;</tt> are not valid
+    @throw BASE64-PARSE-ERROR the data of <tt>$base64data&lt;...&gt;</tt> or <tt>$base64urldata&lt;...&gt;</tt> is not
+    valid base64
+    @throw EVAL-ERROR an expression given with \c %EVAL= cannot be parsed or raised an exception
+    @throw PERMISSION-DENIED the calling code is governed by a sandbox that does not allow uncontrolled APIs, or is
+    restricted from the @ref Qore::DOM_EMBEDDED_LOGIC "EMBEDDED_LOGIC" or @ref Qore::DOM_FILESYSTEM "FILESYSTEM"
+    functional domain, whatever the string is
+
+    @warning This function is for the text that the user of a command-line tool gives on their own command line, and for
+    nothing else.  Never call it with text from outside, such as a request, a message, a file, a stored option or a
+    setting; use @ref Util::parse_to_qore_value() for such text, which reads plain values only.
+
+    @see @ref Util::parse_to_qore_value() for text from any other source
+*/
+public auto sub evaluate_command_line_value(string arg) [dom=EMBEDDED_LOGIC,FILESYSTEM] {
+    check_tool_caller();
+    return parse_to_qore_value_with_reader(arg, \read_form());
+}
+
+#! converts a value given on the command line of a tool, which can also be YAML or JSON, to a Qore value
+/** This function is intended for command-line arguments that should accept the legacy
+    @ref evaluate_command_line_value() syntax as well as YAML / JSON-compatible YAML. The legacy
+    Qore syntax is still used for non-YAML-looking values. YAML-looking values are parsed
+    as YAML first so values such as <tt>a: 1</tt> become hashes instead of plain strings.
+
+    @param arg a string to convert to a Qore value
+
+    @return the Qore value corresponding to the input string
+
+    @throw PARSE-ERROR cannot parse the string given
+    @throw PERMISSION-DENIED the calling code is restricted (see evaluate_command_line_value())
+
+    @warning This function is for the text that the user of a command-line tool gives on their own command line, and for
+    nothing else; see evaluate_command_line_value()
+
+    @see evaluate_command_line_value()
+*/
+public auto sub evaluate_command_line_value_with_yaml(string arg) [dom=EMBEDDED_LOGIC,FILESYSTEM] {
+    check_tool_caller();
+    return parse_to_qore_value_with_reader(arg, \read_form(), True);
+}
+}

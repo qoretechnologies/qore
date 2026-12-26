@@ -4,6 +4,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires reflection
 
 %modern
 %enable-all-warnings
@@ -24,19 +25,160 @@ public class ParseToQoreValueTest inherits QUnit::Test {
         addTestCase("a raw and a quoted string, then other values (issue 9695)", \rawThenQuotedTest());
         addTestCase("Tests for parse_to_qore_value()", \parseToQoreValueTest());
         addTestCase("Tests for parse_to_qore_value_with_yaml()", \parseToQoreValueWithYamlTest());
+        addTestCase("only plain values are read", \plainValuesOnlyTest());
+        addTestCase("Tests for parse_to_qore_value_with_reader()", \readerTest());
         set_return_value(main());
     }
 
-    testPlaceholders() {
-        assertThrows("PARSE-ERROR", "Unterminated placeholder", \parse_to_qore_value(), "$<path");
-        assertThrows("PARSE-ERROR", "Unterminated placeholder", \parse_to_qore_value(), "$yaml<path");
+    #! the error code of a call, or the type and text of its result
+    private static string getError(code f, string text) {
+        try {
+            auto v = f(text);
+            return v.type() + ": " + v;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
 
-        assertGt(100, parse_to_qore_value("$<" + get_script_path() + ">").size());
-        assertGt(100, parse_base64_string_to_string(parse_to_qore_value("$base64<" + get_script_path() + ">")).size());
-        assertGt(100, parse_base64_url_string_to_string(parse_to_qore_value("$base64url<" + get_script_path() + ">"))
-            .size());
-        assertGt(100, parse_to_qore_value("a=$<" + get_script_path() + ">").a.size());
-        assertGt(100, parse_to_qore_value("a={b=$<" + get_script_path() + ">}").a.b.size());
+    #! the caller's code gets the forms that are not plain values, and its result is the value in their place
+    readerTest() {
+        list<string> calls = ();
+        code reader = auto sub (string form, string text) {
+            calls += form + ":" + text;
+            return {"read": form};
+        };
+        # the form and its text for each way to write it
+        foreach hash<auto> i in ({
+            "%EVAL=1+2": "eval:1+2",
+            "$<x>": "string:x",
+            "$string<x>": "string:x",
+            "$bin<x>": "bin:x",
+            "$base64<x>": "base64:x",
+            "$base64url<x>": "base64url:x",
+            "$json<x>": "json:x",
+            "$yaml<x>": "yaml:x",
+        }.pairIterator()) {
+            hash<auto> value = {"read": (i.value =~ x/^([a-z0-9]+)/)[0]};
+            foreach bool yaml in ((False, True)) {
+                calls = ();
+                assertEq(value, parse_to_qore_value_with_reader(i.key, reader, yaml), i.key);
+                assertEq((i.value,), calls, i.key);
+                calls = ();
+                assertEq({"a": {"b": value}, "c": 1},
+                    parse_to_qore_value_with_reader("a=(b=(" + i.key + ")),c=1", reader, yaml), i.key);
+                assertEq((i.value,), calls, i.key);
+            }
+        }
+        # plain values do not call it, nor does a quoted form
+        calls = ();
+        foreach string text in ("1", "a=1,b=(x,2)", "$hexdata<0a>", "'$<x>'", "%STR=%EVAL=1", "\"%EVAL=1\"", "")  {
+            assertEq(parse_to_qore_value(text), parse_to_qore_value_with_reader(text, reader), text);
+        }
+        assertEq({"a": (1, 2)}, parse_to_qore_value_with_reader("a: [1, 2]", reader, True));
+        assertEq("a: [1", parse_to_qore_value_with_reader("%STR=a: [1", reader, True));
+        assertEq((), calls);
+        # a form that is not known is an error and does not call it
+        assertThrows("PARSE-ERROR", "placeholder type", \parse_to_qore_value_with_reader(), ("$other<ab>", reader));
+        assertEq((), calls);
+        # an error of the code is the error of the call; two of them are never tried as YAML
+        foreach string err in ("LITERAL-VALUE-ERROR", "PERMISSION-DENIED", "READER-ERROR") {
+            code bad = auto sub (string form, string text) { throw err, "reader " + form; };
+            assertThrows(err, "reader string", \parse_to_qore_value_with_reader(), ("a=$<x>", bad), err);
+        }
+        foreach string err in ("LITERAL-VALUE-ERROR", "PERMISSION-DENIED") {
+            code bad = auto sub (string form, string text) { throw err, "reader " + form; };
+            assertThrows(err, "reader string", \parse_to_qore_value_with_reader(), ("a=$<x>", bad, True), err);
+        }
+        # there is no limit of the nesting depth with it
+        assertEq("x", parse_to_qore_value_with_reader(strmul("(", 101) + "x" + strmul(")", 101), reader));
+        # a restricted caller can use it with its own code, which has its own restrictions
+        Program p(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC | PO_NO_FILESYSTEM);
+        p.parse("%modern
+%requires Util
+auto sub t(string s) {
+    return parse_to_qore_value_with_reader(s, auto sub (string form, string text) { return form; });
+}
+auto sub b(string s) {
+    return parse_to_qore_value_with_reader(s, auto sub (string form, string text) {
+        return call_function('Qore::File::hstat', text);
+    });
+}", "restricted");
+        assertEq({"a": "eval"}, p.callFunction("t", "a=(%EVAL=1)"));
+        try {
+            p.callFunction("b", "$<no-such-file>");
+            fail("the file system can be used");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("FUNCTION", ex.err);
+        }
+    }
+
+    #! a form that would evaluate an expression or read a file is refused in every place, and never read as YAML
+    /** The forms are harmless: a constant sum, and the name of a file that does not exist
+    */
+    plainValuesOnlyTest() {
+        const list<string> Forms = ("%EVAL=1+2", "$<no-such-file>", "$base64<no-such-file>", "$base64url<no-such-file>",
+            "$bin<no-such-file>", "$json<no-such-file>", "$yaml<no-such-file>", "$string<no-such-file>");
+        # the places in the text: alone, in a list, as a hash value, in brackets, and deeper
+        const list<string> Places = ("%s", "(%s)", "(%s,)", "1,%s", "%s,1", "a=%s", "a=(%s)", "{a=%s}", "{a=(1,%s)}",
+            "(1,(2,%s))", "{a={b={c=%s}}}", "((a=1),(b=(%s,)))", " %s", "x=1, y = %s", "a=(b=(c=(%s, 2)))");
+        code check = sub (string name, code f, string text) {
+            try {
+                auto v = f(text);
+                fail(sprintf("%s: %y gave %y", name, text, v));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("LITERAL-VALUE-ERROR", ex.err, name + ": " + text);
+                assertRegex("is read as literal values only", ex.desc, name + ": " + text);
+                # no part of the text is given
+                assertEq(-1, ex.desc.find("no-such-file"), name + ": " + text);
+                assertEq(-1, ex.desc.find("1+2"), name + ": " + text);
+            }
+        };
+        foreach string form in (Forms) {
+            foreach string place in (Places) {
+                # at the start of a bracket or after "=", a text that starts with "%EVAL=" is the prefix; after a
+                # comma it is the key "%EVAL" with a value (as before)
+                string text = sprintf(place, form);
+                if (form =~ /^%EVAL/ && inlist(place, ("(%s,)", "1,%s", "%s,1", "a=%s", "{a=%s}", "{a=(1,%s)}",
+                    "(1,(2,%s))", "{a={b={c=%s}}}", "((a=1),(b=(%s,)))", "x=1, y = %s", " %s", "a=(b=(c=(%s, 2)))"))) {
+                    foreach code f in (\parse_to_qore_value(), \parse_to_qore_value_with_yaml()) {
+                        try {
+                            # never evaluated: the sum is not in the result
+                            assertEq(-1, make_json(f(text)).find("3"), text);
+                        } catch (hash<ExceptionInfo> ex) {
+                            assertEq("LITERAL-VALUE-ERROR", ex.err, text);
+                        }
+                    }
+                    continue;
+                }
+                check("parse_to_qore_value", \parse_to_qore_value(), text);
+                check("parse_to_qore_value_with_yaml", \parse_to_qore_value_with_yaml(), text);
+            }
+            # a text that also has a syntax error raises an error of one of the two kinds; as YAML it is a plain string
+            string both = form + ",'x";
+            assertTrue(inlist(getError(\parse_to_qore_value(), both), ("LITERAL-VALUE-ERROR", "PARSE-ERROR")), both);
+            assertTrue(inlist(getError(\parse_to_qore_value_with_yaml(), both),
+                ("LITERAL-VALUE-ERROR", "PARSE-ERROR", "string: " + both)), both);
+        }
+        # quoted, or after %STR=, it is text
+        foreach string form in (Forms) {
+            assertEq(form, parse_to_qore_value("\"" + form + "\""), form);
+            assertEq({"a": (form, 1)}, parse_to_qore_value("a=(\"" + form + "\",1)"), form);
+            assertEq(form, parse_to_qore_value("%STR=" + form), form);
+            assertEq(form, parse_to_qore_value_with_yaml("%STR=" + form), form);
+            assertEq({"k": form, form: (form,)},
+                parse_to_qore_value(Util::serialize_to_string({"k": form, form: (form,)})), form);
+        }
+        # the module has no function that evaluates a text or reads a file for one
+        foreach string name in ("eval_text", "get_string_file_data", "get_binary_file_data",
+            "parse_command_line_value", "parse_command_line_value_with_yaml") {
+            assertFalse(exists_function("Util::" + name), name);
+            assertThrows("UNKNOWN-FUNCTION", \Reflection::Function::forName(), "Util::" + name, name);
+        }
+    }
+
+    testPlaceholders() {
+        assertThrows("PARSE-ERROR", "Unterminated placeholder", \parse_to_qore_value(), "$hexdata<ab");
+        assertThrows("LITERAL-VALUE-ERROR", "placeholder of an unknown type", \parse_to_qore_value(), "$other<ab>");
 
         assertEq(<abcd>, parse_to_qore_value("$hexdata<abcd>"));
         assertEq(<abcd>, parse_to_qore_value("$base64data<q80=>"));
@@ -74,12 +216,9 @@ public class ParseToQoreValueTest inherits QUnit::Test {
     }
 
     placeholderWhiteSpaceTest() {
-        string path = get_script_path();
-        string text = parse_to_qore_value("$<" + path + ">");
         # after ","
         assertEq((1, <0a>), parse_to_qore_value("1, $hexdata<0a>"));
         assertEq((1, <0a>), parse_to_qore_value("1,   $hexdata<0a>"));
-        assertEq((1, text), parse_to_qore_value("1, $<" + path + ">"));
         assertEq((1, <0a>, 2), parse_to_qore_value("1, $hexdata<0a> , 2"));
         # after "="
         assertEq({"a": <0a>}, parse_to_qore_value("a= $hexdata<0a>"));
@@ -143,8 +282,6 @@ public class ParseToQoreValueTest inherits QUnit::Test {
         assertEq(-3.0, parse_to_qore_value("-3.00000"));
         assertEq(3.0, parse_to_qore_value("3.0"));
 
-        assertEq(0, parse_to_qore_value("%EVAL=int i = 0"));
-        assertEq(3.3, parse_to_qore_value("%EVAL=auto f = 3.3"));
         assertEq(1, parse_to_qore_value("1"));
         assertEq("two", parse_to_qore_value("two"));
         assertEq("three", parse_to_qore_value("\"three\""));
@@ -153,9 +290,6 @@ public class ParseToQoreValueTest inherits QUnit::Test {
 
         # test %STR=
         assertEq("hello, there, a=b", parse_to_qore_value("%STR=hello, there, a=b"));
-
-        # test %EVAL=
-        assertEq(("a": 1, "b": (2, 3)), parse_to_qore_value("%EVAL=('a':1, 'b': (2, 3))"));
 
         # test support of parentheses
         assertEq((1, 2, 3, ("a": "num", "b": "txt", "c": (1, 2, "three")), 5),

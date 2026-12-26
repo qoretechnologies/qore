@@ -25,7 +25,7 @@
 # minimum required Qore version
 %requires qore >= 2.0
 %requires(reexport) DebugUtil
-%requires Util
+%requires Util >= 3.14
 %requires yaml
 %requires json
 %requires Logger >= 1.12
@@ -34,7 +34,7 @@
 %no-debugging
 
 module DebugCmdLine {
-    version = "0.2.1";
+    version = "0.2.2";
     desc = "user module providing common command line debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -48,6 +48,11 @@ module DebugCmdLine {
     @section debugcmdlineintro Introduction to the DebugCmdLine Module
 
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
+
+    @subsection dcl_v0_2_2 v0.2.2
+    - the values given in commands are read with
+      @ref DebugCmdLine::DebugCommandLine::readCommandValue() "DebugCommandLine::readCommandValue()", which reads plain
+      values only; a command-line tool can override it for its own user's input
 
     @subsection dcl_v0_2_1 v0.2.1
     - percent signs in the statements and conditions of a debugged program are shown as they are
@@ -459,7 +464,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                             hash<auto> data;
                             try {
                                 foreach string str in (args) {
-                                    auto v = parse_to_qore_value(str);
+                                    auto v = dcl.readCommandValue(str);
                                     if (v.typeCode() == NT_STRING && !data) {
                                         data.cmd = v;
                                         continue;
@@ -2670,8 +2675,20 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
             }
         }
 
+        #! Reads a value that the user gives in a command
+        /** This implementation reads plain values only (see @ref Util::parse_to_qore_value() "parse_to_qore_value()");
+            a command-line tool, whose commands are its own user's input, can override it to read other forms as well
+
+            @param str the text of the value
+
+            @return the value
+        */
+        public auto readCommandValue(string str) {
+            return parse_to_qore_value(str);
+        }
+
         public auto parseValue() {
-            return AbstractDebugControl::serialize(parse_to_qore_value(argv.lsize() == 1 ? argv[0] : argv));
+            return AbstractDebugControl::serialize(readCommandValue(argv.lsize() == 1 ? argv[0] : argv));
         }
 
         public auto getContextValue(string key) {

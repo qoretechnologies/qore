@@ -10,6 +10,7 @@
 %requires DebugCmdLine
 %requires DebugUtil >= 0.3
 %requires DebugLinenoiseCmdLine
+%requires CommandLineValues
 %requires ConnectionProvider
 %requires Logger
 
@@ -35,6 +36,11 @@ class DebugCommandLineRemote inherits DebugLinenoiseCommandLine {
         #! serializes the commands, as one response is waited for at a time; the commands of stopping all threads
         #! together are sent in background threads
         Mutex cmdLock();
+    }
+
+    #! Reads a value that the user gives in a command: the text is the tool's own user's input
+    auto readCommandValue(string str) {
+        return evaluate_command_line_value(str);
     }
 
     constructor(hash<auto> opts) : DebugLinenoiseCommandLine() {
