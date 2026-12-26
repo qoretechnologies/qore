@@ -92,7 +92,7 @@ public class OpenSearchIndexReadAllDataProvider inherits OpenSearchDataProviderB
             } else {
                 uri_path += "&";
             }
-            uri_path += sprintf("%s=%s", arg, remove req{arg});
+            uri_path += sprintf("%s=%s", arg, encode_url(string(remove req{arg}), True));
         }
         return rest.restGet(uri_path).body;
     }

@@ -268,6 +268,19 @@ module ServiceNowRestDataProvider {
       numbers with more than nine significant digits, such as \c 123456789.12 and \c 123456789.13, were written as the
       same number, so that an update or a delete could change other records.  A number that is not finite is refused
       with \c WHERE-ERROR
+    - the values of search expressions are checked with the type of the field in ServiceNow and encoded in the URI; a
+      value that does not have the type of the field, or that cannot be written as one value in an encoded query, raises
+      \c WHERE-ERROR before any request is made (see
+      @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator::getArgValue() "ServiceNowRestRecordIterator::getArgValue()"):
+      no value (use \c isEmpty), a hash or a list, a text with \c "^", a text with a comma in a list of values, and a
+      text that would make a longer operator of the operator before it, such as \c "=1" after \c ">"
+    - behaviour change: a text that starts with \c "javascript:" is refused in a search expression, as values are only
+      compared; give a date/time value to search by date
+    - fixed the \c "in" and \c "not in" operators, which failed with more than one value, and the format of date/time
+      values in search expressions
+    - fixed searches, updates and deletes with a hash of fields and values without operators, which failed before any
+      request was made
+      (<a href="https://github.com/qoretechnologies/qore/issues/10154">issue 10154</a>)
 
     @subsection servicenowrestdataprovider_v2_5 ServiceNowRestDataProvider v2.5
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
