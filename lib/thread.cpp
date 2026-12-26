@@ -32821,13 +32821,16 @@ constexpr uint64_t SCOPED_VAL_TID_MASK = 0x3FFFULL; // 14 bits (up to 16383)
 // Validates that the immediate caller is an unrestricted, unsandboxed module Program (and optionally owns slot_id & helper)
 QoreProgram* qore_scoped_val_check_caller(ThreadData* td, const QoreObject* helper, bool check_slot, int64 slot_id,
         const char* op, ExceptionSink* xsink) {
-    // Check what the primitive actually needs: the immediate caller is a module's own Program, neither sandboxed
-    // nor restricted by parse options (not where the module file was loaded from), with no foreign calling code or
-    // restricted calling class
+    // Check what the primitive actually needs: the immediate caller is a module's own Program that is not sandboxed,
+    // and (if not a library module) is not restricted by parse options (a library module may have host parse-option
+    // masks applied via load_module_masked / set_module_parse_option_mask / add_module_parse_option_mask), with no
+    // foreign calling code or restricted calling class
     const QoreStackLocation* own = td ? qore_innermost_builtin_frame(td) : nullptr;
     QoreProgram* pgm = own ? own->getProgram() : nullptr;
     if (!pgm || own == td->foreign_call_ref_frame || !qore_immediate_caller_is_module_pgm(pgm)
-            || qore_program_code_is_untrusted(pgm) || qore_foreign_calling_code_program()
+            || qore_program_is_sandboxed(pgm)
+            || (!qore_program_is_library_module(pgm) && qore_program_code_is_untrusted(pgm))
+            || qore_foreign_calling_code_program()
             || qore_calling_class_is_restricted()) {
         xsink->raiseException("SANDBOX-ACCESS-ERROR", "only unrestricted module code may %s scoped thread values", op);
         return nullptr;

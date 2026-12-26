@@ -1418,6 +1418,86 @@ try {
             assertRegex("ROW4B_ERR=SANDBOX-ACCESS-ERROR", r.stdout,
                 "row4b: restricted Program loading its own non-library module is refused with SANDBOX-ACCESS-ERROR");
         }
+
+        # Rows 5a, 5b, 5c: library DataProvider tightened by host parse-option masks (PO_NO_GUI / PO_NO_EXTERNAL_PROCESS)
+        # via load_module_masked(), set_module_parse_option_mask(), and add_module_parse_option_mask() must still load
+        # and run all 4 helpers cleanly
+        string lib_mods = bin_mods.val() ? (bin_mods + ":" + qlib_dir) : qlib_dir;
+        foreach hash<auto> mask_case in ((
+            {"name": "gui", "po": "PO_NO_GUI"},
+            {"name": "extproc", "po": "PO_NO_EXTERNAL_PROCESS"},
+        )) {
+            # Row 5a: load_module_masked()
+            {
+                string script = sprintf("%s/row5a-load-masked-%s.q", tmp.path, mask_case.name);
+                writeFile(script, sprintf("%%modern
+load_module_masked(\"DataProvider\", 0, %s);
+Program p(PO_NEW_STYLE);
+p.loadModule(\"DataProvider\");
+p.parse(\"
+%%modern
+sub check() {
+    DataProvider::DataProviderDataContextHelper dch({'m': 'load_masked'});
+    if (DataProvider::DataProviderDataContextHelper::get() != {'m': 'load_masked'}) { throw 'FAIL', 'data'; }
+    DataProvider::DataProviderStaticMetadataHelper smh();
+    if (!DataProvider::DataProviderStaticMetadataHelper::get()) { throw 'FAIL', 'meta'; }
+    DataProvider::FlexibleTypeHandlingHelper fth();
+    if (DataProvider::AbstractDataProviderTypeMap.'string'.acceptsValue(9) != '9') { throw 'FAIL', 'flex'; }
+}
+\", \"check\");
+p.callFunction(\"check\");
+printf(\"ROW5A_OK\\n\");
+", mask_case.po));
+                hash<auto> r = runChildScript(qore_bin, child_opts, lib_mods, script,
+                    sprintf("%s/row5a-%s.out", tmp.path, mask_case.name),
+                    sprintf("%s/row5a-%s.err", tmp.path, mask_case.name));
+                assertEq(0, r.rc, sprintf("row5a %s rc=0; stderr=%s", mask_case.name, r.stderr));
+                assertRegex("ROW5A_OK", r.stdout, "row5a " + mask_case.name + ": load_module_masked succeeded");
+            }
+
+            # Row 5b: set_module_parse_option_mask() before normal load
+            {
+                string script = sprintf("%s/row5b-set-mask-%s.q", tmp.path, mask_case.name);
+                writeFile(script, sprintf("%%modern
+set_module_parse_option_mask(0, %s);
+load_module(\"DataProvider\");
+Program p(PO_NEW_STYLE);
+p.loadModule(\"DataProvider\");
+p.parse(\"
+%%modern
+sub check() {
+    DataProvider::DataProviderDataContextHelper dch({'m': 'set_mask'});
+    if (DataProvider::DataProviderDataContextHelper::get() != {'m': 'set_mask'}) { throw 'FAIL', 'data'; }
+    DataProvider::DataProviderStaticMetadataHelper smh();
+    if (!DataProvider::DataProviderStaticMetadataHelper::get()) { throw 'FAIL', 'meta'; }
+}
+\", \"check\");
+p.callFunction(\"check\");
+printf(\"ROW5B_OK\\n\");
+", mask_case.po));
+                hash<auto> r = runChildScript(qore_bin, child_opts, lib_mods, script,
+                    sprintf("%s/row5b-%s.out", tmp.path, mask_case.name),
+                    sprintf("%s/row5b-%s.err", tmp.path, mask_case.name));
+                assertEq(0, r.rc, sprintf("row5b %s rc=0; stderr=%s", mask_case.name, r.stderr));
+                assertRegex("ROW5B_OK", r.stdout, "row5b " + mask_case.name + ": set_module_parse_option_mask succeeded");
+            }
+
+            # Row 5c: add_module_parse_option_mask() on an already-loaded library DataProvider
+            {
+                string script = sprintf("%s/row5c-add-mask-%s.q", tmp.path, mask_case.name);
+                writeFile(script, sprintf("%%modern
+%%requires DataProvider
+add_module_parse_option_mask(\"DataProvider\", 0, %s);
+%s
+printf(\"ROW5C_OK\\n\");
+", mask_case.po, helper_exercise));
+                hash<auto> r = runChildScript(qore_bin, child_opts, lib_mods, script,
+                    sprintf("%s/row5c-%s.out", tmp.path, mask_case.name),
+                    sprintf("%s/row5c-%s.err", tmp.path, mask_case.name));
+                assertEq(0, r.rc, sprintf("row5c %s rc=0; stderr=%s", mask_case.name, r.stderr));
+                assertRegex("ROW5C_OK", r.stdout, "row5c " + mask_case.name + ": add_module_parse_option_mask succeeded");
+            }
+        }
     }
 
     endThreadDataPreservesResourceExceptionTest() {
@@ -1440,9 +1520,30 @@ class FailingResource inherits AbstractThreadResource {
         self.sb = sb;
     }
     cleanup() {
-        # Leave a non-throwing scoped value on the retired list while throwing a thread-resource exception
+        # Runs inside end_thread_data()'s loop after TldHolder's destructor registers this resource:
+        # leaves a non-throwing scoped value on the retired list AND throws a resource exception into xsink,
+        # so round 2 of end_thread_data() enters drainRetiredScopedValues() while xsink holds S1-RESOURCE-ERR
         sb.callFunction(\"keep_one\");
         throw \"S1-RESOURCE-ERR\", \"resource cleanup failure must not be swallowed\";
+    }
+}
+
+our list<auto> keep_res = ();
+
+class TldHolder {
+    private {
+        Program sb;
+    }
+    constructor(Program sb) {
+        self.sb = sb;
+    }
+    destructor() {
+        # Set the thread resource while end_thread_data() releases thread-local data (after the initial
+        # end_thread_resources() pass), keeping a strong reference so the resource stays alive until cleanup(),
+        # so the exception lives in end_thread_data()'s xsink across rounds
+        FailingResource r(sb);
+        push keep_res, r;
+        set_thread_resource(r);
     }
 }
 
@@ -1455,15 +1556,17 @@ sb.parse(\"our auto g_h; sub keep_one() { g_h = new DataProvider::DataProviderDa
 int before = Option::HAVE_LIBRARY_DEBUGGING
     ? call_function(\"dbg_get_scoped_thread_value_retired_dtor_exceptions\")
     : 0;
-Counter started(1);
-background sub () {
-    FailingResource res(sb);
-    set_thread_resource(res);
-    started.dec();
+int bg_tid = background sub () {
+    save_thread_data({\"s1_tld_holder\": new TldHolder(sb)});
 }();
-started.waitForZero();
-# Give the background thread time to run end_thread_data() before reading the counter
-usleep(100ms);
+# Wait for the background thread itself to finish end_thread_data() and exit (not a fixed sleep)
+int t0 = clock_get_monotonic_us();
+while (inlist(bg_tid, thread_list())) {
+    if (clock_get_monotonic_us() - t0 > 10000000) {
+        throw \"TIMEOUT\", sprintf(\"background thread %%d did not exit\", bg_tid);
+    }
+    thread_yield();
+}
 int after = Option::HAVE_LIBRARY_DEBUGGING
     ? call_function(\"dbg_get_scoped_thread_value_retired_dtor_exceptions\")
     : 0;
