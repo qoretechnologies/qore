@@ -375,6 +375,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       flags; before, any integer other than \c 0 accepted all errors.  Use @ref True "True" to accept all of them, as
       \c 1 is a single flag; see @ref RestClient::rest_schema_loader_options() "rest_schema_loader_options()"
       (<a href="https://github.com/qoretechnologies/qore/issues/10153">issue 10153</a>)
+    - a request with a \c Content-Encoding header, given with the request or in the client's default headers, is sent
+      as given: its body is not compressed and the header is not changed; before, a body of more than
+      \c CompressionThreshold bytes was compressed again when the client had a send encoding
+      (<a href="https://github.com/qoretechnologies/qore/issues/10182">issue 10182</a>)
 
     @section restclientv2_35 RestClient v2.35
     - an error of a file that a copy of a client reads again gives the path as the option of the connection gives it, as
@@ -3722,6 +3726,13 @@ public hashdecl RestRequestContext {
         @since RestClient 2.24
     */
     *hash<auto> call_options;
+    #! @ref True if the caller gave a \c Content-Encoding header, @ref False if not; no value before the first attempt
+    /** Set when @ref RestClientIo::RestClientIo "RestClientIo" prepares the first attempt of a request and kept for
+        its repeats, whose headers can hold the \c Content-Encoding header that the client added itself.
+
+        @since RestClient 2.36
+    */
+    *bool content_encoding_given;
 }
 
 #! Composes an API endpoint or accepts an explicit origin-absolute target
@@ -6527,7 +6538,8 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         - \c content_encoding: for possible values, see @ref EncodingSupport; this sets the send encoding (if the
           \c "send_encoding" option is not set) and the requested response encoding (note that the
           @ref RestClient::RestClient "RestClient" class will only compress outgoing message bodies over
-          \c CompressionThreshold bytes in size)
+          \c CompressionThreshold bytes in size); a request with a \c Content-Encoding header, given with the request
+          or in \c headers, is sent as given, without compression by the client
         - \c data: a @ref RestClient::RestClient::DataSerializationOptions "data serialization option"; if not present defaults to
           \c "auto"
         - \c default_path: The default path to use for new connections if a path is not otherwise specified in the
@@ -6632,7 +6644,8 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         - \c send_encoding: a @ref EncodingSupport "send data encoding option" or the value \c "auto" which means
           to use automatic encoding; if not present defaults to no content-encoding on sent message bodies (note
           that the @ref RestClient::RestClient "RestClient" class will only compress outgoing message bodies over
-          \c CompressionThreshold bytes in size)
+          \c CompressionThreshold bytes in size); a request with a \c Content-Encoding header, given with the request
+          or in \c headers, is sent as given, without compression by the client
         - \c swagger: the path to a <a href="https://swagger.io/">Swagger 2.0</a> REST schema file for API
           validation; only used if \a validator not provided (see the @ref swaggerintro "Swagger" module)
         - \c swagger_base_path: in case a REST validator is used, the base path in the schema can be overridden
@@ -11960,11 +11973,22 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     && hdr{ct} !~ /boundary=/) {
                 hdr{ct} += ";charset=" + body.encoding();
             }
-            if (seh.ce && body.size() > CompressionThreshold) {
+            # a body with a Content-Encoding header of the caller's is sent as given
+            if (seh.ce && body.size() > CompressionThreshold && !hasContentEncoding(hdr)) {
                 hdr."Content-Encoding" = seh.ce;
                 body = seh.func(body);
             }
         }
+    }
+
+    #! Returns @ref True if the headers have a \c Content-Encoding header with a value, in any letter case
+    private:internal static bool hasContentEncoding(hash<auto> hdr) {
+        foreach hash<auto> h in (hdr.pairIterator()) {
+            if (exists h.value && h.key.lwr() == "content-encoding") {
+                return True;
+            }
+        }
+        return False;
     }
 
     #! sets up the path for the HTTP request URI
@@ -15151,7 +15175,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     - \c "connect_timeout": connection timeout to use in milliseconds
     - \c "content_encoding": this sets the send encoding (if the \c "send_encoding" option is not set) and the
       requested response encoding; for possible values, see
-      @ref RestClient::RestClient::EncodingSupport "EncodingSupport"
+      @ref RestClient::RestClient::EncodingSupport "EncodingSupport"; a request with a \c Content-Encoding header of
+      its own is sent as given
     - \c "data": see @ref RestClient::RestClient::DataSerializationOptions for possible values when used with the
       null REST schema validator; the default is \c "auto"
     - \c "error_passthru": if @ref True "True" then HTTP status codes indicating errors will not cause a
@@ -15210,7 +15235,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
       processed
     - \c "send_encoding": a @ref RestClient::RestClient::EncodingSupport "send data encoding option" or the value
       \c "auto" which means to use automatic encoding; if not present defaults to no content-encoding on sent
-      message bodies
+      message bodies; a request with a \c Content-Encoding header of its own is sent as given
     - \c "swagger": the path to a <a href="https://swagger.io/">Swagger 2.0</a> REST schema file for runtime API
       validation (see the @ref swaggerintro "Swagger" module); conflicts with \a validator
     - \c "swagger_base_path": in case a REST validator is used, the base path in the schema can be overridden

@@ -1,0 +1,616 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A request with a Content-Encoding header of the caller's, given with the request or in the default headers of the
+    client, is sent as given: RestClient and RestClientIo neither compress its body nor change the header, also when the
+    request is repeated.  A request without the header is compressed with the send encoding of the client if its body is
+    larger than CompressionThreshold (qoretechnologies/qore#10182).
+
+    The server records the Content-Encoding headers and the body of every request received.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires HttpClientStreamingIo
+
+%exec-class RequestContentEncodingTest
+
+#! The Negotiate token that the test clients send
+const FakeToken = "Negotiate ZmFrZS10b2tlbg==";
+
+#! The header of the signature of a signed request
+const SignatureHeader = "X-Test-Signature";
+
+#! A RestClient that answers a Negotiate challenge with a fixed token and gets a new token without a request
+class TestRestClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts) {
+    }
+
+    private *hash<auto> findNegotiateChallenge(hash<auto> response_headers) {
+        *string h = response_headers."www-authenticate";
+        if (h =~ /^Negotiate/) {
+            return {"header": h, "has_token": h != "Negotiate"};
+        }
+    }
+
+    private hash<auto> buildNegotiateClientAuthorization(*string www_authenticate_header, *auto gss_context) {
+        return {"authorization_header": FakeToken, "context": "fake-context"};
+    }
+
+    private bool needsRefresh(*hash<ExceptionInfo> ex, *hash<auto> info, *bool body_deserialized, auto body) {
+        return info."response-code" == 401;
+    }
+
+    private hash<auto> getNewTokenIntern(*reference<hash<auto>> info) {
+        return {};
+    }
+}
+
+#! A RestClientIo that answers a Negotiate challenge with a fixed token and gets a new token without a request
+class TestRestClientIo inherits RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private *hash<auto> findNegotiateChallenge(hash<auto> response_headers) {
+        *string h = response_headers."www-authenticate";
+        if (h =~ /^Negotiate/) {
+            return {"header": h, "has_token": h != "Negotiate"};
+        }
+    }
+
+    private hash<auto> buildNegotiateClientAuthorization(*string www_authenticate_header, *auto gss_context) {
+        return {"authorization_header": FakeToken, "context": "fake-context"};
+    }
+
+    private bool canRetryAuth() {
+        return True;
+    }
+
+    private hash<auto> getNewTokenIntern() {
+        return {};
+    }
+
+    private bool isBodyAuthError(hash<RestClient::RestResponseInfo> resp) {
+        return resp.body.typeCode() == NT_BINARY && resp.body.toString() == "expired";
+    }
+}
+
+#! An HTTP/1.1 server that records its requests and closes the connection after each response
+class RecordingServer {
+    public {
+        #! The limit of each wait of the server
+        const IoTimeout = 30s;
+
+        #! The responses
+        const Responses = {
+            "ok": "200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 2\r\n\r\nok",
+            "expired": "200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 7\r\n\r\nexpired",
+            "busy": "503 Service Unavailable\r\nContent-Length: 0\r\n\r\n",
+            "unauthorized": "401 Unauthorized\r\nContent-Length: 0\r\n\r\n",
+            "negotiate": "401 Unauthorized\r\nWWW-Authenticate: Negotiate\r\nContent-Length: 0\r\n\r\n",
+            "digest": "401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"test\", nonce=\"abc123\", qop=\"auth\", "
+                "algorithm=SHA-256\r\nContent-Length: 0\r\n\r\n",
+            "events": "200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: 1\n\n",
+        };
+
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Mutex m();
+        #! The names of the next responses; without one, "ok" is sent
+        list<string> answers = ();
+        list<hash<auto>> requests = ();
+        bool stopping = False;
+        Counter running(1);
+        Counter handlers();
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", "0", True);
+        if (listener.listen()) {
+            throw "SOCKET-LISTEN-ERROR", strerror(errno());
+        }
+        port = listener.getSocketInfo().port;
+        background serve();
+    }
+
+    destructor() {
+        stop();
+    }
+
+    #! Sets the responses to the next requests
+    setAnswers(list<string> l) {
+        AutoLock al(m);
+        answers = l;
+        requests = ();
+    }
+
+    #! Returns the requests received since the responses were set
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    stop() {
+        {
+            AutoLock al(m);
+            if (stopping) {
+                return;
+            }
+            stopping = True;
+        }
+        # the accept loop is ended with a connection
+        try {
+            Socket s();
+            s.connect(sprintf("127.0.0.1:%d", port));
+            s.close();
+        } catch () {
+        }
+        running.waitForZero();
+        handlers.waitForZero();
+        listener.close();
+    }
+
+    private bool isStopping() {
+        AutoLock al(m);
+        return stopping;
+    }
+
+    private serve() {
+        on_exit running.dec();
+        while (True) {
+            Socket client;
+            try {
+                client = listener.accept();
+            } catch () {
+                break;
+            }
+            if (isStopping()) {
+                client.close();
+                break;
+            }
+            if (TestConnectionCount::rejectForeign(client)) {
+                continue;
+            }
+            handlers.inc();
+            background handle(client);
+        }
+    }
+
+    private handle(Socket client) {
+        on_exit {
+            try { client.close(); } catch () {}
+            handlers.dec();
+        }
+        try {
+            string head;
+            while (head !~ /\r\n\r\n$/) {
+                head += client.recv(1, IoTimeout);
+            }
+            hash<auto> request = {"encodings": (), "signature": NOTHING, "body": binary()};
+            int len = 0;
+            foreach string line in (head.split("\r\n")) {
+                int pos = line.find(":");
+                if (pos <= 0) {
+                    continue;
+                }
+                string value = trim(line.substr(pos + 1));
+                switch (line.substr(0, pos).lwr()) {
+                    case "content-length":
+                        len = value.toInt();
+                        break;
+                    case "content-encoding":
+                        request.encodings += value;
+                        break;
+                    case "x-test-signature":
+                        request.signature = value;
+                        break;
+                }
+            }
+            if (len) {
+                request.body = client.recvBinary(len, IoTimeout);
+            }
+            string answer;
+            {
+                AutoLock al(m);
+                requests += request;
+                answer = (shift answers) ?? "ok";
+            }
+            client.send("HTTP/1.1 " + replace(Responses{answer}, "\r\n\r\n", "\r\nConnection: close\r\n\r\n"));
+        } catch (hash<ExceptionInfo> ex) {
+            # the client closed the connection
+        }
+    }
+}
+
+class EventObserver inherits Observer {
+    public {
+        Queue events();
+    }
+
+    update(string id, hash<auto> data) {
+        events.push(id);
+    }
+}
+
+class RequestContentEncodingTest inherits QUnit::Test {
+    private {
+        RecordingServer server();
+
+        #! The caller's data: larger than CompressionThreshold, also when it is compressed
+        binary plain;
+
+        #! The data compressed by the caller
+        binary packed;
+
+        const Clients = ("RestClient", "RestClientIo");
+        const Url = "http://%s127.0.0.1:%d";
+        const HeaderNames = ("Content-Encoding", "content-encoding", "CONTENT-ENCODING");
+        const Threshold = RestClient::RestClient::CompressionThreshold;
+    }
+
+    constructor() : Test("RequestContentEncodingTest", "1.0") {
+        # hexadecimal digits of hashes cannot be compressed to less than half of their size
+        string str;
+        for (int i = 0; i < 100; ++i) {
+            str += SHA256(i.toString());
+        }
+        plain = binary(str);
+        packed = gzip(plain);
+
+        addTestCase("the data of the tests", \dataTest());
+        addTestCase("a request with the header is sent as given", \headerTest());
+        addTestCase("the identity encoding is a header like any other", \identityTest());
+        addTestCase("a request without the header is compressed above the threshold", \thresholdTest());
+        addTestCase("a client without a send encoding", \noSendEncodingTest());
+        addTestCase("a header without a value is not a header", \noValueTest());
+        addTestCase("the header has precedence over the options of a call", \callOptionsTest());
+        addTestCase("a serialized body", \rawTest());
+        addTestCase("repeated requests of RestClient", \repeatsTest());
+        addTestCase("repeated requests of RestClientIo", \repeatsIoTest());
+        addTestCase("requests with a retry policy", \retryPolicyTest());
+        addTestCase("event streams", \eventStreamTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private AbstractRestClient getClient(string cls, *hash<auto> opts, *string user) {
+        hash<auto> client_opts = {
+            "url": sprintf(Url, user ?? "", server.port),
+            "data": "bin",
+            "send_encoding": "gzip",
+            "timeout": 30s,
+            "connect_timeout": 30s,
+        } + opts;
+        return cls == "RestClient"
+            ? new TestRestClient(client_opts)
+            : new TestRestClientIo(client_opts + {"http_version": "1.1"});
+    }
+
+    #! Makes requests and checks that the server received the given number of them, each with the expected data
+    /** @param label the description of the check
+        @param encoding the value of the only Content-Encoding header expected, or no value if none is expected
+        @param body the body expected; if \a compressed is True, after one gzip decompression
+        @param compressed True if the client compresses the body
+        @param answers the responses to the requests; one request is expected for each
+        @param request the code that makes the request
+    */
+    private check(string label, *string encoding, binary body, bool compressed, list<string> answers, code request) {
+        server.setAnswers(answers);
+        request();
+        list<hash<auto>> requests = server.getRequests();
+        assertEq(answers.size(), requests.size(), label + ": number of requests");
+        foreach hash<auto> r in (requests) {
+            string l = sprintf("%s: request %d", label, $# + 1);
+            assertEq(encoding ? (encoding,) : (), r.encodings, l + ": Content-Encoding");
+            binary received = r.body;
+            if (compressed) {
+                assertTrue(isGzip(received), l + ": compressed");
+                received = isGzip(received) ? gunzip_to_binary(received) : received;
+            }
+            # the data is compared without printing it
+            assertTrue(received == body, l + ": body");
+            if (r.signature) {
+                assertEq(SHA256(r.body), r.signature, l + ": the body sent was signed");
+            }
+        }
+    }
+
+    private static bool isGzip(binary b) {
+        return b.substr(0, 2) == <1f8b>;
+    }
+
+    private static string sign(hash<auto> info) {
+        return SHA256(info.body);
+    }
+
+    dataTest() {
+        assertGt(Threshold, plain.size());
+        assertGt(Threshold, packed.size());
+        assertFalse(isGzip(plain));
+        assertTrue(isGzip(packed));
+        assertFalse(isGzip(gunzip_to_binary(packed)));
+    }
+
+    headerTest() {
+        # the third value is not known to the clients
+        hash<string, binary> bodies = {"gzip": packed, "br": plain, "x-own": plain};
+        foreach string cls in (Clients) {
+            foreach string name in (HeaderNames) {
+                foreach hash<auto> b in (bodies.pairIterator()) {
+                    string label = sprintf("%s: %s: %s", cls, name, b.key);
+                    check(label + " in the request", b.key, b.value, False, ("ok",), sub () {
+                        getClient(cls).restDoRequest("POST", "/", b.value, {name: b.key});
+                    });
+                    check(label + " in the default headers", b.key, b.value, False, ("ok",), sub () {
+                        getClient(cls, {"headers": {name: b.key}}).restDoRequest("POST", "/", b.value);
+                    });
+                }
+            }
+            # a small body is not compressed by the client in any case
+            binary small = gzip(binary("small"));
+            check(cls + ": small body", "gzip", small, False, ("ok",), sub () {
+                getClient(cls).restDoRequest("POST", "/", small, {"Content-Encoding": "gzip"});
+            });
+            # the client does not compress data for a header given by the caller
+            check(cls + ": data not compressed", "gzip", plain, False, ("ok",), sub () {
+                getClient(cls).restDoRequest("POST", "/", plain, {"Content-Encoding": "gzip"});
+            });
+            # a string
+            check(cls + ": string", "x-own", plain, False, ("ok",), sub () {
+                getClient(cls, {"data": "text"}).restDoRequest("POST", "/", plain.toString(),
+                    {"Content-Encoding": "x-own"});
+            });
+            # a client used before for a request without the header, and after it
+            AbstractRestClient rest = getClient(cls);
+            foreach bool given in ((False, True, False)) {
+                check(sprintf("%s: same client, header given: %y", cls, given), "gzip", given ? packed : plain, !given,
+                    ("ok",), sub () {
+                        rest.restDoRequest("POST", "/", given ? packed : plain,
+                            given ? {"Content-Encoding": "gzip"} : NOTHING);
+                    });
+            }
+        }
+    }
+
+    identityTest() {
+        foreach string cls in (Clients) {
+            foreach string name in (HeaderNames) {
+                check(sprintf("%s: %s in the request", cls, name), "identity", plain, False, ("ok",), sub () {
+                    getClient(cls).restDoRequest("POST", "/", plain, {name: "identity"});
+                });
+                check(sprintf("%s: %s in the default headers", cls, name), "identity", plain, False, ("ok",), sub () {
+                    getClient(cls, {"headers": {name: "identity"}}).restDoRequest("POST", "/", plain);
+                });
+            }
+        }
+    }
+
+    thresholdTest() {
+        foreach string cls in (Clients) {
+            binary at = plain.substr(0, Threshold);
+            binary above = plain.substr(0, Threshold + 1);
+            check(cls + ": at the threshold", NOTHING, at, False, ("ok",), sub () {
+                getClient(cls).restDoRequest("POST", "/", at);
+            });
+            check(cls + ": above the threshold", "gzip", above, True, ("ok",), sub () {
+                getClient(cls).restDoRequest("POST", "/", above);
+            });
+            check(cls + ": above the threshold with other headers", "gzip", above, True, ("ok",), sub () {
+                getClient(cls, {"headers": {"X-Default": "1"}}).restDoRequest("POST", "/", above, {"X-Request": "1"});
+            });
+            check(cls + ": above the threshold with the header", "gzip", above, False, ("ok",), sub () {
+                getClient(cls).restDoRequest("POST", "/", above, {"Content-Encoding": "gzip"});
+            });
+        }
+    }
+
+    noSendEncodingTest() {
+        foreach string cls in (Clients) {
+            check(cls + ": with the header", "gzip", packed, False, ("ok",), sub () {
+                getClient(cls, {"send_encoding": NOTHING}).restDoRequest("POST", "/", packed,
+                    {"Content-Encoding": "gzip"});
+            });
+            check(cls + ": without the header", NOTHING, plain, False, ("ok",), sub () {
+                getClient(cls, {"send_encoding": NOTHING}).restDoRequest("POST", "/", plain);
+            });
+        }
+    }
+
+    noValueTest() {
+        foreach string cls in (Clients) {
+            check(cls + ": in the request", "gzip", plain, True, ("ok",), sub () {
+                getClient(cls).restDoRequest("POST", "/", plain, {"Content-Encoding": NOTHING});
+            });
+        }
+    }
+
+    callOptionsTest() {
+        foreach string opt in (("send_encoding", "content_encoding")) {
+            foreach *string client_encoding in ((NOTHING, "gzip")) {
+                string label = sprintf("%s, send encoding of the client: %y", opt, client_encoding);
+                hash<auto> opts = {"send_encoding": client_encoding};
+                check(label + ": header in the request", "gzip", packed, False, ("ok",), sub () {
+                    getClient("RestClientIo", opts).restDoRequestWithOptions("POST", "/", packed,
+                        {"Content-Encoding": "gzip"}, {opt: "gzip"});
+                });
+                check(label + ": header in the default headers", "gzip", packed, False, ("ok",), sub () {
+                    getClient("RestClientIo", opts + {"headers": {"content-encoding": "gzip"}})
+                        .restDoRequestWithOptions("POST", "/", packed, NOTHING, {opt: "gzip"});
+                });
+                check(label + ": no header", "gzip", plain, True, ("ok",), sub () {
+                    getClient("RestClientIo", opts).restDoRequestWithOptions("POST", "/", plain, NOTHING,
+                        {opt: "gzip"});
+                });
+                check(label + ": no header, identity", NOTHING, plain, False, ("ok",), sub () {
+                    getClient("RestClientIo", opts).restDoRequestWithOptions("POST", "/", plain, NOTHING,
+                        {opt: "identity"});
+                });
+            }
+        }
+    }
+
+    rawTest() {
+        hash<auto> hdr = {"Content-Type": "application/octet-stream"};
+        foreach string cls in (Clients) {
+            foreach string name in (HeaderNames) {
+                check(sprintf("%s: %s", cls, name), "gzip", packed, False, ("ok",), sub () {
+                    getClient(cls).restDoRawRequest("POST", "/", packed, hdr + {name: "gzip"});
+                });
+            }
+        }
+        # without the header, RestClientIo compresses the body and RestClient does not
+        check("RestClient: no header", NOTHING, plain, False, ("ok",), sub () {
+            getClient("RestClient").restDoRawRequest("POST", "/", plain, hdr);
+        });
+        check("RestClientIo: no header", "gzip", plain, True, ("ok",), sub () {
+            getClient("RestClientIo").restDoRawRequest("POST", "/", plain, hdr);
+        });
+    }
+
+    #! Checks repeated requests without the header, with it in the request and in the client's default headers
+    /** @param request the code that makes the request, called with the client, the body and the headers of the request
+    */
+    private checkRepeats(string label, string cls, list<string> answers, code request) {
+        hash<auto> opts;
+        *string user;
+        if (inlist("negotiate", answers)) {
+            opts = {"negotiate_auth": True, "negotiate_service_principal": "HTTP/localhost@EXAMPLE.COM"};
+        } else if (inlist("digest", answers)) {
+            user = "user:pass@";
+        }
+        label = sprintf("%s: %s: %s", cls, label, answers.join(", "));
+        check(label + ": no header", "gzip", plain, True, answers, sub () {
+            request(getClient(cls, opts, user), plain);
+        });
+        foreach string name in (("Content-Encoding", "content-encoding")) {
+            check(sprintf("%s: %s in the request", label, name), "gzip", packed, False, answers, sub () {
+                request(getClient(cls, opts, user), packed, {name: "gzip"});
+            });
+            check(sprintf("%s: %s in the default headers", label, name), "gzip", packed, False, answers, sub () {
+                request(getClient(cls, opts + {"headers": {name: "gzip"}}, user), packed);
+            });
+        }
+        check(label + ": identity", "identity", plain, False, answers, sub () {
+            request(getClient(cls, opts, user), plain, {"Content-Encoding": "identity"});
+        });
+    }
+
+    #! Drives an operation to its end
+    private static drive(AbstractPollOperation op) {
+        date end = now_us() + 60s;
+        while (!op.goalReached()) {
+            if (now_us() > end) {
+                throw "TEST-TIMEOUT", "the operation did not end";
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (!info) {
+                break;
+            }
+            Socket::poll((info,), 1s);
+        }
+    }
+
+    repeatsTest() {
+        foreach list<string> answers in ((("digest", "ok"), ("negotiate", "ok"), ("unauthorized", "ok"),
+            ("negotiate", "unauthorized", "ok"))) {
+            checkRepeats("request", "RestClient", answers, sub (RestClient rest, binary body, *hash<auto> hdr) {
+                rest.restDoRequest("POST", "/", body, hdr);
+            });
+            checkRepeats("signed", "RestClient", answers, sub (RestClient rest, binary body, *hash<auto> hdr) {
+                rest.doSignedRequest(SignatureHeader, \sign(), "POST", "/", body, NOTHING, True, hdr);
+            });
+        }
+        checkRepeats("polling", "RestClient", ("negotiate", "ok"),
+            sub (RestClient rest, binary body, *hash<auto> hdr) {
+                drive(rest.startPollPost("/", body, hdr));
+            });
+    }
+
+    repeatsIoTest() {
+        foreach list<string> answers in ((("digest", "ok"), ("negotiate", "ok"), ("unauthorized", "ok"),
+            ("expired", "ok"), ("negotiate", "unauthorized", "ok"), ("unauthorized", "expired", "ok"))) {
+            checkRepeats("request", "RestClientIo", answers, sub (RestClientIo rest, binary body, *hash<auto> hdr) {
+                rest.restDoRequest("POST", "/", body, hdr);
+            });
+            checkRepeats("raw", "RestClientIo", answers, sub (RestClientIo rest, binary body, *hash<auto> hdr) {
+                rest.restDoRawRequest("POST", "/", body, {"Content-Type": "application/octet-stream"} + hdr);
+            });
+            # signed requests do not answer a Digest challenge
+            if (!inlist("digest", answers)) {
+                checkRepeats("signed", "RestClientIo", answers,
+                    sub (RestClientIo rest, binary body, *hash<auto> hdr) {
+                        rest.doSignedRequest(SignatureHeader, \sign(), "POST", "/", body, hdr);
+                    });
+            }
+        }
+        # asynchronous requests answer the challenges
+        foreach list<string> answers in ((("digest", "ok"), ("negotiate", "ok"))) {
+            checkRepeats("asynchronous", "RestClientIo", answers,
+                sub (RestClientIo rest, binary body, *hash<auto> hdr) {
+                    rest.restDoRequestAsync("POST", "/", body, hdr).get(60s);
+                });
+            checkRepeats("polling", "RestClientIo", answers, sub (RestClientIo rest, binary body, *hash<auto> hdr) {
+                drive(rest.startPollRequest("POST", "/", body, hdr));
+            });
+            checkRepeats("signed asynchronous", "RestClientIo", answers,
+                sub (RestClientIo rest, binary body, *hash<auto> hdr) {
+                    rest.doSignedRequestAsync(SignatureHeader, \sign(), "POST", "/", body, hdr).get(60s);
+                });
+        }
+    }
+
+    retryPolicyTest() {
+        checkRepeats("retry policy", "RestClientIo", ("busy", "busy", "ok"),
+            sub (RestClientIo rest, binary body, *hash<auto> hdr) {
+                RestClientIo::RestRetryPolicy policy(<RestClientIo::RestRetryOptions>{
+                    "max_retries": 2,
+                    "retry_max_delay": 0,
+                });
+                rest.restDoRequestWithRetry("POST", "/", body, hdr, policy);
+            });
+    }
+
+    eventStreamTest() {
+        checkRepeats("event stream", "RestClientIo", ("negotiate", "events"),
+            sub (RestClientIo rest, binary body, *hash<auto> hdr) {
+                HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("POST", "/", body, hdr);
+                EventObserver observer();
+                obs.registerObserver(observer);
+                obs.observersReady();
+                on_exit obs.stopEvents();
+                assertEq(HttpClientStreamingIo::EVENT_SSE_CONNECTED, observer.events.get(60s));
+            });
+    }
+}
