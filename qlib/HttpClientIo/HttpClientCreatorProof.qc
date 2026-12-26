@@ -131,6 +131,17 @@ public final class HttpClientOwnerIdentity {
         return !caller || caller.library || (caller.restricted && exists caller."module");
     }
 
+    #! Returns @ref True if the calling code is that of a module that restricted code loaded by its path (qore#9992)
+    /** Such code has the ID of the code that called it, also if that is trusted code; see hasCallersId().  It is not
+        the code of a library module that serves restricted code, for which hasCallersId() can be @ref True as well.
+        A module that code restricted only by parse options loaded cannot be told apart from it while the code of a
+        sandbox calls, so it is treated in the same way then
+    */
+    private:internal static bool isRestrictedModule() {
+        *hash<ImmediateCallerInfo> caller = HttpClientOwnerIdentity::getCallerPastLibrary();
+        return caller && caller.restricted && !caller.library && exists caller."module";
+    }
+
     #! Returns @ref True if the other object is the identity of the same code (qore#9992)
     /** @since HttpClientIo 1.26
     */
@@ -154,8 +165,8 @@ public final class HttpClientOwnerIdentity {
         @param acts @ref False if a thread without a caller must not act for the calling code
 
         @return
-        - the calling code, if it is the only code that takes part; if it is the code of a sandbox, a thread without a
-          caller does not act for it (see @ref getActingProgramId())
+        - the calling code, if it is the only code that takes part; if it is the code of a sandbox, or of a module that
+          such code loaded, a thread without a caller does not act for it (see @ref getActingProgramId())
         - an identity without a %Program that takes rights away with @ref callLimited(), if restricted code takes part
           as well
         - @ref nothing if the request was made by other code and all of it is trusted, or if no restricted code takes
@@ -188,8 +199,10 @@ public final class HttpClientOwnerIdentity {
         }
         if (same) {
             # sandboxed code also owns the clients that a connection of other code makes for it, with the target and the
-            # login of that connection: a thread without a caller does not act for it
-            rv.acts = acts && !(SandboxManager::isRestricted() && SandboxManager::isCallingCodeSandboxed());
+            # login of that connection: a thread without a caller does not act for it, nor for the code of a module that
+            # sandboxed code loaded, which has the ID of the trusted code that called it
+            rv.acts = acts && !(SandboxManager::isRestricted() && (SandboxManager::isCallingCodeSandboxed()
+                || HttpClientOwnerIdentity::isRestrictedModule()));
             return rv;
         }
         if (!limited) {

@@ -173,10 +173,11 @@ calls: a callback or another method that runs in it and calls that manager would
 the call is made by a method that a trusted subclass can override, `RestClientIoStarterScope` hands the identity over,
 and the method takes it once, for its own calls. Code that is known gets no rights from either scope.
 
-The scope gives no rights to the code of a sandboxed Program, unless its sandbox trusts it and no other
-sandbox governs the start of the request (`getStarter()`). Such code also owns the client that a connection of other
-code makes for it, but the target and the login of that client are those of the connection, so an I/O thread continues
-its requests only at the origin of the client.
+The scope gives no rights to the code of a sandboxed Program, unless its sandbox trusts it and no other sandbox governs
+the start of the request (`getStarter()`). Such code also owns the client that a connection of other code makes for it,
+but the target and the login of that client are those of the connection, so an I/O thread continues its requests only
+at the origin of the client. The same holds for the code of a module that a sandboxed Program loaded by its path, also
+when trusted code calls it: such code has the ID of its caller.
 
 Code that starts or continues a request does not choose it: another Program can have made the operation, its client or a
 client that this one is a copy of, or can declare the class of one of them, whose methods can give any connection

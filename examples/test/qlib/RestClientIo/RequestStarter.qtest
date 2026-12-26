@@ -57,6 +57,8 @@ class GateHandler inherits AbstractHttpRequestHandler {
         *string redirect;
         #! a request waits for an entry before its answer
         Queue gate();
+        #! an entry for each request that has arrived at the gate
+        Queue arrived();
         #! the number of requests for the versions of the API
         int versions = 0;
         #! the login of each request that was redirected here: False for none
@@ -69,6 +71,7 @@ class GateHandler inherits AbstractHttpRequestHandler {
             moved.push(hdr.authorization ?? False);
         }
         if (hdr.path =~ /x$/) {
+            arrived.push(True);
             gate.get(30s);
             return makeResponse(307, "", {"Location": redirect + "/moved"});
         }
@@ -393,6 +396,9 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
 
     #! the status code, or the error
     private string result(code get) {
+        # a request that was refused before it was sent leaves its entry: the server would answer the next one at once,
+        # while the thread that starts it still goes on
+        on_exit handler.gate.clear();
         try {
             return "status " + get();
         } catch (hash<ExceptionInfo> ex) {
@@ -430,6 +436,8 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
     */
     private string gated(code start_request) {
         handler.moved = new Queue();
+        # an entry that is left over would let the server answer at once, while the starting thread still goes on
+        handler.gate.clear();
         return result(auto sub () {
             code wait = start_request();
             handler.gate.push(True);
@@ -522,7 +530,10 @@ auto sub direct(object o, string method, softlist<auto> args) { return call_obje
                     : auto sub (object o, string m, softlist<auto> args) {
                         return p.callFunction("direct", o, m, args);
                     };
+                handler.arrived.clear();
                 code get = start(rest, call, kind);
+                # an I/O thread can send the request after start() has returned
+                handler.arrived.get(30s);
                 rest.on = True;
                 handler.gate.push(True);
                 assertRegex(Refused, result(get), label);
@@ -696,6 +707,27 @@ auto sub poll(object rest, string url) {
             return streamStatus(obs, observer);
         }), "started event stream");
         assertFalse(connected(mgr, own_url));
+
+        # the owner calls that module's code, which starts the request of the owner's client: an I/O thread does not act
+        # for the owner then
+        RestClientIo::RestClientIo own = client();
+        mgr = own.getConnectionManager();
+        code by_module = auto sub (object o, string m, softlist<auto> args) { return maker.call(o, m, args); };
+        foreach string kind in (("request", "event stream")) {
+            checkStays(gated(code sub () { return start(own, by_module, kind); }), "module: " + kind);
+            checkFollows(gated(code sub () { return start(own, call, kind); }), "owner: " + kind);
+        }
+        checkStays(gated(code sub () {
+            object f = maker.call(maker.operation(mgr, url + "/x"), "startAsync", ());
+            return auto sub () { return f.get(30s).status_code; };
+        }), "module: operation");
+        checkStays(gated(code sub () {
+            code c = maker.closure(own, "/x");
+            object f = c();
+            return auto sub () { return f.get(30s).status_code; };
+        }), "module: closure");
+        # a request without a redirect works
+        assertEq("status 200", result(auto sub () { return start(own, by_module, "request", "/ok")(); }), "module");
     }
 
     ownerServes() {
