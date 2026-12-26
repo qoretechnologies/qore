@@ -1560,8 +1560,22 @@ string sub host_retargeted_ws(object wsc, string url) {
         string quoted = "'" + replace(dir.path, "'", "'\\''") + "'";
         assertEq(0, system("cd " + quoted + " && openssl req -new -x509 -newkey rsa:2048 -nodes "
             + "-subj /CN=fixture -days 1 -keyout client.key -out client.pem >/dev/null 2>&1"));
+        # Hold the matching UDP port so no parallel test's QUIC server can bind it (issue #10021)
+        RefusedUdpPort udp4("127.0.0.1", AF_INET);
+        on_exit udp4.close();
+        *RefusedUdpPort udp6;
+        if (hasIpv6Loopback()) {
+            try {
+                udp6 = new RefusedUdpPort("::1", udp4.port, AF_INET6);
+            } catch (hash<ExceptionInfo> ex) {
+                # IPv6 loopback UDP port busy; 127.0.0.1 is still held
+            }
+        }
+        on_exit if (udp6) {
+            udp6.close();
+        }
         Process srv(node_bin, (get_script_dir() + "/../../../qlib/WebSocketClient/http2-no-connect-protocol-server.js",
-            dir.path + "/cert.pem", dir.path + "/key.pem", dir.path + "/client.pem"));
+            dir.path + "/cert.pem", dir.path + "/key.pem", dir.path + "/client.pem", string(udp4.port)));
         on_exit {
             if (srv.running()) {
                 srv.terminate();

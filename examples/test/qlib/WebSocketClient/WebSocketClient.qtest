@@ -20,6 +20,7 @@
 %requires WebSocketClient
 %requires AsyncSocketIo
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class WebSocketClientTest
 
@@ -143,6 +144,9 @@ class WebSocketClientTest inherits QUnit::Test {
         hash<auto> linfo;
         # listener info (HTTPS with HTTP/2)
         *hash<auto> h2info;
+        *TcpOnlyHttpsListenerGuard h2_guard;
+        *RefusedUdpPort ext_udp_guard;
+        *RefusedUdpPort fb_udp_guard;
 
         Logger logger;
 
@@ -235,7 +239,7 @@ class WebSocketClientTest inherits QUnit::Test {
         try {
             SSLCertificate cert(CertPem);
             SSLPrivateKey key(KeyPem);
-            h2info = mServer.addListener(<HttpListenerOptionInfo>{
+            h2_guard = new TcpOnlyHttpsListenerGuard(mServer, <HttpListenerOptionInfo>{
                 "node": "127.0.0.1",
                 "service": 0,
                 "cert": cert,
@@ -243,6 +247,7 @@ class WebSocketClientTest inherits QUnit::Test {
                 "http_version": "auto",
                 "enable_h3": False,
             });
+            h2info = h2_guard.listener_info;
         } catch (hash<ExceptionInfo> ex) {
             # SSL might not be available
         }
@@ -250,6 +255,7 @@ class WebSocketClientTest inherits QUnit::Test {
         set_return_value(main());
 
         mServer.stop();
+        delete h2_guard;
         # Stop the global async I/O controller's ThreadPool to allow clean exit
         AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
         ctrl.stopClear();
@@ -378,9 +384,10 @@ class WebSocketClientTest inherits QUnit::Test {
         ext_log = ext_dir.path + DirSep + "server.log";
         ext_pidfile = ext_dir.path + DirSep + "server.pid";
 
-        # Pass port 0 so the server binds an ephemeral port directly and reports it on READY
-        string cmd = sprintf("%s %s 0 %s %s > %s 2>&1 & echo $! > %s",
-            node_bin, script, ext_cert, ext_key, ext_log, ext_pidfile);
+        # Hold the matching UDP port so no parallel test's QUIC server can bind it (issue #10021)
+        ext_udp_guard = new RefusedUdpPort("127.0.0.1", AF_INET);
+        string cmd = sprintf("%s %s %d %s %s > %s 2>&1 & echo $! > %s",
+            node_bin, script, ext_udp_guard.port, ext_cert, ext_key, ext_log, ext_pidfile);
         if (m_options.verbose > 2) {
             @debug {
                 date now = now_us();
@@ -417,6 +424,7 @@ class WebSocketClientTest inherits QUnit::Test {
         # removes the server's files
         remove ext_dir;
         remove ext_h2info;
+        delete ext_udp_guard;
     }
 
     # Starts a node server that negotiates HTTP/2 via ALPN but does NOT support
@@ -445,9 +453,10 @@ class WebSocketClientTest inherits QUnit::Test {
         fb_log = fb_dir.path + DirSep + "server.log";
         fb_pidfile = fb_dir.path + DirSep + "server.pid";
 
-        # Pass port 0 so the server binds an ephemeral port directly and reports it on READY
-        string cmd = sprintf("%s %s 0 %s %s > %s 2>&1 & echo $! > %s",
-            node_bin, script, fb_cert, fb_key, fb_log, fb_pidfile);
+        # Hold the matching UDP port so no parallel test's QUIC server can bind it (issue #10021)
+        fb_udp_guard = new RefusedUdpPort("127.0.0.1", AF_INET);
+        string cmd = sprintf("%s %s %d %s %s > %s 2>&1 & echo $! > %s",
+            node_bin, script, fb_udp_guard.port, fb_cert, fb_key, fb_log, fb_pidfile);
         int rc = system(cmd);
         if (rc != 0) {
             throw "EXTERNAL-SERVER-ERROR",
@@ -475,6 +484,7 @@ class WebSocketClientTest inherits QUnit::Test {
         # removes the server's files
         remove fb_dir;
         remove fb_info;
+        delete fb_udp_guard;
     }
 
     # Regression test: in the default "auto" HTTP-version mode, a wss:// server

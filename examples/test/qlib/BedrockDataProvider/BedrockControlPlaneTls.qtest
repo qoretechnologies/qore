@@ -37,6 +37,7 @@
 %requires BedrockDataProvider
 %requires ../../TestCertificates.qm
 %requires ../../ServiceTlsTestPki.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class BedrockControlPlaneTlsTest
 
@@ -839,13 +840,15 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             delete server;
         }
         server.setDefaultHandler("all", handler);
-        int mtls_port = add_loopback_listeners(server, {
+        LoopbackTcpOnlyListenerGuard mtls_guard(server, <HttpListenerOptionInfo>{
             "cert": new SSLCertificate(pki.localhost_cert),
             "key": new SSLPrivateKey(pki.localhost_key),
             "get_remote_certs": True,
             "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
             "enable_h3": False,
         });
+        on_exit mtls_guard.close();
+        int mtls_port = mtls_guard.port;
         string mtls_url = sprintf("https://localhost:%d", mtls_port);
 
         Program p(PO_NO_CHILD_PO_RESTRICTIONS);
@@ -933,13 +936,15 @@ class BedrockControlPlaneTlsTest inherits QUnit::Test {
             delete server;
         }
         server.setDefaultHandler("all", handler);
-        int port = add_loopback_listeners(server, {
+        LoopbackTcpOnlyListenerGuard mtls_guard(server, <HttpListenerOptionInfo>{
             "cert": new SSLCertificate(pki.localhost_cert),
             "key": new SSLPrivateKey(pki.localhost_key),
             "get_remote_certs": True,
             "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
             "enable_h3": False,
         });
+        on_exit mtls_guard.close();
+        int port = mtls_guard.port;
         string control_url = sprintf("https://localhost:%d", port);
         hash<auto> opts = AwsOpts + {
             "url": ep.trusted.url,

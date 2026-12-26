@@ -62,15 +62,23 @@ class HttpClientH3UpgradeConcurrentTest inherits QUnit::Test {
         HttpServer hs(<HttpServerOptionInfo>{});
         hs.setDefaultHandler("hold", h);
         hs.waitForAsyncIo();
-        int port = hs.addListener(<HttpListenerOptionInfo>{
+        hash<HttpListenerOptionInfo> lopts = <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(TestCertificates::CertPem),
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
             "enable_h3": h3,
-        }).port;
+        };
+        *TcpOnlyHttpsListenerGuard udp_guard;
+        int port;
+        if (h3) {
+            port = hs.addListener(lopts).port;
+        } else {
+            udp_guard = new TcpOnlyHttpsListenerGuard(hs, lopts);
+            port = udp_guard.port;
+        }
         hs.waitForAsyncIo();
-        return {"server": hs, "url": sprintf("https://127.0.0.1:%d", port)};
+        return {"server": hs, "udp_guard": udp_guard, "url": sprintf("https://127.0.0.1:%d", port)};
     }
 
     private HTTPClient getClient(string url) {
