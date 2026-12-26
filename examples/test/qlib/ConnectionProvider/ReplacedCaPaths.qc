@@ -7,16 +7,25 @@
 
 #! CA certificates whose paths were given with variables verify a server for the host and for governed code alike
 /** The environment variables are replaced with the values of the environment that the process started with, so the
-    requests are in replaced-ca-paths/replaced-ca-paths.q, which is run in each execution mode.
+    requests are in programs in replaced-ca-paths.  Each program is run in ast and ir mode and in one of the two native
+    modes: with the settings of ExecModeHarness both compile a function when it is called first, and most of the time
+    of a native run is spent on the compilation of the modules.
 */
 public class ReplacedCaPathsBase inherits QUnit::Test {
     public {
         #! the part of the cases that this test runs (see addPartCase())
         int part;
 
-        #! The results of lent-ca-paths.q: 124 methods of 20 connections with 4 sets of locations, for 9 callers, and 98
-        #! of them with 8 other sets of locations, for 5 callers
-        const LentCount = 9 * 4 * 124 + 5 * 8 * 98;
+        #! The number of results of lent-ca-paths.q for each argument
+        /** All connections: 124 methods of 20 connections with 4 sets of locations, for 6 callers with a sandbox and 3
+            without one, and 98 of them with 8 other sets of locations, for 2 and 3 callers.  Selected: 74 methods of 12
+            connections with 3 sets of locations, for 6 callers, and 14 of 3 connections with 4 other sets, for 5.
+        */
+        const LentCounts = {
+            "governed": 6 * 4 * 124 + 2 * 8 * 98,
+            "other": 3 * 4 * 124 + 3 * 8 * 98,
+            "selected": 6 * 3 * 74 + 5 * 4 * 14,
+        };
 
         #! The locations that verify the server for code that a sandbox governs
         const Accepted = (
@@ -43,11 +52,15 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
     */
     constructor(string name, int part) : QUnit::Test(name, "1.0") {
         self.part = part;
-        addPartCase(1, "requests in each execution mode", \testExecModes());
-        addPartCase(2, "ast, ir: clients that code creates with a connection that it was lent", \testLent(),
-            (("ast", "ir"),));
-        addPartCase(3, "jit, tiered: clients that code creates with a connection that it was lent", \testLent(),
-            (("jit", "tiered"),));
+        addPartCase(1, "ast, ir, jit: requests", \testExecModes());
+        # every client in ir mode, and each kind of caller, connection and location in the other modes
+        addPartCase(2, "ir: clients that code in a sandbox creates with a connection that it was lent", \testLent(),
+            ("governed", ("ir",)));
+        addPartCase(3, "ir: clients that other code creates with a connection that it was lent", \testLent(),
+            ("other", ("ir",)));
+        addPartCase(4, "ast: selected clients of a connection that was lent", \testLent(), ("selected", ("ast",)));
+        addPartCase(5, "tiered: selected clients of a connection that was lent", \testLent(),
+            ("selected", ("tiered",)));
         # runs the cases after they are all added
         set_return_value(main());
     }
@@ -64,7 +77,7 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
             testSkip(reason);
         }
         TmpDir tmp();
-        foreach string mode in (ExecModeHarness::ExecModes) {
+        foreach string mode in (("ast", "ir", "jit")) {
             string dir = tmp.path + "/" + mode;
             string out = runProgram("replaced-ca-paths.q", mode, dir);
             int count = 0;
@@ -111,17 +124,20 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
     }
 
     #! runs a program with a new directory for its certificates and returns its output
-    private string runProgram(string program, string mode, string dir) {
+    private string runProgram(string program, string mode, string dir, string arg = "") {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         mkdir_ex(dir, 0700);
         return ExecModeHarness::run(sprintf("env TEST_CA_DIR='%s' LD_LIBRARY_PATH='%s' DYLD_LIBRARY_PATH='%s' '%s' "
-            "-b --enable-debug --exec-mode=%s '%s/replaced-ca-paths/%s'", dir, libqore_dir, libqore_dir, qore_bin,
-            mode, get_script_dir(), program), ExecModeHarness::NativeCheck::None);
+            "-b --enable-debug --exec-mode=%s '%s/replaced-ca-paths/%s' %s", dir, libqore_dir, libqore_dir, qore_bin,
+            mode, get_script_dir(), program, arg), ExecModeHarness::NativeCheck::None);
     }
 
     #! compares the clients of a connection whose paths have a variable with those of the same paths written out
-    testLent(list<string> modes) {
+    /** @param calls the calls that lent-ca-paths.q makes
+        @param modes the execution modes
+    */
+    testLent(string calls, list<string> modes) {
         if (*string reason = ServiceTlsPki::unavailable()) {
             testSkip(reason);
         }
@@ -129,7 +145,7 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
         foreach string mode in (modes) {
             string dir = tmp.path + "/" + mode;
             int count = 0;
-            foreach string line in (runProgram("lent-ca-paths.q", mode, dir).split("\n")) {
+            foreach string line in (runProgram("lent-ca-paths.q", mode, dir, calls).split("\n")) {
                 if (!line.val()) {
                     continue;
                 }
@@ -195,7 +211,7 @@ public class ReplacedCaPathsBase inherits QUnit::Test {
                 assertEq(written.split(":")[0], error.split(":")[0],
                     sprintf("%s: %s; written out: %s", label, error, written));
             }
-            assertEq(LentCount, count, mode + ": result count");
+            assertEq(LentCounts{calls}, count, mode + ": result count");
         }
     }
 

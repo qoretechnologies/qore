@@ -18,7 +18,7 @@
 
 %exec-class ReplacedCaPathsPart2
 
-#! runs part 2 of 3 of the cases of ReplacedCaPathsBase: the clients of a lent connection in ast and ir mode
+#! runs part 2 of 5 of the cases of ReplacedCaPathsBase: clients that code in a sandbox creates with a lent connection
 class ReplacedCaPathsPart2 inherits ReplacedCaPathsBase {
     constructor() : ReplacedCaPathsBase("ReplacedCaPathsPart2", 2) {
     }

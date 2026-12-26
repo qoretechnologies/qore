@@ -17,11 +17,20 @@
 
 #! The error of a file gives the path as the caller wrote it to code that may not receive the values of the host
 /** The environment variables are replaced with the values of the environment that the process started with, so the
-    checks are in replaced-path-errors/replaced-path-errors.qr, which is run in each execution mode with an invented
-    value.  Code of the host that no sandbox governs gets the path that was used, as before.
+    checks are in programs in replaced-path-errors, which are run with an invented value.  Code of the host that no
+    sandbox governs gets the path that was used, as before.
 */
 public class ReplacedPathErrorsTest inherits QUnit::Test {
     public {
+        #! the execution modes of replaced-path-errors.qr
+        /** Each program is run in one of the two native modes: with the settings of ExecModeHarness both compile a
+            function when it is called first, and most of the time of a native run is spent on the compilation of the
+            modules
+        */
+        const Modes = ("ast", "ir", "jit");
+        #! the execution modes of the two smaller programs
+        const SmallModes = ("ast", "ir", "tiered");
+
         const Denied = "FILESYSTEM-ACCESS-DENIED";
         const DeniedText = "access is not permitted by the security policy";
         const DeniedPath = "denied by security policy (path is in denied list)";
@@ -100,7 +109,7 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
     constructor() : Test("ReplacedPathErrors", "1.0", \ARGV) {
         qore_bin = TestInterpreter::qore_interpreter();
         libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
-        addTestCase("errors of files in each execution mode", \testExecModes());
+        addTestCase("errors of files", \testExecModes());
         addTestCase("files of a connection that was lent", \testLentConnections());
         addTestCase("older file data provider", \testOlderFileDataProvider());
         set_return_value(main());
@@ -115,7 +124,7 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
             File f();
             f.open2(real + "/f", O_CREAT | O_WRONLY, 0600);
         }
-        foreach string mode in (ExecModeHarness::ExecModes) {
+        foreach string mode in (SmallModes) {
             string out = ExecModeHarness::run(sprintf("env TEST_REAL=%s LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s -b "
                 "--enable-debug --exec-mode=%s %s", quote(real), quote(libqore_dir), quote(libqore_dir),
                 quote(qore_bin), mode, quote(get_script_dir() + "/replaced-path-errors/lent-path-errors.q")),
@@ -161,7 +170,7 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
             f.write(replace(File::readTextFile(source + "/" + name), "setRootExpanded", "olderVersion"));
         }
         mkdir_ex(tmp.path + "/inventedvalue77", 0700);
-        foreach string mode in (ExecModeHarness::ExecModes) {
+        foreach string mode in (SmallModes) {
             string out = ExecModeHarness::run(sprintf("env TEST_NAME=inventedvalue77 TEST_DIR=%s LD_LIBRARY_PATH=%s "
                 "DYLD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s", quote(tmp.path), quote(libqore_dir),
                 quote(libqore_dir), quote(qore_bin), mode,
@@ -194,7 +203,7 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
         symlink("/etc", real + "/outside");
         symlink(real + "/none", real + "/dangling");
         *string first;
-        foreach string mode in (ExecModeHarness::ExecModes) {
+        foreach string mode in (Modes) {
             string out = ExecModeHarness::run(sprintf("env TEST_DIR=/no-such/inventedvalue77 "
                 "TEST_REAL=%s TEST_NAME=inventedvalue77 TEST_DOT=./inventedvalue77 TEST_HOST=plain-name.onion "
                 "TEST_WORD=127.0.0.1 TEST_ERROR=error TEST_CYCLE='zz$TEST_CYCLE' TEST_PLAIN=%s "

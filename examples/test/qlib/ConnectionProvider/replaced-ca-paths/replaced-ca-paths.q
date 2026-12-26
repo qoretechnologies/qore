@@ -3,11 +3,11 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# Run by the ReplacedCaPaths-*.qtest tests: prints one "caller|files|case|error" line per request to a TLS
-# server on the loopback interface, and then one "caller|same|locations|error|error with the paths written out" line for each pair of requests
-# with the same CA certificates; the cases "redirect" send the request to an HTTP server that redirects to the TLS
-# server, and the cases "WebSocket" connect a second time after the file was removed.  TEST_CA_DIR is an empty
-# directory, where the program creates the certificates
+# Run by the ReplacedCaPaths-*.qtest tests: prints one "caller|files|case|error" line per request to a TLS server on
+# the loopback interface, and then one "caller|same|locations|error|error with the paths written out" line for each
+# pair of requests with the same CA certificates; the cases "redirect" send the request to an HTTP server that
+# redirects to the TLS server, and the cases "WebSocket" connect a second time after the file was removed.  TEST_CA_DIR
+# is an empty directory, where the program creates the certificates
 
 %modern
 %no-child-restrictions
