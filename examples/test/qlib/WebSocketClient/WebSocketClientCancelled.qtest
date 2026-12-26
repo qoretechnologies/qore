@@ -28,6 +28,16 @@ class WaitingClient inherits WebSocketClient {
         bool wait_published;
         #! wait before the next automatic reconnect
         bool wait_reconnect;
+        #! where the thread is cancelled without raising the exception there; see cancelHere()
+        string place = "";
+        #! ends the wait in cancelHere() when the cancellation is deferred there
+        Counter go(1);
+        #! send a message before the connection is reported open
+        bool send_early;
+        #! report the open event in the queue
+        bool log_open;
+        #! the thread of the last delivery
+        int delivering_tid = 0;
         #! gets a value for each delivery that is scheduled, if set
         *Queue scheduled;
         #! gets the open and closed events and the messages
@@ -58,6 +68,8 @@ class WaitingClient inherits WebSocketClient {
     }
 
     private closingConnection() {
+        # takes a lock, as a callback may, which a cancelled thread does not get
+        getEventConnectionId();
         events.push("closed");
         if (wait_closed) {
             wait_closed = False;
@@ -83,6 +95,9 @@ class WaitingClient inherits WebSocketClient {
     }
 
     private scheduleDelivery(WscConnection c) {
+        if (gettid() == delivering_tid) {
+            cancelHere("schedule");
+        }
         WebSocketClient::scheduleDelivery(c);
         if (scheduled) {
             scheduled.push(True);
@@ -92,6 +107,58 @@ class WaitingClient inherits WebSocketClient {
     #! runs code in an action, with the lock released
     runInAction() {
         runInReconnectAction(sub () { waitCancelled(); });
+    }
+
+    private releaseClaimedConnection(hash<WscAsyncIoResources> res) {
+        cancelHere("release");
+        WebSocketClient::releaseClaimedConnection(res);
+    }
+
+    private deliverPendingMessages(WscConnection c) {
+        delivering_tid = gettid();
+        cancelHere("task");
+        WebSocketClient::deliverPendingMessages(c);
+    }
+
+    private handleAsyncShutdown(WscConnection c) {
+        cancelHere("end");
+        WebSocketClient::handleAsyncShutdown(c);
+    }
+
+    private *hash<WscAsyncIoResources> closeAndWaitUnlocked(int cmd) {
+        *hash<WscAsyncIoResources> res = WebSocketClient::closeAndWaitUnlocked(cmd);
+        cancelHere("taken");
+        return res;
+    }
+
+    private runInitialDrain(WscConnection c) {
+        if (send_early) {
+            send_early = False;
+            # the task that delivers the answer reports the connection open
+            send("1");
+            Counter never(1);
+            never.waitForZero(HangGuard * 2);
+        }
+        WebSocketClient::runInitialDrain(c);
+    }
+
+    private connectionOpened(hash<auto> info) {
+        if (log_open) {
+            events.push("open");
+        }
+    }
+
+    #! the cancellation comes here, and the next step that takes a lock or waits gets it
+    private cancelHere(string here) {
+        if (here == place) {
+            place = "";
+            waiting.push(gettid());
+            try {
+                go.waitForZero(HangGuard * 2);
+            } catch () {
+                # raised again by the next step
+            }
+        }
     }
 
     private waitCancelled() {
@@ -135,7 +202,11 @@ class EchoConnection inherits WebSocketConnection {
     }
 
     gotMessage(string msg) {
-        send(msg);
+        if (msg == "stop") {
+            stop();
+        } else {
+            send(msg);
+        }
     }
 
     connectionClosed() {
@@ -182,6 +253,12 @@ class WebSocketClientCancelledTest inherits QUnit::Test {
         foreach hash<auto> i in (calls.pairIterator()) {
             addTestCase(i.key + " is cancelled while it waits for the close handshake", \handshakeTest(), i.value);
         }
+        foreach hash<auto> i in (calls.pairIterator()) {
+            addTestCase(i.key + " is cancelled when it releases the connection", \placeTest(), ("release", i.value));
+        }
+        foreach string key in (("connect()", "startPollConnect()")) {
+            addTestCase(key + " is cancelled when it has taken the connection", \placeTest(), ("taken", calls{key}));
+        }
         foreach string key in (("disconnect()", "reconnect()", "connect()")) {
             addTestCase(key + " is cancelled in the closed event", \closedEventTest(), (key, calls{key}));
         }
@@ -197,6 +274,11 @@ class WebSocketClientCancelledTest inherits QUnit::Test {
         addTestCase("a connect is cancelled while it waits for the server", \silentServerTest());
         addTestCase("the thread that delivers a message is cancelled", \messageTest());
         addTestCase("the thread that delivers a message is cancelled when another one waits", \waitingMessageTest());
+        addTestCase("the thread of a delivery is cancelled before it delivers", \taskTest());
+        addTestCase("the thread of a delivery is cancelled before it reports the connection open", \openTest());
+        addTestCase("the thread of a delivery is cancelled when the server has closed the connection", \endTest(),
+            False);
+        addTestCase("the client reconnects when the thread of a delivery is cancelled", \endTest(), True);
         set_return_value(main());
     }
 
@@ -212,6 +294,76 @@ class WebSocketClientCancelledTest inherits QUnit::Test {
         assertEq("closed", c.events.get(HangGuard), "the connection is reported closed");
         assertEq("closed", handler.events.get(HangGuard), "it is closed");
         assertFalse(c.isOpen());
+        checkUsable(c);
+    }
+
+    #! the exception of the cancellation does not reach the caller where the thread is cancelled
+    placeTest(string place, code<nothing(WaitingClient)> call) {
+        WaitingClient c = getOpenClient();
+        c.place = place;
+        callCancelled(c, call);
+        assertEq("closed", c.events.get(HangGuard), "the connection is reported closed");
+        assertEq("closed", handler.events.get(HangGuard), "it is closed");
+        if (c.isOpen()) {
+            # the connection was released after the new one had been made
+            assertEq("open", handler.events.get(HangGuard));
+            c.disconnect();
+            assertEq("closed", c.events.get(HangGuard));
+            assertEq("closed", handler.events.get(HangGuard));
+        }
+        checkUsable(c);
+    }
+
+    #! nothing else delivers the message
+    taskTest() {
+        WaitingClient c = getOpenClient();
+        c.place = "task";
+        c.send("1");
+        cancelInPlace(c);
+        assertEq("message", c.events.get(HangGuard), "the message is delivered");
+        c.send("2");
+        assertEq("message", c.events.get(HangGuard), "the next message is delivered");
+        c.disconnect();
+        assertEq("closed", c.events.get(HangGuard));
+        assertEq("closed", handler.events.get(HangGuard));
+        checkUsable(c);
+    }
+
+    #! the connection is reported open by the task that has its first message
+    openTest() {
+        WaitingClient c(url);
+        c.log_open = True;
+        c.send_early = True;
+        c.place = "schedule";
+        Queue result();
+        int tid = background sub () { result.push(getErrors(sub () { c.connect(); })); }();
+        assertEq("open", handler.events.get(HangGuard));
+        cancelInPlace(c);
+        assertEq({"message": 1, "open": 1}, {c.events.get(HangGuard): 1} + {c.events.get(HangGuard): 1},
+            "the connection is reported open, and the message is delivered");
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(HangGuard)[0]);
+        c.disconnect();
+        assertEq("closed", c.events.get(HangGuard));
+        assertEq("closed", handler.events.get(HangGuard));
+        c.log_open = False;
+        checkUsable(c);
+    }
+
+    #! no other thread gets the end of the connection
+    endTest(bool reconnect) {
+        WaitingClient c = getOpenClient(reconnect ? {"reconnect": True} : NOTHING);
+        c.place = "end";
+        c.send("stop");
+        cancelInPlace(c);
+        assertEq("closed", c.events.get(HangGuard), "the connection is reported closed");
+        assertEq("closed", handler.events.get(HangGuard));
+        if (reconnect) {
+            assertEq("open", handler.events.get(HangGuard), "the client connects again");
+            c.disconnect();
+            assertEq("closed", c.events.get(HangGuard));
+            assertEq("closed", handler.events.get(HangGuard));
+        }
         checkUsable(c);
     }
 
@@ -347,8 +499,15 @@ class WebSocketClientCancelledTest inherits QUnit::Test {
         checkUsable(c);
     }
 
-    private WaitingClient getOpenClient() {
-        WaitingClient c(url);
+    #! cancels the thread that is in WaitingClient::cancelHere()
+    private cancelInPlace(WaitingClient c) {
+        cancel_thread(c.waiting.get(HangGuard));
+        # the wait ends also if the cancellation is deferred there
+        c.go.dec();
+    }
+
+    private WaitingClient getOpenClient(*hash<auto> opts) {
+        WaitingClient c(url, opts);
         c.connect();
         assertEq("open", handler.events.get(HangGuard));
         return c;
@@ -360,6 +519,8 @@ class WebSocketClientCancelledTest inherits QUnit::Test {
         int tid = background sub () { result.push(getErrors(sub () { call(c); })); }();
         assertEq(tid, c.waiting.get(HangGuard));
         cancel_thread(tid);
+        # the wait ends also if the cancellation is deferred there
+        c.go.dec();
         return result.get(HangGuard);
     }
 
