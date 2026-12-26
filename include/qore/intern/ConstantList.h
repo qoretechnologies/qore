@@ -461,9 +461,22 @@ public:
         constructor takes as well, and a value it replaces is retired rather than freed (see retireValue()).
 
         @param result the value; ownership is taken
-        @param xsink not used: nothing is released here
+        @param xsink receives the error if the value does not have the declared type of the constant and cannot be
+        converted to it; nothing is stored then
     */
     DLLLOCAL void setRuntimeValue(QoreValue result, ExceptionSink* xsink);
+
+    //! Converts the value that an init function computed to the declared type of the constant, if it has one
+    /** The references to other constants in the value are resolved first, which can run their initializers.  The
+        conversion can run the initializers of the members of a hashdecl; converting the result again runs none, as it
+        has all members, so the value is converted once and then stored in each entry of the constant.
+
+        @param value the value; released and cleared in case of an error
+        @param xsink receives the error
+
+        @return 0 for OK, -1 if an exception was raised
+    */
+    DLLLOCAL int convertRuntimeValue(QoreValue& value, ExceptionSink* xsink) const;
 
     //! Resolves the constant references inside a value stored with setRuntimeValue()
     /** Resolving evaluates the constants referenced, which can run their deferred initializers, so no lock is

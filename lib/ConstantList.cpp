@@ -490,11 +490,42 @@ void ConstantEntry::del(ExceptionSink* xsink) {
     }
 }
 
+int ConstantEntry::convertRuntimeValue(QoreValue& value, ExceptionSink* xsink) const {
+    if (!explicit_type) {
+        return 0;
+    }
+    ExceptionSink conv_xsink;
+    // the types of the values that the references give are checked, not those of the references
+    bool changed = false;
+    QoreValue resolved = resolveRtConstRefDeep(value, &conv_xsink, changed);
+    value.discard(&conv_xsink);
+    value = resolved;
+    // as ConstantEntry::parseCommitRuntimeInit() does
+    if (!conv_xsink) {
+        QoreTypeInfo::retypeValue(value, typeInfo, &conv_xsink);
+    }
+    if (!conv_xsink) {
+        QoreTypeInfo::acceptAssignment(typeInfo, "<constant>", value, &conv_xsink);
+    }
+    if (!conv_xsink) {
+        return 0;
+    }
+    value.discard(&conv_xsink);
+    value = QoreValue();
+    xsink->assimilate(conv_xsink);
+    return -1;
+}
+
 void ConstantEntry::setRuntimeValue(QoreValue result, ExceptionSink* xsink) {
     // AOT init functions can lose container metadata while computing values.
     // Re-apply the declared constant type before storing so runtime overload
     // dispatch sees the same value type as source mode.
-    reapplyConstantType(typeInfo, result, explicit_type);
+    if (convertRuntimeValue(result, xsink)) {
+        return;
+    }
+    if (!explicit_type) {
+        reapplyConstantType(typeInfo, result, false);
+    }
 
 #ifdef DEBUG
     // the last point where a thread copying the entry can run before the store; see dbg_hold_constant_store()
@@ -546,6 +577,8 @@ void ConstantEntry::materializeRuntimeRefs(ExceptionSink* xsink) {
         return;
     }
 
+    // an init function's value with a declared type has no references here: convertRuntimeValue() resolved them and
+    // reported any error of the conversion
     reapplyConstantType(typeInfo, resolved, explicit_type);
 
     {

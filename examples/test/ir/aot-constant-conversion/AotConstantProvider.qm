@@ -1,0 +1,35 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# a module with a constant whose initializer loads the module that NESTED_LOAD names; run by
+# aot-constant-conversion.qtest
+
+%modern
+
+module AotConstantProvider {
+    version = "1.0";
+    desc = "test of constants whose values are converted to their declared types";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+}
+
+public namespace AotConstantProvider {
+int sub init() {
+    if (ENV.NESTED_LOAD) {
+        try {
+            load_module(ENV.NESTED_LOAD);
+            printf("nested load: ok\n");
+        } catch (hash<ExceptionInfo> ex) {
+            printf("nested load: %s\n", ex.err);
+        }
+    }
+    return 5;
+}
+
+hash<auto> sub make() {
+    return {"v": init()};
+}
+
+public const hash<auto> Provided = make();
+}
