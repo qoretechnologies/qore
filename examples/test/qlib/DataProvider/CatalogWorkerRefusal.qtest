@@ -109,13 +109,24 @@ class CatalogWorkerRefusalTest inherits QUnit::Test {
             assertEq(0, runs, reason);
         }
         # A delivery has an anonymous reservation and no reader to report the failure to.
-        {
+        foreach string failure in ("launch", "registration") {
             int attempts = 0;
-            starter.setValue(int sub () { ++attempts; return 0; });
             on_exit starter.setValue(original);
-            catalog.getStaticMethod("queueDelivery").call();
-            assertEq(1, attempts);
-            assertEq(0, catalog.getStaticMember("lazy_workers_starting").getValue(), "delivery");
+            on_exit limit.setValue(saved);
+            limit.setValue(0);
+            starter.setValue(int sub () {
+                ++attempts;
+                return failure == "launch" ? 0 : gettid();
+            });
+            for (int i = 0; i < 3; ++i) {
+                catalog.getStaticMethod("queueDelivery").call();
+                if (failure == "registration") {
+                    # This thread takes the anonymous reservation and the pool limit refuses it.
+                    catalog.getStaticMethod("lazyWorkerMain").call();
+                }
+            }
+            assertEq(3, attempts, failure);
+            assertEq(0, catalog.getStaticMember("lazy_workers_starting").getValue(), failure);
         }
         assertEq("ok", reader.callFunction("read", app));
         assertEq(1, runs);

@@ -2339,6 +2339,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_44 DataProvider v3.44
+    - if a @ref dataprovider_lazy_actions "catalog worker" fails to start or register, the next catalog change
+      retries delivery to host listeners (qore#10027)
     - if a @ref dataprovider_lazy_actions "catalog worker" cannot register and no other worker can take the queued
       jobs, waiting readers now get \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry (qore#10027)
 
