@@ -31,7 +31,7 @@ public namespace SqlUtil {
 public class SqlUtilColumnDataType inherits DataProvider::QoreDataType {
     #! creates the object
     constructor(string native_type, string type, *hash<auto> options)
-        : QoreDataType(new Type(OptimalQoreSoftDataTypeMap{type} ?? type), options + {"qore.no_null": True}) {
+        : QoreDataType(SqlUtilColumnDataType::getColumnType(type), options + {"qore.no_null": True}) {
         name = native_type;
         if (or_nothing_type) {
             base_type_hash{NT_NULL} = True;
@@ -45,6 +45,15 @@ public class SqlUtilColumnDataType inherits DataProvider::QoreDataType {
         if (or_nothing_type) {
             base_type_hash{NT_NULL} = True;
         }
+    }
+
+    #! Returns the Qore type for the given name
+    /** The name is in a variable with a type of its own: a call with a value of any type is resolved at run time, and is
+        refused if the calling code cannot use reflection (qore#9939).
+    */
+    private static Type getColumnType(string type) {
+        string type_name = OptimalQoreSoftDataTypeMap{type} ?? type;
+        return new Type(type_name);
     }
 
     #! returns the value if the value can be assigned to the type

@@ -1,0 +1,337 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  A Program that cannot use reflection creates mappers with declared types and column types with a named Qore type: it
+    gets the same results and the same errors as a Program without restrictions (qore#9939)
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Mapper
+%requires SqlUtil
+
+%exec-class MapperWithoutReflectionTest
+
+# types of the main system; code in another Program must not reach them by their names
+public hashdecl MainDecl {
+    string text = "main default";
+}
+
+public class MainItem {
+    public {
+        int n = 1;
+    }
+}
+
+const Code = "
+auto sub map_data(hash<auto> mapv, hash<auto> rec, *hash<auto> opts) {
+    Mapper mapper(mapv, opts);
+    return mapper.mapData(rec);
+}
+auto sub map_structured(hash<auto> mapv, hash<auto> rec, string type) {
+    hash<string, AbstractDataField> fields = {
+        'x': new QoreDataField('x', 'x', AbstractDataProviderType::get(type)),
+    };
+    Mapper mapper(mapv, {'input': fields, 'output': fields});
+    return mapper.mapData(rec);
+}
+class OwnField inherits QoreDataField {
+    constructor(string name, string type) : QoreDataField(name, name, AbstractDataProviderType::get(type)) {
+    }
+}
+hash<auto> sub get_definition(string form, string type) {
+    switch (form) {
+        case 'derived': {
+            hash<string, AbstractDataField> fields = {'x': new OwnField('x', type)};
+            return fields;
+        }
+        case 'declared as derived': {
+            hash<string, OwnField> fields = {'x': new OwnField('x', type)};
+            return fields;
+        }
+        case 'untyped': {
+            hash<auto> fields = {};
+            fields.x = new OwnField('x', type);
+            return fields;
+        }
+        case 'untyped, base class': {
+            hash<auto> fields = {};
+            fields.x = new QoreDataField('x', 'x', AbstractDataProviderType::get(type));
+            return fields;
+        }
+        case 'untyped, mixed': {
+            hash<auto> fields = {};
+            fields.x = new OwnField('x', type);
+            fields.y = {'type': 'string'};
+            return fields;
+        }
+    }
+    throw 'FORM-ERROR', form;
+}
+auto sub map_definition(string form, string opt, hash<auto> rec, string type) {
+    Mapper mapper({'x': True}, {opt: get_definition(form, type)});
+    return mapper.mapData(rec);
+}
+list<auto> sub column_type(string native_type, string type, auto value) {
+    SqlUtilColumnDataType t(native_type, type);
+    return (t.getName(), t.acceptsValue(value));
+}
+hash<auto> sub all(string type, auto value) {
+    return {
+        'mapping': attempt(auto sub () { return map_data({'a': {'name': 'x', 'type': type}}, {'x': value}); }),
+        'output': attempt(auto sub () {
+            return map_data({'a': {'name': 'x'}}, {'x': value}, {'output': {'a': {'type': type}}});
+        }),
+        'input': attempt(auto sub () {
+            return map_data({'a': {'name': 'x'}}, {'x': value}, {'input': {'x': {'type': type}}});
+        }),
+        'column': attempt(auto sub () { return column_type('own', type, value); }),
+    };
+}
+hash<auto> sub attempt(code c) {
+    try {
+        return {'value': c()};
+    } catch (hash<ExceptionInfo> ex) {
+        return {'err': ex.err, 'desc': ex.desc};
+    }
+}
+";
+
+# types of another tenant
+const OtherCode = "
+public hashdecl OtherDecl {
+    string text = 'other default';
+}
+public class OtherItem {
+    public { int n = 2; }
+}
+hash<auto> sub other_types() {
+    return {'decl': <OtherDecl>{}, 'item': new OtherItem().n};
+}
+";
+
+class MapperWithoutReflectionTest inherits QUnit::Test {
+    private {
+        Program tenant;
+        Program other;
+        Program host;
+
+        #! the restrictions of a Program that runs a tenant's code
+        const Restricted = (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_NETWORK | PO_NO_DATABASE))
+            | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL
+            | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
+            | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_INHERIT_PROGRAM_DATA;
+
+        #! the types of fields with an input value and the output value, which is missing if the input is refused
+        const Types = {
+            "int": ("12", 12),
+            "*int": ("12", 12),
+            "float": ("1.5", 1.5),
+            "*float": ("1.5", 1.5),
+            "number": ("1.5", 1.5n),
+            "bool": ("1", True),
+            "*bool": ("1", True),
+            "date": ("2026-01-02", 2026-01-02),
+            "*date": ("2026-01-02", 2026-01-02),
+            "string": (12, "12"),
+            "*string": (12, "12"),
+            "list<auto>": ("text",),
+            "no-such-type": ("text",),
+            "": ("text", "text"),
+            "any": ("text", "text"),
+        };
+    }
+
+    constructor() : QUnit::Test("mappers without reflection", "1.0", \ARGV) {
+        addTestCase("types in the mapping", \mappingTest());
+        addTestCase("types in the input and output", \definitionTest());
+        addTestCase("fields as input and output", \structuredTest());
+        addTestCase("wrong definitions", \wrongTest());
+        addTestCase("column types", \columnTest());
+        addTestCase("empty names of types", \emptyNameTest());
+        addTestCase("types of others", \foreignTypeTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        host = new Program(PO_NEW_STYLE);
+        map host.loadModule($1), ("DataProvider", "Mapper", "SqlUtil");
+        host.parse(Code, "host");
+        tenant = makeTenant();
+        tenant.parse(Code, "tenant");
+        other = makeTenant();
+        other.parse(OtherCode, "other");
+    }
+
+    #! Returns a restricted Program with a sandbox and without code
+    private static Program makeTenant() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        map p.loadModule($1), ("DataProvider", "Mapper", "SqlUtil");
+        p.setParseOptions(PO_NO_MODULES);
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        return p;
+    }
+
+    #! calls the function in a Program; returns the result or the error
+    private static hash<auto> run(Program p, string func, list<auto> args) {
+        try {
+            return {"value": p.callFunctionArgs(func, args)};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    #! calls the function in both Programs, which must do the same, and returns what they do
+    private hash<auto> both(string label, string func, list<auto> args) {
+        hash<auto> expected = MapperWithoutReflectionTest::run(host, func, args);
+        assertEq(expected, MapperWithoutReflectionTest::run(tenant, func, args), label);
+        return expected;
+    }
+
+    #! checks the result against the entry in Types
+    private check(string type, hash<auto> rv) {
+        if (Types{type}.size() == 2) {
+            assertEq({"a": Types{type}[1]}, rv.value, type);
+        } else {
+            assertTrue(exists rv.err, type);
+        }
+    }
+
+    mappingTest() {
+        foreach hash<auto> i in (Types.pairIterator()) {
+            check(i.key, both(i.key, "map_data", ({"a": {"name": "x", "type": i.key}}, {"x": i.value[0]})));
+        }
+    }
+
+    definitionTest() {
+        foreach hash<auto> i in (Types.pairIterator()) {
+            foreach bool mand in (False, True) {
+                check(i.key, both(sprintf("%s, mandatory: %y", i.key, mand), "map_data", (
+                    {"a": {"name": "x"}},
+                    {"x": i.value[0]},
+                    {"output": {"a": {"type": i.key, "mand": mand}}, "input": {"x": {"type": "any"}}},
+                )));
+            }
+        }
+        # the types of the input
+        foreach string type in ("string", "int", "*date", "hash", "no-such-type") {
+            both("input " + type, "map_data",
+                ({"a": {"name": "x"}}, {"x": "1"}, {"input": {"x": {"type": type}}}));
+        }
+    }
+
+    structuredTest() {
+        foreach string type in ("string", "int", "date") {
+            auto value = type == "int" ? 1 : (type == "date" ? 2026-01-02 : "text");
+            hash<auto> rv = both(type, "map_structured", ({"x": True}, {"x": value}, type));
+            assertEq({"x": value}, rv.value, type);
+        }
+
+        # fields of a derived class, in a hash with and without a declared type
+        foreach string form in ("derived", "declared as derived", "untyped", "untyped, base class") {
+            foreach string opt in ("input", "output") {
+                string label = form + " " + opt;
+                hash<auto> rv = both(label, "map_definition", (form, opt, {"x": 1}, "int"));
+                assertEq({"x": 1}, rv.value, label);
+            }
+            # the type of an output field is used
+            hash<auto> rv = both(form + ", wrong value", "map_definition", (form, "output", {"x": "text"}, "int"));
+            assertEq("TYPE-VALUE-ERROR", rv.err, form);
+        }
+        # a hash with a field and a description of a field
+        foreach string opt in ("input", "output") {
+            hash<auto> rv = both("mixed " + opt, "map_definition", ("untyped, mixed", opt, {"x": 1}, "int"));
+            assertEq({"x": 1}, rv.value, opt);
+        }
+    }
+
+    wrongTest() {
+        # the type of the mapping and of the output are not compatible
+        hash<auto> rv = both("incompatible", "map_data", (
+            {"a": {"name": "x", "type": "hash"}}, {"x": "1"}, {"output": {"a": {"type": "int"}}},
+        ));
+        assertEq("MAP-ERROR", rv.err, rv.desc);
+        foreach string opt in ("input", "output") {
+            foreach auto value in ((1, "text", ("a",))) {
+                rv = both(sprintf("%s %y", opt, value), "map_data", ({"a": {"name": "x"}}, {"x": "1"}, {opt: value}));
+                assertTrue(exists rv.err, sprintf("%s %y", opt, value));
+            }
+        }
+    }
+
+    columnTest() {
+        foreach list<auto> i in ((
+            ("varchar", "string", "text"), ("bigint", "int", 12), ("numeric", "*number", 1.5n),
+            ("numeric", "*softnumber", "1.5", 1.5n), ("list", "list<int>", (1, 2)),
+        )) {
+            hash<auto> rv = both(i[0] + " " + i[1], "column_type", (i[0], i[1], i[2]));
+            assertEq((i[0], i[3] ?? i[2]), rv.value, i[0] + " " + i[1]);
+        }
+        # a value of another type and an unknown type are refused
+        hash<auto> rv = both("wrong value", "column_type", ("numeric", "*number", "1.5"));
+        assertEq("TYPE-VALUE-ERROR", rv.err, rv.desc);
+        rv = both("unknown", "column_type", ("own", "no-such-type", 1));
+        assertTrue(exists rv.err);
+    }
+
+    # an empty name names no type, also after "*"; in the mapping, the input and the output, an empty name is no type at
+    # all (see Types)
+    emptyNameTest() {
+        foreach Program p in ((host, tenant)) {
+            hash<auto> rv = p.callFunction("all", "*", "text");
+            foreach hash<auto> i in (rv.pairIterator()) {
+                assertRegex("UNKNOWN-TYPE", i.value.err + i.value.desc, i.key);
+            }
+            assertEq("UNKNOWN-TYPE", MapperWithoutReflectionTest::run(p, "column_type", ("own", "", "text")).err);
+            foreach string name in (("", "*")) {
+                assertEq("UNKNOWN-TYPE", MapperWithoutReflectionTest::run(p, "map_structured",
+                    ({"x": {"name": "x"}}, {"x": "text"}, name)).err, name);
+            }
+        }
+    }
+
+    # a type name in a definition comes from the tenant: it reaches no type of the main system or of another tenant
+    foreignTypeTest() {
+        # the types exist where they are declared
+        assertEq("main default", (<MainDecl>{}).text);
+        assertEq({"decl": {"text": "other default"}, "item": 2}, other.callFunction("other_types"));
+
+        foreach string type in ("MainItem", "object<MainItem>", "hash<MainDecl>", "OtherItem", "object<OtherItem>",
+                "hash<OtherDecl>") {
+            # the same as with a name that no type has, whatever the value is
+            foreach auto value in ("text", {"text": "own"}) {
+                hash<auto> unknown = tenant.callFunction("all", "NoSuchType", value);
+                hash<auto> rv = tenant.callFunction("all", type, value);
+                assertEq(("mapping", "output", "input", "column"), keys rv);
+                foreach hash<auto> i in (rv.pairIterator()) {
+                    string label = sprintf("%s %s %y", type, i.key, value);
+                    assertEq(unknown{i.key}.err, i.value.err, label);
+                    assertEq(replace(unknown{i.key}.desc, "NoSuchType", type), i.value.desc, label);
+                    assertRegex("UNKNOWN-TYPE", i.value.err + i.value.desc, label);
+                }
+            }
+            # the tenant's own code can't use the type either
+            assertThrows("PARSE-EXCEPTION", sub () {
+                Program p = MapperWithoutReflectionTest::makeTenant();
+                p.parse(sprintf("auto sub own(auto value) { %s rv = value; return rv; }", type), "own");
+            });
+        }
+
+        # a hash type of the library adds no members, also not their defaults, to the tenant's value
+        hash<auto> rv = tenant.callFunction("all", "hash<DataProviderInfo>", {"name": "own"});
+        assertEq({"a": {"name": "own"}}, rv.mapping.value);
+        assertEq({"a": {"name": "own"}}, rv.output.value);
+        assertEq({"a": {"name": "own"}}, rv.input.value);
+        assertEq(("own", {"name": "own"}), rv."column".value);
+    }
+}

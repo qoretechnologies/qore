@@ -1,0 +1,60 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+
+module TrustedTypeCallFixture {
+    version = "1.0";
+    desc = "library code for DataTypesWithoutReflection.qtest that uses data types in a trusted call";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! Library code that makes a trusted call for the code that calls it
+/** The sandbox of the calling code does not govern the code of the call, but a call that is resolved at run time there
+    is still checked with the restrictions of the calling code.
+*/
+public namespace TrustedTypeCallFixture {
+#! Holds the trusted calls
+public class TrustedTypeCalls {
+    private {
+        static code convert_call = SandboxManager::createTrustedBuildCall(\TrustedTypeCalls::doConvert());
+        static code convert_as_call = SandboxManager::createTrustedBuildCall(\TrustedTypeCalls::doConvertAs());
+        static code state_call = SandboxManager::createTrustedBuildCall(\TrustedTypeCalls::getState());
+    }
+
+    #! Returns the value as the type converts it in a trusted call
+    static auto convert(AbstractDataProviderType type, auto value) {
+        code call = convert_call;
+        return call(type, value);
+    }
+
+    #! Returns the value as a type of the library with the given name converts it in a trusted call
+    static auto convertAs(string type, auto value) {
+        code call = convert_as_call;
+        return call(type, value);
+    }
+
+    #! Returns if a sandbox governs the code of a trusted call, and if that code cannot use reflection
+    static list<bool> state() {
+        code call = state_call;
+        return call();
+    }
+
+    private static auto doConvert(AbstractDataProviderType type, auto value) {
+        return type.acceptsValue(value);
+    }
+
+    private static auto doConvertAs(string type, auto value) {
+        return AbstractDataProviderType::get(type).acceptsValue(value);
+    }
+
+    private static list<bool> getState() {
+        return (SandboxManager::isSandboxed(), Program::hasParseOption("no-reflection"));
+    }
+}
+}

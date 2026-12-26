@@ -84,7 +84,12 @@ public class HashDeclDataType inherits QoreDataType {
             # a variable that always has a type; see assign_type_value()
             TypedHashMember member = info;
             try {
-                checked{i.key} = Priv::assign_type_value(member.getType(), i.value);
+                Type member_type = member.getType();
+                # a call resolved at run time is refused for a sandboxed Program that cannot use reflection; whether a
+                # sandbox governs the code does not tell, as the restrictions also apply to a trusted call
+                checked{i.key} = get_parse_options() & PO_NO_REFLECTION
+                    ? Priv::assign_type_value(member_type, i.value)
+                    : member_type.acceptsValue(i.value);
             } catch (hash<ExceptionInfo> ex) {
                 # an error raised in user code, such as the initializer of a hashdecl in the member value, is not a
                 # refusal of the value; the check of the value itself raises the error in the type check

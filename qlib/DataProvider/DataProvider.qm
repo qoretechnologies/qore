@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.50";
+    version = "3.51";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2368,6 +2368,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_51 DataProvider v3.51
+    - data types also convert enum and code values in a sandboxed Program that cannot use reflection
+      (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION"), also in a trusted call that is made for it, and values of every
+      kind with a Qore type whose class is derived from \c Type
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+    - fixed the check of the arguments of expressions, such as those of search conditions, in such a Program, which was
+      refused with \c INVALID-FUNCTION-ACCESS
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
 
     @section dataprovider_v3_50 DataProvider v3.50
     - \c "in" and \c "not in" in hash conditions that are evaluated in memory find the records that they find in SQL: each

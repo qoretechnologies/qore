@@ -6033,7 +6033,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (!t1) {
             return -1;
         }
-        return t0.isEqual(t1) ? 0 : -1;
+        # variables that always have a type; see Priv::assign_type_value()
+        Type type0 = t0;
+        Type type1 = t1;
+        return type0.isEqual(type1) ? 0 : -1;
     }
 
     # process-wide registry getter (qore#8245)

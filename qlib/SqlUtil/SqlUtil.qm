@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.32.0";
+    version = "3.33";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,11 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_33 SqlUtil v3.33
+    - fixed the data types of columns in a sandboxed Program that cannot use reflection
+      (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION"), which were refused with \c INVALID-FUNCTION-ACCESS
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
 
     @section sqlutilv3_32_0 SqlUtil v3.32.0
     - @ref SqlUtil::sqlutil_get_regex_pattern() "sqlutil_get_regex_pattern()" gives the pattern of a regular expression
