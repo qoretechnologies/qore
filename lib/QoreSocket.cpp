@@ -8432,6 +8432,9 @@ namespace {
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> qore_owned_fd_lock_storage;
 std::mutex& qore_owned_fd_lock = qore_owned_fd_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> qore_owned_fd_fork_handler(qore_owned_fd_lock, QFLR_OWNED_DESCRIPTORS,
+    "owned_descriptors");
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>> qore_owned_fds_storage;
 std::unordered_map<int, std::weak_ptr<QoreSharedDescriptor>>& qore_owned_fds = qore_owned_fds_storage.value;

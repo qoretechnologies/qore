@@ -40,6 +40,8 @@
 #include "qore/intern/QC_HostAttestation.h"
 #include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/CallReferenceNode.h"
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -72,7 +74,12 @@ constexpr int64 QORE_PROGRAM_CACHE_MAX_VALUES = 1024;
 const char QORE_PROGRAM_CACHE_OWNER[] = "qore-program-cache";
 
 // serializes the creation of the cache of a Program
-std::mutex qore_program_cache_create_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+QoreNeverDestroyed<std::mutex> qore_program_cache_create_lock_storage;
+std::mutex& qore_program_cache_create_lock = qore_program_cache_create_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> qore_program_cache_create_fork_handler(qore_program_cache_create_lock,
+    QFLR_PROGRAM_CACHE_CREATE, "program_cache_create");
 
 // returns 0 if the code that calls the builtin may use the values of the owner in the per-Program cache: code that no
 // restricting sandbox governs (qore#7737), of the Program of a class of the owner (the source Program of the owner's
@@ -132,7 +139,12 @@ class QoreProgramObjectCache;
     released after them.  A cache leaves the registry, under its lock, before its values are released and before it
     is deleted, so the registry never refers to a cache that is being deleted.
 */
-std::mutex qore_program_cache_registry_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+QoreNeverDestroyed<std::mutex> qore_program_cache_registry_lock_storage;
+std::mutex& qore_program_cache_registry_lock = qore_program_cache_registry_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> qore_program_cache_registry_fork_handler(qore_program_cache_registry_lock,
+    QFLR_LEAF, "program_caches");
 std::set<QoreProgramObjectCache*> qore_program_caches;
 
 // The per-Program cache of library classes: values that an owner object keeps for the code of one Program

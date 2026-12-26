@@ -2604,6 +2604,9 @@ namespace {
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> untrusted_creators_lock_storage;
 std::mutex& untrusted_creators_lock = untrusted_creators_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> untrusted_creators_fork_handler(untrusted_creators_lock, QFLR_SANDBOX_CREATORS,
+    "sandbox_untrusted_creators");
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<const QoreSandboxManager*, qore_program_id_t>> untrusted_creators_storage;
 std::unordered_map<const QoreSandboxManager*, qore_program_id_t>& untrusted_creators = untrusted_creators_storage.value;
@@ -2851,6 +2854,9 @@ namespace {
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> enforcement_level_lock_storage;
 std::mutex& enforcement_level_lock = enforcement_level_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> enforcement_level_fork_handler(enforcement_level_lock, QFLR_LEAF,
+    "sandbox_enforcement_level");
 }
 
 int QoreSandboxManager::setEnforcementLevel(QoreSandboxEnforcementLevel level, ExceptionSink* xsink) {
@@ -2885,13 +2891,20 @@ int QoreSandboxManager::setEnforcementLevel(QoreSandboxEnforcementLevel level, E
     if (qore_sandbox_manager_check_change(this, "SandboxManager::setEnforcementLevel()", xsink)) {
         return -1;
     }
-    std::lock_guard<std::mutex> lck(enforcement_level_lock);
-    if (p->enforcement_level_fixed.load(std::memory_order_acquire)) {
+    bool fixed;
+    {
+        std::lock_guard<std::mutex> lck(enforcement_level_lock);
+        fixed = p->enforcement_level_fixed.load(std::memory_order_acquire);
+        if (!fixed) {
+            p->enforcement_level.store(QSEL_CODE_SAFETY, std::memory_order_release);
+        }
+    }
+    // raised without the lock: making an exception takes other locks
+    if (fixed) {
         xsink->raiseException("SANDBOX-ACCESS-ERROR", "SandboxManager::setEnforcementLevel(): the enforcement level "
             "of the sandbox was raised to tenant isolation and can no longer be lowered");
         return -1;
     }
-    p->enforcement_level.store(QSEL_CODE_SAFETY, std::memory_order_release);
     return 0;
 }
 
@@ -3420,6 +3433,9 @@ int qore_sandbox_manager_ops::waitOsThreadCountImpl(QoreSandboxManager* b, int m
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> slot_waiters_lock_storage;
 static std::mutex& slot_waiters_lock = slot_waiters_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> slot_waiters_fork_handler(slot_waiters_lock, QFLR_LEAF,
+    "sandbox_slot_waiters");
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::multimap<QoreSandboxManager*, ThreadPool*>> slot_waiters_storage;
 static std::multimap<QoreSandboxManager*, ThreadPool*>& slot_waiters = slot_waiters_storage.value;
@@ -5668,6 +5684,9 @@ namespace {
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::shared_mutex> private_data_rule_lock_storage;
 std::shared_mutex& private_data_rule_lock = private_data_rule_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkSharedMutex> private_data_rule_fork_handler(private_data_rule_lock,
+    QFLR_PRIVATE_DATA_RULES, "private_data_rules");
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<qore_classid_t, q_private_data_values_t>> private_data_rules_storage;
 std::unordered_map<qore_classid_t, q_private_data_values_t>& private_data_rules = private_data_rules_storage.value;

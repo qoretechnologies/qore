@@ -184,6 +184,7 @@
 #include <netinet/tcp.h>
 #include <poll.h>
 #include <sched.h>
+#include <shared_mutex>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -4788,6 +4789,52 @@ static void ut_fork_aot_module_state(UnitTestCounters& c) {
     UT_ASSERT_EQ(c, 0, qore_aot_ut_fork_module_state(pgm),
         "the child releases the claims of other threads and keeps those of the forking thread");
 }
+
+//! The lock of the deferred initialization of closures is free in the child, or held by the forking thread as before
+static void ut_fork_deferred_closure_init_lock(UnitTestCounters& c) {
+    UT_ASSERT_EQ(c, 0, qore_dbg_ut_fork_deferred_closure_init(), "the lock of the deferred initialization of closures "
+        "in the child");
+}
+
+#if defined(__GLIBC__) && defined(__GLIBCXX__)
+//! A lock of a QoreForkSharedMutex can be taken exclusively in the child if a thread waited to read it at fork()
+/** The waiting reader is counted in the lock, and glibc gives the lock to it when the writer releases it: a child that
+    only released the lock could never take it exclusively (qore#10075)
+*/
+static void ut_fork_shared_mutex_waiting_reader(UnitTestCounters& c) {
+    std::shared_mutex m;
+    // called as fork() calls the handlers; not registered for long, and no lock of the library is taken with m held
+    QoreForkSharedMutex h(m, QFLR_LEAF, "ut_shared_mutex");
+    std::thread reader;
+    int crc = -1;
+    {
+        QoreUtForkPipe fpipe;
+        h.prepare();
+        reader = std::thread([&m]() {
+            std::shared_lock<std::shared_mutex> l(m);
+        });
+        // the reader is counted in the lock before it waits (the low three bits are flags)
+        while (!(__atomic_load_n(&static_cast<pthread_rwlock_t*>(m.native_handle())->__data.__readers,
+                __ATOMIC_ACQUIRE) >> 3)) {
+            sched_yield();
+        }
+        // the state of the lock is that of the process at this moment: the child gets a copy of it
+        std::shared_mutex copy;
+        memcpy(static_cast<void*>(&copy), &m, sizeof(m));
+        QoreForkSharedMutex ch(copy, QFLR_LEAF, "ut_shared_mutex_copy");
+        ch.child();
+        crc = copy.try_lock() ? 0 : 1;
+        if (!crc) {
+            copy.unlock();
+        } else {
+            new (&copy) std::shared_mutex();
+        }
+        h.parent();
+    }
+    reader.join();
+    UT_ASSERT_EQ(c, 0, crc, "a lock that a reader waited for can be taken exclusively in the child");
+}
+#endif
 
 //! The lazy AOT constant initialization lock is free in the child, or held by the forking thread as before
 static void ut_fork_aot_lazy_constant_lock(UnitTestCounters& c) {
@@ -50427,6 +50474,10 @@ static QoreValue f_run_unit_tests(const QoreListNode* params, RuntimeConfig& rc,
     ut_fork_aot_module_state(c);
     ut_fork_aot_lazy_constant_lock(c);
     ut_fork_smart_lock_sites(c);
+    ut_fork_deferred_closure_init_lock(c);
+#if defined(__GLIBC__) && defined(__GLIBCXX__)
+    ut_fork_shared_mutex_waiting_reader(c);
+#endif
     ut_fork_lazy_value_in_first_use(c);
     ut_fork_dbi_typed_result_cache(c);
     ut_fork_dbi_statement_containers(c);

@@ -53,21 +53,24 @@ class ForkLeafLocksTest inherits QUnit::Test {
 
         const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION;
 
-        #! the other process-wide leaf locks of design/fork-handlers.md (rank 1000, and registered_store_pins and
-        #! governed_attach_records after them) that have a fork handler of their own, by its name; the locks of
+        #! the other process-wide leaf locks of design/fork-handlers.md (rank 1000, namespace_locations and
+        #! program_cache_create before them, and the locks after them that take no other lock) that have a fork handler
+        #! of their own, by its name; the locks of
         #! objects that are created on demand (aot_fast_entry_registry, module_cleanup_work, module_program_pins,
         #! module_uncounted_entries) and the macOS-only fifo_end_read have no handler until they exist
         const OtherLeafLocks = (
-            "aot_deferred_types", "aot_method_dispatch_reclaim", "aot_pending_constants", "aot_regex_cache",
-            "app_registry", "async_io_logger", "breakpoints", "builtin_locations", "cipher_cache", "class_ids",
-            "complex_types", "constant_value_locks", "dbg_detached_async_io_sockets", "dbg_fast_release_hold",
-            "dbi_objects", "debug_attach_frames", "encodings", "external_thread_reaper", "external_types",
-            "governed_attach_records", "hazard_wait", "jit_bg_queue",
-            "jit_cache", "left_programs", "module_options", "node_watches", "opaque_target_shards",
-            "parse_options_values", "program_cleanup", "program_registry", "program_thread_containers",
-            "quic_test_settings", "quic_ticket_cache", "registered_store_pins", "sandbox_binary_charges",
-            "scan_done_wait", "scan_wait_notify", "scan_waits", "thread_local_vars", "tpd_live_count", "u_tld_seq",
-            "utc_offset_zones", "watchdog"
+            "aot_deferred_types", "aot_keys", "aot_method_dispatch_reclaim", "aot_pending_constants",
+            "aot_regex_cache", "app_registry", "async_io_logger", "breakpoints", "builtin_locations",
+            "call_reference_provenance", "cipher_cache", "class_ids", "complex_types", "constant_value_locks",
+            "dbg_detached_async_io_sockets", "dbg_fast_release_hold", "dbi_objects", "debug_attach_frames",
+            "encodings", "external_thread_reaper", "external_types", "governed_attach_records", "hazard_wait",
+            "isolated_modules", "jit_bg_queue", "jit_cache", "left_programs", "module_options", "namespace_locations",
+            "node_watches", "opaque_target_shards", "owned_descriptors", "parse_options_values", "private_data_rules",
+            "program_cache_create", "program_caches", "program_cleanup", "program_registry",
+            "program_thread_containers", "quic_test_settings", "quic_ticket_cache", "registered_store_pins",
+            "sandbox_binary_charges", "sandbox_enforcement_level", "sandbox_slot_waiters",
+            "sandbox_untrusted_creators", "scan_done_wait", "scan_wait_notify", "scan_waits", "ssl_trust_stores",
+            "thread_cleanup_list", "thread_local_vars", "tpd_live_count", "u_tld_seq", "utc_offset_zones", "watchdog"
         );
 
         #! the source of the generic declaration whose caches the child uses

@@ -452,6 +452,22 @@ void QoreForkStdMutex::child() noexcept {
     new (&m) std::mutex();
 }
 
+void QoreForkSharedMutex::prepare() noexcept {
+    m.lock();
+}
+
+void QoreForkSharedMutex::parent() noexcept {
+    m.unlock();
+}
+
+void QoreForkSharedMutex::child() noexcept {
+    // released first, so that the release is seen (by ThreadSanitizer; see QoreForkStdMutex::child()); then created
+    // again: threads of the parent that waited for a read lock when the process was copied are counted in the lock, and
+    // the release gives it to them (glibc), so that a writer of the child would wait for them for ever
+    m.unlock();
+    new (&m) std::shared_mutex();
+}
+
 void QoreForkCounter::prepare() noexcept {
     qore_counter_ops(c).lockForFork();
 }
