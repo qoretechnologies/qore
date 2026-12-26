@@ -482,6 +482,13 @@ hash<string, hash<auto>> all = refl.discoverAll();
 
 /** @page connectrelnotes Release Notes
 
+    @section connect_v1_14 Connect Module Version 1.14
+    - added @ref Connect::ConnectHandler::checkMessage() "ConnectHandler::checkMessage()", which a subclass can
+      reimplement to refuse a message of a client before it is deserialized, and
+      @ref Connect::ConnectHandler::checkClientMessage() "ConnectHandler::checkClientMessage()" for code that receives
+      messages for the handler in another protocol; a subclass that already has a method with one of these names must
+      rename it or give it this meaning
+
     @section connect_v1_12 Connect Module Version 1.12
     - the answer for a path that names no method no longer repeats the query of the request
 

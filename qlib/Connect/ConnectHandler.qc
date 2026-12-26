@@ -436,6 +436,45 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         m_max_message_size = size;
     }
 
+    #! Checks a message of a client as this handler does before it deserializes one
+    /** This method only calls @ref checkMessage(), which is the one to reimplement.  Code that receives messages for
+        this handler in another protocol, such as @ref GrpcProtocolAdapter, calls this method before it deserializes
+        them.
+
+        @param data the message after any decompression
+        @param codec the name of the codec
+
+        @throw any exception of @ref checkMessage() for a message that the handler refuses
+
+        @since Connect 1.14
+    */
+    nothing checkClientMessage(binary data, string codec) {
+        checkMessage(data, codec);
+    }
+
+    #! Called with each message of a client before it is deserialized
+    /** Reimplement this method to refuse a message for its content.  An exception is answered like a message that
+        cannot be deserialized.  This method accepts every message.
+
+        It is called for the messages of all types of calls:
+        - a message of a unary or streaming call in the Connect protocol
+        - a message in a datagram: if the call has no answer, a refused one is ignored, and the client is not told; in a
+          bidirectional exchange the exception is raised in @ref ConnectServerDatagramStream::read(), and the exchange
+          can go on
+        - the message of a gRPC or gRPC-Web call that @ref GrpcProtocolAdapter answers for this handler, which gives an
+          exception as \c grpc-status 3 (\c INVALID_ARGUMENT)
+
+        The size of a message is checked before; see @ref setMaxMessageSize().  Records that end a stream, and error
+        datagrams, are not given to this method.
+
+        @param data the message after any decompression
+        @param codec the name of the codec (\c "yaml", \c "json", \c "cbor" or \c "proto", or that of another codec)
+
+        @since Connect 1.14
+    */
+    private nothing checkMessage(binary data, string codec) {
+    }
+
     #! Get the maximum message size
     /** @return the maximum message size in bytes; 0 means no limit
     */
@@ -727,6 +766,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                             body_bin.size(), m_max_message_size));
                 }
                 try {
+                    checkMessage(body_bin, codec.name());
                     request = codec.deserialize(body_bin);
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
@@ -809,6 +849,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                             frame_data = ConnectCompression::decompress(frame_data,
                                 recv_encoding, frame_limit);
                         }
+                        checkMessage(frame_data, codec.name());
                         request = codec.deserialize(frame_data);
                     }
                 } catch (hash<ExceptionInfo> ex) {
@@ -1134,7 +1175,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
 
         # Create server datagram stream for reading the client's datagram
         ConnectServerDatagramStream dg_stream(s, codec, stream_id, session_id,
-            m_max_message_size);
+            m_max_message_size, NOTHING, \checkMessage());
 
         # Read one datagram from the client
         *auto message;
@@ -1193,7 +1234,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
 
         # Create server datagram stream with I/O wake callback for flushing datagrams
         ConnectServerDatagramStream dg_stream(s, codec, stream_id, session_id,
-            m_max_message_size, io_wake);
+            m_max_message_size, io_wake, \checkMessage());
 
         # Dispatch to handler — handler is responsible for the read/write loop
         try {
@@ -1439,6 +1480,7 @@ handler.registerDatagramBidi("Sensor", "Exchange",
                 frame_data = ConnectCompression::decompress(frame_data, recv_encoding, frame_limit);
                 decompressed_total += frame_data.size();
             }
+            checkMessage(frame_data, codec.name());
             push messages, codec.deserializeStreamFrame(frame_data, \decode_budget);
         }
         return messages;

@@ -60,6 +60,8 @@ public class ConnectServerDatagramStream {
         int m_seq = 0;
         #! Optional I/O wake callback (wakes the I/O controller to flush writes)
         *code<nothing()> m_io_wake;
+        #! Optional check of each message before it is deserialized
+        *code<nothing(binary, string)> m_check;
         #! Cached max payload size (negotiated at connection setup, doesn't change)
         int m_cached_max_payload_size;
     }
@@ -77,17 +79,21 @@ public class ConnectServerDatagramStream {
         @param max_message_size maximum message size in bytes (0 = no limit);
         defaults to @ref CONNECT_DEFAULT_MAX_MESSAGE_SIZE
         @param io_wake optional callback to wake the I/O controller after writes
+        @param check optional callback that gets each message after any decompression and the name of the codec before
+        the message is deserialized; an exception refuses the message; without this argument no message is checked
+        (@ref ConnectHandler passes @ref ConnectHandler::checkMessage() "its own check"; since Connect 1.14)
     */
     constructor(Socket socket, AbstractConnectCodec codec, int stream_id,
             *int session_id,
             int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
-            *code<nothing()> io_wake) {
+            *code<nothing()> io_wake, *code<nothing(binary, string)> check) {
         m_socket = socket;
         m_codec = codec;
         m_stream_id = stream_id;
         m_session_id = session_id;
         m_max_message_size = max_message_size;
         m_io_wake = io_wake;
+        m_check = check;
         # Cache max payload size — it's negotiated at connection setup and won't change
         m_cached_max_payload_size = m_socket.isQuicDatagramSupported(m_session_id)
             ? m_socket.getQuicMaxDatagramSize(m_session_id, m_stream_id) : 0;
@@ -158,6 +164,8 @@ public class ConnectServerDatagramStream {
         @throw CONNECT-DATAGRAM-ERROR if the remote side sent an error datagram
         @throw CONNECT-DATAGRAM-SIZE-ERROR if the received payload exceeds the
         maximum message size
+
+        @note the exception of @ref ConnectHandler::checkMessage() for a message that the handler refuses is raised here
     */
     *auto read(*timeout timeout_ms) {
         if (!timeout_ms) {
@@ -202,6 +210,9 @@ public class ConnectServerDatagramStream {
                     payload.size(), m_max_message_size);
         }
 
+        if (m_check) {
+            m_check(payload, m_codec.name());
+        }
         return m_codec.deserialize(payload);
     }
 

@@ -55,6 +55,20 @@ class GrpcEchoHandler inherits Connect::ConnectHandler {
         int calls = 0;
         #! if the adapter gets this handler
         bool give_handler = True;
+        #! the codecs of the messages that were checked
+        list<string> checked = ();
+    }
+
+    #! refuses a message that says so
+    private nothing checkMessage(binary data, string codec) {
+        checked += codec;
+        string text = data.toString("utf8");
+        if (text =~ /refused as too large/) {
+            throw "CONNECT-MESSAGE-SIZE-ERROR", "refused";
+        }
+        if (text =~ /refused/) {
+            throw "TEST-REFUSED", codec;
+        }
     }
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
@@ -93,6 +107,7 @@ class ConnectGrpcTest inherits QUnit::Test {
         addTestCase("grpc-web platform credential header fields (qore#8946)", \testGrpcWebPlatformHeaders());
         addTestCase("grpc-web request that cannot be decoded", \testGrpcWebBadRequest());
         addTestCase("grpc-web request message size", \testGrpcWebMessageSize());
+        addTestCase("grpc-web request message that the handler refuses", \testGrpcWebCheck());
         addTestCase("grpc request message size", \testGrpcMessageSize());
         addTestCase("a gRPC response that the client does not take is bounded by the minimum send rate (qore#7280)",
             \testGrpcSendMinRate());
@@ -403,6 +418,45 @@ class ConnectGrpcTest inherits QUnit::Test {
         return Connect::ConnectHelper::frameMessage(rv);
     }
 
+    #! a message that ConnectHandler::checkMessage() refuses, in a gRPC-Web request
+    testGrpcWebCheck() {
+        int calls = 0;
+        hash<ConnectServerMethodInfo> mi = ConnectGrpcTest::getMethodInfo(auto sub (auto request, hash<auto> md) {
+            ++calls;
+            return {};
+        });
+        GrpcEchoHandler handler();
+        code call = list<string> sub (string text, *Connect::ConnectHandler h) {
+            hash<HttpResponseInfo> resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+                {"content-type": "application/grpc-web+json"},
+                Connect::ConnectHelper::frameMessage((new JsonConnectCodec()).serialize({"a": text})), mi,
+                new JsonConnectCodec(), NOTHING, h);
+            return ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        };
+        assertEq("grpc-status: 0", call("accepted", handler)[0]);
+        assertEq(("json",), handler.checked);
+        assertEq(1, calls);
+        assertEq(("grpc-status: 3", "grpc-message: TEST-REFUSED: json"), call("refused", handler));
+        assertEq("grpc-status: 8", call("refused as too large", handler)[0]);
+        assertEq(1, calls, "the method is not called");
+        # above the size limit it is not checked
+        handler.setMaxMessageSize(10);
+        handler.checked = ();
+        assertEq("grpc-status: 8", call("refused", handler)[0]);
+        assertEq((), handler.checked);
+        # without a handler no message is checked
+        assertEq("grpc-status: 0", call("refused", NOTHING)[0]);
+        assertEq(2, calls);
+        # a message that cannot be decoded, and an error of the method after an accepted message, are no refusals
+        handler.setMaxMessageSize(0);
+        mi.handler = auto sub (auto request, hash<auto> md) { throw "METHOD-ERROR"; };
+        assertEq("grpc-status: 13", call("accepted", handler)[0]);
+        hash<HttpResponseInfo> resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+            {"content-type": "application/grpc-web+json"}, Connect::ConnectHelper::frameMessage(binary("{")), mi,
+            new JsonConnectCodec(), NOTHING, handler);
+        assertEq("grpc-status: 13", ConnectGrpcTest::getGrpcWebTrailers(resp.body)[0]);
+    }
+
     #! a gRPC-Web request message is limited to the maximum message size of the handler
     testGrpcWebMessageSize() {
         int calls = 0;
@@ -508,6 +562,12 @@ class ConnectGrpcTest inherits QUnit::Test {
         assertEq("CONNECT-MESSAGE-SIZE-ERROR: raised by the method", resp.trailers."grpc-message");
         assertEq(3, handler.calls);
 
+        # a message that the handler refuses
+        resp = call(Connect::ConnectHelper::frameMessage(new JsonConnectCodec().serialize({"a": "refused"})));
+        assertEq("3", resp.trailers."grpc-status", "refused");
+        assertEq("TEST-REFUSED: json", resp.trailers."grpc-message");
+        assertEq(3, handler.calls);
+
         # no limit: a handler without one, and no handler
         msg = ConnectGrpcTest::getSizedMessage(101);
         handler.setMaxMessageSize(0);
@@ -589,6 +649,10 @@ class ConnectGrpcTest inherits QUnit::Test {
     }
 
     testGrpcWebMessageSize() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebCheck() {
         skipWithoutGrpc();
     }
 
