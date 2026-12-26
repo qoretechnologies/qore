@@ -501,8 +501,7 @@ public:
     bool root = false,   // is this the root namespace?
         pub = false,      // is this namespace public (inherited by child programs or programs importing user modules)
         builtin = false,  // is this namespace builtin?
-        imported = false, // was this namespace imported?
-        parseCommitRuntimeInitDone = false; // has parseCommitRuntimeInit() been called?
+        imported = false; // was this namespace imported?
 
     // pointer to parent namespace (nullptr if this is the root namespace or an unattached namespace)
     const qore_ns_private* parent = nullptr;
@@ -1292,6 +1291,9 @@ public:
     //! Deletes everything in a namespace that is deleted afterwards (QoreNamespaceList::parseRemove())
     DLLLOCAL void parseReset(ExceptionSink* xsink);
     DLLLOCAL void parseCommit();
+    //! Initializes the constants and static variables of the namespace that no commit has initialized yet
+    /** Called for the root namespace only by qore_root_ns_private::parseCommitRuntimeInit()
+    */
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
 
     DLLLOCAL Var* runtimeMatchGlobalVar(const NamedScope& nscope, const qore_ns_private*& rns) const;
@@ -2350,6 +2352,11 @@ protected:
     //! failed) is completed by the next event or run-time variant, with a full upgrade and refresh
     bool runtime_refresh_pending = false;
 
+    //! true while the commit of a parse initializes constants and static variables (parseCommitRuntimeInit())
+    bool commit_init_running = false;
+    //! true if an initializer that the commit runs has parsed and committed other code in this Program
+    bool commit_init_again = false;
+
     //! Protects committed namespace containers during cold runtime module merges; reference-counted, see
     //! QoreRuntimeNamespaceLock
     QoreRuntimeNamespaceLock* const runtime_ns_lock = new QoreRuntimeNamespaceLock;
@@ -2930,6 +2937,13 @@ protected:
         return f;
     }
 
+    //! Initializes the constants and static variables of the code that is committed, with the parse lock held
+    /** An initializer can parse and commit other code in the Program (with PO_ALLOW_REPARSE).  Its constants and static
+        variables are initialized when those of the outer commit are, by that commit, which reports their errors: the
+        inner one would otherwise run the initializers that are left of the outer one.
+    */
+    DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
+
     // called during parsing (plock already grabbed)
     DLLLOCAL AbstractCallReferenceNode* parseResolveCallReferenceIntern(UnresolvedProgramCallReferenceNode* fr);
 
@@ -2948,7 +2962,7 @@ protected:
             qore_ns_private::parseCommit();
         }
         // exceptions can be thrown when performing runtime initialization
-        qore_ns_private::parseCommitRuntimeInit(qore_program_ops(getProgram()).getParseExceptionSink());
+        parseCommitRuntimeInit(qore_program_ops(getProgram()).getParseExceptionSink());
     }
 
     DLLLOCAL ConstantEntry* parseFindOnlyConstantEntryIntern(const char* cname, qore_ns_private*& ns) {

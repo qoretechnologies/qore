@@ -228,8 +228,8 @@ sub pendingCode() {
     Reparse::p.parsePending("namespace Own { public const X1 = 1; public const X2 = 1; public const X3 = 1; }", "more");
 }
 
-#! constants that a rollback removes after the initialization are not counted as initialized any more: the initializer of
-#! a constant that is added later runs once, when it is first read; the commit of a child Program does not run it
+#! constants that a rollback removes after the initialization are not counted as initialized any more: the commit of the
+#! later parse that adds a constant runs its initializer, once; the commit of a child Program does not run it
 sub count() {
     Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE | PO_NO_CHILD_PO_RESTRICTIONS);
     Reparse::p = p;

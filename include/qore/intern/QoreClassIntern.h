@@ -9872,6 +9872,14 @@ public:
         qc.priv->parseCommit();
     }
 
+    //! Returns true if the commit of a parse has to initialize the constants and static variables of the class
+    /** Not those of a class of code that is not committed yet, which the initializer of a constant has parsed: the
+        commit of that code initializes them
+    */
+    DLLLOCAL static bool needsParseCommitRuntimeInit(const QoreClass& qc) {
+        return !qc.priv->parseCommitRuntimeInitDone && qc.priv->initialized;
+    }
+
     DLLLOCAL static void parseCommitRuntimeInit(QoreClass& qc, ExceptionSink* xsink) {
         qc.priv->parseCommitRuntimeInit(xsink);
     }

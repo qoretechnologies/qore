@@ -5949,15 +5949,35 @@ void qore_ns_private::parseCommit() {
 }
 
 void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
-    if (parseCommitRuntimeInitDone) {
-        return;
-    }
-    parseCommitRuntimeInitDone = true;
     ParseCommitRuntimeInitFlagHelper pcrih(getProgram());
 
     classList.parseCommitRuntimeInit(xsink);
     constant.parseCommitRuntimeInit();
     nsl.parseCommitRuntimeInit(xsink);
+}
+
+void qore_root_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
+    if (commit_init_running) {
+        commit_init_again = true;
+        return;
+    }
+    // reset also if a C++ exception leaves this function
+    struct RunningHelper {
+        qore_root_ns_private& rns;
+
+        RunningHelper(qore_root_ns_private& rns) : rns(rns) {
+            rns.commit_init_running = true;
+        }
+
+        ~RunningHelper() {
+            rns.commit_init_running = false;
+            rns.commit_init_again = false;
+        }
+    } running(*this);
+    do {
+        commit_init_again = false;
+        qore_ns_private::parseCommitRuntimeInit(xsink);
+    } while (commit_init_again);
 }
 
 void QoreRollbackRemoval::releaseValues() {

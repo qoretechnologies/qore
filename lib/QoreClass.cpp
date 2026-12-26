@@ -5522,8 +5522,8 @@ void qore_class_private::addLocalMembersForInit(member_init_list_t& l) const {
 }
 
 void qore_class_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
-    assert(initialized);
-    if (parseCommitRuntimeInitDone) {
+    // a class of code that is not committed yet can take the name of one that was rolled back in the meantime
+    if (parseCommitRuntimeInitDone || !initialized) {
         return;
     }
     // a class that a child Program shares with its parent is not marked by the child while the parent has constants of

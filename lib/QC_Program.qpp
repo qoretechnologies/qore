@@ -2121,6 +2121,11 @@ Program::destructor() [dom_exempt=EMBEDDED_LOGIC: releases the object] {
     example, in case uncommitted code added by Program::parsePending() also exists in the Program object before
     calling this method).
 
+    If the initializer of a constant or static class variable that the commit of a parse runs calls this method for the
+    same %Program (with @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE"), the method returns before the constants and
+    static class variables of the new code are initialized: the outer parse initializes them before it ends and raises
+    the errors of their initializers.
+
     @param code The code to parse into the Program object
     @param label The label for the code; this label will be given if any parse or run-time errors are raised for the
     code given
