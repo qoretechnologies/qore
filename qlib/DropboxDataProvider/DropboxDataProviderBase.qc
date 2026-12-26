@@ -216,18 +216,21 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
         @param arg the operation arguments, sent in the \c Dropbox-API-Arg header
         @param body the request body, if any
         @param content_type the content type of \a body
+        @param raw_response if @ref True "True", the body of a successful response is returned as the bytes that Dropbox
+        sent, whatever its content type is; otherwise it is deserialized by its content type
 
         @return the response, with the decoded \c Dropbox-API-Result header in the \c api_result key
 
         @throw DROPBOX-ERROR the request failed; the Dropbox error summary is included when the response
         carried one
     */
-    private hash<auto> doContent(string path, auto arg, *binary body, *string content_type) {
+    private hash<auto> doContent(string path, auto arg, *binary body, *string content_type,
+            *bool raw_response) {
         int retries = 0;
         while (True) {
             try {
                 debug("Dropbox content %y", path);
-                return rest.contentRequest(path, arg, body, content_type);
+                return rest.contentRequest(path, arg, body, content_type, raw_response);
             } catch (hash<ExceptionInfo> ex) {
                 if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && retries < MaxIoRetries) {
                     ++retries;

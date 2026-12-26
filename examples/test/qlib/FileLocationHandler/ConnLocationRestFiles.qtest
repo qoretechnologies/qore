@@ -1,0 +1,154 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests that a conn:// location of a REST connection is read as a file: the data are returned as the server sent them,
+# whatever their content type is, with each way to read a location
+
+%allow-injection
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Mime
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires FileLocationHandler
+%requires FileLocationTestConnectionProvider
+
+%exec-class ConnLocationRestFilesTest
+
+#! Serves one file with the content type under test
+class FileHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the content type and the data of the file
+        string content_type;
+        binary file;
+
+        #! the last request body
+        *data received;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /missing/) {
+            return makeResponse(404, "{\"message\": \"no such file\"}", {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.method == "POST") {
+            received = body;
+        }
+        return makeResponse(200, file, {"Content-Type": content_type});
+    }
+}
+
+public class ConnLocationRestFilesTest inherits QUnit::Test {
+    private {
+        HttpServer server(<HttpServerOptionInfo>{});
+        FileHandler handler();
+    }
+
+    public {
+        #! files by content type; the content of some of them is not valid for the type
+        const Files = (
+            {"type": MimeTypeJson, "text": "{\"a\" :  1}\n"},
+            {"type": MimeTypeJson, "text": "\"a string\""},
+            {"type": MimeTypeJson, "text": "{not json"},
+            {"type": MimeTypeYaml, "text": "a:   1\n"},
+            {"type": "application/xml", "text": "<a>\n <b/></a>"},
+            {"type": "text/csv", "text": "region,amount\nEU,120\n"},
+            {"type": "text/html", "text": "<p>x</p>"},
+            {"type": "text/plain", "text": "abc"},
+            {"type": MimeTypeOctetStream, "text": "abc"},
+        );
+
+        const Location = "conn://rest-files/orders/2";
+    }
+
+    constructor() : Test("conn:// files of REST connections", "1.0") {
+        server.setDefaultHandler("files", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        TestStore::conns."rest-files" = new RestConnection("rest-files", "",
+            sprintf("rest://127.0.0.1:%d/api", port), {});
+        Program providers(PO_NO_CHILD_PO_RESTRICTIONS | PO_NEW_STYLE);
+        providers.setGlobalVarValue("ENV", ENV + {"QORE_CONNECTION_PROVIDERS":
+            get_script_dir() + "FileLocationTestConnectionProvider.qm"});
+        providers.loadApplyToUserModule(normalize_dir(get_script_dir() + "../../../../qlib/ConnectionProvider"),
+            True);
+
+        addTestCase("files by content type", \filesTest());
+        addTestCase("text encodings", \encodingTest());
+        addTestCase("writes", \writeTest());
+        addTestCase("errors", \errorTest());
+        on_exit {
+            server.stop();
+            remove TestStore::conns."rest-files";
+        }
+        set_return_value(main());
+    }
+
+    #! Drives a poll operation to its end and returns the output
+    private auto poll(AbstractPollOperation op) {
+        while (!op.goalReached()) {
+            if (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 10s);
+            }
+        }
+        return op.getOutput();
+    }
+
+    filesTest() {
+        foreach hash<auto> f in (Files) {
+            string name = sprintf("%s %y", f.type, f.text);
+            handler.content_type = f.type;
+            handler.file = binary(f.text);
+            assertEq(f.text, FileLocationHandler::getTextFileFromLocation(Location), name);
+            assertEq(handler.file, FileLocationHandler::getBinaryFileFromLocation(Location), name);
+            assertEq(handler.file,
+                FileLocationHandler::getBinaryStreamFromLocation(Location).read(1000), name);
+            assertEq(f.text, FileLocationHandler::getStreamReaderFromLocation(Location).readString(), name);
+            auto data = FileLocationHandler::getResourceFromLocation(Location).data;
+            assertEq(handler.file, data.typeCode() == NT_BINARY ? data : binary(data), name);
+            assertEq(handler.file, binary(poll(FileLocationHandler::getIoPollerForLocation(Location))), name);
+        }
+        # bytes that are no text
+        handler.content_type = MimeTypeJson;
+        handler.file = <00ff80fe>;
+        assertEq(<00ff80fe>, FileLocationHandler::getBinaryFileFromLocation(Location));
+    }
+
+    encodingTest() {
+        # the charset of the response, and otherwise the encoding option
+        handler.content_type = "text/csv; charset=iso-8859-1";
+        handler.file = <e4f6fc>;
+        assertEq("äöü", convert_encoding(FileLocationHandler::getTextFileFromLocation(Location), "UTF-8"));
+        handler.content_type = "text/csv";
+        handler.file = binary("äöü");
+        assertEq("äöü", FileLocationHandler::getTextFileFromLocation(Location + "{encoding=UTF-8}"));
+    }
+
+    writeTest() {
+        # the content type of the answer to a write does not matter either
+        handler.content_type = "text/csv";
+        handler.file = binary("ok");
+        FileLocationHandler::writeFileToLocation(Location, "new data");
+        assertTrue(exists handler.received);
+    }
+
+    errorTest() {
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "404", \FileLocationHandler::getTextFileFromLocation(),
+            "conn://rest-files/missing");
+        assertThrows("HTTP-CLIENT-RECEIVE-ERROR", "404", \FileLocationHandler::getBinaryFileFromLocation(),
+            "conn://rest-files/missing");
+        # an error names the location as given, with the connection
+        handler.content_type = "text/csv; charset=utf-8";
+        handler.file = <61ff62>;
+        try {
+            FileLocationHandler::getTextFileFromLocation(Location + "{encoding_errors=raise}");
+            fail("invalid text was returned");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex(Location, ex.desc);
+        }
+    }
+}

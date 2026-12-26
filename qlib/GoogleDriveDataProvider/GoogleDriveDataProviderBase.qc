@@ -240,12 +240,14 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         @param body the request body, if any
         @param hdr any additional request headers
         @param raw if the body is already serialized and must be sent unchanged
+        @param raw_response if the body of the response is the content of a file and must be returned unchanged
 
         @return the response
 
         @throw GOOGLE-DRIVE-ERROR the request failed
     */
-    private hash<auto> doRestCommandIntern(string method, string path, auto body, *hash<auto> hdr, bool raw) {
+    private hash<auto> doRestCommandIntern(string method, string path, auto body, *hash<auto> hdr, bool raw,
+            *bool raw_response) {
         path = GoogleDriveDataProviderBase::addSharedDriveSupport(path);
         int retries = 0;
         while (True) {
@@ -255,6 +257,9 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 }
                 if (raw) {
                     return rest.restDoRawRequest(method.upr(), path, body, hdr);
+                }
+                if (raw_response) {
+                    return rest.restDoRequestWithOptions(method.upr(), path, body, hdr, {"raw_response": True});
                 }
                 switch (method.upr()) {
                     case "GET":    return rest.restGet(path, hdr);
@@ -362,15 +367,14 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
     }
 
     #! Retrieves raw content from the given path
-    /** The REST client deserializes according to the response content type, so a binary body may arrive as a
-        string; both forms are normalized here
+    /** The content type of the response is that of the file, so the body is not deserialized
 
         @param path the URI path
 
         @return the content as binary
     */
     private binary getRawContent(string path) {
-        hash<auto> resp = doRestCommand("GET", path, NOTHING, {"Accept": "*/*"});
+        hash<auto> resp = doRestCommandIntern("GET", path, NOTHING, {"Accept": "*/*"}, False, True);
         if (resp.body.typeCode() == NT_BINARY) {
             return resp.body;
         }
@@ -865,9 +869,9 @@ public class GoogleDrivePollOperation inherits Qore::AbstractPollOperation<auto>
     private Qore::AbstractPollOperation startRequest(bool started) {
         # NOTE: "Accept: */*"; without it the client asks for its own data format and Drive answers a content
         # download with a JSON error rather than with the bytes
-        return started
-            ? rest.startPollRetry("GET", path, NOTHING, {"Accept": "*/*"})
-            : rest.startPollRequest("GET", path, NOTHING, {"Accept": "*/*"});
+        # the metadata is an answer of the API; the content is returned as sent, as its content type is that of the file
+        return rest.startPollRequestWithOptions("GET", path, NOTHING, {"Accept": "*/*"},
+            state == SPS_CONTENT ? {"raw_response": True} : NOTHING, started);
     }
 
     #! Returns a response body as binary, whatever form the client deserialized it into

@@ -1808,12 +1808,12 @@
           "message": "Získat náhled"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.short_desc": {
-          "source": "Get a PDF preview of a document",
-          "message": "Získat náhled dokumentu ve formátu PDF"
+          "source": "Get a preview of a document",
+          "message": "Získat náhled dokumentu"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.desc": {
-          "source": "Returns a PDF preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read - a Word file, a spreadsheet, a presentation - can still be shown or archived as a PDF.",
-          "message": "Vrátí náhled dokumentu ve formátu PDF.\n\nDropbox jej vykreslí, takže dokument ve formátu, který tento systém nedokáže přečíst – soubor Word, tabulku, prezentaci – lze stále zobrazit nebo archivovat jako PDF."
+          "source": "Returns a preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read can still be shown or archived. The preview of a spreadsheet is an HTML page; the preview of a Word file or a presentation is a PDF.",
+          "message": "Vrátí náhled dokumentu.\n\nDropbox jej vykreslí, takže dokument ve formátu, který tento systém nedokáže přečíst, lze stále zobrazit nebo archivovat. Náhled tabulky je stránka HTML; náhled souboru Word nebo prezentace je PDF."
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
           "source": "File path",
@@ -1824,8 +1824,8 @@
           "message": "Cesta k souboru"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.desc": {
-          "source": "The path of the document to render as a PDF preview",
-          "message": "Cesta k dokumentu, který má být vykreslen jako náhled PDF"
+          "source": "The path of the document to render as a preview",
+          "message": "Cesta k dokumentu, který má být vykreslen jako náhled"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.display_name": {
           "source": "Share file with people",

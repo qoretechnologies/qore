@@ -2631,10 +2631,11 @@ class QdpCmd {
     }
 
     static listConnections() {
-        # get connections
-        *hash<string, string> h = map {$1.key: $1.value.url}, get_connection_hash(True).pairIterator();
-        # add datasource connections
-        h += get_ds_hash(True);
+        # get connections; their URLs are shown without passwords
+        *hash<string, string> h = map {$1.key: $1.value.getSafeUrl()}, get_connections(True).pairIterator();
+        # add datasource connections, whose strings start with "db://"
+        h += map {$1.key: "db://" + mask_datasource(regex_subst($1.value, "^db://", ""))},
+            get_ds_hash(True).pairIterator();
 
         if (opts.json || opts.yaml) {
             output(h);

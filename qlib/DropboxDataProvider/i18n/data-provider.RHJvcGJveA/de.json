@@ -1808,12 +1808,12 @@
           "message": "Vorschau abrufen"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.short_desc": {
-          "source": "Get a PDF preview of a document",
-          "message": "PDF-Vorschau eines Dokuments abrufen"
+          "source": "Get a preview of a document",
+          "message": "Vorschau eines Dokuments abrufen"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.desc": {
-          "source": "Returns a PDF preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read - a Word file, a spreadsheet, a presentation - can still be shown or archived as a PDF.",
-          "message": "Gibt eine PDF-Vorschau eines Dokuments zurück.\n\nDropbox rendert sie, sodass ein Dokument in einem Format, das dieses System nicht lesen kann – eine Word-Datei, eine Tabelle, eine Präsentation – dennoch als PDF angezeigt oder archiviert werden kann."
+          "source": "Returns a preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read can still be shown or archived. The preview of a spreadsheet is an HTML page; the preview of a Word file or a presentation is a PDF.",
+          "message": "Gibt eine Vorschau eines Dokuments zurück.\n\nDropbox rendert sie, sodass ein Dokument in einem Format, das dieses System nicht lesen kann, dennoch angezeigt oder archiviert werden kann. Die Vorschau einer Tabelle ist eine HTML-Seite, die Vorschau einer Word-Datei oder einer Präsentation ein PDF."
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
           "source": "File path",
@@ -1824,8 +1824,8 @@
           "message": "Der Pfad der Datei"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.desc": {
-          "source": "The path of the document to render as a PDF preview",
-          "message": "Der Pfad des Dokuments, das als PDF-Vorschau gerendert werden soll"
+          "source": "The path of the document to render as a preview",
+          "message": "Der Pfad des Dokuments, das als Vorschau gerendert werden soll"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.display_name": {
           "source": "Share file with people",

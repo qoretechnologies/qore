@@ -276,7 +276,7 @@ public class AwsS3FileTransferProvider inherits AwsS3DataProviderBase {
     */
     binary get(string bucket, string key, *string version_id) {
         *hash<auto> query = version_id.val() ? {"versionId": version_id} : NOTHING;
-        hash<auto> resp = doS3Request("GET", bucket, key, query);
+        hash<auto> resp = doS3Request("GET", bucket, key, query, NOTHING, NOTHING, True);
         return resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body ?? "");
     }
 

@@ -61,6 +61,9 @@ public namespace ConnectionProvider {
     @note the path is subject to environment variable substitution via @ref Util::substitute_env_vars()
     (\c $VAR, \c ${VAR}, <tt>\$(VAR)</tt>); an undefined variable becomes an empty string, and \c $ has no escape
     syntax
+
+    @note a path that is not absolute after the substitution is taken from the root directory, not from the current
+    directory: <tt>dir://reports</tt> is the directory \c /reports, the same as <tt>dir:///reports</tt>
 */
 public class FilesystemConnection inherits AbstractConnectionWithInfo {
     #! The connection's clients use the file system (qore#6981)

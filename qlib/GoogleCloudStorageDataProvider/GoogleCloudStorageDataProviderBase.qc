@@ -395,13 +395,16 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         @param query optional query parameters, added to \a path url-encoded
         @param body the request body, serialized by the client's JSON codec
         @param hdr any additional headers
+        @param raw_response if @ref True "True", the body of the response is returned as the bytes that were sent, for
+        the content of an object, whose content type says nothing about the API
 
         @return the REST response
 
         @throw GCS-API-ERROR the request failed; the Google error message and reason are included
         when the response carried them
     */
-    private hash<auto> doGcsRequest(string method, string path, *hash<auto> query, auto body, *hash<auto> hdr) {
+    private hash<auto> doGcsRequest(string method, string path, *hash<auto> query, auto body, *hash<auto> hdr,
+            *bool raw_response) {
         string full_path = GoogleCloudStorageDataProviderBase::addQuery(path, query);
         int retries = 0;
         while (True) {
@@ -409,7 +412,8 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 if (isDebugEnabled()) {
                     debug("GCS %s %y body: %s", method, http_mask_url(full_path), http_get_value_summary(body));
                 }
-                return rest.restDoRequest(method, full_path, body, getGcsHeaders(hdr));
+                return rest.restDoRequestWithOptions(method, full_path, body, getGcsHeaders(hdr),
+                    raw_response ? {"raw_response": True} : NOTHING);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
                     continue;

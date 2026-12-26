@@ -1240,7 +1240,7 @@ public class DropboxPreviewRequestDataType inherits HashDataType {
     public {
         const Fields = {
             "path": FilePathField + {
-                "desc": "The path of the document to render as a PDF preview",
+                "desc": "The path of the document to render as a preview",
             },
         };
     }
