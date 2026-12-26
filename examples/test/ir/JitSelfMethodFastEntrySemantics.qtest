@@ -118,6 +118,12 @@ final class Calc inherits Base {
         return n == 0 ? 0 : 1 + down(n - 1);
     }
 
+    # the same with the argument in a variable, whose type every store checks
+    final int downChecked(int n) {
+        int next = n - 1;
+        return n == 0 ? 0 : 1 + downChecked(next);
+    }
+
     final int forever(int n) {
         return forever(n + 1) + 1;
     }
@@ -138,6 +144,7 @@ final class Calc inherits Base {
     int call_cap(int x) { return cap(x); }
     int call_accumulate(int x) { accumulate(x); return accumulate(x); }
     int call_down(int n) { return down(n); }
+    int call_down_checked(int n) { return downChecked(n); }
     int call_forever() { return forever(0); }
     # the object is deleted by the method, which then calls another one
     int call_after_delete(int x) {
@@ -256,6 +263,10 @@ sub run_all() {
     note(\"recursion\", r, hc() - b);
 
     b = hc();
+    r = c.call_down_checked(100);
+    note(\"recursion, the argument a variable\", r, hc() - b);
+
+    b = hc();
     try {
         c.call_forever();
     } catch (hash<ExceptionInfo> ex) {
@@ -316,8 +327,9 @@ foreach string mode in ("ir", "tiered", "jit") {
 # the fast entries that each call took in the jit mode
 # each count includes the entry of the calling method, which the script calls through the object (qore#8154); the
 # others are the calls of the methods of the current object that took their fast entry: a call that needs binding (a
-# narrowed container), a synchronized method, a method that reads self as a local or deletes the object, or whose
-# closure captures a local, takes none
+# narrowed container, or an argument that is not a literal, a constant or a variable whose type every store checks), a
+# synchronized method, a method that reads self as a local or deletes the object, or whose closure captures a local,
+# takes none
 string expected_calls =
     "fast entries, two calls: 3\n"
     "fast entries, base method reads its private member: 2\n"
@@ -334,7 +346,8 @@ string expected_calls =
     "fast entries, closure reading a member: 2\n"
     "fast entries, closure capturing a local: 1\n"
     "fast entries, private member written by two calls: 3\n"
-    "fast entries, recursion: 102\n"
+    "fast entries, recursion: 2\n"
+    "fast entries, recursion, the argument a variable: 102\n"
     "fast entries, runaway recursion: -\n"
     "fast entries, call after the object was deleted: 0\n";
 # the counter of the fast entries exists in a Debug build only
