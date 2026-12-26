@@ -79,6 +79,12 @@ class EchoConnection inherits WebSocketConnection {
         Queue closed;
         bool force_stopped = False;
     }
+    public {
+        #! zero when the thread that reads the frames is held by the message "hold"
+        Counter reader_held(1);
+        #! that thread goes on when it is zero
+        Counter reader_release(1);
+    }
 
     constructor(WebSocketHandler handler, Queue closed) : WebSocketConnection(handler) {
         self.closed = closed;
@@ -91,6 +97,11 @@ class EchoConnection inherits WebSocketConnection {
             forceStop();
             return;
         }
+        if (msg == "hold") {
+            reader_held.dec();
+            reader_release.waitForZero(HangGuard);
+            return;
+        }
         if (!force_stopped) {
             send(msg);
         }
@@ -101,17 +112,46 @@ class EchoConnection inherits WebSocketConnection {
     }
 }
 
-#! Put in the Queue of a stream: reports its destruction, and so that of the Queue
+#! Put in the Queue of a stream: reports the destruction of the Queue
+/** The thread that reads the frames of a connection can read the Queue once more after the connection was stopped, and
+    takes the report then, before the stream is cancelled: a report that is destroyed while its Queue exists puts
+    another one in the Queue
+*/
 class ReleaseReport {
     private {
+        #! the Queue of the stream, held weakly
+        *Queue stream_queue;
+        #! gets an entry when the Queue of the stream is gone
         Queue released;
+        #! True if the report has nothing to do when it is destroyed
+        bool done = False;
     }
 
-    constructor(Queue released) {
+    private constructor(Queue stream_queue, Queue released) {
+        self.stream_queue := stream_queue;
         self.released = released;
     }
 
     destructor() {
+        if (!done) {
+            put(stream_queue, released);
+        }
+    }
+
+    #! Puts a report in the Queue of a stream, or reports at once that the Queue is gone
+    static put(*Queue stream_queue, Queue released) {
+        if (stream_queue) {
+            ReleaseReport report(stream_queue, released);
+            try {
+                stream_queue.push(report);
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                report.done = True;
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        }
         released.push(True);
     }
 }
@@ -211,6 +251,11 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("HttpServerH3StreamQueueRelease", "1.0") {
+        # testServerCancelSilentClient() needs a client connection that another I/O thread than the server's serves; the
+        # number of threads is set while the controller has no operation
+        if (AsyncIoController::getInfo().io_threads < 2) {
+            AsyncIoController::setMaxIoThreads(2);
+        }
         addTestCase("HTTP/3: the registrations of closed WebSocket streams are released while their session is open",
             \testReleasedWhileOpen());
         addTestCase("HTTP/3: the registrations of WebSocket streams that the client resets are released",
@@ -315,7 +360,11 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
 
     #! Opens a WebSocket connection and exchanges a message; returns the stream
     private HttpClientIo::HttpClientStreamHandle open(HttpClientIo::HttpClientConnectionManager mgr, int port) {
-        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port));
+        return open(mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port)));
+    }
+
+    #! Opens a WebSocket connection with a new stream and exchanges a message; returns the stream
+    private HttpClientIo::HttpClientStreamHandle open(HttpClientIo::HttpClientStreamHandle stream) {
         stream.startStreaming("CONNECT", "/ws", {
             ":protocol": "websocket",
             "Sec-WebSocket-Key": get_random_string(16).toBase64(),
@@ -327,7 +376,27 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
         stream.sendData(ws_encode_message("hello", WSOP_Text, True));
         auto echo = stream.readData(HangGuard);
         assertTrue(exists echo, "the server echoes the message");
+        assertTrue(exists ws_handler.stream_queue, "the stream has a Queue");
         return stream;
+    }
+
+    #! Returns a manager and a new stream of its connection, which is not served by the I/O thread of the server
+    /** The client and the server have the same I/O threads, and the thread of a connection depends on its socket: a
+        client that holds its I/O thread would hold the server as well if they had the same one
+    */
+    private list<auto> getClientOnOtherThread(HttpServer hs, int port) {
+        int server_thread = call_function("dbg_async_io_route_thread", getServerOperation(hs).getSocket());
+        for (int i = 0; i < 100; ++i) {
+            HttpClientIo::HttpClientConnectionManager mgr = getManager();
+            on_error delete mgr;
+            HttpClientIo::HttpClientStreamHandle stream
+                = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port));
+            if (call_function("dbg_async_io_route_thread", stream.getConnection().getSocket()) != server_thread) {
+                return (mgr, stream);
+            }
+            delete mgr;
+        }
+        fail("no client connection has another I/O thread than the server");
     }
 
     #! Opens a WebSocket connection, exchanges a message and closes the connection
@@ -430,15 +499,9 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
         }
     }
 
-    #! Puts an object in the Queue of the last stream that reports its destruction, and so that of the Queue
+    #! Reports the destruction of the Queue of the last stream
     private reportRelease(Queue released) {
-        ReleaseReport report(released);
-        try {
-            ws_handler.stream_queue.push(report);
-        } catch (hash<ExceptionInfo> ex) {
-            # the Queue is released already; the report is destroyed at the end of the method
-            assertEq("OBJECT-ALREADY-DELETED", ex.err, "the Queue is gone");
-        }
+        ReleaseReport::put(ws_handler.stream_queue, released);
     }
 
     #! Many WebSocket connections whose streams the server cancels on one QUIC session, which stays open
@@ -510,7 +573,9 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
     }
 
     #! The server cancels the stream of a client that does not answer the cancel, but keeps the connection
-    /** The client's I/O thread is held before it reads the server's reset, so that the stream stays open
+    /** The client's I/O thread, which is not the server's, is held before it reads the server's reset, so that the
+        stream stays open.  The thread that reads the connection's frames is held in the delivery of a message, so that
+        it reads the Queue again after the connection was stopped (see ReleaseReport)
     */
     testServerCancelSilentClient() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -520,9 +585,17 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
         on_exit hs.stop();
         int port = startServer(hs);
 
-        HttpClientIo::HttpClientConnectionManager mgr = getManager();
+        (HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientStreamHandle stream)
+            = getClientOnOtherThread(hs, port);
         on_exit delete mgr;
-        HttpClientIo::HttpClientStreamHandle stream = open(mgr, port);
+        open(stream);
+        Counter reader_held = ws_handler.connection.reader_held;
+        Counter reader_release = ws_handler.connection.reader_release;
+        on_exit if (reader_release.getCount()) {
+            reader_release.dec();
+        }
+        stream.sendData(ws_encode_message("hold", WSOP_Text, True));
+        assertEq(0, reader_held.waitForZero(HangGuard), "the thread that reads the frames is held");
 
         Counter reached(1);
         Counter release(1);
@@ -534,6 +607,7 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
         ws_handler.connection.forceStop();
         Queue released();
         reportRelease(released);
+        reader_release.dec();
         assertEq(0, reached.waitForZero(HangGuard), "the client is held before it reads the server's reset");
         # without the fix, the Queue was kept until the connection closed
         assertTrue(released.get(HangGuard), "the stream's Queue is released");
