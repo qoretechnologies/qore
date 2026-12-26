@@ -56,6 +56,7 @@ class ChannelCall {
 
     #! waits until the thread is blocked in a cancellable wait
     waitBlocked() {
+        # debug-builtin-guard: each test case that gets here skips without library debugging (needDebug())
         if (!call_function("dbg_wait_for_cancellable_wait", tid, 60000)) {
             throw "TEST-ERROR", sprintf("thread %d did not block", tid);
         }
