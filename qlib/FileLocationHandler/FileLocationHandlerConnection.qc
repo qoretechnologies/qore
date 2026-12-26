@@ -401,6 +401,17 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
     */
     private:internal static throwError(string scheme, string location, hash<ResolvedLocation> r,
             hash<ExceptionInfo> ex) {
+        if (r.scheme == scheme && ex.desc.typeCode() == NT_STRING) {
+            # the handler of the connection knows only the path: the error names the location as the caller gave it
+            string from = AbstractFileLocationHandler::getRequestedLocation(scheme, r.location);
+            string to = AbstractFileLocationHandler::getRequestedLocation(scheme, location);
+            # only the whole location, which a space or a colon follows
+            foreach string end in ((" ", ":")) {
+                if (ex.desc.find(from + end) >= 0) {
+                    throw ex.err, replace(ex.desc, from + end, to + end), ex.arg;
+                }
+            }
+        }
         if (r.scheme != "file") {
             return;
         }
