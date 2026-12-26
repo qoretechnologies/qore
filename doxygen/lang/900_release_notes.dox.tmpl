@@ -128,7 +128,8 @@
 
     @par Every Certificate of a PEM Text Must Be Valid
     @ref Qore::SSLCertificate::constructor() "SSLCertificate::constructor(string)" raises
-    \c SSLCERTIFICATE-CONSTRUCTOR-ERROR also when a certificate after the first one cannot be parsed.
+    \c SSLCERTIFICATE-CONSTRUCTOR-ERROR also when a certificate after the first one, or a PEM block of another type,
+    is damaged.
 
     @par API Documents from a Server Read Local Files Only Below def_path
     The external references of an OpenAPI or Swagger document that comes from a location other than a local file read
