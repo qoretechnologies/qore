@@ -35,16 +35,17 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.16
-%requires(reexport) RestClientIo >= 1.17
+%requires(reexport) RestClient >= 2.36
+%requires(reexport) RestClientIo >= 1.23
 %requires(reexport) ConnectionProvider >= 3.1
 %requires HttpClientStreamingIo
 %requires DataProvider >= 3.9
 %requires QoreLlmTypes >= 1.3
 %requires QoreRagTypes
+%requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -142,6 +143,10 @@ stream.close();
     client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
+
+    @subsection OpenAiRestClientv1_8 OpenAiRestClient v1.8
+    - the \c use_schema option loads its schema document; before, creating a client with it raised an exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/10153">issue 10153</a>)
 
     @subsection OpenAiRestClientv1_7 OpenAiRestClient v1.7
     - what \c OpenAiLlmProvider and \c OpenAiEmbedder make for the first request belongs to the code that created the
@@ -276,6 +281,12 @@ public class OpenAiRestClientBase {
     }
 
     #! returns options for @ref OpenAiRestClient::OpenAiRestClient::constructor()
+    /** @param opts0 the options given; with \c use_schema and without a schema or a validator of its own, the schema
+        document of the \c OpenAiDataProvider module is added, and \c swagger_lax_parsing is set, as the
+        document cannot be read without it, unless the options have a value for it
+
+        @return the options for the client; the hash given is not changed
+    */
     static hash<auto> getOptions(hash<auto> opts0) {
         # a caller's option hash may be narrowed (ex: hash<string, bool>), and adding the schema path would throw
         hash<auto!> opts = opts0;
@@ -284,6 +295,10 @@ public class OpenAiRestClientBase {
                 + "/OpenAiDataProvider/openai-swagger-2.0.yaml";
             if (is_file(path)) {
                 opts.swagger = path;
+                # the document has query parameters of type "object", which Swagger 2.0 allows only in a body
+                if (!exists opts.swagger_lax_parsing) {
+                    opts.swagger_lax_parsing = LM_ACCEPT_QUERY_OBJECTS;
+                }
             }
         }
         remove opts{"chat-model", "embedding-model"};
