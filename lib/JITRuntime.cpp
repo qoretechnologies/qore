@@ -12066,19 +12066,20 @@ static void qore_list_set_result_type(QoreListNode* list, const QoreTypeInfo* co
 // override getValue() of a typed iterator with a method that returns another type
 static void qore_list_set_declared_type(QoreListNode* list, const QoreTypeInfo* element_type, ExceptionSink* xsink) {
     qore_list_private* priv = qore_list_private::get(*list);
-    const QoreTypeInfo* list_type = qore_get_complex_list_type(element_type);
-    if (priv->complexTypeInfo.get() == list_type) {
-        // the type found from the values
-        return;
-    }
-    priv->complexTypeInfo = list_type;
+    // the list's check of a value is for this type
+    priv->complexTypeInfo = qore_get_complex_list_type(element_type);
     for (size_t i = 0; i < priv->length; ++i) {
         const QoreValue& value = priv->entry[i];
         if (QoreTypeInfo::storesListElementUnchecked(element_type, value.getTypeInfo(), value)) {
             continue;
         }
+        // checkVal() converts or refuses the value for the type of the list; setEntryTakeOld() stores it as it is
+        ValueHolder holder(value.refSelf(), xsink);
         QoreValue old;
-        int rc = priv->setEntryTakeOld(i, value.refSelf(), old, xsink);
+        int rc = priv->checkVal(holder, xsink);
+        if (!rc) {
+            rc = priv->setEntryTakeOld(i, holder.release(), old, xsink);
+        }
         if (rc) {
             // the list is released with the exception; until then it has no type that its values do not have
             priv->complexTypeInfo = autoListTypeInfo;
@@ -12268,6 +12269,13 @@ extern "C" DLLEXPORT void qore_rt_list_set_scanned_type_from_source(uint64_t lis
             break;
     }
     QoreListNode* list = v.get<QoreListNode>();
+    if (source.getType() == NT_OBJECT && QoreTypeInfo::hasType(element_type)) {
+        // the values of an iterator can have another type than the declared one, see qore_list_set_declared_type()
+        qore_list_set_declared_type(list, element_type, xsink);
+        if (*xsink) {
+            return;
+        }
+    }
     qore_list_set_result_type(list, qore_list_get_common_value_type(list), element_type, xsink);
 }
 

@@ -127,6 +127,9 @@ class SplitIterator inherits StringSplitIterator {
 class LateIterator inherits IntIterator {
     auto getValue() { return pos < 3 ? pos : "text"; }
 }
+class GapIterator inherits IntIterator {
+    auto getValue() { return pos == 2 ? NOTHING : pos; }
+}
 class FloatIterator inherits AbstractIterator<float> {
     private { int pos = 0; }
     bool next() { if (pos == 3) { pos = 0; return False; } ++pos; return True; }
@@ -152,10 +155,12 @@ sub checkOverride(string label, code source) {
     showValues(label + " takeuntil", auto sub () { auto s = source(); return takeuntil False, s; });
     showValues(label + " chain", auto sub () { auto s = source(); return drop 0, (take 3, s); });
     showValues(label + " select", auto sub () { auto s = source(); return select (take 3, s), True; });
+    showValues(label + " plain select", auto sub () { auto s = source(); return select s, True; });
 }
 checkOverride("declared", auto sub () { return new IntIterator(); });
 checkOverride("split", auto sub () { return new SplitIterator(); });
 checkOverride("late", auto sub () { return new LateIterator(); });
+checkOverride("gap", auto sub () { return new GapIterator(); });
 checkOverride("mixed", auto sub () { return new MixedIterator(); });
 sub checkSelectStream(auto x) {
     showType(select (take 0, x), True);
@@ -1399,6 +1404,7 @@ declared takewhile: list<int> [1, 2, 3]
 declared takeuntil: list<int> [1, 2, 3]
 declared chain: list<int> [1, 2, 3]
 declared select: list<int> [1, 2, 3]
+declared plain select: list<int> [1, 2, 3]
 split take: RUNTIME-TYPE-ERROR
 split take 1: RUNTIME-TYPE-ERROR
 split drop: RUNTIME-TYPE-ERROR
@@ -1406,6 +1412,7 @@ split takewhile: RUNTIME-TYPE-ERROR
 split takeuntil: RUNTIME-TYPE-ERROR
 split chain: RUNTIME-TYPE-ERROR
 split select: RUNTIME-TYPE-ERROR
+split plain select: RUNTIME-TYPE-ERROR
 late take: RUNTIME-TYPE-ERROR
 late take 1: list<int> [1]
 late drop: RUNTIME-TYPE-ERROR
@@ -1413,6 +1420,15 @@ late takewhile: RUNTIME-TYPE-ERROR
 late takeuntil: RUNTIME-TYPE-ERROR
 late chain: RUNTIME-TYPE-ERROR
 late select: RUNTIME-TYPE-ERROR
+late plain select: RUNTIME-TYPE-ERROR
+gap take: RUNTIME-TYPE-ERROR
+gap take 1: list<int> [1]
+gap drop: RUNTIME-TYPE-ERROR
+gap takewhile: RUNTIME-TYPE-ERROR
+gap takeuntil: RUNTIME-TYPE-ERROR
+gap chain: RUNTIME-TYPE-ERROR
+gap select: RUNTIME-TYPE-ERROR
+gap plain select: RUNTIME-TYPE-ERROR
 mixed take: list<float> [1.5, 2.0, 1.5]
 mixed take 1: list<float> [1.5]
 mixed drop: list<float> [2.0, 1.5]
@@ -1420,6 +1436,7 @@ mixed takewhile: list<float> [1.5, 2.0, 1.5]
 mixed takeuntil: list<float> [1.5, 2.0, 1.5]
 mixed chain: list<float> [1.5, 2.0, 1.5]
 mixed select: list<float> [1.5, 2.0, 1.5]
+mixed plain select: list<float> [1.5, 2.0, 1.5]
 list<object<SUB>> 0
 list<object<SUB>> 0
 list<object<SUB>> 1
