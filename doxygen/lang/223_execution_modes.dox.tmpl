@@ -786,9 +786,19 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
 
     An executable loads the modules that it requires when it starts.  A source module outside of the module directories
     cannot be found by name then, so it is compiled into the executable, with the source modules that it requires in the
-    same way.  If the executable also loads such a module at run time, for example through another module that requires
-    its file, the process has two copies of the module: the code of the executable always uses the copy that was compiled
-    into it, and the module loaded at run time uses the other one.
+    same way.  Such a module cannot be loaded at run time as well, for example through another module that requires its
+    file: the load fails with \c LOAD-MODULE-ERROR, as the process would have two copies of the module.  If it must be
+    loaded at run time, put it in a module directory and require it by its name: the executable then loads it, too.
+
+    This applies as well to a module that the executable loads when it starts: if it requires a module that would be
+    compiled into the executable, \c qcc reports an error that names both modules.  The executable reports the error
+    when it starts if \c qcc cannot know it: if the module was installed later, or if only its compiled form is
+    installed, and it reexports the other module or was compiled with it by @ref try-module "%try-module".  Replace the
+    installed module then, or compile the executable again.  A module that loads the other one by
+    @ref try-module "%try-module" from its source runs its fallback code in the executable.
+
+    A program that is interpreted uses the module that is loaded first for each later request with the same module
+    name, also if the request gives the path of another file.
 
     @subsection qcc_module_versions Module Version Requirements
 

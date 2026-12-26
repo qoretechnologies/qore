@@ -329,4 +329,13 @@ DLLEXPORT void qore_aot_set_unavailable_modules(const std::vector<std::string>& 
 //! Returns true if the module with the given feature name was made unavailable (qore_aot_set_unavailable_modules())
 DLLLOCAL bool qore_aot_module_unavailable(const char* name);
 
+//! Sets the names of the modules that were compiled into the executable that this process runs
+/** Set once, before the executable loads a module or starts a thread; the module manager refuses to load these modules
+    (see qore_aot_module_contained())
+*/
+DLLLOCAL void qore_aot_set_contained_modules(const std::vector<std::string>& names);
+
+//! Returns true if the module with the given feature name was compiled into the executable that this process runs
+DLLLOCAL bool qore_aot_module_contained(const char* name);
+
 #endif

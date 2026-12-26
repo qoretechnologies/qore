@@ -856,6 +856,18 @@ bool qore_aot_module_unavailable(const char* name) {
     return !aot_unavailable_modules.empty() && name && aot_unavailable_modules.count(name);
 }
 
+// the modules compiled into the executable: set before any module is loaded and only read afterwards, as above
+static QoreNeverDestroyed<std::set<std::string>> aot_contained_modules_storage;
+static std::set<std::string>& aot_contained_modules = aot_contained_modules_storage.value;
+
+void qore_aot_set_contained_modules(const std::vector<std::string>& names) {
+    aot_contained_modules = std::set<std::string>(names.begin(), names.end());
+}
+
+bool qore_aot_module_contained(const char* name) {
+    return !aot_contained_modules.empty() && name && aot_contained_modules.count(name);
+}
+
 //! Appends the real path of a module's file to \a files (none for a builtin module), and the files its %include
 //! directives opened if it was loaded from its source
 static void qore_aot_add_module_files(QoreAbstractModule* m, std::vector<std::string>& files) {
@@ -1648,6 +1660,8 @@ static void filterLoadableLocalModules(std::unordered_set<std::string>& local_mo
 static void collectEmbeddedUserModules(std::unordered_set<std::string>& local_module_names,
     std::unordered_map<std::string, std::string>& local_module_paths,
     const qore_program_private* pp);
+static bool aotCheckContainedModules(const std::unordered_set<std::string>& contained, const qore_program_private* pp,
+        std::string& error);
 
 // `.qoa` archives are written by LLVM's archive writer (see createStaticArchive())
 #include <llvm/Object/ArchiveWriter.h>
@@ -28589,6 +28603,9 @@ bool QoreAOT::compile(QoreProgram* pgm,
     collectLocalModuleRequests(local_module_names, local_module_paths, pp, label);
     filterLoadableLocalModules(local_module_names, local_module_paths, pp);
     collectEmbeddedUserModules(local_module_names, local_module_paths, pp);
+    if (!aotCheckContainedModules(local_module_names, pp, error)) {
+        return false;
+    }
     std::vector<std::pair<std::string, qore_ns_private*>> local_module_roots;
     collectLocalModuleRoots(local_module_roots, local_module_names, root_ns);
 
@@ -29497,6 +29514,96 @@ static void collectEmbeddedUserModules(std::unordered_set<std::string>& local_mo
             add_module_program(feature);
         }
     }
+}
+
+//! Checks that no module that the executable loads when it starts requires a module that is compiled into it
+/** The executable refuses to load a second copy of a contained module (see qore_aot_module_contained()), so it could
+    not load the module that requires it, and would not start
+
+    @param contained the names of the modules that are compiled into the executable
+    @param pp the Program that is compiled
+    @param error set to the error, if there is one
+
+    @return true if there is no such module
+*/
+static bool aotCheckContainedModules(const std::unordered_set<std::string>& contained, const qore_program_private* pp,
+        std::string& error) {
+    if (contained.empty()) {
+        return true;
+    }
+
+    // the names are sorted, so that the error is always the same one
+    typedef std::set<std::string> names_t;
+    auto add_features = [](names_t& names, QoreProgram* pgm) {
+        const qore_program_private* p = qore_program_private::get(*pgm);
+        names.insert(p->featureList.begin(), p->featureList.end());
+        names.insert(p->userFeatureList.begin(), p->userFeatureList.end());
+    };
+
+    // the modules that the executable loads when it starts: those of the program and of the contained modules, then
+    // those that they require
+    std::vector<std::string> pending;
+    std::unordered_set<std::string> seen;
+    auto add_pending = [&contained, &pending, &seen](const names_t& names) {
+        for (const std::string& name : names) {
+            if (!contained.count(name) && seen.insert(name).second) {
+                pending.push_back(name);
+            }
+        }
+    };
+    names_t names;
+    add_features(names, pp->pgm);
+    for (const std::string& name : contained) {
+        if (QoreProgram* pgm = MM.findUserModuleProgram(name.c_str())) {
+            add_features(names, pgm);
+        }
+    }
+    add_pending(names);
+
+    // returns true if a request of the module that is not mandatory gives a contained module, or a module that requires
+    // one: it fails in the executable, where the module's other directives can then differ from those parsed now
+    auto optional_reaches_contained = [&contained](const QoreAbstractModule& m) {
+        std::vector<std::string> reached;
+        for (const std::string& name : m.reqmod) {
+            if (!m.mandatory_reqmod.count(name)) {
+                reached.push_back(name);
+            }
+        }
+        std::unordered_set<std::string> checked;
+        for (size_t i = 0; i < reached.size(); ++i) {
+            if (contained.count(reached[i])) {
+                return true;
+            }
+            if (!checked.insert(reached[i]).second) {
+                continue;
+            }
+            if (const QoreAbstractModule* r = QMM.findModule(reached[i].c_str())) {
+                reached.insert(reached.end(), r->reqmod.begin(), r->reqmod.end());
+            }
+        }
+        return false;
+    };
+
+    for (size_t i = 0; i < pending.size(); ++i) {
+        const std::string name = pending[i];
+        // a feature of the library has no module; a module that is requested only by a %try-module directive, or loaded
+        // by code, is not one that the executable cannot start without
+        const QoreAbstractModule* mod = QMM.findModule(name.c_str());
+        if (!mod || optional_reaches_contained(*mod)) {
+            continue;
+        }
+        for (const std::string& required : mod->mandatory_reqmod) {
+            if (contained.count(required)) {
+                error = "module '" + name + "', which the executable loads when it starts, requires module '" + required
+                    + "', which would be compiled into the executable, as it is outside of the module directories: the "
+                    "process would have two copies of it; put module '" + required + "' in a module directory and "
+                    "require it by its name";
+                return false;
+            }
+        }
+        add_pending(mod->mandatory_reqmod);
+    }
+    return true;
 }
 
 //! Collects the modules that the parse requested by a relative path (ex: \c "%requires ./Other.qm")

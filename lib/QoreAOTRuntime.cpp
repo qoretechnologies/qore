@@ -12953,6 +12953,7 @@ static int qore_aot_run_program(
                     exec_class_name.c_str());
                 const std::vector<std::string>& contained = metadata_reader.getContainedModules();
                 qore_program_private::get(**qpgm)->contained_aot_modules.insert(contained.begin(), contained.end());
+                qore_aot_set_contained_modules(contained);
                 if (!exec_class_name.empty()) {
                     qpgm->setExecClass(exec_class_name.c_str());
                     printd(2, "AOT v3: exec-class set to '%s'\n", exec_class_name.c_str());
