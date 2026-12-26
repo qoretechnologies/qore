@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.15";
+    version = "2.17";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,11 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_17 DbDataProvider v2.17
+    - SQLite table reads convert declared date and boolean fields before evaluating client conditions, including
+      bulk reads. Dates must be ISO calendar dates with an optional time and offset. Booleans accept integers
+      and the text true, false, 1 or 0. Invalid values raise \c FIELD-VALUE-ERROR and nulls stay null.
 
     @subsection dbdataprovider_v2_15 DbDataProvider v2.15
     - a number that is compared with an integer column selects no row with another integer: a database can read

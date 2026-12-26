@@ -102,6 +102,65 @@ class DbTableReadHelper {
         return table.getRecordType();
     }
 
+    # SQLite returns storage values even for columns declared as dates and booleans. Only convert
+    # table columns, never an expression that happens to have the same alias.
+    static *hash<string, int> sqliteFields(AbstractTable table, *hash<auto> options) {
+        if (table.getDatasource().getDriverName() != "sqlite3") {
+            return;
+        }
+        hash<string, int> fields;
+        # Read the columns directly. Building a record type here would register fields outside the
+        # tenant build scope when a tenant reads a table lent by the host.
+        foreach AbstractColumn column in (table.describe().iterator()) {
+            if ((column.qore_type == Type::Date || column.qore_type == Type::Boolean)
+                    && (!options.columns || inlist(column.name, options.columns))) {
+                fields{column.name} = column.qore_type == Type::Date ? NT_DATE : NT_BOOLEAN;
+            }
+        }
+        return fields ? fields : NOTHING;
+    }
+
+    static auto sqliteValue(string field, int type, auto value) {
+        if (!exists value || value.typeCode() == NT_NULL || value.typeCode() == type) {
+            return value;
+        }
+        if (type == NT_BOOLEAN) {
+            if (value.typeCode() == NT_INT) {
+                return value != 0;
+            }
+            if (value.typeCode() == NT_STRING && value =~ /^(true|false|1|0)$/i) {
+                return value == "1" || value.lwr() == "true";
+            }
+        } else if (value.typeCode() == NT_STRING
+                && value =~ /^\d{4}-\d\d-\d\d(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?\z/) {
+            # Reject a calendar date normalized to another day by the date parser.
+            *date d;
+            try {
+                d = date(value);
+            } catch (hash<ExceptionInfo> ex) {
+                throw "FIELD-VALUE-ERROR", sprintf("invalid SQLite date in column %y", field);
+            }
+            if (d.format("YYYY-MM-DD") == value.substr(0, 10)) {
+                return d;
+            }
+        }
+        throw "FIELD-VALUE-ERROR", sprintf("invalid SQLite %s in column %y", type == NT_DATE ? "date" : "boolean",
+            field);
+    }
+
+    static *hash<string, list<auto>> sqliteColumns(hash<string, list<auto>> block, *hash<string, int> fields) {
+        # An empty hash would be counted as one row with no fields by the shape detector.
+        if (!block) {
+            return;
+        }
+        foreach string field in (keys fields) {
+            if (block{field}) {
+                block{field} = map sqliteValue(field, fields{field}, $1), block{field};
+            }
+        }
+        return block;
+    }
+
     #! Returns a statement for a select on the given table, releasing any implicit transaction if it fails
     /** @param table the table
         @param select_options the select options, including any \c where clause

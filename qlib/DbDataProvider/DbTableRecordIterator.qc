@@ -51,6 +51,8 @@ public class DbTableRecordIterator inherits AbstractDbRecordIterator {
             search_options) {
         self.table = table;
         recursive = search_options.recursive;
+        on_error DbTableReadHelper::releaseImplicitTransaction(table.getDatasource(), !release_transaction);
+        sqlite_fields = DbTableReadHelper::sqliteFields(table, search_options);
     }
 
     #! Returns the value of the given field in the current record, if the iterator is valid
