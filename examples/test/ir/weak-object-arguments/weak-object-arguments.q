@@ -950,14 +950,20 @@ sub row_captured_read_drop(int id) {
     held = new Item(id);
     auto w;
     w := held;
-    code seen = bool sub () { return exists w; };
+    code seen = string sub () {
+        try {
+            return string(w.get());
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    };
     auto rv;
     try {
         rv = f_read_drop_s(w, s);
     } catch (hash<ExceptionInfo> ex) {
         rv = ex.err + ": " + ex.desc;
     }
-    printf("captured %y\n", seen());
+    printf("captured %s\n", seen());
     finish("captured_read_drop", rv);
 }
 
@@ -1018,14 +1024,20 @@ sub row_captured_write_drop(int id) {
     held = new Item(id);
     auto w;
     w := held;
-    code seen = bool sub () { return exists w; };
+    code seen = string sub () {
+        try {
+            return string(w.get());
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    };
     auto rv;
     try {
         rv = f_write_drop_s(w, s);
     } catch (hash<ExceptionInfo> ex) {
         rv = ex.err + ": " + ex.desc;
     }
-    printf("captured %y\n", seen());
+    printf("captured %s\n", seen());
     finish("captured_write_drop", rv);
 }
 
@@ -1086,14 +1098,20 @@ sub row_captured_capture(int id) {
     held = new Item(id);
     auto w;
     w := held;
-    code seen = bool sub () { return exists w; };
+    code seen = string sub () {
+        try {
+            return string(w.get());
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    };
     auto rv;
     try {
         rv = f_capture_s(w, s);
     } catch (hash<ExceptionInfo> ex) {
         rv = ex.err + ": " + ex.desc;
     }
-    printf("captured %y\n", seen());
+    printf("captured %s\n", seen());
     finish("captured_capture", rv);
 }
 
@@ -1154,14 +1172,20 @@ sub row_captured_give_back(int id) {
     held = new Item(id);
     auto w;
     w := held;
-    code seen = bool sub () { return exists w; };
+    code seen = string sub () {
+        try {
+            return string(w.get());
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    };
     auto rv;
     try {
         rv = f_give_back_s(w, s);
     } catch (hash<ExceptionInfo> ex) {
         rv = ex.err + ": " + ex.desc;
     }
-    printf("captured %y\n", seen());
+    printf("captured %s\n", seen());
     finish("captured_give_back", rv);
 }
 
