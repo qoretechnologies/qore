@@ -52,8 +52,14 @@ class ConstantInitChildProgramTest inherits QUnit::Test {
             + "first parse: " + Three
             + "later parse: parsed, []\n"
             + "later parse, read: \"D\", [\"A\", \"B\", \"C\"], [\"D\"]\n"
+            + "later parse, fails: parsed, []\n"
+            + "later parse, fails, read: FAILS, [\"E\"]\n"
             + Pending + Pending + Pending
             + Failing + Failing + Failing
+            + "class fails in the parent: parsed, [\"A\"], \"A\", [\"A\"]\n"
+            + "class fails in the parent, read: FAILS, [\"A\", \"V\"]\n"
+            + "class fails in the parent, read there: FAILS, [\"A\", \"V\"]\n"
+            + "class failed in the parent: parsed, [\"A\"], \"A\", [\"A\"]\n"
             + "child with a child: parsed, [\"A\", \"B\", \"C\", \"V\"], [\"A\", \"B\", \"C\"], "
                 "[\"A\", \"B\", \"C\", \"V\"]\n"
             + "child of a child: parsed, [\"a\", \"b\", \"c\", \"d\"], [\"a\", \"b\", \"c\", \"d\", 1, \"V\"], "

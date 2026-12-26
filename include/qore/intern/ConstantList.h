@@ -506,6 +506,9 @@ public:
     //! Returns true if the calling thread runs the initializer
     DLLLOCAL bool inDelayedInit() const;
 
+    //! Returns true if a Program declares the constant that is not the one with the given ID, if both are known
+    DLLLOCAL bool declaredByOther(qore_program_id_t pgm_id) const;
+
     //! Orders a read of saved_val after a read of saved_val_set
     /** setRuntimeValue() writes the value before a release fence and the flags after it, so a thread that has
         seen the flags and then passes this acquire fence also sees the value they describe.
@@ -1142,7 +1145,18 @@ public:
             const char* cname, const QoreTypeInfo* typeInfo = nullptr, QoreParseTypeInfo* parseTypeInfo = nullptr);
 
     DLLLOCAL int parseInit();
+    //! Runs the initializers of the constants that the Program whose parse is committed declares
+    /** A constant that another Program declares is left to its first read: that of a class of the parent, which a child
+        Program shares with it, or a copied one that has not been initialized yet.
+
+        @return 0 for OK, -1 if an initializer failed; the error is added to the parse
+    */
     DLLLOCAL int parseCommitRuntimeInit();
+
+    //! Returns true if parseCommitRuntimeInit() leaves constants to their first read and has none to initialize
+    /** The commit of the Program that declares them can still have to initialize them
+    */
+    DLLLOCAL bool onlyOthersToInit() const;
 
     DLLLOCAL QoreHashNode* getInfo();
     DLLLOCAL void parseDeleteAll();

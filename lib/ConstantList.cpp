@@ -938,6 +938,10 @@ bool ConstantEntry::inDelayedInit() const {
     return false;
 }
 
+bool ConstantEntry::declaredByOther(qore_program_id_t pgm_id) const {
+    return declaring_pgm_id != QORE_NO_PROGRAM_ID && pgm_id != QORE_NO_PROGRAM_ID && declaring_pgm_id != pgm_id;
+}
+
 struct ConstantInitFailure {
     std::string err;
     QoreString desc;
@@ -1054,6 +1058,9 @@ int ConstantInitProgramHelper::enter(const ConstantEntry& ce, bool compiled) {
 
 int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     ExceptionSink xsink;
+    // the Program whose parse is committed, if this is no read, gets the error, also if the initializer runs in another
+    // one that declares the constant, which has no parse to report it to
+    QoreProgram* const commit_pgm = runtime_xsink ? nullptr : getProgram();
     // declared before the expression and the value, which are released before the Program is left
     ConstantInitProgramHelper init_pgm(&xsink);
     // the expression, with a reference, as another thread can finish the initializer first
@@ -1114,7 +1121,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
         if (runtime_xsink) {
             runtime_xsink->assimilate(xsink);
         } else {
-            qore_program_private::addParseException(getProgram(), xsink, loc);
+            qore_program_private::addParseException(commit_pgm, xsink, loc);
         }
         return -1;
     }
@@ -1297,7 +1304,7 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
             }
             runtime_xsink->assimilate(xsink);
         } else {
-            qore_program_private::addParseException(getProgram(), xsink, loc);
+            qore_program_private::addParseException(commit_pgm, xsink, loc);
         }
         if (!err) {
             err = -1;
@@ -2190,8 +2197,35 @@ int ConstantList::parseInit() {
     return err;
 }
 
+// returns the ID of the Program whose parse is committed; none if a class is registered outside of a Program, whose
+// constants have values
+static qore_program_id_t constant_commit_pgm_id() {
+    const QoreProgram* pgm = getProgram();
+    return pgm ? pgm->getProgramId() : QORE_NO_PROGRAM_ID;
+}
+
+bool ConstantList::onlyOthersToInit() const {
+    const qore_program_id_t pgm_id = constant_commit_pgm_id();
+    bool others = false;
+    for (size_t idx = runtime_init_hwm, end = cnemap.size(); idx < end; ++idx) {
+        const ConstantEntry* ce = (cnemap.begin() + idx)->second;
+        if (ce->hasDelayedInit() && !ce->inDelayedInit()) {
+            if (!ce->declaredByOther(pgm_id)) {
+                return false;
+            }
+            others = true;
+        }
+    }
+    return others;
+}
+
 int ConstantList::parseCommitRuntimeInit() {
+    // the list can be shared with the Program that declares the constants: nothing is marked as initialized for it
+    if (onlyOthersToInit()) {
+        return 0;
+    }
     int err = 0;
+    const qore_program_id_t pgm_id = constant_commit_pgm_id();
     // Initialize only constants beyond the high water mark to avoid double evaluation
     // while allowing new constants added in REPL sessions (AOT mode) to be initialized
     //
@@ -2208,8 +2242,9 @@ int ConstantList::parseCommitRuntimeInit() {
     } entries;
     for (size_t idx = runtime_init_hwm, end = cnemap.size(); idx < end; ++idx) {
         ConstantEntry* ce = (cnemap.begin() + idx)->second;
-        // an initializer that this thread runs has parsed the code that is committed now
-        if (ce->hasDelayedInit() && !ce->inDelayedInit()) {
+        // an initializer that this thread runs has parsed the code that is committed now; the initializer of a constant
+        // of another Program is run by its first read
+        if (ce->hasDelayedInit() && !ce->inDelayedInit() && !ce->declaredByOther(pgm_id)) {
             entries.l.emplace_back(idx, ce);
             ce->ref();
         }

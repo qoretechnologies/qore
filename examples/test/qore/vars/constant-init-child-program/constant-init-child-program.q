@@ -57,6 +57,17 @@ string sub check(Program p, string source) {
     return sprintf("%s, %y, %y", rv, p.callFunction("get"), Log);
 }
 
+# calls the function and returns the result or the error, and the initializers that ran since the last parse
+string sub do_read(Program p, string func) {
+    string rv;
+    try {
+        rv = sprintf("%y", p.callFunction(func));
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err;
+    }
+    return sprintf("%s, %y", rv, Log);
+}
+
 sub main() {
     string three = "const A = note(\"A\"); const B = note(\"B\"); const C = note(\"C\"); "
         "auto sub get() { return (A, B, C); }";
@@ -102,6 +113,8 @@ sub main() {
         printf("first parse: %s\n", check(c, three));
         printf("later parse: %s\n", do_parse(c, "const D = note(\"D\"); auto sub get_d() { return D; }"));
         printf("later parse, read: %y, %y, %y\n", c.callFunction("get_d"), c.callFunction("get"), Log);
+        printf("later parse, fails: %s\n", do_parse(c, "const E = fail(\"E\"); auto sub get_e() { return E; }"));
+        printf("later parse, fails, read: %s\n", do_read(c, "get_e"));
     }
 
     # a public constant of a later parse of the parent, which no code has read: the parse of the child does not run its
@@ -123,15 +136,22 @@ sub main() {
         Program c = get_child(p);
         printf("fails in the parent: %s\n", check(c, "const A = note(\"A\"); auto sub get() { return A; } "
             "auto sub get_u() { return U; }"));
-        string rv;
-        try {
-            rv = sprintf("%y", c.callFunction("get_u"));
-        } catch (hash<ExceptionInfo> ex) {
-            rv = ex.err;
-        }
-        printf("fails in the parent, read: %s, %y\n", rv, Log);
+        printf("fails in the parent, read: %s\n", do_read(c, "get_u"));
         # and the parse of another child, after the failure
         printf("failed in the parent: %s\n", check(get_child(p), "const A = note(\"A\"); "
+            "auto sub get() { return A; }"));
+    }
+
+    # the same with a constant of a public class, which the child shares with its parent
+    {
+        Program p = get_parent("const P1 = 1;", PO_ALLOW_REPARSE);
+        p.parse("public class X { public { const V = fail(\"V\"); } } auto sub get_v() { return X::V; }", "later");
+        Program c = get_child(p);
+        printf("class fails in the parent: %s\n", check(c, "const A = note(\"A\"); auto sub get() { return A; } "
+            "auto sub get_x() { return X::V; }"));
+        printf("class fails in the parent, read: %s\n", do_read(c, "get_x"));
+        printf("class fails in the parent, read there: %s\n", do_read(p, "get_v"));
+        printf("class failed in the parent: %s\n", check(get_child(p), "const A = note(\"A\"); "
             "auto sub get() { return A; }"));
     }
 
