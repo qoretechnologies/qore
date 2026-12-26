@@ -106,9 +106,13 @@ class ConnectGrpcTest inherits QUnit::Test {
         addTestCase("grpc-web status message", \testGrpcWebStatusMessage());
         addTestCase("grpc-web platform credential header fields (qore#8946)", \testGrpcWebPlatformHeaders());
         addTestCase("grpc-web request that cannot be decoded", \testGrpcWebBadRequest());
+        addTestCase("grpc-web request trailing data, cardinality, invalid flags, and compressed frame (qore#10165)",
+            \testGrpcWebFramingValidation());
         addTestCase("grpc-web request message size", \testGrpcWebMessageSize());
         addTestCase("grpc-web request message that the handler refuses", \testGrpcWebCheck());
         addTestCase("grpc request message size", \testGrpcMessageSize());
+        addTestCase("grpc request trailing data, cardinality, invalid flags, and compressed frame (qore#10165)",
+            \testGrpcFramingValidation());
         addTestCase("a gRPC response that the client does not take is bounded by the minimum send rate (qore#7280)",
             \testGrpcSendMinRate());
         set_return_value(main());
@@ -411,6 +415,130 @@ class ConnectGrpcTest inherits QUnit::Test {
         assertEq(1, calls);
     }
 
+    #! unary gRPC-Web requests validate trailing data, cardinality, flags, and grpc-encoding (qore#10165)
+    testGrpcWebFramingValidation() {
+        int calls = 0;
+        hash<ConnectServerMethodInfo> mi = ConnectGrpcTest::getMethodInfo(auto sub (auto request, hash<auto> md) {
+            ++calls;
+            if (request.fail_unimpl) {
+                throw "GRPC-UNIMPLEMENTED", "raised by the method";
+            }
+            return {"echo": request};
+        });
+        GrpcEchoHandler handler();
+        JsonConnectCodec codec();
+        binary payload = codec.serialize({"msg": "ok"});
+        binary valid_frame = Connect::ConnectHelper::frameMessage(payload);
+
+        code call = hash<HttpResponseInfo> sub (*data body, *Connect::ConnectHandler h, *hash<auto> extra_hdr) {
+            hash<auto> hdr = {"content-type": "application/grpc-web+json"} + (extra_hdr ?? {});
+            hash<HttpResponseInfo> resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+                hdr, body, mi, codec, NOTHING, h);
+            assertEq(200, resp.code);
+            return resp;
+        };
+
+        # Baseline valid unary frame succeeds
+        hash<HttpResponseInfo> resp = call(valid_frame, handler);
+        assertEq("grpc-status: 0", ConnectGrpcTest::getGrpcWebTrailers(resp.body)[0], "valid unary gRPC-Web frame");
+        assertEq(1, calls);
+        assertEq(("json",), handler.checked);
+        handler.checked = ();
+
+        # Single trailing byte (incomplete trailing data) -> INTERNAL (13), handler and checkMessage not invoked
+        resp = call(valid_frame + <ff>, handler);
+        list<string> trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "1 trailing byte -> INTERNAL");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: .*1 trailing byte", trailers[1]);
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # One complete message + incomplete second frame (declares 10 bytes, only 3 present) -> INTERNAL (13)
+        resp = call(valid_frame + <000000000a010203>, handler);
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "incomplete second frame -> INTERNAL");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: .*trailing bytes", trailers[1]);
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Two complete messages -> UNIMPLEMENTED (12, request cardinality violation per statuscodes.md)
+        resp = call(valid_frame + valid_frame, handler);
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 12", trailers[0], "two complete messages -> UNIMPLEMENTED");
+        assertRegex("^grpc-message: GRPC-UNIMPLEMENTED: .*2 messages", trailers[1]);
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Two complete messages + 1 trailing byte -> INTERNAL (13, malformed trailing data)
+        resp = call(valid_frame + valid_frame + <ff>, handler);
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "two complete messages + trailing byte -> INTERNAL");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) WITHOUT grpc-encoding -> INTERNAL (13, compression.md)
+        binary compressed_frame = Connect::ConnectHelper::frameMessage(payload, Connect::CONNECT_FLAG_COMPRESSED);
+        resp = call(compressed_frame, handler);
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "compressed flag 0x01 without grpc-encoding -> INTERNAL");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: .*Compressed-Flag", trailers[1]);
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) WITH grpc-encoding: identity -> INTERNAL (13, compression.md)
+        resp = call(compressed_frame, handler, {"grpc-encoding": "identity"});
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "compressed flag 0x01 with identity -> INTERNAL");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: .*Compressed-Flag", trailers[1]);
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) WITH grpc-encoding: gzip -> UNIMPLEMENTED (12) + grpc-accept-encoding: identity
+        resp = call(compressed_frame, handler, {"grpc-encoding": "gzip"});
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 12", trailers[0], "compressed flag 0x01 with gzip -> UNIMPLEMENTED");
+        assertRegex("^grpc-message: GRPC-UNIMPLEMENTED: .*identity", trailers[1]);
+        assertEq("identity", resp.hdr."grpc-accept-encoding", "grpc-accept-encoding header on unsupported encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag on empty-payload frame with gzip -> UNIMPLEMENTED (12) + grpc-accept-encoding: identity
+        binary compressed_empty = Connect::ConnectHelper::frameMessage(binary(), Connect::CONNECT_FLAG_COMPRESSED);
+        resp = call(compressed_empty, handler, {"grpc-encoding": "gzip"});
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 12", trailers[0], "compressed empty frame with gzip -> UNIMPLEMENTED");
+        assertRegex("^grpc-message: GRPC-UNIMPLEMENTED: .*identity", trailers[1]);
+        assertEq("identity", resp.hdr."grpc-accept-encoding");
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Invalid flag bytes (0x02, 0x80, 0xff) -> INTERNAL (13)
+        foreach int bad_flag in (0x02, 0x80, 0xff) {
+            binary bad_frame = Connect::ConnectHelper::frameMessage(payload, bad_flag);
+            resp = call(bad_frame, handler);
+            trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+            assertEq("grpc-status: 13", trailers[0], sprintf("invalid flag 0x%02x -> INTERNAL", bad_flag));
+            assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
+            assertNothing(resp.hdr."grpc-accept-encoding");
+        }
+        assertEq(1, calls);
+        assertEq((), handler.checked);
+
+        # Handler throwing GRPC-UNIMPLEMENTED itself must remain INTERNAL (13), not UNIMPLEMENTED (12)
+        binary fail_frame = Connect::ConnectHelper::frameMessage(codec.serialize({"fail_unimpl": True}));
+        resp = call(fail_frame, handler);
+        trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        assertEq("grpc-status: 13", trailers[0], "handler-thrown GRPC-UNIMPLEMENTED -> INTERNAL");
+        assertNothing(resp.hdr."grpc-accept-encoding");
+        assertEq(2, calls);
+    }
+
     #! returns the framed message {"a": "x..."} with a payload of the given size
     static binary getSizedMessage(int size) {
         AbstractConnectCodec codec = new JsonConnectCodec();
@@ -578,6 +706,109 @@ class ConnectGrpcTest inherits QUnit::Test {
         assertEq(5, handler.calls);
     }
 
+    #! unary gRPC over HTTP/2 validates trailing data, cardinality, flags, and grpc-encoding (qore#10165)
+    testGrpcFramingValidation() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        GrpcEchoHandler handler();
+        server.setDefaultHandler("grpc", handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        code call = hash<auto> sub (binary body, *hash<auto> extra_hdr) {
+            hash<auto> hdr = {"content-type": "application/grpc+json", "te": "trailers"} + (extra_hdr ?? {});
+            hash<auto> resp = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port)).request("POST", "/Test/Echo",
+                hdr, body);
+            assertEq(200, resp.status_code);
+            return resp;
+        };
+
+        JsonConnectCodec codec();
+        binary payload = codec.serialize({"a": "hello"});
+        binary valid_frame = Connect::ConnectHelper::frameMessage(payload);
+
+        # Baseline valid unary request succeeds
+        hash<auto> resp = call(valid_frame);
+        assertEq("0", resp.trailers."grpc-status", "valid unary gRPC frame");
+        assertEq(1, handler.calls);
+        assertEq(("json",), handler.checked);
+        handler.checked = ();
+
+        # Single trailing byte -> INTERNAL (13)
+        resp = call(valid_frame + <00>);
+        assertEq("13", resp.trailers."grpc-status", "1 trailing byte -> INTERNAL");
+        assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+        assertNothing(resp.headers."grpc-accept-encoding");
+        assertEq(0, resp.body.size());
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # One complete message + incomplete second frame -> INTERNAL (13)
+        resp = call(valid_frame + <000000000a010203>);
+        assertEq("13", resp.trailers."grpc-status", "incomplete second frame -> INTERNAL");
+        assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+        assertNothing(resp.headers."grpc-accept-encoding");
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # Two complete messages -> UNIMPLEMENTED (12, cardinality violation per statuscodes.md)
+        resp = call(valid_frame + valid_frame);
+        assertEq("12", resp.trailers."grpc-status", "two complete messages -> UNIMPLEMENTED");
+        assertRegex("^GRPC-UNIMPLEMENTED: .*2 messages", resp.trailers."grpc-message");
+        assertNothing(resp.headers."grpc-accept-encoding");
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) without grpc-encoding -> INTERNAL (13, compression.md)
+        binary compressed_frame = Connect::ConnectHelper::frameMessage(payload, Connect::CONNECT_FLAG_COMPRESSED);
+        resp = call(compressed_frame);
+        assertEq("13", resp.trailers."grpc-status", "compressed flag without grpc-encoding -> INTERNAL");
+        assertRegex("^CONNECT-FRAMING-ERROR: .*Compressed-Flag", resp.trailers."grpc-message");
+        assertNothing(resp.headers."grpc-accept-encoding");
+        assertEq(0, resp.body.size());
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) with grpc-encoding: identity -> INTERNAL (13, compression.md)
+        resp = call(compressed_frame, {"grpc-encoding": "identity"});
+        assertEq("13", resp.trailers."grpc-status", "compressed flag with identity -> INTERNAL");
+        assertRegex("^CONNECT-FRAMING-ERROR: .*Compressed-Flag", resp.trailers."grpc-message");
+        assertNothing(resp.headers."grpc-accept-encoding");
+        assertEq(0, resp.body.size());
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # Compressed flag (0x01) with grpc-encoding: gzip -> UNIMPLEMENTED (12) + grpc-accept-encoding: identity
+        resp = call(compressed_frame, {"grpc-encoding": "gzip"});
+        assertEq("12", resp.trailers."grpc-status", "compressed flag with gzip -> UNIMPLEMENTED");
+        assertRegex("^GRPC-UNIMPLEMENTED: .*identity", resp.trailers."grpc-message");
+        assertEq("identity", resp.headers."grpc-accept-encoding", "grpc-accept-encoding header on HTTP/2");
+        assertEq(0, resp.body.size());
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+
+        # Invalid flag bytes (0x02, 0x80, 0xff) -> INTERNAL (13)
+        foreach int bad_flag in (0x02, 0x80, 0xff) {
+            resp = call(Connect::ConnectHelper::frameMessage(payload, bad_flag));
+            assertEq("13", resp.trailers."grpc-status", sprintf("invalid flag 0x%02x -> INTERNAL", bad_flag));
+            assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+            assertNothing(resp.headers."grpc-accept-encoding");
+        }
+        assertEq(1, handler.calls);
+        assertEq((), handler.checked);
+    }
+
     #! the data of a gRPC response on HTTP/2 is charged to a client that takes none of it, by the minimum send rate of
     #! its connection, also after the handler has returned: the stream is reset within the rate's window
     testGrpcSendMinRate() {
@@ -648,6 +879,10 @@ class ConnectGrpcTest inherits QUnit::Test {
         skipWithoutGrpc();
     }
 
+    testGrpcWebFramingValidation() {
+        skipWithoutGrpc();
+    }
+
     testGrpcWebMessageSize() {
         skipWithoutGrpc();
     }
@@ -657,6 +892,10 @@ class ConnectGrpcTest inherits QUnit::Test {
     }
 
     testGrpcMessageSize() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcFramingValidation() {
         skipWithoutGrpc();
     }
 

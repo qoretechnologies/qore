@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.14";
+    version = "1.15";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -481,6 +481,15 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_15 Connect Module Version 1.15
+    - fixed @ref Connect::GrpcProtocolAdapter "GrpcProtocolAdapter" to validate unary gRPC and gRPC-Web request
+      framing, cardinality, and compression flags per the gRPC specification: incomplete or malformed trailing data,
+      invalid flag bytes, and compressed flag \c 1 with missing or \c "identity" \c grpc-encoding return
+      \c grpc-status 13 (\c INTERNAL); multiple complete messages or a compressed message with an unsupported
+      \c grpc-encoding return \c grpc-status 12 (\c UNIMPLEMENTED), with \c grpc-accept-encoding: \c identity on
+      unsupported encodings
+      (<a href="https://github.com/qoretechnologies/qore/issues/10165">issue 10165</a>)
 
     @section connect_v1_14 Connect Module Version 1.14
     - added @ref Connect::ConnectHandler::checkMessage() "ConnectHandler::checkMessage()", which a subclass can
