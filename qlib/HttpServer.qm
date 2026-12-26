@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.19";
+    version = "1.20";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -540,6 +540,9 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_20 HttpServer 1.20
+    - the answer for a request that has no handler no longer repeats the query of the request
 
     @section http1_19 HttpServer 1.19
     - the body of a request is read after @ref HttpServer::AbstractHttpRequestHandler::preprocessRequest()
@@ -7941,25 +7944,26 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     private:internal hash<HttpResponseInfo> noHandlerError(hash<auto> cx, hash<auto> hdr, auto body) {
-        string str = "";
-        # the path is logged masked, as its query can hold credentials (qore#8485)
-        if (hdr.path)
-            str = sprintf("url=%y", cx.masked_path ?? maskRequestTarget(hdr.path));
-        else
-            str = "<no URL>";
+        # the path is logged masked, as its query can hold credentials (qore#8485); the answer has no query
+        string url = "<no URL>";
+        string answer_url = url;
+        if (hdr.path) {
+            string path = cx.masked_path ?? maskRequestTarget(hdr.path);
+            url = sprintf("url=%y", path);
+            int i = path.find("?");
+            answer_url = i == -1 ? url : sprintf("url=%y", path.substr(0, i));
+        }
 
-        if (http_get_field(hdr, "content-type"))
-            str += sprintf(", content-type=%y", http_get_field(hdr, "content-type"));
-        else
-            str += ", <no content-type>";
+        *string content_type = http_get_field(hdr, "content-type");
+        string str = content_type ? sprintf(", content-type=%y", content_type) : ", <no content-type>";
 
         # a logging failure does not replace the response (qore#8731)
         if (isLogInfoEnabledIntern()) {
-            logIntern("no handler for %s (from %s) hdr: %y", str, cx."peer-info".address_desc, maskLogValue(hdr));
+            logIntern("no handler for %s (from %s) hdr: %y", url + str, cx."peer-info".address_desc, maskLogValue(hdr));
         }
         return new hash<HttpResponseInfo>({
             "code" : 501,
-            "body" : sprintf("no handler has been registered for %s", str),
+            "body" : sprintf("no handler has been registered for %s", answer_url + str),
         });
     }
 
