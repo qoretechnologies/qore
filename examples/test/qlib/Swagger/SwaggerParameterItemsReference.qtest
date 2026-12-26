@@ -21,6 +21,7 @@ class SwaggerParameterItemsReference inherits QUnit::Test {
             "Kind": {"type": "string", "enum": ("small", "large")},
             "Count": {"type": "integer", "format": "int32"},
             "Pair": {"type": "array", "items": {"type": "integer"}},
+            "Kinds": {"type": "array", "items": {"$ref": "#/definitions/Kind"}},
             "Holder": {"type": "object", "required": ("kind",), "properties": {
                 "kind": {"$ref": "#/definitions/Kind"},
                 "kinds": {"type": "array", "items": {"$ref": "#/definitions/Kind"}},
@@ -34,6 +35,7 @@ class SwaggerParameterItemsReference inherits QUnit::Test {
             addTestCase("text with an enumeration, " + location, \enumTest(), (location,));
             addTestCase("integers, " + location, \integerTest(), (location,));
             addTestCase("arrays, " + location, \arrayTest(), (location,));
+            addTestCase("the type of the items, " + location, \typeTest(), (location,));
         }
         addTestCase("the definition is unchanged", \definitionTest());
         addTestCase("the items do not keep the document", \documentTest());
@@ -119,6 +121,17 @@ class SwaggerParameterItemsReference inherits QUnit::Test {
         object param = parameter(doc, location);
         assertEq("array", param.items.type);
         assertEq("integer", param.items.items.type);
+    }
+
+    #! The items build their type with the document, also from a definition that refers to another one
+    private typeTest(string location) {
+        object doc = Swagger::SwaggerLoader::fromString(document(location, "Kinds"));
+        object items = parameter(doc, location).items;
+        object type = items.getSchemaType("/ids", items.type, items.format, items.items, True);
+        assertEq(NT_LIST, type.getBaseTypeCode());
+        assertEq(NT_STRING, type.getElementType().getBaseTypeCode());
+        assertEq(("large", "small"), type.acceptsValue(("large", "small")));
+        assertFalse(items.isTypeBuildSchemaDestroyed());
     }
 
     #! Other uses of the definition do not change
