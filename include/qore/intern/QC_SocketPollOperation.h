@@ -229,6 +229,12 @@ private:
     //! returns 0 if the operation is done, 1 if it must wait, -1 if an exception was raised
     DLLLOCAL int checkData(ExceptionSink* xsink);
 
+    //! returns 0 if the body ended with the client's FIN, -1 if not, after raising the exception that says why
+    DLLLOCAL int checkEnd(ExceptionSink* xsink);
+
+    //! raises the exception for a connection that was closed during the read
+    DLLLOCAL void raiseSessionClosed(ExceptionSink* xsink);
+
     DLLLOCAL int registerWaiter(ExceptionSink* xsink) {
         if (!ensureSession(xsink)) {
             return -1;
