@@ -417,7 +417,8 @@ class ListenerErrorsServer {
             "key": new SSLPrivateKey(KeyPem),
         } + more_opts;
         if (tls) {
-            opts += {"node": "127.0.0.1", "service": "0", "enable_h3": True};
+            opts.node = "127.0.0.1";
+            opts += {"service": "0", "enable_h3": True};
             hash<auto> info = server.addListener(opts);
             port = info.port;
             id = info.id;
