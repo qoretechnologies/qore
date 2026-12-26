@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.33
+%requires(reexport) DataProvider >= 3.49
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -2081,7 +2081,12 @@ public namespace RestSchemaValidator {
         }
 
         #! Validates composition constraints (allOf/oneOf/anyOf/not)
-        /** @param serialize if serializing the value
+        /** An error that ends the check of a schema before it is known if the schema accepts the value is raised again
+            and is never taken as a value that does not match: \c SCHEMA-CHECK-LIMIT-ERROR (see
+            @ref dataprovider_check_limit) and the errors of
+            @ref DataProvider::AbstractDataProviderType::isCheckEnded() "AbstractDataProviderType::isCheckEnded()".
+
+            @param serialize if serializing the value
             @param request if processing a request (vs response)
             @param path the URI path or channel name
             @param method the HTTP method or operation name
@@ -2108,6 +2113,11 @@ public namespace RestSchemaValidator {
                         ++matches;
                         matched_schemas += schema.name;
                     } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR"
+                            || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                            # it is not known if this schema accepts the value
+                            rethrow;
+                        }
                         # schema didn't match, continue
                     }
                 }
@@ -2131,6 +2141,11 @@ public namespace RestSchemaValidator {
                         matched = True;
                         break;
                     } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR"
+                            || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                            # it is not known if this schema accepts the value
+                            rethrow;
+                        }
                         # schema didn't match, continue
                     }
                 }
