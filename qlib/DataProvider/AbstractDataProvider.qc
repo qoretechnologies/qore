@@ -1770,6 +1770,7 @@ public const hash<auto> RegexOpts = {
     "RE_MultiLine": RE_MultiLine,
     "RE_Unicode": RE_Unicode,
     "RE_Global": RE_Global,
+    "RE_DollarEndOnly": RE_DollarEndOnly,
     # Short flag names (as emitted by DPQL parser from /pattern/flags syntax)
     "i": RE_Caseless,
     "s": RE_DotAll,
@@ -1777,6 +1778,7 @@ public const hash<auto> RegexOpts = {
     "m": RE_MultiLine,
     "u": RE_Unicode,
     "g": RE_Global,
+    "D": RE_DollarEndOnly,
 };
 
 #! Regular expression argument info
@@ -1830,6 +1832,15 @@ public const list<hash<DataProviderArgInfo>> RegularExpressionArgInfo = (
                 "desc": "Makes start-of-line `^` or end-of-line `$` match after or before any "
                     "newline in the subject string",
                 "value": "RE_MultiLine",
+            },
+            <AllowedValueInfo>{
+                "display_name": "End of text only?",
+                "short_desc": "An end-of-line '$' matches only at the very end of the text, not before a newline at "
+                    "its end",
+                "desc": "An end-of-line `$` matches only at the very end of the text, not before a newline at its "
+                    "end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the "
+                    "last character of the pattern",
+                "value": "RE_DollarEndOnly",
             },
             <AllowedValueInfo>{
                 "display_name": "Global?",

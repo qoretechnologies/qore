@@ -670,6 +670,10 @@ public class DpqlSerializer {
                         case "RE_Unicode":
                             flags += "u";
                             break;
+                        case "D":
+                        case "RE_DollarEndOnly":
+                            flags += "D";
+                            break;
                     }
                 }
             } else {
@@ -691,6 +695,9 @@ public class DpqlSerializer {
                                 break;
                             case RE_Unicode:
                                 flags += "u";
+                                break;
+                            case RE_DollarEndOnly:
+                                flags += "D";
                                 break;
                         }
                     }

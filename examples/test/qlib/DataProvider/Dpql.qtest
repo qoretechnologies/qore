@@ -10048,7 +10048,7 @@ public class DpqlTest inherits QUnit::Test {
             ("@a =~ /x\n/", (("DPQL-E009", 1, 7, 1, 9,
                 "A pattern can't go on to the next line: add the closing '/' before the line ends."),)),
             ("@a =~ /x/g", (("DPQL-E009", 1, 7, 1, 11,
-                "'g' isn't a pattern option: the options are i, s, m, x and u, after the closing '/'."),)),
+                "'g' isn't a pattern option: the options are i, s, m, x, u and D, after the closing '/'."),)),
             ("@a == {", (("DPQL-E013", 1, 7, 1, 8,
                 "These key-value pairs have no closing '}': add one after the last pair, such as {a=1, b=2}."),)),
             # a date or a time that is not real is a date error that says which part is out of its range

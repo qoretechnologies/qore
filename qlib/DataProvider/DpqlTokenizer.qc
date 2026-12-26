@@ -1419,7 +1419,7 @@ public class DpqlTokenizer {
                 value += c;
                 advance();
                 # Scan optional flags
-                while (pos < len && asc(currentChar()) =~ /[gimsxu]/) {
+                while (pos < len && asc(currentChar()) =~ /[gimsxuD]/) {
                     value += currentChar();
                     advance();
                 }
