@@ -32,6 +32,7 @@ class ProtobufSchemaDefinitionTypesTest inherits QUnit::Test {
     constructor() : QUnit::Test("ProtobufSchema definition types", "1.0", \ARGV) {
         addTestCase("hashes", \testHashes());
         addTestCase("lists", \testLists());
+        addTestCase("numbers", \testNumbers());
         addTestCase("descriptors", \testDescriptors());
         addTestCase("missing values", \testMissing());
         addTestCase("valid definition", \testValid());
@@ -254,6 +255,87 @@ class ProtobufSchemaDefinitionTypesTest inherits QUnit::Test {
             hash<auto> sub (auto v) { return {"messages": {"M": {"oneofs": {"o": {"fields": v}}}}}; });
         assertRefused("services.S.methods", "list",
             hash<auto> sub (auto v) { return {"services": {"S": {"methods": v}}}; });
+    }
+
+    #! asserts that a number slot refuses every non-integer type and out-of-range 64-bit integer with its location
+    assertNumberRefused(string path, code<hash<auto>(auto)> make, bool check_null = False) {
+        hash<auto> bad_types = {
+            "numeric string": "1",
+            "string": "abc",
+            "long string": "a string that is not stored inline",
+            "float": 1.9,
+            "number": 1.5n,
+            "bool": True,
+            "date": 2026-12-22,
+            "binary": <0102>,
+            "hash": {"number": 1},
+            "list": (1,),
+        };
+        if (check_null) {
+            bad_types += {"nothing": NOTHING, "null": NULL};
+        }
+        foreach hash<auto> i in (bad_types.pairIterator()) {
+            hash<auto> def = make(i.value);
+            string desc = sprintf("'%s' must be an integer; got type '%s' instead", path, i.value.fullType());
+            assertThrows("PROTOBUF-SCHEMA-ERROR", exact(desc), sub () { ProtobufSchema s(def); }, NOTHING,
+                sprintf("%s: %s", path, i.key));
+        }
+        foreach int v in (4294967297, 4294967296, 2147483648, -2147483649, MAXINT, MININT) {
+            hash<auto> def = make(v);
+            string desc = sprintf("'%s' must be a 32-bit integer; got %d instead", path, v);
+            assertThrows("PROTOBUF-SCHEMA-ERROR", exact(desc), sub () { ProtobufSchema s(def); }, NOTHING,
+                sprintf("%s: %d", path, v));
+        }
+    }
+
+    testNumbers() {
+        # enum values (top-level and nested): non-integers (including NOTHING/NULL) and out-of-32-bit-range integers
+        assertNumberRefused("enums.E.values.ONE",
+            hash<auto> sub (auto v) { return {"enums": {"E": {"values": {"ZERO": 0, "ONE": v}}}}; }, True);
+        assertNumberRefused("messages.M.enums.E.values.ONE",
+            hash<auto> sub (auto v) {
+                return {"messages": {"M": {"enums": {"E": {"values": {"ZERO": 0, "ONE": v}}}}}};
+            }, True);
+        # single non-zero/non-int enum value must fail with type/range error, not alias or missing-zero error
+        assertThrows("PROTOBUF-SCHEMA-ERROR",
+            exact("'enums.E.values.ONE' must be an integer; got type 'string' instead"),
+            sub () { ProtobufSchema s({"enums": {"E": {"values": {"ONE": "abc"}}}}); });
+        assertThrows("PROTOBUF-SCHEMA-ERROR",
+            exact("'enums.E.values.ONE' must be a 32-bit integer; got 4294967297 instead"),
+            sub () { ProtobufSchema s({"enums": {"E": {"values": {"ONE": 4294967297}}}}); });
+
+        # field number, oneof_index, and oneof member field number
+        assertNumberRefused("messages.M.fields[0].number",
+            hash<auto> sub (auto v) { return {"messages": {"M": {"fields": (Field + {"number": v},)}}}; });
+        assertNumberRefused("messages.M.fields[0].oneof_index",
+            hash<auto> sub (auto v) {
+                return {"messages": {"M": {"fields": (Field + {"oneof_index": v},), "oneofs": {"o": {}}}}};
+            });
+        assertNumberRefused("messages.M.oneofs.o.fields[0].number",
+            hash<auto> sub (auto v) {
+                return {"messages": {"M": {"oneofs": {"o": {"fields": (Field + {"number": v},)}}}}};
+            });
+
+        # boundary valid 32-bit integers are accepted
+        ProtobufSchema s({
+            "enums": {
+                "E": {"values": {"ZERO": 0, "NEG": -1, "MIN": -2147483648, "MAX": 2147483647}},
+            },
+            "messages": {
+                "M": {
+                    "fields": (
+                        {"name": "a", "type": "int32", "number": 1},
+                        {"name": "b", "type": "int32", "number": 536870911},
+                    ),
+                    "oneofs": {
+                        "o": {"fields": ({"name": "c", "type": "string", "number": 2},)},
+                    },
+                },
+            },
+        });
+        assertEq({"ZERO": 0, "NEG": -1, "MIN": -2147483648, "MAX": 2147483647}, s.enumValues("E"));
+        assertEq(536870911, s.messageSchema("M").fields.b.number);
+        assertEq(2, s.messageSchema("M").fields.c.number);
     }
 
     testDescriptors() {

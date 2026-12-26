@@ -4576,6 +4576,32 @@ static const QoreListNode* get_definition_list(const QoreValue& val, const Defin
     return val.get<const QoreListNode>();
 }
 
+//! Returns the 32-bit integer in a value of a schema definition, or raises an exception if it has another type or is
+//! out of range
+/** @param val the value
+    @param path the location of the value in the definition
+    @param out receives the 32-bit integer on success
+    @param xsink a Qore-language exception is raised here if the value is not an integer or does not fit in 32 bits
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+static int get_definition_int32(const QoreValue& val, const DefinitionPath& path, int32_t& out,
+        ExceptionSink* xsink) {
+    if (val.getType() != NT_INT) {
+        xsink->raiseException("PROTOBUF-SCHEMA-ERROR", "'%s' must be an integer; got type '%s' instead",
+            path.toString().c_str(), val.getFullTypeName());
+        return -1;
+    }
+    int64 v = val.getAsBigInt();
+    if (v < INT32_MIN || v > INT32_MAX) {
+        xsink->raiseException("PROTOBUF-SCHEMA-ERROR", "'%s' must be a 32-bit integer; got " QLLD " instead",
+            path.toString().c_str(), v);
+        return -1;
+    }
+    out = static_cast<int32_t>(v);
+    return 0;
+}
+
 //! Raises an exception if an element of a schema definition has options that a definition cannot have
 /** @param def the element
     @param path the location of the element in the definition
@@ -4643,8 +4669,8 @@ static void build_enums(const QoreValue& enums_val, const DefinitionPath& path, 
         if (check_definition_options(enum_def, enum_path, xsink)) {
             return;
         }
-        const QoreHashNode* values = get_definition_hash(enum_def->getKeyValue("values"),
-            DefinitionPath(enum_path, "values"), xsink);
+        const DefinitionPath values_path(enum_path, "values");
+        const QoreHashNode* values = get_definition_hash(enum_def->getKeyValue("values"), values_path, xsink);
         if (*xsink) {
             return;
         }
@@ -4656,9 +4682,13 @@ static void build_enums(const QoreValue& enums_val, const DefinitionPath& path, 
             if (path.size.addElement(path.scope + strlen(vhi.getKey()), xsink)) {
                 return;
             }
+            int32_t num;
+            if (get_definition_int32(vhi.get(), DefinitionPath(values_path, vhi.getKey()), num, xsink)) {
+                return;
+            }
             google::protobuf::EnumValueDescriptorProto* evdp = edp->add_value();
             evdp->set_name(vhi.getKey());
-            evdp->set_number((int)vhi.get().getAsBigInt());
+            evdp->set_number(num);
         }
     }
 }
@@ -4721,7 +4751,11 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
                     "field '%s' missing required 'number'", name_str->c_str());
                 return;
             }
-            fdp->set_number((int)number_val.getAsBigInt());
+            int32_t field_number;
+            if (get_definition_int32(number_val, DefinitionPath(field_path, "number"), field_number, xsink)) {
+                return;
+            }
+            fdp->set_number(field_number);
 
             // type (required)
             QoreValue type_val = field_def->getKeyValue("type");
@@ -4803,7 +4837,11 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
             // oneof_index (optional — set by oneof processing below)
             QoreValue oneof_idx_val = field_def->getKeyValue("oneof_index");
             if (!oneof_idx_val.isNullOrNothing()) {
-                fdp->set_oneof_index((int)oneof_idx_val.getAsBigInt());
+                int32_t oneof_idx;
+                if (get_definition_int32(oneof_idx_val, DefinitionPath(field_path, "oneof_index"), oneof_idx, xsink)) {
+                    return;
+                }
+                fdp->set_oneof_index(oneof_idx);
             }
 
             // options (optional)
@@ -4892,7 +4930,11 @@ void QoreProtobufSchema::buildMessage(google::protobuf::DescriptorProto* msg,
 
                 QoreValue onumber = ofield_def->getKeyValue("number");
                 if (!onumber.isNullOrNothing()) {
-                    ofdp->set_number((int)onumber.getAsBigInt());
+                    int32_t ofield_number;
+                    if (get_definition_int32(onumber, DefinitionPath(ofield_path, "number"), ofield_number, xsink)) {
+                        return;
+                    }
+                    ofdp->set_number(ofield_number);
                 }
 
                 QoreValue otype = ofield_def->getKeyValue("type");
