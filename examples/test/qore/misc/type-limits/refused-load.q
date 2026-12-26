@@ -13,8 +13,12 @@ int sub withClosure(int x) {
     return f(1);
 }
 
+hashdecl Value<T> { T v; }
+
+# it has a type of its own to make when it is called first
 int sub plain(int x) {
-    return x + 1;
+    hash<Value<int>> h({"v": x});
+    return h.v + 1;
 }
 
 string sub attempt(code f) {

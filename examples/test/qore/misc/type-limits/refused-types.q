@@ -61,6 +61,7 @@ class C<T> {
     auto testSoftList(auto x) { *softlist<C<C<C<T>>>> y = x; return y.size(); }
     auto testHash(auto x) { hash<string, C<C<C<T>>>> y = {"a": x}; return y.size(); }
     auto testNewList(auto x) { list<C<C<C<T>>>> y(); y += x; return y.size(); }
+    auto testListLevels(auto x) { list<list<C<C<C<T>>>>> y = ((x,),); return y.size(); }
     auto testNewHashDecl(auto x) { hash<H<C<C<C<T>>>>> y(); return y.size(); }
     auto testBuiltin(auto x) { Queue<C<C<C<T>>>> y(); y.push(x); return y.size(); }
     auto testParent(auto x) { Child<T> y(); return y.set(x); }
@@ -127,7 +128,7 @@ const Methods = (
     "testInstanceof", "testInstanceofHandled", "testInstanceofList", "testCast", "testCastClass",
     "testCastNothing", "testCastDefault", "testCastList", "testCastHash", "testParam", "testReturn",
     "testLocal", "testSoftList", "testHash", "testNewList",
-    "testNewHashDecl", "testBuiltin", "testParent", "testVariant", "testUnion",
+    "testListLevels", "testNewHashDecl", "testBuiltin", "testParent", "testVariant", "testUnion",
     "testCode", "testExtends", "testSuper", "testEmptyMap", "testEmptyMapSelect", "testEmptySelect",
     "testEmptyHashMap", "testEmptyHashMapIterator", "testEmptyHashMapSelect", "testEmptyHashMapSelectIterator",
     "testHashMap", "testHashMapIterator", "testHashMapSelect", "testHashMapSelectNone", "testPush",
@@ -332,46 +333,76 @@ string sub result(object o, string method, auto x) {
 }
 
 %ifdef QoreDebug
-# hashdecls with a member whose type is made with that of the hashdecl; each row has its own, as a type is made once
-hashdecl In<T> { *T v; }
-hashdecl New<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Cast<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Local<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Nothing<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Inst<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl List<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Member<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Func<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Meth<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Name<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Stat<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl StatName<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl StatArgs<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Ctor<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Map<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl HashMap<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl HashMapIterator<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl HashMapList<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl HashMapSelect<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl HashMapSelectIterator<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl HashMapSelectList<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Ref<T> { *hash<In<list<T>>> m; *T x; }
-hashdecl Lval<T> { *hash<In<list<T>>> m; *T x; }
+# hashdecls with a member whose type is made with that of the hashdecl, which is where the stack is checked; each row has
+# its own of both, as a type is made once
+hashdecl NewIn<T> { *T v; }
+hashdecl New<T> { *hash<NewIn<list<T>>> m; *T x; }
+hashdecl CastIn<T> { *T v; }
+hashdecl Cast<T> { *hash<CastIn<list<T>>> m; *T x; }
+hashdecl LocalIn<T> { *T v; }
+hashdecl Local<T> { *hash<LocalIn<list<T>>> m; *T x; }
+hashdecl NothingIn<T> { *T v; }
+hashdecl Nothing<T> { *hash<NothingIn<list<T>>> m; *T x; }
+hashdecl InstIn<T> { *T v; }
+hashdecl Inst<T> { *hash<InstIn<list<T>>> m; *T x; }
+hashdecl ListIn<T> { *T v; }
+hashdecl List<T> { *hash<ListIn<list<T>>> m; *T x; }
+hashdecl MemberIn<T> { *T v; }
+hashdecl Member<T> { *hash<MemberIn<list<T>>> m; *T x; }
+hashdecl FuncIn<T> { *T v; }
+hashdecl Func<T> { *hash<FuncIn<list<T>>> m; *T x; }
+hashdecl MethIn<T> { *T v; }
+hashdecl Meth<T> { *hash<MethIn<list<T>>> m; *T x; }
+hashdecl NameIn<T> { *T v; }
+hashdecl Name<T> { *hash<NameIn<list<T>>> m; *T x; }
+hashdecl StatIn<T> { *T v; }
+hashdecl Stat<T> { *hash<StatIn<list<T>>> m; *T x; }
+hashdecl StatNameIn<T> { *T v; }
+hashdecl StatName<T> { *hash<StatNameIn<list<T>>> m; *T x; }
+hashdecl StatArgsIn<T> { *T v; }
+hashdecl StatArgs<T> { *hash<StatArgsIn<list<T>>> m; *T x; }
+hashdecl CtorIn<T> { *T v; }
+hashdecl Ctor<T> { *hash<CtorIn<list<T>>> m; *T x; }
+hashdecl MapIn<T> { *T v; }
+hashdecl Map<T> { *hash<MapIn<list<T>>> m; *T x; }
+hashdecl HashMapIn<T> { *T v; }
+hashdecl HashMap<T> { *hash<HashMapIn<list<T>>> m; *T x; }
+hashdecl HashMapIteratorIn<T> { *T v; }
+hashdecl HashMapIterator<T> { *hash<HashMapIteratorIn<list<T>>> m; *T x; }
+hashdecl HashMapListIn<T> { *T v; }
+hashdecl HashMapList<T> { *hash<HashMapListIn<list<T>>> m; *T x; }
+hashdecl HashMapSelectIn<T> { *T v; }
+hashdecl HashMapSelect<T> { *hash<HashMapSelectIn<list<T>>> m; *T x; }
+hashdecl HashMapSelectIteratorIn<T> { *T v; }
+hashdecl HashMapSelectIterator<T> { *hash<HashMapSelectIteratorIn<list<T>>> m; *T x; }
+hashdecl HashMapSelectListIn<T> { *T v; }
+hashdecl HashMapSelectList<T> { *hash<HashMapSelectListIn<list<T>>> m; *T x; }
+hashdecl RefIn<T> { *T v; }
+hashdecl Ref<T> { *hash<RefIn<list<T>>> m; *T x; }
+hashdecl LvalIn<T> { *T v; }
+hashdecl Lval<T> { *hash<LvalIn<list<T>>> m; *T x; }
 
 # the type argument of the parent class is made when an object is compared with a wildcard
 hashdecl Base { *int i; }
-hashdecl Up<T> inherits Base { *hash<In<list<T>>> m; }
+hashdecl UpIn<T> { *T v; }
+hashdecl Up<T> inherits Base { *hash<UpIn<list<T>>> m; }
 # no member uses the type argument, so that an object does not need it
 class WildParent<T> { int get() { return 1; } }
 class WildChild<T> inherits WildParent<hash<Up<T>>> { }
 
 # as above for the choice between variants; each row has its own, as a type is made once
-hashdecl Up1<T> inherits Base { *hash<In<list<T>>> m; }
-hashdecl Up2<T> inherits Base { *hash<In<list<T>>> m; }
-hashdecl Up3<T> inherits Base { *hash<In<list<T>>> m; }
-hashdecl Up4<T> inherits Base { *hash<In<list<T>>> m; }
-hashdecl Up5<T> inherits Base { *hash<In<list<T>>> m; }
-hashdecl Up6<T> inherits Base { *hash<In<list<T>>> m; }
+hashdecl Up1In<T> { *T v; }
+hashdecl Up1<T> inherits Base { *hash<Up1In<list<T>>> m; }
+hashdecl Up2In<T> { *T v; }
+hashdecl Up2<T> inherits Base { *hash<Up2In<list<T>>> m; }
+hashdecl Up3In<T> { *T v; }
+hashdecl Up3<T> inherits Base { *hash<Up3In<list<T>>> m; }
+hashdecl Up4In<T> { *T v; }
+hashdecl Up4<T> inherits Base { *hash<Up4In<list<T>>> m; }
+hashdecl Up5In<T> { *T v; }
+hashdecl Up5<T> inherits Base { *hash<Up5In<list<T>>> m; }
+hashdecl Up6In<T> { *T v; }
+hashdecl Up6<T> inherits Base { *hash<Up6In<list<T>>> m; }
 class WildChild1<T> inherits WildParent<hash<Up1<T>>> { }
 class WildChild2<T> inherits WildParent<hash<Up2<T>>> { }
 class WildChild3<T> inherits WildParent<hash<Up3<T>>> { }

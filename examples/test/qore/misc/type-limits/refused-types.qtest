@@ -46,6 +46,7 @@ class RefusedTypesTest inherits QUnit::Test {
             "testSoftList": ("1", "RUNTIME-TYPE-ERROR"),
             "testHash": ("1", "RUNTIME-TYPE-ERROR"),
             "testNewList": ("1", "RUNTIME-TYPE-ERROR"),
+            "testListLevels": ("1", "RUNTIME-TYPE-ERROR"),
             "testNewHashDecl": ("0", "0"),
             "testBuiltin": ("1", "RUNTIME-OVERLOAD-ERROR"),
             "testParent": ("1", "RUNTIME-OVERLOAD-ERROR"),
@@ -166,7 +167,7 @@ class RefusedTypesTest inherits QUnit::Test {
         const LimitCode = "%modern
 class Box<T> {
     public { int n = 1; }
-    string take(*list<list<list<T>>> x) { return \"taken\"; }
+    string take(*Box<Box<Box<T>>> x) { return \"taken\"; }
     auto next() { return new Box<Box<T>>(); }
 }
 string sub call<T>(Box<T> b) { return b.take(NOTHING); }
@@ -391,7 +392,9 @@ main();
                 assertEq(Ordinary{o[0]}, (o[1], o[2]), line);
             } else if (*list<*string> m = (line =~ x/^(test\w+) \d: next (.*), other (.*), limit (\S+) (\S+)$/)) {
                 ++seen{"limits"};
-                assertEq(Ordinary{m[0]}, (m[1], m[2]), line);
+                # a new object cannot have a type with one more level; the new lists here have two more, and accept what
+                # their type says, as the type of their elements is within the limits
+                assertEq(m[0] == "testBuiltin" ? (Error, Error) : Ordinary{m[0]}, (m[1], m[2]), line);
                 string expected = m[0] == "testInstanceofHandled" ? '"' + Error + '"' : Error;
                 assertEq((expected, expected), (m[3], m[4]), line);
             } else if (*list<*string> s = (line =~ x/^stack ([a-z ]+): (\d) unused (\d) (\d) ([^;]+); (.+)$/)) {
