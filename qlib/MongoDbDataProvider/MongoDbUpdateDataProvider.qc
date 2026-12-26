@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MongoDbUpdateDataProvider class definition
 
-/** MongoDbUpdateDataProvider.qc Copyright 2025 Qore Technologies, s.r.o.
+/** MongoDbUpdateDataProvider.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -104,9 +104,13 @@ public class MongoDbUpdateDataProvider inherits DataProvider::AbstractDataProvid
 
         hash<auto> result;
         if (req.update_one) {
-            result = coll.updateOne(req.filter ?? {}, req.update, opts);
+            hash<auto> filter = validate_mongo_mutation_filter(req.filter, False, req.match_all,
+                "updateOne", "MONGODB-UPDATE-ERROR");
+            result = coll.updateOne(filter, req.update, opts);
         } else {
-            result = coll.updateMany(req.filter ?? {}, req.update, opts);
+            hash<auto> filter = validate_mongo_mutation_filter(req.filter, True, req.match_all,
+                "updateMany", "MONGODB-UPDATE-ERROR");
+            result = coll.updateMany(filter, req.update, opts);
         }
 
         return {
@@ -125,7 +129,8 @@ public class MongoDbUpdateRequestDataType inherits HashDataType {
                 "display_name": "Filter",
                 "short_desc": "Query filter for matching documents",
                 "type": HashOrNothingType,
-                "desc": "A query filter hash to match documents to update",
+                "desc": "A non-empty query filter hash to match documents to update; may be omitted or empty only "
+                    "when `update_one` is `False` and `match_all` is `True`",
             },
             "update": {
                 "display_name": "Update",
@@ -146,6 +151,14 @@ public class MongoDbUpdateRequestDataType inherits HashDataType {
                 "short_desc": "Insert if not found",
                 "type": SoftBoolType,
                 "desc": "If `True`, insert a new document if no documents match the filter",
+                "default_value": False,
+            },
+            "match_all": {
+                "display_name": "Match all",
+                "short_desc": "Allow updating every document in the collection",
+                "type": BoolOrNothingType,
+                "desc": "If `True` and `update_one` is `False`, allows an omitted or empty `filter` to update every "
+                    "document in the collection; rejected when `update_one` is `True`",
                 "default_value": False,
             },
         };

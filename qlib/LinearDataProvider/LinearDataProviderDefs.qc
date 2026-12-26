@@ -120,6 +120,7 @@ public const CycleFieldsFragment = "
     team {
         id
         name
+        key
     }
     createdAt
     updatedAt
@@ -134,6 +135,7 @@ public const LabelFieldsFragment = "
     team {
         id
         name
+        key
     }
     createdAt
     updatedAt

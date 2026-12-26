@@ -155,6 +155,41 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
             search_options);
     }
 
+    #! Returns True if the value is a generic search operator hash
+    private static bool isGenericSearchOp(hash<auto> val) {
+        return val.hasKey("op") && val.op.typeCode() == NT_STRING
+            && (DefaultGenericSearchOpMap.hasKey(val.op)
+                || (OperatorAliasMap.hasKey(val.op)
+                    && DefaultGenericSearchOpMap.hasKey(OperatorAliasMap{val.op})));
+    }
+
+    #! Checks the condition of an update or a delete before any HTTP request
+    /** The condition is checked and compared with the rows by @ref DataProvider::DataProviderCondition, so the value of
+        a template reference is checked against the type of the column like any other value.
+
+        @param where_cond the condition
+        @param search_options optional search options (used for \c template_context if present)
+
+        @return the prepared condition, or @ref nothing if there is no condition
+
+        @throw WHERE-ERROR the condition cannot be evaluated: an unknown column, a dotted path, a search operator, a
+        hash, a list for a column that is not a list, a single value for a column that is a list, or a value whose type
+        is not the type of the column
+    */
+    private *DataProviderCondition prepareCondition(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (!(where_cond instanceof hash<DataProviderExpression>)) {
+            foreach hash<auto> i in (where_cond.pairIterator()) {
+                if (i.value.typeCode() == NT_HASH && SmartSheetSheetDataProvider::isGenericSearchOp(i.value)) {
+                    throw "WHERE-ERROR", sprintf("generic search operator %y on field %y is not supported by "
+                        "SmartSheetSheetDataProvider update or delete", i.value.op, i.key);
+                }
+            }
+        }
+        # a template reference without a value is compared as "no value", as in a search
+        return DataProviderCondition::prepare(where_cond, record_info.record_type, search_options.template_context,
+            True);
+    }
+
     #! Updates rows matching the given criteria
     /** @param set the field values to set
         @param where_cond search criteria to find rows to update
@@ -163,11 +198,20 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond,
             *hash<auto> search_options) {
+        checkNoFixedFieldCollision("SMARTSHEET-UPDATE-ERROR", "update");
+        # Strip columns option so the row id is never dropped from the selection
+        *hash<auto> sel_opts = search_options ? (search_options - "columns") : NOTHING;
+        *DataProviderCondition cond = prepareCondition(where_cond, search_options);
         # First find the rows to update
-        AbstractDataProviderRecordIterator i = searchRecordsImpl(where_cond, search_options);
+        AbstractDataProviderRecordIterator i = new SmartSheetRecordIterator(rest, sheet_id, record_info,
+            cond ? cond.getCondition() : NOTHING, sel_opts, cond);
         list<hash<auto>> rows_to_update = ();
         while (i.next()) {
             hash<auto> row = i.getValue();
+            if (!exists row.id || row.id.typeCode() == NT_NULL || !string(row.id).val()) {
+                throw "SMARTSHEET-UPDATE-ERROR", sprintf("returned Smartsheet row in sheet %y is missing a valid "
+                    "'id'; refusing to update any rows", sheet_id);
+            }
             list<hash<auto>> cells = ();
             foreach hash<auto> s in (set.pairIterator()) {
                 *string col_id = record_info.column_name_to_id{s.key};
@@ -205,11 +249,20 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
         @return the number of rows deleted
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        checkNoFixedFieldCollision("SMARTSHEET-DELETE-ERROR", "delete");
+        # Strip columns option so the row id is never dropped from the selection
+        *hash<auto> sel_opts = search_options ? (search_options - "columns") : NOTHING;
+        *DataProviderCondition cond = prepareCondition(where_cond, search_options);
         # First find the rows to delete
-        AbstractDataProviderRecordIterator i = searchRecordsImpl(where_cond, search_options);
+        AbstractDataProviderRecordIterator i = new SmartSheetRecordIterator(rest, sheet_id, record_info,
+            cond ? cond.getCondition() : NOTHING, sel_opts, cond);
         list<string> row_ids = ();
         while (i.next()) {
             hash<auto> row = i.getValue();
+            if (!exists row.id || row.id.typeCode() == NT_NULL || !string(row.id).val()) {
+                throw "SMARTSHEET-DELETE-ERROR", sprintf("returned Smartsheet row in sheet %y is missing a valid "
+                    "'id'; refusing to delete any rows", sheet_id);
+            }
             row_ids += string(row.id);
         }
         if (!row_ids) {
@@ -399,27 +452,22 @@ public class SmartSheetSheetDataProvider inherits SmartSheetDataProviderBase {
         }
     }
 
+    #! Refuses write operations on sheets whose column titles collide with fixed Smartsheet row fields
+    private checkNoFixedFieldCollision(string err_code, string op) {
+        list<string> colliding = select keys SmartSheetDataProviderBase::FixedRowFields,
+            record_info.column_name_to_id.hasKey($1);
+        if (colliding) {
+            throw err_code, sprintf("sheet %y defines column(s) %y colliding with fixed Smartsheet row field(s); "
+                "refusing to %s rows", sheet_id, colliding, op);
+        }
+    }
+
     #! Maps a raw API row to a record with column names
     /** @param row a row hash from the Smartsheet API
         @return a hash with column names as keys
     */
     hash<auto> mapRowToRecord(hash<auto> row) {
-        hash<auto> rv = {
-            "id": row.id,
-            "rowNumber": row.rowNumber,
-            "parentId": row.parentId,
-            "createdAt": row.createdAt,
-            "modifiedAt": row.modifiedAt,
-        };
-        if (row.cells) {
-            foreach hash<auto> cell in (row.cells) {
-                *string col_name = record_info.column_id_to_name{string(cell.columnId)};
-                if (col_name) {
-                    rv{col_name} = cell.value;
-                }
-            }
-        }
-        return rv;
+        return SmartSheetDataProviderBase::mapApiRowToRecord(row, record_info);
     }
 }
 

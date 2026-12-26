@@ -262,6 +262,7 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
         addTestCase("event polling", \eventPollingTest());
         addTestCase("record tables", \recordTableTest());
         addTestCase("read-only record tables", \readOnlyTableTest());
+        addTestCase("numbers in a filter", \filterNumberTest());
         set_return_value(main());
     }
 
@@ -661,6 +662,47 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
     /** A table is reached by an **action**; declaring the providers is only half of it, and a table no
         action reaches is offered to nobody.
     */
+    #! The records to change are found by numbers that are equal in all digits
+    private filterNumberTest() {
+        FakeBitbucketRestClient rest();
+        rest.default_response = {"body": {"values": ()}, "headers": {}};
+        BitbucketDataProvider::BitbucketDataProvider dp(rest);
+        AbstractDataProvider table = dp
+            .getChildProviderEx(BitbucketDataProvider::BitbucketDataProvider::TablesChildName)
+            .getChildProviderEx("repositories");
+        code run = string sub (auto val, bool op) {
+            rest.reset();
+            try {
+                assertEq(0, table.updateRecords({"description": "x"},
+                    {"size": op ? dp_op_eq(val) : val}, {"workspace": "acme"}));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq((), rest.requests, "nothing is sent");
+                return "refused: " + ex.desc;
+            }
+            return parse_uri_query(rest.last().path).params."q";
+        };
+        float inf = 1e308 * 10;
+        list<list<auto>> rows = (
+            (123456789.12, "123456789.12"), (123456789.13, "123456789.13"), (-123456789.12, "-123456789.12"),
+            (123456789.13n, "123456789.13"), (0.1, "0.1"), (1.0 / 3, "0.3333333333333333"), (5, "5"), (5.0, "5"),
+            (1.5e20, "150000000000000000000"), (1.5e-7, "0.00000015"),
+            (100000000000000000.0, "100000000000000000"), (100000000000000016.0, "100000000000000016"),
+            (1234567890123456.12n, "1234567890123456.12"), (1234567890123456.13n, "1234567890123456.13"),
+            (9007199254740993, "9007199254740993"),
+            (inf, NOTHING), (-inf, NOTHING), (inf - inf, NOTHING), (1e400n, NOTHING),
+        );
+        foreach list<auto> row in (rows) {
+            foreach bool op in ((True, False)) {
+                string got = run(row[0], op);
+                if (exists row[1]) {
+                    assertEq("size = " + row[1], got);
+                } else {
+                    assertRegex("^refused: .*size", got);
+                }
+            }
+        }
+    }
+
     private recordTableTest() {
         FakeBitbucketRestClient rest();
         BitbucketDataProvider::BitbucketDataProvider dp(rest);

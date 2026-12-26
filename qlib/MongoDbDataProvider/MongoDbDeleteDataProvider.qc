@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MongoDbDeleteDataProvider class definition
 
-/** MongoDbDeleteDataProvider.qc Copyright 2025 Qore Technologies, s.r.o.
+/** MongoDbDeleteDataProvider.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -98,9 +98,13 @@ public class MongoDbDeleteDataProvider inherits DataProvider::AbstractDataProvid
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         hash<auto> result;
         if (req.delete_one) {
-            result = coll.deleteOne(req.filter ?? {});
+            hash<auto> filter = validate_mongo_mutation_filter(req.filter, False, req.match_all,
+                "deleteOne", "MONGODB-DELETE-ERROR");
+            result = coll.deleteOne(filter);
         } else {
-            result = coll.deleteMany(req.filter ?? {});
+            hash<auto> filter = validate_mongo_mutation_filter(req.filter, True, req.match_all,
+                "deleteMany", "MONGODB-DELETE-ERROR");
+            result = coll.deleteMany(filter);
         }
 
         return {
@@ -117,13 +121,22 @@ public class MongoDbDeleteRequestDataType inherits HashDataType {
                 "display_name": "Filter",
                 "short_desc": "Query filter for matching documents",
                 "type": HashOrNothingType,
-                "desc": "A query filter hash to match documents to delete",
+                "desc": "A non-empty query filter hash to match documents to delete; may be omitted or empty only "
+                    "when `delete_one` is `False` and `match_all` is `True`",
             },
             "delete_one": {
                 "display_name": "Delete one",
                 "short_desc": "Delete only one document",
                 "type": SoftBoolType,
                 "desc": "If `True`, delete only the first matching document; otherwise delete all matching documents",
+                "default_value": False,
+            },
+            "match_all": {
+                "display_name": "Match all",
+                "short_desc": "Allow deleting every document in the collection",
+                "type": BoolOrNothingType,
+                "desc": "If `True` and `delete_one` is `False`, allows an omitted or empty `filter` to delete every "
+                    "document in the collection; rejected when `delete_one` is `True`",
                 "default_value": False,
             },
         };

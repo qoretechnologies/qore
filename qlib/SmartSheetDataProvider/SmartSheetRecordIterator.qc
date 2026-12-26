@@ -55,6 +55,9 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
 
         #! Search options
         *hash<auto> search_options;
+
+        #! The prepared condition of an update or a delete
+        *DataProviderCondition condition;
     }
 
     #! Creates the iterator
@@ -63,10 +66,12 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
         @param record_info the record info with column mappings
         @param where_cond optional client-side filter conditions
         @param search_options optional search options (rowId, columns, limit)
+        @param condition the prepared condition of an update or a delete, which is then used in place of
+        \a where_cond
     */
     constructor(RestClientIo::RestClientIo rest, string sheet_id,
             hash<SmartSheetRecordInfo> record_info, *hash<auto> where_cond,
-            *hash<auto> search_options)
+            *hash<auto> search_options, *DataProviderCondition condition)
             : AbstractDataProviderRecordIterator(search_options.requires_result,
                 search_options.max_records) {
         self.rest = rest;
@@ -74,16 +79,28 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
         self.record_info = record_info;
         self.where_cond = where_cond;
         self.search_options = search_options;
+        self.condition = condition;
 
         # Fetch rows from the sheet
         list<hash<auto>> records = ();
 
-        if (search_options.rowId) {
-            # Fetch a single row
+        if (search_options.hasKey("rowId")) {
+            auto rid = search_options.rowId;
+            if (!exists rid || rid.typeCode() == NT_NULL
+                    || (rid.typeCode() != NT_INT && rid.typeCode() != NT_STRING)
+                    || (rid.typeCode() == NT_STRING && rid !~ /^[1-9][0-9]*$/)
+                    || rid.toInt() <= 0) {
+                throw "SMARTSHEET-SEARCH-ERROR", sprintf("invalid 'rowId' search option %y: must be a positive "
+                    "Smartsheet row ID", rid);
+            }
+            # Fetch a single row and still evaluate where_cond if provided
             try {
                 hash<auto> row = rest.restGet("sheets/" + sheet_id + "/rows/"
-                    + string(search_options.rowId)).body;
-                records = (mapRow(row),);
+                    + string(rid)).body;
+                hash<auto> record = mapRow(row);
+                if (!where_cond || matchesWhereCond(record, where_cond)) {
+                    records = (record,);
+                }
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 404) {
                     # Row not found - return empty iterator
@@ -174,24 +191,33 @@ public class SmartSheetRecordIterator inherits DataProvider::AbstractDataProvide
 
     #! Maps a raw API row to a record with column names
     private hash<auto> mapRow(hash<auto> row) {
-        # an untyped hash: a literal whose values all have one type would be typed for them, and the cell values
-        # added below can have any type
-        hash<auto> rv = {};
-        map rv{$1} = row{$1}, ("id", "rowNumber", "parentId", "createdAt", "modifiedAt");
-        if (row.cells) {
-            foreach hash<auto> cell in (row.cells) {
-                *string col_name = record_info.column_id_to_name{string(cell.columnId)};
-                if (col_name) {
-                    rv{col_name} = cell.value;
-                }
-            }
-        }
-        return rv;
+        return SmartSheetDataProviderBase::mapApiRowToRecord(row, record_info);
     }
 
-    #! Checks if a record matches the where conditions
+    #! Checks if a record matches the where conditions using strict comparison for unset/NULL values
+    /** The prepared condition of an update or a delete compares values with their types; a value of the record that
+        cannot be compared raises an error, so that no row is changed
+    */
     private bool matchesWhereCond(hash<auto> record, hash<auto> cond) {
-        return all record{$1.key} == $1.value, cond.pairIterator();
+        if (condition) {
+            return condition.fits(record);
+        }
+        foreach hash<auto> kv in (cond.pairIterator()) {
+            auto rv = record{kv.key};
+            auto cv = kv.value;
+            bool rv_unset = !exists rv || rv.typeCode() == NT_NULL;
+            bool cv_unset = !exists cv || cv.typeCode() == NT_NULL;
+            if (rv_unset || cv_unset) {
+                if (rv_unset != cv_unset) {
+                    return False;
+                }
+                continue;
+            }
+            if (rv != cv) {
+                return False;
+            }
+        }
+        return True;
     }
 
     #! Builds a query string from params

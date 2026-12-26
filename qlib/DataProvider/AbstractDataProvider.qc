@@ -5813,9 +5813,9 @@ if (provider.supportsRequestObservation()) {
             return where_cond;
         }
         if (!supportsSearchExpressions()) {
-            return processFieldValues(where_cond, search_options);
+            return processFieldValues(where_cond, search_options, True);
         }
-        where_cond = processFieldValues(where_cond, search_options);
+        where_cond = processFieldValues(where_cond, search_options, True);
         hash<DataProviderInfo> info = getInfo();
         hash<DataProviderExpressionInfo> expinfo = getExpression(ER_Search, DP_OP_AND, info.expressions);
         hash<DataProviderExpression> rv;
@@ -8606,12 +8606,16 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     #! processes search or set values to convert types if necessary
     /** @param h the hash of field values to process
         @param search_options the search options after processing by validateSearchOptions()
+        @param condition @ref True if \a h is a search condition: a number that the type of its field would change,
+        such as an arbitrary-precision number with more digits than a float has, or a number with a fraction for an
+        integer field, stays as it is given, as with an operator such as @ref DataProvider::dp_op_eq() "dp_op_eq()";
+        the converted value would select other records
 
         @return processed field values, all non-hash values of \a h are processed with the field's type to ensure
         that the values are valid for the comparison or set operation; hash values are assumed to be provider-
         specific comparison or set operations and should be processed by the provider-specific method
     */
-    private *hash<auto> processFieldValues(*hash<auto> h, *hash<auto> search_options) {
+    private *hash<auto> processFieldValues(*hash<auto> h, *hash<auto> search_options, bool condition = False) {
         if (!h) {
             return h;
         }
@@ -8631,11 +8635,33 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 rv{i.key} = i.value;
                 continue;
             }
-            rv{i.key} = rec
-                ? rec{i.key}.acceptsValue(i.value)
-                : i.value;
+            if (!rec) {
+                rv{i.key} = i.value;
+                continue;
+            }
+            auto val = rec{i.key}.acceptsValue(i.value);
+            rv{i.key} = condition ? AbstractDataProvider::getConditionValue(rec{i.key}, i.value, val) : val;
         }
         return rv;
+    }
+
+    #! Returns the value of a field in a search condition after its conversion to the type of the field
+    /** @param field the field
+        @param value the value given
+        @param converted the value converted by the type of the field
+
+        @return the converted value, or the number given if the conversion has changed it
+
+        @see @ref DataProvider::DataProvider::getUnroundedValue() "DataProvider::getUnroundedValue()"
+
+        @since DataProvider 3.43
+    */
+    static auto getConditionValue(AbstractDataField field, auto value, auto converted) {
+        # the text of a number in another format, such as "1.234,5", is read only by the type
+        if (value.typeCode() == NT_STRING && field.getType().getOptions()."number.format") {
+            return converted;
+        }
+        return DataProvider::getUnroundedValue(value, converted);
     }
 
     #! Returns a search expression for an update or delete condition after checking its values

@@ -339,6 +339,71 @@ auto sub dp_num_operand(auto value, auto other) {
         : value;
 }
 
+#! Returns an operand of a comparison with the other operand
+/** This is the only place where the digits of a number stand for a float: a float is compared as with dp_num_operand(),
+    but a number with a fraction and exactly the digits of the float written with up to 17 digits, such as
+    \c number(0.1) for \c 0.1, is equal to the float.  A whole float is compared with its exact value, also
+    with an integer.
+
+    A string with a number that has an exponent or more digits than a float holds is compared as a number: the
+    conversion to the type of the other operand would make it another number, such as \c 0 for \c "1e-400".
+
+    @since DataProvider 3.43
+*/
+auto sub dp_cmp_operand(auto value, auto other) {
+    if (value.typeCode() == NT_STRING) {
+        return dp_cmp_text(value, other);
+    }
+    if (value.typeCode() != NT_FLOAT) {
+        return value;
+    }
+    if (other.typeCode() == NT_STRING) {
+        other = dp_cmp_text(other, value);
+    }
+    if (other.typeCode() != NT_NUMBER && (other.typeCode() != NT_INT || value.abs() < 1e15)) {
+        return value;
+    }
+    # a whole float with more than 15 digits is compared with its exact value; an infinite float has none
+    if (value.abs() >= 1e15 && value == floor(value) && value - value == 0.0) {
+        return number(DataProvider::getDecimalFloatText(value));
+    }
+    # an infinite float and NaN are compared with an integer as they are
+    if (other.typeCode() == NT_INT) {
+        return value;
+    }
+    if (other.toFloat() == value && other != floor(other)) {
+        # the texts are compared, as a number near the limits of a float is not read back exactly from its text
+        string text = DataProvider::getExactNumberText(other);
+        foreach string format in ("%.16g", "%.17g") {
+            if (text == DataProvider::getExactNumberText(number(sprintf(format, value)))) {
+                return other;
+            }
+        }
+    }
+    return dp_num_operand(value, other);
+}
+
+#! Returns a string as a number if it is compared with a number that its conversion could change
+auto sub dp_cmp_text(string value, auto other) {
+    switch (other.typeCode()) {
+        case NT_INT:
+        case NT_FLOAT:
+        case NT_NUMBER:
+            # a float holds each number with 15 digits
+            if ((value.size() > 15 || value.find("e") >= 0 || value.find("E") >= 0)
+                    && DataProvider::isNumberText(value)) {
+                value = trim(value);
+                if (DataProvider::isOutsideNumberRange(value)) {
+                    # it has the same order to each integer and float as a number that they cannot hold
+                    number n = number(value) == 0n ? 1e-400n : 1e400n;
+                    return value[0] == "-" ? -n : n;
+                }
+                return number(value);
+            }
+    }
+    return value;
+}
+
 #! Adds two values, converting a float to a number when the other value is a number
 auto sub dp_add(auto a, auto b) {
     return dp_num_operand(a, b) + dp_num_operand(b, a);
@@ -366,27 +431,27 @@ auto sub dp_mod(auto a, auto b) {
 
 #! Compares two values for equality, converting a float to a number when the other value is a number
 bool sub dp_eq(auto a, auto b) {
-    return dp_num_operand(a, b) == dp_num_operand(b, a);
+    return dp_cmp_operand(a, b) == dp_cmp_operand(b, a);
 }
 
 #! Returns True if a < b, converting a float to a number when the other value is a number
 bool sub dp_lt(auto a, auto b) {
-    return dp_num_operand(a, b) < dp_num_operand(b, a);
+    return dp_cmp_operand(a, b) < dp_cmp_operand(b, a);
 }
 
 #! Returns True if a <= b, converting a float to a number when the other value is a number
 bool sub dp_le(auto a, auto b) {
-    return dp_num_operand(a, b) <= dp_num_operand(b, a);
+    return dp_cmp_operand(a, b) <= dp_cmp_operand(b, a);
 }
 
 #! Returns True if a > b, converting a float to a number when the other value is a number
 bool sub dp_gt(auto a, auto b) {
-    return dp_num_operand(a, b) > dp_num_operand(b, a);
+    return dp_cmp_operand(a, b) > dp_cmp_operand(b, a);
 }
 
 #! Returns True if a >= b, converting a float to a number when the other value is a number
 bool sub dp_ge(auto a, auto b) {
-    return dp_num_operand(a, b) >= dp_num_operand(b, a);
+    return dp_cmp_operand(a, b) >= dp_cmp_operand(b, a);
 }
 
 #! Returns True if the value equals an element of the list, as with inlist(), comparing with dp_eq()

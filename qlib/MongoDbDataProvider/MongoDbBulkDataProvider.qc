@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore MongoDbBulkDataProvider class definition
 
-/** MongoDbBulkDataProvider.qc Copyright 2025 Qore Technologies, s.r.o.
+/** MongoDbBulkDataProvider.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -100,6 +100,48 @@ public class MongoDbBulkDataProvider inherits DataProvider::AbstractDataProvider
             throw "MONGODB-BULK-ERROR", "operations list is required";
         }
 
+        # Validate all operations before executing the first one so a bad filter never leaves partial writes
+        list<hash<auto>> validated_ops = ();
+        int idx = 0;
+        foreach auto raw_op in (req.operations) {
+            if (raw_op.typeCode() != NT_HASH) {
+                throw "MONGODB-BULK-ERROR", sprintf("bulk operation #%d must be a hash; got type %y", idx,
+                    raw_op.fullType());
+            }
+            hash<auto> op = raw_op;
+            if (op.insertOne) {
+                push validated_ops, {"kind": "insertOne", "spec": op.insertOne};
+            } else if (op.updateOne) {
+                hash<auto> f = validate_mongo_mutation_filter(op.updateOne.filter, False,
+                    op.updateOne.match_all, sprintf("bulk operation #%d (updateOne)", idx),
+                    "MONGODB-BULK-ERROR");
+                push validated_ops, {"kind": "updateOne", "spec": op.updateOne, "filter": f};
+            } else if (op.updateMany) {
+                hash<auto> f = validate_mongo_mutation_filter(op.updateMany.filter, True,
+                    op.updateMany.match_all, sprintf("bulk operation #%d (updateMany)", idx),
+                    "MONGODB-BULK-ERROR");
+                push validated_ops, {"kind": "updateMany", "spec": op.updateMany, "filter": f};
+            } else if (op.deleteOne) {
+                hash<auto> f = validate_mongo_mutation_filter(op.deleteOne.filter, False,
+                    op.deleteOne.match_all, sprintf("bulk operation #%d (deleteOne)", idx),
+                    "MONGODB-BULK-ERROR");
+                push validated_ops, {"kind": "deleteOne", "spec": op.deleteOne, "filter": f};
+            } else if (op.deleteMany) {
+                hash<auto> f = validate_mongo_mutation_filter(op.deleteMany.filter, True,
+                    op.deleteMany.match_all, sprintf("bulk operation #%d (deleteMany)", idx),
+                    "MONGODB-BULK-ERROR");
+                push validated_ops, {"kind": "deleteMany", "spec": op.deleteMany, "filter": f};
+            } else if (op.replaceOne) {
+                hash<auto> f = validate_mongo_mutation_filter(op.replaceOne.filter, False,
+                    op.replaceOne.match_all, sprintf("bulk operation #%d (replaceOne)", idx),
+                    "MONGODB-BULK-ERROR");
+                push validated_ops, {"kind": "replaceOne", "spec": op.replaceOne, "filter": f};
+            } else {
+                throw "MONGODB-BULK-ERROR", sprintf("unknown operation type in bulk operation #%d: %y", idx, keys op);
+            }
+            ++idx;
+        }
+
         int inserted_count = 0;
         int matched_count = 0;
         int modified_count = 0;
@@ -108,56 +150,67 @@ public class MongoDbBulkDataProvider inherits DataProvider::AbstractDataProvider
         list<auto> inserted_ids = ();
         list<auto> upserted_ids = ();
 
-        # Process each operation
-        foreach hash<auto> op in (req.operations) {
-            if (op.insertOne) {
-                hash<auto> result = coll.insertOne(op.insertOne.document);
-                ++inserted_count;
-                inserted_ids += result.insertedId;
-            } else if (op.updateOne) {
-                *hash<auto> opts;
-                if (op.updateOne.upsert) {
-                    opts = {"upsert": True};
+        # Process each validated operation
+        foreach hash<auto> vop in (validated_ops) {
+            switch (vop.kind) {
+                case "insertOne": {
+                    hash<auto> result = coll.insertOne(vop.spec.document);
+                    ++inserted_count;
+                    inserted_ids += result.insertedId;
+                    break;
                 }
-                hash<auto> result = coll.updateOne(op.updateOne.filter ?? {}, op.updateOne.update, opts);
-                matched_count += result.matchedCount;
-                modified_count += result.modifiedCount;
-                if (result.upsertedId) {
-                    ++upserted_count;
-                    upserted_ids += result.upsertedId;
+                case "updateOne": {
+                    *hash<auto> opts;
+                    if (vop.spec.upsert) {
+                        opts = {"upsert": True};
+                    }
+                    hash<auto> result = coll.updateOne(vop.filter, vop.spec.update, opts);
+                    matched_count += result.matchedCount;
+                    modified_count += result.modifiedCount;
+                    if (result.upsertedId) {
+                        ++upserted_count;
+                        upserted_ids += result.upsertedId;
+                    }
+                    break;
                 }
-            } else if (op.updateMany) {
-                *hash<auto> opts;
-                if (op.updateMany.upsert) {
-                    opts = {"upsert": True};
+                case "updateMany": {
+                    *hash<auto> opts;
+                    if (vop.spec.upsert) {
+                        opts = {"upsert": True};
+                    }
+                    hash<auto> result = coll.updateMany(vop.filter, vop.spec.update, opts);
+                    matched_count += result.matchedCount;
+                    modified_count += result.modifiedCount;
+                    if (result.upsertedId) {
+                        ++upserted_count;
+                        upserted_ids += result.upsertedId;
+                    }
+                    break;
                 }
-                hash<auto> result = coll.updateMany(op.updateMany.filter ?? {}, op.updateMany.update, opts);
-                matched_count += result.matchedCount;
-                modified_count += result.modifiedCount;
-                if (result.upsertedId) {
-                    ++upserted_count;
-                    upserted_ids += result.upsertedId;
+                case "deleteOne": {
+                    hash<auto> result = coll.deleteOne(vop.filter);
+                    deleted_count += result.deletedCount;
+                    break;
                 }
-            } else if (op.deleteOne) {
-                hash<auto> result = coll.deleteOne(op.deleteOne.filter ?? {});
-                deleted_count += result.deletedCount;
-            } else if (op.deleteMany) {
-                hash<auto> result = coll.deleteMany(op.deleteMany.filter ?? {});
-                deleted_count += result.deletedCount;
-            } else if (op.replaceOne) {
-                *hash<auto> opts;
-                if (op.replaceOne.upsert) {
-                    opts = {"upsert": True};
+                case "deleteMany": {
+                    hash<auto> result = coll.deleteMany(vop.filter);
+                    deleted_count += result.deletedCount;
+                    break;
                 }
-                hash<auto> result = coll.replaceOne(op.replaceOne.filter ?? {}, op.replaceOne.replacement, opts);
-                matched_count += result.matchedCount;
-                modified_count += result.modifiedCount;
-                if (result.upsertedId) {
-                    ++upserted_count;
-                    upserted_ids += result.upsertedId;
+                case "replaceOne": {
+                    *hash<auto> opts;
+                    if (vop.spec.upsert) {
+                        opts = {"upsert": True};
+                    }
+                    hash<auto> result = coll.replaceOne(vop.filter, vop.spec.replacement, opts);
+                    matched_count += result.matchedCount;
+                    modified_count += result.modifiedCount;
+                    if (result.upsertedId) {
+                        ++upserted_count;
+                        upserted_ids += result.upsertedId;
+                    }
+                    break;
                 }
-            } else {
-                throw "MONGODB-BULK-ERROR", sprintf("unknown operation type in bulk request: %y", keys op);
             }
         }
 
@@ -183,11 +236,14 @@ public class MongoDbBulkRequestDataType inherits HashDataType {
                 "type": SoftListType,
                 "desc": "A list of bulk write operations. Each operation is a hash with one of the following keys:\n"
                     "- insertOne: {document: {...}}\n"
-                    "- updateOne: {filter: {...}, update: {...}, upsert: bool}\n"
-                    "- updateMany: {filter: {...}, update: {...}, upsert: bool}\n"
-                    "- deleteOne: {filter: {...}}\n"
-                    "- deleteMany: {filter: {...}}\n"
-                    "- replaceOne: {filter: {...}, replacement: {...}, upsert: bool}",
+                    "- updateOne: {filter: {...}, update: {...}, upsert: bool} (non-empty filter required)\n"
+                    "- updateMany: {filter: {...}, update: {...}, upsert: bool, match_all: bool} (non-empty filter "
+                    "required unless match_all is True)\n"
+                    "- deleteOne: {filter: {...}} (non-empty filter required)\n"
+                    "- deleteMany: {filter: {...}, match_all: bool} (non-empty filter required unless match_all is "
+                    "True)\n"
+                    "- replaceOne: {filter: {...}, replacement: {...}, upsert: bool} (non-empty filter required)\n"
+                    "All operations are validated before the first operation executes.",
                 "required": True,
             },
             "ordered": {
