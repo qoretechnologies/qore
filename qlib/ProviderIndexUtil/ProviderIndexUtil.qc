@@ -1254,6 +1254,9 @@ public class ProviderIndexUtil {
         */
         static *code index_file_reader = ProviderIndexUtil::initIndexFileReader();
 
+        #! Makes what the module keeps for every caller as library code; see initSharedBuild()
+        static *code shared_build = ProviderIndexUtil::initSharedBuild();
+
         #! The configured index directory (@ref ProviderIndexEnvVar), or @ref NOTHING if none is configured
         /** Read from the environment when the module is loaded, and set by setEnvironmentVariable(): the module serves
             callers that may not read the environment, which is external information (qore#9153)
@@ -1704,7 +1707,10 @@ map removeTools($1), info.removed;
 
         # the state is not replaced while another thread is reading the index into it
         waitForIndexReaders("reload the data provider index");
-        installIndexState(state);
+        # complete also in a cancelled thread
+        defer_thread_cancel(nothing sub () {
+            installIndexState(state);
+        });
         remove index_read_error;
         unkept_read_error = False;
         logDiagnostic(LoggerLevel::LevelInfo, "Reloaded the data provider index %y (previous index %y): %d app(s) added, %d "
@@ -2572,8 +2578,8 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             throw "PROVIDER-INDEX-ERROR", sprintf("Cannot add action %y of app %y to the cache while the data "
                 "provider index is initializing", action.action, action.app);
         }
-        action = getIndexedAction(action, metadata_context);
-        hash<auto> summary = castActionSummary(getSerializedActionSummary(action), metadata_context);
+        action = getIndexedAction(action, getMetadataContext());
+        hash<auto> summary = castActionSummary(getSerializedActionSummary(action), getMetadataContext());
         while (True) {
             int gen = index_generation;
             checkAppMetadata(action.app);
@@ -2810,59 +2816,45 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             return;
         }
 
-        bool build;
+        # released when this method ends, also when the caller's sandbox ends its work
+        *IndexReadClaim claim;
+        while (!claim) {
+            {
+                AutoLock al(m);
+                while (initializing && initializing_tid != gettid()) {
+                    init_cond.wait(m);
+                }
+
+                # check again in the lock
+                if (initialized) {
+                    return;
+                }
+
+                if (initializing) {
+                    # Re-entrant lookups can happen while readDataProviderIndex() loads modules or resolves typed hash
+                    # fields.  Do not recursively initialize the index or try to relock this mutex from the same thread.
+                    return;
+                }
+            }
+            # nothing if another thread was first
+            claim = runSharedBuild("claim-index");
+        }
+
+        # the mode does not change while the index is read
+        bool build = build_mode;
+        # a process building the index never reads the index it replaces
+        hash<IndexStateInfo> state = build ? getEmptyIndexState() : readIndexState(False);
+
         {
-            m.lock();
-            on_exit m.unlock();
-            while (initializing && initializing_tid != gettid()) {
-                init_cond.wait(m);
-            }
-
-            # check again in the lock
-            if (initialized) {
+            AutoLock al(m);
+            # an index that code that a sandbox governs could not read is not kept for the process: its sandbox may have
+            # refused it the files, as when the module has no capability to read them for it (see
+            # initIndexFileReader()); the next reader reads the index again
+            if (!build && index_read_error && !keepsRead(True)) {
                 return;
             }
-
-            if (initializing) {
-                # Re-entrant lookups can happen while readDataProviderIndex() loads modules or resolves typed hash fields.
-                # Do not recursively initialize the index or try to relock this mutex from the same thread.
-                return;
-            }
-
-            initializing = True;
-            initializing_tid = gettid();
-            index = createEmptyDataProviderIndex();
-            build = build_mode;
         }
-
-        hash<IndexStateInfo> state;
-        try {
-            # a process building the index never reads the index it replaces
-            state = build ? getEmptyIndexState() : readIndexState(False);
-        } catch (hash<ExceptionInfo> ex) {
-            m.lock();
-            on_exit m.unlock();
-            initializing = False;
-            remove initializing_tid;
-            init_cond.broadcast();
-            rethrow;
-        }
-
-        m.lock();
-        on_exit m.unlock();
-        # an index that code that a sandbox governs could not read is not kept for the process: its sandbox may have
-        # refused it the files, as when the module has no capability to read them for it (see
-        # initIndexFileReader()); the next reader reads the index again
-        if (!build && index_read_error && !keepsRead(True)) {
-            initializing = False;
-            remove initializing_tid;
-            init_cond.broadcast();
-            return;
-        }
-        installIndexState(state);
-        initializing = False;
-        remove initializing_tid;
-        init_cond.broadcast();
+        runSharedBuild("install-index", {"state": state});
     }
 
     #! Loads serialized metadata after routing-only initialization
@@ -2879,41 +2871,47 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             return;
         }
 
+        # released when this method ends, also when the caller's sandbox ends its work
+        *IndexReadClaim claim;
+        while (!claim) {
+            {
+                AutoLock al(m);
+                while (raw_metadata_loading && raw_metadata_loading_tid != gettid()) {
+                    metadata_init_cond.wait(m);
+                }
+                # the index was replaced; the caller checks the replacement
+                if (gen != index_generation) {
+                    return;
+                }
+                if (!raw_metadata_deferred || (app && raw_metadata_app_loaded{app})
+                        || (!app && !actions && raw_metadata_apps_loaded)) {
+                    return;
+                }
+                if (raw_metadata_loading) {
+                    return;
+                }
+            }
+            # nothing if another thread was first
+            claim = runSharedBuild("claim-metadata", {"generation": gen});
+        }
+
+        hash<RawMetadataIndexResult> result = readDeferredRawDataProviderIndex(app, actions);
+        bool keep;
         {
-            m.lock();
-            on_exit m.unlock();
-            while (raw_metadata_loading && raw_metadata_loading_tid != gettid()) {
-                metadata_init_cond.wait(m);
-            }
-            # the index was replaced; the caller checks the replacement
-            if (gen != index_generation) {
-                return;
-            }
-            if (!raw_metadata_deferred || (app && raw_metadata_app_loaded{app})
-                    || (!app && !actions && raw_metadata_apps_loaded)) {
-                return;
-            }
-            if (raw_metadata_loading) {
-                return;
-            }
-            raw_metadata_loading = True;
-            raw_metadata_loading_tid = gettid();
+            AutoLock al(m);
+            # the metadata that could not be read is read again by the next reader
+            keep = keepsRead(result.failed);
         }
+        runSharedBuild("install-metadata", {"app": app, "result": result, "keep": keep});
+    }
 
-        hash<RawMetadataIndexResult> result;
-        try {
-            result = readDeferredRawDataProviderIndex(app, actions);
-        } catch (hash<ExceptionInfo> ex) {
-            m.lock();
-            on_exit m.unlock();
-            raw_metadata_loading = False;
-            remove raw_metadata_loading_tid;
-            metadata_init_cond.broadcast();
-            rethrow;
-        }
-
-        m.lock();
-        on_exit m.unlock();
+    #! Keeps the serialized metadata read by checkRawMetadataIndex()
+    /** @param result the metadata read
+        @param keep @ref True if it is all that there is to read (see keepsRead())
+        @param app the app whose metadata was read, or @ref nothing for all apps
+    */
+    static private:internal installRawMetadata(hash<RawMetadataIndexResult> result, bool keep, *string app) {
+        AutoLock al(m);
         if (result.index) {
             # an app that was already loaded on its own may since have been restored, updated, or removed, so a
             # later load must not bring back its serialized entries; neither is serialized metadata kept for an app
@@ -2925,18 +2923,16 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             raw_actioninfomap += map {$1.key: $1.value}, result.index.actioninfomap.pairIterator(),
                 !raw_metadata_app_loaded{$1.key} && !action_metadata_initialized{$1.key};
         }
-        if (!keepsRead(result.failed)) {
-            # the metadata that could not be read is read again by the next reader (see keepsRead())
-        } else if (result.complete) {
+        if (!keep) {
+            return;
+        }
+        if (result.complete) {
             raw_metadata_deferred = False;
         } else if (app) {
             raw_metadata_app_loaded{app} = True;
         } else {
             raw_metadata_apps_loaded = True;
         }
-        raw_metadata_loading = False;
-        remove raw_metadata_loading_tid;
-        metadata_init_cond.broadcast();
     }
 
     #! Returns @ref True if the serialized metadata of the given app has been read for the process, so that an app
@@ -2947,49 +2943,86 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
 
     #! Ensures that the shared metadata deserialization context has been initialized
     static private:internal bool checkMetadataContext() {
-        if (metadata_initialized) {
+        # without the capability, a context made for code that a sandbox governs belongs to that sandbox: it is made for
+        # each use and not kept (see sharedOp())
+        if (metadata_initialized || (!shared_build && SandboxManager::recordsCreationProvenance())) {
             return True;
         }
+        restoreShared("context");
+        # nothing if this thread is making it
+        return metadata_initializing_tid != gettid();
+    }
 
-        {
-            m.lock();
-            on_exit m.unlock();
-            while (metadata_initializing && metadata_initializing_tid != gettid()) {
+    #! Restores a part of the serialized metadata of the index, or waits while another thread does it
+    /** The calling thread waits here and not in the operation: the operation defers cancellation and the limits of the
+        caller's sandbox, and the other thread can take any time
+
+        @param op the operation; see sharedOp()
+        @param data the arguments of the operation
+    */
+    static private:internal restoreShared(string op, *hash<auto> data) {
+        while (runSharedBuild(op, data)) {
+            AutoLock al(m);
+            while (isRestoring(op, data.app)) {
                 metadata_init_cond.wait(m);
             }
-
-            if (metadata_initialized) {
-                return True;
-            }
-
-            if (metadata_initializing) {
-                return False;
-            }
-
-            metadata_initializing = True;
-            metadata_initializing_tid = gettid();
         }
+    }
 
-        *hash<MetadataDeserializeContext> new_context;
-        try {
-            new_context = createMetadataDeserializeContext();
-        } catch (hash<ExceptionInfo> ex) {
-            m.lock();
-            on_exit m.unlock();
+    #! Returns @ref True if another thread performs an operation of restoreShared(); must be called with the lock held
+    static private:internal bool isRestoring(string op, *string app) {
+        *int tid;
+        switch (op) {
+            case "context":
+                tid = metadata_initializing_tid;
+                break;
+            case "app":
+                tid = app_metadata_initializing{app};
+                break;
+            case "actions":
+            case "action":
+                tid = action_metadata_initializing{app};
+                break;
+            case "all-apps":
+                return app_metadata_initializing && !hasThread(app_metadata_initializing);
+            case "all-actions":
+                return action_metadata_initializing && !hasThread(action_metadata_initializing);
+        }
+        return exists tid && tid != gettid();
+    }
+
+    #! Creates the shared metadata deserialization context; see checkMetadataContext()
+    /** @return @ref True if another thread is creating it
+    */
+    static private:internal *bool initMetadataContext() {
+        IndexReadClaim claim(m, nothing sub () {
             metadata_initializing = False;
             remove metadata_initializing_tid;
             metadata_init_cond.broadcast();
-            rethrow;
+        });
+        int tid = gettid();
+        {
+            AutoLock al(m);
+            if (isRestoring("context")) {
+                return True;
+            }
+            # made by another thread in the meantime, or being made by this one
+            if (metadata_initialized || metadata_initializing) {
+                return;
+            }
+
+            claim.activate();
+            metadata_initializing_tid = tid;
+            metadata_initializing = True;
         }
 
-        m.lock();
-        on_exit m.unlock();
-        metadata_context = new_context;
-        metadata_initialized = True;
-        metadata_initializing = False;
-        remove metadata_initializing_tid;
-        metadata_init_cond.broadcast();
-        return True;
+        hash<MetadataDeserializeContext> new_context = createMetadataDeserializeContext();
+
+        {
+            AutoLock al(m);
+            metadata_context = new_context;
+            metadata_initialized = True;
+        }
     }
 
     #! Ensures that app metadata for the given app has been deserialized
@@ -2999,13 +3032,23 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         if (!initialized || app_metadata_initialized{app} || !checkMetadataContext()) {
             return;
         }
+        restoreShared("app", {"generation": gen, "app": app});
+    }
 
+    #! Restores the metadata of an app; see checkAppMetadata()
+    /** @return @ref True if another thread is restoring it
+    */
+    static private:internal *bool restoreAppMetadata(int gen, string app) {
+        int tid = gettid();
+        IndexReadClaim claim(m, nothing sub () {
+            remove app_metadata_initializing{app};
+            metadata_init_cond.broadcast();
+        });
         hash<auto> raw_info;
         {
-            m.lock();
-            on_exit m.unlock();
-            while (exists app_metadata_initializing{app} && app_metadata_initializing{app} != gettid()) {
-                metadata_init_cond.wait(m);
+            AutoLock al(m);
+            if (isRestoring("app", app)) {
+                return True;
             }
             # the index was replaced after its raw metadata was loaded; the caller checks the replacement
             if (gen != index_generation) {
@@ -3020,27 +3063,31 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 }
                 return;
             }
-            app_metadata_initializing{app} = gettid();
+            claim.activate();
+            app_metadata_initializing{app} = tid;
             raw_info = raw_appinfomap{app};
         }
 
         hash<auto> app_info;
         try {
-            app_info = deserializeAppInfo(raw_info, metadata_context);
+            app_info = deserializeAppInfo(raw_info, getMetadataContext());
         } catch (hash<ExceptionInfo> ex) {
+            # the next caller restores what this one could not
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable, NOTHING, app);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing app %y from the data provider index: %s",
                 app, get_exception_string(ex));
             app_info = raw_info;
         }
 
-        m.lock();
-        on_exit m.unlock();
-        index.appinfomap{app} = app_info;
-        remove raw_appinfomap{app};
-        app_metadata_initialized{app} = True;
-        remove app_metadata_initializing{app};
-        metadata_init_cond.broadcast();
+        {
+            AutoLock al(m);
+            index.appinfomap{app} = app_info;
+            remove raw_appinfomap{app};
+            app_metadata_initialized{app} = True;
+        }
     }
 
     #! Ensures that action metadata for the given app has been deserialized
@@ -3050,15 +3097,25 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         if (!initialized || action_metadata_initialized{app} || !checkMetadataContext()) {
             return;
         }
+        restoreShared("actions", {"generation": gen, "app": app});
+    }
 
+    #! Restores the actions of an app; see checkActionMetadata()
+    /** @return @ref True if another thread is restoring it
+    */
+    static private:internal *bool restoreActionMetadata(int gen, string app) {
+        int tid = gettid();
+        IndexReadClaim claim(m, nothing sub () {
+            remove action_metadata_initializing{app};
+            metadata_init_cond.broadcast();
+        });
         hash<string, hash<auto>> raw_actions;
         # the actions restored on their own
         *hash<string, bool> restored;
         {
-            m.lock();
-            on_exit m.unlock();
-            while (exists action_metadata_initializing{app} && action_metadata_initializing{app} != gettid()) {
-                metadata_init_cond.wait(m);
+            AutoLock al(m);
+            if (isRestoring("actions", app)) {
+                return True;
             }
             # the index was replaced after its raw metadata was loaded; the caller checks the replacement
             if (gen != index_generation) {
@@ -3073,7 +3130,8 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 }
                 return;
             }
-            action_metadata_initializing{app} = gettid();
+            claim.activate();
+            action_metadata_initializing{app} = tid;
             raw_actions = raw_actioninfomap{app};
             restored = action_restored{app};
         }
@@ -3081,21 +3139,24 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         hash<auto> action_map;
         try {
             action_map = deserializeActionsWithContext({app: getUnrestoredActions(raw_actions, restored)},
-                metadata_context);
+                getMetadataContext());
         } catch (hash<ExceptionInfo> ex) {
+            # the next caller restores what this one could not
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             addDiagnostic(ProviderIndexDiagnosticReason::ActionsUnreadable, NOTHING, app);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing actions for app %y from the data provider "
                 "index: %s", app, get_exception_string(ex));
         }
 
-        m.lock();
-        on_exit m.unlock();
-        mergeIndexedActions(app, getRestoredAppActions(app, raw_actions, action_map{app}));
-        remove raw_actioninfomap{app};
-        remove action_restored{app};
-        action_metadata_initialized{app} = True;
-        remove action_metadata_initializing{app};
-        metadata_init_cond.broadcast();
+        {
+            AutoLock al(m);
+            mergeIndexedActions(app, getRestoredAppActions(app, raw_actions, action_map{app}));
+            remove raw_actioninfomap{app};
+            remove action_restored{app};
+            action_metadata_initialized{app} = True;
+        }
     }
 
     #! Returns the serialized actions of an app that have not been restored on their own
@@ -3145,16 +3206,27 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
     static private:internal checkSingleActionMetadata(string app, string action) {
         int gen = index_generation;
         checkRawMetadataIndex(app);
-        if (!initialized || action_metadata_initialized{app} || !checkMetadataContext()) {
+        if (!initialized || action_metadata_initialized{app}
+                || (gen == index_generation && action_restored{app}{action}) || !checkMetadataContext()) {
             return;
         }
+        restoreShared("action", {"generation": gen, "app": app, "action": action});
+    }
 
+    #! Restores an action of an app; see checkSingleActionMetadata()
+    /** @return @ref True if another thread is restoring it
+    */
+    static private:internal *bool restoreSingleActionMetadata(int gen, string app, string action) {
+        int tid = gettid();
+        IndexReadClaim claim(m, nothing sub () {
+            remove action_metadata_initializing{app};
+            metadata_init_cond.broadcast();
+        });
         hash<auto> raw_action;
         {
-            m.lock();
-            on_exit m.unlock();
-            while (exists action_metadata_initializing{app} && action_metadata_initializing{app} != gettid()) {
-                metadata_init_cond.wait(m);
+            AutoLock al(m);
+            if (isRestoring("action", app)) {
+                return True;
             }
             # the index was replaced after its raw metadata was loaded; the caller checks the replacement
             if (gen != index_generation) {
@@ -3172,29 +3244,33 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             if (!exists raw_actioninfomap{app}{action} || action_restored{app}{action}) {
                 return;
             }
-            action_metadata_initializing{app} = gettid();
+            claim.activate();
+            action_metadata_initializing{app} = tid;
             raw_action = raw_actioninfomap{app}{action};
         }
 
         *hash<auto> restored;
         try {
-            restored = getIndexedAction(raw_action, metadata_context, True);
+            restored = getIndexedAction(raw_action, getMetadataContext(), True);
         } catch (hash<ExceptionInfo> ex) {
+            # the next caller restores what this one could not
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             addDiagnostic(ProviderIndexDiagnosticReason::ActionUnreadable, NOTHING, app, action);
             logDiagnostic(LoggerLevel::LevelError, "Omitting action %y of app %y from the data provider index metadata; it "
                 "cannot be read: %s: %s", action, app, ex.err, ex.desc);
         }
 
-        m.lock();
-        on_exit m.unlock();
-        # an action added to the cache by the process wins over the indexed action with the same name
-        if (restored && !exists index.actioninfomap{app}{action}) {
-            index.actioninfomap{app}{action} = restored;
-            index.top_actioninfomap{app + "/" + action} = restored;
+        {
+            AutoLock al(m);
+            # an action added to the cache by the process wins over the indexed action with the same name
+            if (restored && !exists index.actioninfomap{app}{action}) {
+                index.actioninfomap{app}{action} = restored;
+                index.top_actioninfomap{app + "/" + action} = restored;
+            }
+            action_restored{app}{action} = True;
         }
-        action_restored{app}{action} = True;
-        remove action_metadata_initializing{app};
-        metadata_init_cond.broadcast();
     }
 
     #! Ensures that all app metadata has been deserialized
@@ -3202,20 +3278,32 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         int gen = index_generation;
         # the actions of each app are loaded only when needed
         checkRawMetadataIndex(NOTHING, False);
-        if (!initialized || !checkMetadataContext()) {
+        if (!initialized || !raw_appinfomap || !checkMetadataContext()) {
             return;
         }
+        restoreShared("all-apps", {"generation": gen});
+    }
 
+    #! Restores the metadata of all apps; see checkAllAppMetadata()
+    /** @return @ref True if another thread is restoring it
+    */
+    static private:internal *bool restoreAllAppMetadata(int gen) {
+        int tid = gettid();
+        IndexReadClaim claim(m, nothing sub () {
+            app_metadata_initializing = (map {$1.key: $1.value}, app_metadata_initializing.pairIterator(),
+                $1.value != tid) ?? {};
+            metadata_init_cond.broadcast();
+        });
         hash<string, hash<auto>> raw_apps;
         list<string> apps;
         {
-            m.lock();
-            on_exit m.unlock();
-            while (app_metadata_initializing.size()) {
-                if (hasThread(app_metadata_initializing)) {
-                    return;
-                }
-                metadata_init_cond.wait(m);
+            AutoLock al(m);
+            if (isRestoring("all-apps")) {
+                return True;
+            }
+            # this thread is restoring some already
+            if (app_metadata_initializing) {
+                return;
             }
             # the index was replaced after its raw metadata was loaded; the caller checks the replacement
             if (gen != index_generation) {
@@ -3225,52 +3313,68 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             if (!apps) {
                 return;
             }
-            int tid = gettid();
+            claim.activate();
             map app_metadata_initializing{$1} = tid, apps.iterator();
             raw_apps = raw_appinfomap;
         }
 
         hash<string, hash<auto>> app_map;
         try {
+            hash<MetadataDeserializeContext> ctx = getMetadataContext();
             app_map = map {
-                $1.key: deserializeAppInfo($1.value, metadata_context),
+                $1.key: deserializeAppInfo($1.value, ctx),
             }, raw_apps.pairIterator();
         } catch (hash<ExceptionInfo> ex) {
+            # the next caller restores what this one could not
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing apps from the data provider index: %s",
                 get_exception_string(ex));
             app_map = raw_apps;
         }
 
-        m.lock();
-        on_exit m.unlock();
-        index.appinfomap += app_map;
-        raw_appinfomap = {};
-        map app_metadata_initialized{$1} = True, apps.iterator();
-        app_metadata_initializing = {};
-        metadata_init_cond.broadcast();
+        {
+            AutoLock al(m);
+            index.appinfomap += app_map;
+            raw_appinfomap = {};
+            map app_metadata_initialized{$1} = True, apps.iterator();
+        }
     }
 
     #! Ensures that all action metadata has been deserialized
     static private:internal checkAllActionMetadata() {
         int gen = index_generation;
         checkRawMetadataIndex();
-        if (!initialized || !checkMetadataContext()) {
+        if (!initialized || !raw_actioninfomap || !checkMetadataContext()) {
             return;
         }
+        restoreShared("all-actions", {"generation": gen});
+    }
 
+    #! Restores the actions of all apps; see checkAllActionMetadata()
+    /** @return @ref True if another thread is restoring it
+    */
+    static private:internal *bool restoreAllActionMetadata(int gen) {
+        int tid = gettid();
+        IndexReadClaim claim(m, nothing sub () {
+            action_metadata_initializing = (map {$1.key: $1.value}, action_metadata_initializing.pairIterator(),
+                $1.value != tid) ?? {};
+            metadata_init_cond.broadcast();
+        });
         hash<string, hash<string, hash<auto>>> raw_actions;
         list<string> apps;
         # the actions restored on their own
         hash<string, hash<string, bool>> restored;
         {
-            m.lock();
-            on_exit m.unlock();
-            while (action_metadata_initializing.size()) {
-                if (hasThread(action_metadata_initializing)) {
-                    return;
-                }
-                metadata_init_cond.wait(m);
+            AutoLock al(m);
+            if (isRestoring("all-actions")) {
+                return True;
+            }
+            # this thread is restoring some already
+            if (action_metadata_initializing) {
+                return;
             }
             # the index was replaced after its raw metadata was loaded; the caller checks the replacement
             if (gen != index_generation) {
@@ -3280,7 +3384,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             if (!apps) {
                 return;
             }
-            int tid = gettid();
+            claim.activate();
             map action_metadata_initializing{$1} = tid, apps.iterator();
             raw_actions = map {$1: raw_actioninfomap{$1}}, apps.iterator();
             restored = action_restored;
@@ -3290,24 +3394,27 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         try {
             action_map = deserializeActionsWithContext(
                 (map {$1.key: getUnrestoredActions($1.value, restored{$1.key})}, raw_actions.pairIterator()),
-                metadata_context);
+                getMetadataContext());
         } catch (hash<ExceptionInfo> ex) {
+            # the next caller restores what this one could not
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             addDiagnostic(ProviderIndexDiagnosticReason::ActionsUnreadable);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error deserializing actions from the data provider index: %s",
                 get_exception_string(ex));
             action_map = map {$1: {}}, apps.iterator();
         }
 
-        m.lock();
-        on_exit m.unlock();
-        foreach string app in (apps) {
-            mergeIndexedActions(app, getRestoredAppActions(app, raw_actions{app}, action_map{app}));
+        {
+            AutoLock al(m);
+            foreach string app in (apps) {
+                mergeIndexedActions(app, getRestoredAppActions(app, raw_actions{app}, action_map{app}));
+            }
+            map remove raw_actioninfomap{$1}, apps.iterator();
+            map remove action_restored{$1}, apps.iterator();
+            map action_metadata_initialized{$1} = True, apps.iterator();
         }
-        map remove raw_actioninfomap{$1}, apps.iterator();
-        map remove action_restored{$1}, apps.iterator();
-        map action_metadata_initialized{$1} = True, apps.iterator();
-        action_metadata_initializing = {};
-        metadata_init_cond.broadcast();
     }
 
     #! Ensures that the action summaries of the index in use have been read
@@ -3323,44 +3430,33 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         }
 
         bool from_cache;
-        {
-            m.lock();
-            on_exit m.unlock();
-            # the summaries are read like the other serialized metadata: by one thread, which a reload waits for
-            while (raw_metadata_loading && raw_metadata_loading_tid != gettid()) {
-                metadata_init_cond.wait(m);
+        # released when the summaries have been read, also when the caller's sandbox ends its work
+        *IndexReadClaim claim;
+        while (True) {
+            {
+                AutoLock al(m);
+                # the summaries are read like the other serialized metadata: by one thread, which a reload waits for
+                while (raw_metadata_loading && raw_metadata_loading_tid != gettid()) {
+                    metadata_init_cond.wait(m);
+                }
+                # the index was replaced; the caller checks the replacement
+                if (gen != index_generation || action_summaries_loaded || raw_metadata_loading) {
+                    return;
+                }
+                from_cache = exists metadata_cache_sha256;
             }
-            # the index was replaced; the caller checks the replacement
-            if (gen != index_generation || action_summaries_loaded || raw_metadata_loading) {
-                return;
-            }
-            from_cache = exists metadata_cache_sha256;
-            if (from_cache) {
-                raw_metadata_loading = True;
-                raw_metadata_loading_tid = gettid();
+            # nothing if another thread was first
+            if (!from_cache || (claim = runSharedBuild("claim-metadata", {"generation": gen}))) {
+                break;
             }
         }
 
         *hash<string, hash<string, hash<auto>>> summaries;
         int failures = read_failures;
         if (from_cache) {
-            try {
-                summaries = readCachedActionSummaries();
-            } catch (hash<ExceptionInfo> ex) {
-                m.lock();
-                on_exit m.unlock();
-                raw_metadata_loading = False;
-                remove raw_metadata_loading_tid;
-                metadata_init_cond.broadcast();
-                rethrow;
-            }
-
-            m.lock();
-            on_exit m.unlock();
-            raw_metadata_loading = False;
-            remove raw_metadata_loading_tid;
-            metadata_init_cond.broadcast();
+            summaries = readCachedActionSummaries();
             if (exists summaries) {
+                AutoLock al(m);
                 # summaries that could not all be read are read again by the next reader (see keepsRead())
                 if (gen == index_generation) {
                     action_summaries = summaries;
@@ -3368,6 +3464,8 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                 }
                 return;
             }
+            # the serialized metadata is read below
+            remove claim;
         }
 
         # there is no metadata cache, or its manifest cannot be read: the summaries are taken from the serialized
@@ -3377,8 +3475,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
         # the serialized metadata could not all be read
         bool raw_failed;
         {
-            m.lock();
-            on_exit m.unlock();
+            AutoLock al(m);
             if (gen != index_generation || action_summaries_loaded) {
                 return;
             }
@@ -3391,10 +3488,9 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                     + (map {$1.key: getSerializedActionSummary($1.value)}, app.value.pairIterator());
             }
         }
-        summaries = castActionSummaries(serialized, metadata_context);
+        summaries = runSharedBuild("summaries", serialized);
 
-        m.lock();
-        on_exit m.unlock();
+        AutoLock al(m);
         if (gen == index_generation && !action_summaries_loaded) {
             action_summaries = summaries;
             action_summaries_loaded = keepsRead(raw_failed);
@@ -3415,8 +3511,11 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
             *string path;
             try {
                 path = getMetadataCacheChunkPath("", manifest.actions.sha256, manifest.version);
-                return castActionSummaries(readActionSummaryFile(path, manifest.actions), metadata_context);
+                return runSharedBuild("summaries", readActionSummaryFile(path, manifest.actions));
             } catch (hash<ExceptionInfo> ex) {
+                if (IndexStopErrors{ex.err}) {
+                    rethrow;
+                }
                 setIndexReadError("PROVIDER-INDEX-ERROR", sprintf("cannot read the action summaries of the data "
                     "provider index from %y: %s: %s", path ?? "<unknown>", ex.err, ex.desc));
             }
@@ -3434,7 +3533,7 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                     chunk.actioninfomap{app.key}.pairIterator();
             }
         }
-        return castActionSummaries(serialized, metadata_context);
+        return runSharedBuild("summaries", serialized);
     }
 
     #! Reads and verifies an action summary file
@@ -3495,6 +3594,9 @@ list<hash<auto>> actions = map ProviderIndexUtil::tryGetActionMetadata($1.app, $
                     }
                     actions{action.key} = castActionSummary(action.value, ctx);
                 } catch (hash<ExceptionInfo> ex) {
+                    if (IndexStopErrors{ex.err}) {
+                        rethrow;
+                    }
                     addDiagnostic(ProviderIndexDiagnosticReason::ActionSummaryUnreadable, NOTHING, app.key, action.key);
                     logDiagnostic(LoggerLevel::LevelError, "Omitting the summary of action %y of app %y from the data provider "
                         "index; it cannot be read: %s: %s", action.key, app.key, ex.err, ex.desc);
@@ -4241,9 +4343,13 @@ hash<ProviderIndexInfo> info = ProviderIndexUtil::writeDataProviderIndexByApp(ma
         if (!rv.actioninfomap) {
             return rv;
         }
-        IndexedTypeTable types(chunk.types, chunk.fields, version >= MetadataCacheTypeGraphVersion
-            ? chunk.type_graph
-            : NOTHING);
+        # the tables are kept with the actions that are to be restored, for every caller
+        hash<auto> tables = {
+            "types": chunk.types,
+            "fields": chunk.fields,
+            "type_graph": version >= MetadataCacheTypeGraphVersion ? chunk.type_graph : NOTHING,
+        };
+        IndexedTypeTable types = restore ? runSharedBuild("type-table", tables) : sharedOp("type-table", tables);
         foreach hash<auto> app in (rv.actioninfomap.pairIterator()) {
             hash<auto> app_actions = {};
             foreach hash<auto> action in (app.value.pairIterator()) {
@@ -4710,7 +4816,8 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             }
             return rv;
         } catch (hash<ExceptionInfo> ex) {
-            if (per_app_error) {
+            # the index is not missing if the reader was ended
+            if (per_app_error || IndexStopErrors{ex.err}) {
                 rethrow;
             }
             # a missing or unreadable file, as while files are copied
@@ -5109,6 +5216,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             routing = parseRoutingIndex(data);
             routing_sha256 = digest("sha256", data).toHex();
         } catch (hash<ExceptionInfo> ex) {
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             # the routing index is replaced atomically, so a file that cannot be read is not a partial write
             setIndexReadError("PROVIDER-INDEX-ERROR", sprintf("cannot read the routing index %y: %s: %s",
                 routing_path ?? "<unknown>", ex.err, ex.desc));
@@ -5147,6 +5257,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 return;
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             # the canonical index file is read instead, which reports the error
             return;
         }
@@ -5238,6 +5351,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             }
             return cast<*hash<DataProviderIndexInfo>>(index);
         } catch (hash<ExceptionInfo> ex) {
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             ++read_failures;
             addDiagnostic(ProviderIndexDiagnosticReason::IndexReadFailed);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading data provider index: %s", get_exception_string(ex));
@@ -5381,6 +5497,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                     version);
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             err = sprintf("cannot read the metadata cache manifest %y: %s: %s", path ?? "<unknown>", ex.err,
                 ex.desc);
         }
@@ -5411,6 +5530,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             }
             return unpackMetadataCacheChunk(data, version, True);
         } catch (hash<ExceptionInfo> ex) {
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             setIndexReadError("PROVIDER-INDEX-ERROR", sprintf("cannot read the metadata of app %y from %y: %s: %s",
                 app, path ?? "<unknown>", ex.err, ex.desc));
         }
@@ -5436,6 +5558,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             }
             return unpackFactoryInfoChunk(data);
         } catch (hash<ExceptionInfo> ex) {
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             setIndexReadError("PROVIDER-INDEX-ERROR", sprintf("cannot read the data provider factory info from %y: "
                 "%s: %s", path ?? "<unknown>", ex.err, ex.desc));
         }
@@ -5492,6 +5617,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             }
             return unpackFailureInfoChunk(data);
         } catch (hash<ExceptionInfo> ex) {
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             setIndexReadError("PROVIDER-INDEX-ERROR", sprintf("cannot read the data provider failures from %y: "
                 "%s: %s", path ?? "<unknown>", ex.err, ex.desc));
         }
@@ -5569,6 +5697,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 }, rv.appinfomap.pairIterator();
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (IndexStopErrors{ex.err}) {
+                rethrow;
+            }
             addDiagnostic(ProviderIndexDiagnosticReason::AppMetadataUnreadable);
             logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading data provider index: %s", get_exception_string(ex));
         }
@@ -5578,6 +5709,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             try {
                 rv.actioninfomap = deserializeActionsWithContext(rv.actioninfomap, ctx);
             } catch (hash<ExceptionInfo> ex) {
+                if (IndexStopErrors{ex.err}) {
+                    rethrow;
+                }
                 # serialized entries must not be returned in place of typed ones
                 addDiagnostic(ProviderIndexDiagnosticReason::ActionsUnreadable);
                 logDiagnostic(LoggerLevel::LevelError, "Ignoring error reading actions from the data provider index: %s",
@@ -5666,6 +5800,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 try {
                     actions{j.key} = getIndexedAction(j.value, ctx, True);
                 } catch (hash<ExceptionInfo> ex) {
+                    if (IndexStopErrors{ex.err}) {
+                        rethrow;
+                    }
                     addDiagnostic(ProviderIndexDiagnosticReason::ActionUnreadable, NOTHING, i.key, j.key);
                     logDiagnostic(LoggerLevel::LevelError, "Omitting action %y of app %y from the data provider index "
                         "metadata; it cannot be read: %s: %s", j.key, i.key, ex.err, ex.desc);
@@ -5967,6 +6104,10 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
             }
             return rv;
         } catch (hash<ExceptionInfo> ex) {
+            if (IndexStopErrors{ex.err}) {
+                # the caller was stopped or reached a limit of its own: that says nothing about the index
+                rethrow;
+            }
             # an index that has not been created yet is not an error; anything else (ex: a permissions
             # problem or a corrupt file) is recorded so that callers can detect the degraded state
             bool missing = ex.arg == ENOENT;
@@ -6050,6 +6191,136 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
     }
 %endif
 
+    #! Creates the capability that makes what the module keeps for every caller as library code
+    /** The index is read when it is first needed, for whatever code needs it, and what is made from it is kept for the
+        whole process.  Objects belong to the sandbox of the code that they are made for, and the limits and
+        interrupts of that sandbox end the work of its code: without the capability, metadata restored for the first
+        caller could not be used in a trusted build of another isolation domain, and a caller that was interrupted
+        left metadata out for the whole process, or other threads waiting for it (qore#10220).
+
+        Called when the module is loaded; the method is called by name, so that the module can be loaded by any Program
+
+        @return the capability, or @ref NOTHING if it cannot be created (see initIndexFileReader())
+    */
+    private:internal static *code initSharedBuild() {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", \ProviderIndexUtil::sharedOp());
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: the metadata is restored by the code that needs it
+        }
+    }
+
+    #! Performs an operation of sharedOp() as library code, if possible
+    private:internal static auto runSharedBuild(string op, *hash<auto> data) {
+        return shared_build
+            ? call_function(shared_build, op, data)
+            : ProviderIndexUtil::sharedOp(op, data);
+    }
+
+    #! Performs an operation that makes or changes what the module keeps for every caller; see initSharedBuild()
+    /** The operations complete also in a cancelled thread, so that no other thread waits for good for their result.
+        They get only what the module read from the index, and do not wait for another caller: their own
+        caller could not end such a wait (see restoreShared()).
+
+        @param op the operation:
+        - \c "claim-index": claims the reading of the index for the calling thread; returns an object that releases
+          the claim when it is destroyed, or @ref nothing if another thread reads the index or has read it
+        - \c "install-index": makes the index read the index of the process
+        - \c "claim-metadata": as \c "claim-index" for the serialized metadata of the index with the given generation
+        - \c "install-metadata": keeps serialized metadata
+        - \c "type-table": returns the type description tables of a metadata cache chunk
+        - \c "context": creates the shared deserialization context; returns @ref True if another thread is creating it
+        - \c "app", \c "actions", \c "action", \c "all-apps", \c "all-actions": restore serialized metadata of the
+          index with the given generation; return @ref True if another thread is restoring it
+        - \c "summaries": returns the typed action summaries of serialized ones
+        @param data the arguments of the operation
+
+        @throw PROVIDER-INDEX-ERROR the operation is unknown, or the metadata is not valid
+    */
+    private:internal static auto sharedOp(string op, *hash<auto> data) {
+        return defer_thread_cancel(auto sub () {
+            switch (op) {
+                case "claim-index":
+                    return claimIndex();
+                case "install-index":
+                    AutoLock al(m);
+                    installIndexState(data.state);
+                    return;
+                case "claim-metadata":
+                    return claimMetadata(data.generation);
+                case "install-metadata":
+                    installRawMetadata(data.result, data.keep, data.app);
+                    return;
+                case "type-table":
+                    return new IndexedTypeTable(data.types, data.fields, data.type_graph);
+                case "context":
+                    return initMetadataContext();
+                case "app":
+                    return restoreAppMetadata(data.generation, data.app);
+                case "actions":
+                    return restoreActionMetadata(data.generation, data.app);
+                case "action":
+                    return restoreSingleActionMetadata(data.generation, data.app, data.action);
+                case "all-apps":
+                    return restoreAllAppMetadata(data.generation);
+                case "all-actions":
+                    return restoreAllActionMetadata(data.generation);
+                case "summaries":
+                    return castActionSummaries(data ?? {}, getMetadataContext());
+            }
+            throw "PROVIDER-INDEX-ERROR", sprintf("unknown operation %y", op);
+        });
+    }
+
+    #! Claims the reading of the index for the calling thread; see sharedOp()
+    private:internal static *IndexReadClaim claimIndex() {
+        # made first, without the lock: nothing is claimed if it cannot be made
+        IndexReadClaim claim(m, nothing sub () {
+            initializing = False;
+            remove initializing_tid;
+            init_cond.broadcast();
+        });
+        hash<DataProviderIndexInfo> empty = createEmptyDataProviderIndex();
+        int tid = gettid();
+        {
+            AutoLock al(m);
+            if (initialized || initializing) {
+                return;
+            }
+            claim.activate();
+            index = empty;
+            initializing_tid = tid;
+            initializing = True;
+        }
+        return claim;
+    }
+
+    #! Claims the reading of the serialized metadata of the index for the calling thread; see sharedOp()
+    private:internal static *IndexReadClaim claimMetadata(int gen) {
+        # made first, without the lock: nothing is claimed if it cannot be made
+        IndexReadClaim claim(m, nothing sub () {
+            raw_metadata_loading = False;
+            remove raw_metadata_loading_tid;
+            metadata_init_cond.broadcast();
+        });
+        int tid = gettid();
+        {
+            AutoLock al(m);
+            if (gen != index_generation || raw_metadata_loading) {
+                return;
+            }
+            claim.activate();
+            raw_metadata_loading_tid = tid;
+            raw_metadata_loading = True;
+        }
+        return claim;
+    }
+
+    #! Returns the shared deserialization context, or one for the calling code if none is kept
+    private:internal static hash<MetadataDeserializeContext> getMetadataContext() {
+        return metadata_context ?? createMetadataDeserializeContext();
+    }
+
     #! Creates the capability that reads the files of the configured index for code that a sandbox governs
     /** The index is the module's configuration, published in the directory that the process configured (with the
         @ref ProviderIndexEnvVar environment variable), and what is read from it is the index of the whole process:
@@ -6057,8 +6328,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
         system access neither hides the index from that code nor leaves an empty index for the process when that
         code reads it first.  The capability reads only the configured index directory and the index files in it
         (see isConfiguredIndexPath()), and follows no symbolic link (see indexFileOp()); the sandbox still governs
-        every other file access, including an index directory that the caller names itself.  Only the files' data is read with it: the index is parsed, and its
-        metadata restored, by the caller's code.
+        every other file access, including an index directory that the caller names itself.  Only the files' data is
+        read with it: the index is parsed by the caller's code, and its metadata is restored by library code (see
+        initSharedBuild()).
 
         Called when the module is loaded, in the context of the code loading it.  The capability can only be created
         by code that no sandbox governs and that may use the \c UNCONTROLLED_API domain (the module calls the method
@@ -6432,6 +6704,9 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                 # and no index files in it can be read or written
                 mkdir_ex(dir, IndexDirMode, True);
             } catch (hash<ExceptionInfo> ex) {
+                if (IndexStopErrors{ex.err}) {
+                    rethrow;
+                }
                 string err = sprintf("Cannot create provider index directory %y (from environment variable %y): "
                     "%s: %s", dir, ProviderIndexEnvVar, ex.err, ex.desc);
                 if (throw_exception) {
@@ -7100,6 +7375,70 @@ class IndexedTypeTableBuilder {
     }
 }
 %endif
+
+#! The errors that end the work of a thread, whatever it does; not errors of the index
+const IndexStopErrors = {
+    "THREAD-CANCELLED": True,
+    "PROGRAM-INTERRUPTED": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+    "SANDBOX-ERROR": True,
+    "STACK-LIMIT-EXCEEDED": True,
+    "PARSE-STACK-LIMIT-EXCEEDED": True,
+    "OUT-OF-MEMORY": True,
+    "MEMORY-ALLOCATION-ERROR": True,
+};
+
+#! The claim of a thread to read or restore a part of the index for the process
+/** Made by library code, whose destructors run also for code that its sandbox ends or whose thread is cancelled, so
+    that the claim is always released; see ProviderIndexUtil::sharedOp()
+
+    @since ProviderIndexUtil 1.11
+*/
+class IndexReadClaim {
+    private:internal {
+        #! the lock of what is claimed
+        Mutex m;
+        #! releases the claim; called with the lock held
+        code<nothing()> release;
+        #! set when the claim has been made
+        bool active = False;
+    }
+
+    #! Creates the object; nothing is claimed yet
+    /** @param m the lock of what is claimed; the calling thread must not hold it when the object is deleted
+        @param release releases the claim; called with the lock held
+    */
+    constructor(Mutex m, code<nothing()> release) {
+        self.m = m;
+        self.release = release;
+        # nothing can be claimed with less stack than the release needs
+        defer_thread_cancel(nothing sub () {
+            defer_thread_cancel(\self.end());
+        });
+    }
+
+    #! Releases the claim
+    /** Limits, interrupts and cancellations are deferred: a destructor alone defers no limit of a sandbox
+    */
+    destructor() {
+        if (active) {
+            defer_thread_cancel(\self.end());
+        }
+    }
+
+    #! Called with the lock held, before what is claimed is marked
+    activate() {
+        active = True;
+    }
+
+    private:internal nothing end() {
+        AutoLock al(m);
+        if (active) {
+            release();
+        }
+    }
+}
 
 #! The tables of distinct type and field descriptions of a metadata cache chunk
 /** Restores the descriptions stored by @ref IndexedTypeTableBuilder "IndexedTypeTableBuilder": each description is restored once, when it is
