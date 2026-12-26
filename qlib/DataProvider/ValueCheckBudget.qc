@@ -64,9 +64,22 @@ public class ValueCheckBudget {
         /** A check looks at all of them, also if it does not check them one by one */
         const PartsPerCheck = 20;
 
-        #! The number of parts that count at most
-        /** This also ends the count of a value that has the same list or hash in many places */
+        #! The number of parts with this number of checks; it is the most for the part of a value that a union checks
         const MaxParts = 10000;
+
+        #! The number of checks for each further part of the whole value
+        /** This is enough for a long list of records with some alternatives, whose checks are not multiplied */
+        const ChecksPerFurtherPart = 10;
+
+        #! The number of checks that no value can exceed
+        const MaxChecks = 5000000;
+
+        #! The number of parts that count at most, as more would not raise the limit
+        /** This also ends the count of a value that has the same list or hash in many places */
+        const MaxFurtherParts = (MaxChecks - BaseChecks - ChecksPerPart * MaxParts) / ChecksPerFurtherPart;
+
+        #! The number of checks after which the check can be cancelled at the latest
+        const ChecksPerCancelPoint = 100;
 
         #! The number of nested unions after which an alternative counts as one more check
         /** An error of a deeper union takes longer to make, as it has the errors of the unions in it */
@@ -84,8 +97,14 @@ public class ValueCheckBudget {
         #! The checks made in alternatives
         int checks = 0;
 
+        #! The number of checks at the next place where the check can be cancelled
+        int next_cancel_point = ChecksPerCancelPoint;
+
         #! The current limit
         int limit = BaseChecks;
+
+        #! The number of parts that the limit was calculated with
+        int parts = 0;
 
         #! Set when the limit depends on the size of the value
         bool counted = False;
@@ -206,13 +225,22 @@ public class ValueCheckBudget {
         if (used_up) {
             throwUsedUp();
         }
-        if ((checks += n) <= limit) {
+        checks += n;
+        if (checks >= next_cancel_point) {
+            next_cancel_point = checks + ChecksPerCancelPoint;
+            # the start of an iteration raises THREAD-CANCELLED if the thread was cancelled, unlike "map"
+            while (True) {
+                break;
+            }
+        }
+        if (checks <= limit) {
             return;
         }
         if (!counted) {
             # the parts are counted only for the few values that need more than the base number of checks
             counted = True;
-            limit += ChecksPerPart * ValueCheckBudget::countParts(value, MaxParts);
+            parts = ValueCheckBudget::countParts(value, MaxParts + MaxFurtherParts);
+            limit += ChecksPerPart * min(parts, MaxParts) + ChecksPerFurtherPart * max(parts - MaxParts, 0);
             if (checks <= limit) {
                 return;
             }
@@ -314,6 +342,7 @@ public class ValueCheckBudget {
                     + ChecksPerPart * ValueCheckBudget::countParts(part, MaxParts));
             if (used > part_limit) {
                 limit = part_limit;
+                parts = (part_limit - BaseChecks) / ChecksPerPart;
                 throwUsedUp();
             }
         }
@@ -375,7 +404,9 @@ public class ValueCheckBudget {
     private:internal throwUsedUp() {
         used_up = True;
         throw "SCHEMA-CHECK-LIMIT-ERROR", sprintf("the check of the value was ended before it was known if the value "
-            "is valid, as it needs more than %d checks in the alternatives of its type", limit);
+            "is valid, as it needs more than %d checks in the alternatives of its type, the limit for %s%d list "
+            "elements and hash members; split a long list into shorter ones", limit,
+            parts == MaxParts || parts == MaxParts + MaxFurtherParts ? "at least " : "", parts);
     }
 }
 

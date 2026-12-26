@@ -159,11 +159,13 @@ wsc.setAsyncApiValidator(asyncapi, "myChannel");
     reached, the validation of the message ends with \c SCHEMA-CHECK-LIMIT-ERROR.  This says nothing about the message,
     only that its check would take too long, so no other alternative, message or operation is tried.
 
-    Checks outside of compositions are not counted, so a long array needs none of them.  A valid message can reach the
-    limit, too, if its schema checks the same parts more than once: with an \c allOf or a \c not, or with a \c oneOf or
-    \c anyOf that has several alternatives for lists or objects, or one beside the \c items or \c properties of the
-    same schema.  Such a message can have about 900,000 values at most, and fewer if several alternatives or members
-    check the same values.
+    Checks outside of compositions are not counted, so a long array whose elements have a schema without a composition
+    needs none of them.  An array can have 100,000 objects with 20 properties and a \c oneOf with 10 alternatives, of
+    which nine are refused by a required property.  A valid message can reach the limit, too, if its schema checks the
+    same parts more than once: with an \c allOf or a \c not, or with a \c oneOf or \c anyOf that has several
+    alternatives for lists or objects, or one beside the \c items or \c properties of the same schema.  Such a message
+    can have about 900,000 values at most if the composition checks all of them, and fewer if several alternatives or
+    members check the same values.
 */
 /** @page asyncapi_generator AsyncApi Schema Generator
 

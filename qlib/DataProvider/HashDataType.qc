@@ -369,10 +369,10 @@ auto v = t.getDefaultValue();
         limit; see @ref dataprovider_check_limit
 
         @note The default value is checked against the type when it is first read, and the result is kept for every
-        caller of the type: a default value that the type refuses is removed.  A check that fails in the context of
-        its caller (see the exceptions above) is not kept, and neither is a failed check by a caller that a sandbox
-        governs, which gets no default value from that call, as its sandbox can deny something to the code of the
-        type (qore#7734)
+        caller of the type: a default value that the type refuses, or whose own check reaches the limit, is removed.  A
+        check that fails in the context of its caller (see the exceptions above) is not kept, and neither is a failed
+        check by a caller that a sandbox governs, which gets no default value from that call, as its sandbox can deny
+        something to the code of the type (qore#7734)
     */
     *hash<auto> getDefaultValue() {
         if (default_value && default_value_needs_check) {

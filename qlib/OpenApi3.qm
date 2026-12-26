@@ -375,17 +375,25 @@ or a date, and a \c date-time string property of an object alternative a date
 
     Each alternative of \c oneOf, \c anyOf and \c not checks the same parts of a value again, and an alternative that
     has a composition of its own multiplies this at each level.  The checks that are made in alternatives are therefore
-    counted while a value is checked, with a limit of 5000 checks and another 100 for each list element and hash member
-    of the value (of at most 10,000 of them).  The limit applies to the whole value and to the part of the value that
-    each composition checks.  A check of an array or object with 20 or more elements or properties counts as more than
-    one, one more for each 20 of them, as it looks at all of them.  Checks outside of alternatives are not counted, so
-    a long list needs none of them.  This also applies to a composition whose only other alternative is of the type
-    \c "null", such as "array or null", in a schema that declares nothing else about the parts of the value (but not to a
-    member of an \c allOf around an object, as the schema with the \c allOf checks the properties, too), and to the
-    alternatives of a value that is no array or object, such as "string or number"; those that are nested in them are
-    counted.  The checks of the members of an \c allOf around an array are counted, as the elements are checked by each
-    member and by the schema itself; an array that is only described with an \c allOf can therefore have about 900,000
-    elements at most, or fewer if several members check them.
+    counted while a value is checked, with a limit of 5000 checks, another 100 for each of the first 10,000 list
+    elements and hash members of the value, and another 10 for each further one, up to 5,000,000 checks.  The part of
+    the value that each composition checks has a limit, too, of 5000 checks and another 100 for each of its first
+    10,000 elements and members.  A check of an array or object with 20 or more elements or properties counts as more
+    than one, one more for each 20 of them, as it looks at all of them.  Checks outside of alternatives are not
+    counted, so a long list whose elements have a schema without alternatives needs none of them.  This also applies to
+    a composition whose only other alternative is of the type \c "null", such as "array or null", in a schema that
+    declares nothing else about the parts of the value (but not to a member of an \c allOf around an object, as the
+    schema with the \c allOf checks the properties, too), and to the alternatives of a value that is no array or
+    object, such as "string or number"; those that are nested in them are counted.  The checks of the members of an \c
+    allOf around an array are counted, as the elements are checked by each member and by the schema itself; an array
+    that is only described with an \c allOf can therefore have about 900,000 elements at most, or fewer if several
+    members check them.
+
+    For example, an object with 20 properties and a \c oneOf with 10 objects needs 40 checks, if the other nine do not
+    have one of its properties that they require: 2 for each alternative and 1 for each property.  An array can therefore
+    have 100,000 of these objects, but an array that is itself checked in an alternative can have only about 23,000.
+    The data type of the schema checks each alternative with its schema and with its type, which needs about twice as
+    many checks, so an array of about 60,000 of these objects is accepted by the type.
 
     When the limit is reached, the check ends with \c SCHEMA-CHECK-LIMIT-ERROR.  This says nothing about the value,
     only that its check would take too long, so no other alternative is tried.  The limit is the one of the DataProvider

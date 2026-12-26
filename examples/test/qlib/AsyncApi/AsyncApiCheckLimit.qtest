@@ -29,6 +29,28 @@ class TestTransport inherits AbstractAsyncApiTransport {
     }
 }
 
+#! A schema that is cancelled by another thread in its first check
+class CancelledSchema inherits SchemaObject {
+    public {
+        Counter started(1);
+        Counter cancelled(1);
+    }
+
+    constructor(AsyncApi3Schema api) : SchemaObject("a", {"type": "integer"}, api) {
+    }
+
+    check(bool serialize, bool request, string channel, string operation, string pname, reference<auto> value) {
+        defer_thread_cancel(sub () {
+            started.dec();
+            cancelled.waitForZero();
+        });
+        # the start of an iteration raises the error
+        while (True) {
+            break;
+        }
+    }
+}
+
 #! The checks of one value in the alternatives of compositions are limited; the limit changes no other result
 class AsyncApiCheckLimitTest inherits QUnit::Test {
     private {
@@ -46,6 +68,7 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
         addTestCase("a small deep value ends with the error of the limit", \deepTest());
         addTestCase("a check of a long list or a wide object counts as more than one", \wideTest());
         addTestCase("the error of the limit is not taken as a refusal", \callerTest());
+        addTestCase("a cancelled check is not taken as a refusal", \cancelTest());
         set_return_value(main());
     }
 
@@ -312,6 +335,37 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
                 }
                 assertEq(parts == 3 ? Invalid : Limit, check(api, value), sprintf("%s, %d parts", i.key, parts));
             }
+        }
+    }
+
+    private cancelTest() {
+        AsyncApi3Schema api = load(makeApi(({},)));
+        # the only alternative is cancelled, so no other one is tried
+        foreach string keyword in ("anyOf", "oneOf", "not") {
+            hash<auto> alternative = {"type": "object", "properties": {"a": {"type": "integer"}}};
+            hash<auto> desc = {
+                "type": "object",
+                "properties": {"a": {"type": "integer"}},
+            };
+            desc{keyword} = keyword == "not" ? alternative : (alternative,);
+            SchemaObject schema("value", desc, api);
+            SchemaObject part = keyword == "not" ? schema.notSchema : schema{keyword}[0];
+            CancelledSchema last(api);
+            part.properties.a = last;
+            Queue result();
+            int tid = background sub () {
+                hash<auto> value = {"a": 1};
+                try {
+                    schema.check(True, True, "c", "o", "value", \value);
+                    result.push("ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            }();
+            assertEq(0, last.started.waitForZero(5m), "the check has started");
+            cancel_thread(tid);
+            last.cancelled.dec();
+            assertEq("THREAD-CANCELLED", result.get(), keyword);
         }
     }
 

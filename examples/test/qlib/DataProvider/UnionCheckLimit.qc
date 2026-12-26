@@ -2,7 +2,7 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 
 #! The checks of one value in the alternatives of unions are limited; the limit changes no other result
-/** UnionCheckLimit-1.qtest and UnionCheckLimit-2.qtest run a part of the cases each (see addPartCase())
+/** Each UnionCheckLimit-<part>.qtest runs a part of the cases (see addPartCase())
 */
 class UnionCheckLimitBase inherits QUnit::Test {
     private {
@@ -22,14 +22,19 @@ class UnionCheckLimitBase inherits QUnit::Test {
         self.part = part;
         addPartCase(1, "small values have the same results as before", \smallTest());
         addPartCase(1, "large flat values are accepted", \flatTest());
-        addPartCase(1, "a small deep value ends with the error of the limit", \deepTest());
-        addPartCase(1, "the nested alternatives of single values are counted", \singleTest());
-        addPartCase(1, "the error keeps its code in other types", \codeTest());
-        addPartCase(2, "a list or a hash without declared fields has one limit", \oneLimitTest());
-        addPartCase(2, "a part is counted when it is checked", \countTest());
-        addPartCase(2, "a check of a long list or a wide hash counts as more than one", \wideTest());
         addPartCase(1, "a check leaves no budget behind", \budgetTest());
         addPartCase(1, "a type that is restored from its description has the limit", \restoredTest());
+        addPartCase(2, "a small deep value ends with the error of the limit", \deepTest());
+        addPartCase(2, "the nested alternatives of single values are counted", \singleTest());
+        addPartCase(2, "the error keeps its code in other types", \codeTest());
+        addPartCase(3, "a list or a hash without declared fields has one limit", \oneLimitTest());
+        addPartCase(4, "a part is counted when it is checked", \countTest());
+        addPartCase(5, "a check of a long list or a wide hash counts as more than one", \wideTest());
+        addPartCase(6, "a long list of records is accepted", \recordsTest(), (10, 25000, "ok"));
+        addPartCase(7, "no value can use more than five million checks", \endTest());
+        addPartCase(7, "a cancelled check ends at once", \cancelTest());
+        addPartCase(8, "a very long list of records is accepted", \releaseRecordsTest(), (10, "ok"));
+        addPartCase(8, "a very long list of records with one more alternative is not", \releaseRecordsTest(), (11, Limit));
         set_return_value(main());
     }
 
@@ -383,5 +388,127 @@ class UnionCheckLimitBase inherits QUnit::Test {
         assertEq("ok", check(type, makeNode(3, "any")));
         assertEq("TYPE-VALUE-ERROR", check(type, makeNode(3)));
         assertEq(Limit, check(type, makeNode(40)));
+    }
+
+    #! Checks a list of records of 20 fields; each is checked by all alternatives, of which the last one matches
+    /** An alternative counts 3 checks for a record of 20 fields, and each field of the matching one counts one more
+    */
+    private recordsTest(int count, int records, string expected) {
+        requireLimit();
+        hash<auto!> record = {};
+        record{"id" + (count - 1)} = 1;
+        for (int f = 1; f < 20; ++f) {
+            record{"f" + f} = f;
+        }
+        list<auto!> l = ();
+        for (int i = 0; i < records; ++i) {
+            push l, record;
+        }
+        assertEq(expected, check(new ListDataType("records", new QoreUnionDataType(makeRecordTypes(count, 20))), l),
+            sprintf("%d records with %d alternatives", records, count));
+    }
+
+    #! With 10 alternatives, 100,000 records need 5,000,000 checks, which is the most that a value can use
+    private releaseRecordsTest(int count, string expected) {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("five million checks take too long in a debug build");
+        }
+        recordsTest(count, 100000, expected);
+    }
+
+    private endTest() {
+        requireLimit();
+        # each alternative with a field that the hash does not have counts 201 checks for a hash of 2000 members, and the
+        # last one, which accepts every hash, 101; so each element needs 20,000 checks with 99 alternatives
+        hash<auto!> h = map {"k" + $1: $1}, xrange(0, 2000);
+        list<auto!> l = ();
+        for (int i = 0; i < 250; ++i) {
+            push l, h;
+        }
+        foreach hash<auto> i in (({"n": 99, "exp": "ok"}, {"n": 100, "exp": Limit})) {
+            list<AbstractDataProviderType> types = makeRecordTypes(i.n, 1);
+            push types, AbstractDataProviderTypeMap."hash";
+            ListDataType type("list", new QoreUnionDataType(types));
+            string err = "ok";
+            try {
+                type.acceptsValue(l);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+                assertRegex("more than 5000000 checks.*at least 409500 list elements.*shorter", ex.desc);
+            }
+            assertEq(i.exp, err, sprintf("%d alternatives", i.n + 1));
+        }
+    }
+
+    #! Cancels a check from another thread and returns its error code
+    /** @param last the type that waits for the cancellation in its first check
+        @param type the type to check with
+        @param value the value to check
+    */
+    private string cancel(CancelledType last, AbstractDataProviderType type, auto value) {
+        Queue result();
+        int tid = background sub () {
+            on_exit result.push("ended");
+            result.push(check(type, value));
+        }();
+        assertEq(0, last.started.waitForZero(5m), "the check has started");
+        cancel_thread(tid);
+        last.cancelled.dec();
+        string rv = result.get();
+        assertEq("ended", result.get());
+        return rv;
+    }
+
+    private cancelTest() {
+        foreach bool exclusive in (False, True) {
+            # the check is cancelled in the first alternative, which refuses the value
+            CancelledType refused(False);
+            list<AbstractDataProviderType> types = (refused, AbstractDataProviderTypeMap."hash");
+            QoreUnionDataType type(types);
+            if (exclusive) {
+                type = cast<QoreUnionDataType>(type.copyWithConstraints(
+                    <DataTypeConstraintInfo>{"exclusive_union": True}));
+            }
+            assertEq("THREAD-CANCELLED", cancel(refused, new ListDataType("list", type), ({"a": 1}, {"a": 2})),
+                exclusive ? "exactly one alternative" : "first alternative");
+            assertEq(1, refused.calls, "no other element is checked");
+        }
+
+        requireLimit();
+        # the check is cancelled at the first element of a list that an alternative accepts
+        CancelledType accepted(True);
+        list<AbstractDataProviderType> types = (new ListDataType("list", accepted), AbstractDataProviderTypeMap."int");
+        assertEq("THREAD-CANCELLED", cancel(accepted, new QoreUnionDataType(types), (map $1, xrange(1, 1000))));
+        assertLe(100, accepted.calls, "at most 100 checks after the cancellation");
+    }
+}
+
+#! A type that lets another thread cancel its first check, and then accepts or refuses every value
+class CancelledType inherits QoreDataType {
+    public {
+        int calls = 0;
+        Counter started(1);
+        Counter cancelled(1);
+    }
+
+    private {
+        bool accepts;
+    }
+
+    constructor(bool accepts) : QoreDataType(accepts ? IntType : AutoType) {
+        self.accepts = accepts;
+    }
+
+    auto acceptsValue(auto value) {
+        if (++calls == 1) {
+            defer_thread_cancel(sub () {
+                started.dec();
+                cancelled.waitForZero();
+            });
+        }
+        if (!accepts) {
+            throw "TYPE-VALUE-ERROR", "refused";
+        }
+        return value;
     }
 }

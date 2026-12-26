@@ -11,7 +11,7 @@
 
 %exec-class UnionCheckLimitPart2
 
-#! runs part 2 of 2 of the cases of UnionCheckLimitBase: what is counted in lists and hashes
+#! runs part 2 of 8 of the cases of UnionCheckLimitBase: small deep values
 class UnionCheckLimitPart2 inherits UnionCheckLimitBase {
     constructor() : UnionCheckLimitBase("UnionCheckLimitPart2", 2) {
     }

@@ -10,6 +10,29 @@
 
 %exec-class OpenApi3CheckLimitTest
 
+#! A schema that is cancelled by another thread in its first check
+class CancelledSchema inherits SchemaObject {
+    public {
+        Counter started(1);
+        Counter cancelled(1);
+    }
+
+    constructor(OpenApi3Schema doc)
+            : SchemaObject("a", {"type": "integer"}, doc, NOTHING, NOTHING, NOTHING, NOTHING, {"type": True}) {
+    }
+
+    check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
+        defer_thread_cancel(sub () {
+            started.dec();
+            cancelled.waitForZero();
+        });
+        # the start of an iteration raises the error
+        while (True) {
+            break;
+        }
+    }
+}
+
 #! The checks of one value in the alternatives of compositions are limited; the limit changes no other result
 class OpenApi3CheckLimitTest inherits QUnit::Test {
     private {
@@ -37,6 +60,7 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
         addTestCase("types of the DataProvider module have the same limit", \typesTest());
         addTestCase("a check after the error starts again", \againTest());
         addTestCase("a value that has a list in more than one place is counted", \sharedTest());
+        addTestCase("a cancelled check is not taken as a refusal", \cancelTest());
         set_return_value(main());
     }
 
@@ -455,6 +479,36 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
             return ex.err;
         }
         return "ok";
+    }
+
+    private cancelTest() {
+        # the only alternative is cancelled, so no other one is tried
+        foreach string keyword in ("anyOf", "oneOf", "not") {
+            hash<auto> alternative = {"type": "object", "properties": {"a": {"type": "integer"}}};
+            hash<auto> desc = {
+                "type": "object",
+                "properties": {"a": {"type": "integer"}},
+            };
+            desc{keyword} = keyword == "not" ? alternative : (alternative,);
+            SchemaObject schema = SchemaObject::newSchemaObject("value", desc, doc);
+            SchemaObject part = keyword == "not" ? schema.notSchema : schema{keyword}[0];
+            CancelledSchema last(doc);
+            part.properties.a = last;
+            Queue result();
+            int tid = background sub () {
+                hash<auto> value = {"a": 1};
+                try {
+                    schema.check(True, True, "/", "POST", "value", \value);
+                    result.push("ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    result.push(ex.err);
+                }
+            }();
+            assertEq(0, last.started.waitForZero(5m), "the check has started");
+            cancel_thread(tid);
+            last.cancelled.dec();
+            assertEq("THREAD-CANCELLED", result.get(), keyword);
+        }
     }
 
     private againTest() {
