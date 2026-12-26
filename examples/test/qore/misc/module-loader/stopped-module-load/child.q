@@ -158,15 +158,18 @@ switch (what) {
             "return s.size(); }\n"
             "public int sub stack() { return recurse(2000); }\n");
         Sync::work = "callback";
-        Sync::callback = sub () {
+        code callback = sub () {
             try {
                 p.callFunction(arg);
             } catch (hash<ExceptionInfo> ex) {
                 cb = ex.err;
             }
         };
+        # called by the init closure, by a trusted build that it runs, or by that of a module that it loads
+        Sync::callback = ARGV[2] == "build" ? SandboxManager::createTrustedBuildCall(callback) : callback;
+        string mod = ARGV[2] == "nested" ? "StopLoadNested" : "StopLoadModule";
         Sync::go.push(True);
-        printf("first: %s\n", in_thread(string sub () { return load("StopLoadModule", p); }));
+        printf("first: %s\n", in_thread(string sub () { return load(mod, p); }));
         printf("callback: %s\n", cb);
         show("StopLoadModule");
         break;
@@ -190,7 +193,10 @@ switch (what) {
     # a thread that the init closure starts is not a part of the loader's call
     case "thread": {
         SandboxManager sm();
-        sm.setWallTimeLimit(400);
+        if (arg != "leave") {
+            # the closure waits longer than this; a load that must succeed has no time limit
+            sm.setWallTimeLimit(400);
+        }
         sm.setMemoryLimit(10000000);
         Sync::work = "thread-" + arg;
         Sync::go.push(True);

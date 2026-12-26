@@ -995,6 +995,19 @@ bool QoreSandboxBudgetStack::isBuildOwnSandbox(size_t floor_frames, const QoreSa
     return false;
 }
 
+bool QoreSandboxBudgetStack::hasFrameBelow(size_t floor_frames, QoreSandboxManager* const* managers,
+        size_t count) const {
+    assert(floor_frames <= frames.size());
+    for (size_t i = 0; i < floor_frames; ++i) {
+        for (size_t n = 0; n < count; ++n) {
+            if (frames[i].budget->manager == managers[n]) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void QoreSandboxBudgetStack::enterBuildOwn(int tid, QoreSandboxManager* sm, const void* owner) {
     assert(sm);
     if (refused_owner) {
@@ -1084,17 +1097,11 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
             caller_code = true;
             break;
         }
-        // the barrier of a module's initialization hides the sandboxes of the code that loads it: its code is known by
-        // the budgets of its calls (see suspendLoader())
-        for (size_t i = 0; floor.loader && i < floor.frames; ++i) {
-            if (frames[i].budget->manager == first[n]) {
-                caller_code = true;
-                break;
-            }
-        }
-        if (caller_code) {
-            break;
-        }
+    }
+    // the barrier of a module's initialization hides the sandboxes of the code that loads it: its code is known by the
+    // budgets of its calls (see suspendLoader())
+    if (!build_own && !caller_code && floor.loader) {
+        caller_code = hasFrameBelow(floor.frames, first, count);
     }
 
     // the code runs under the budgets of its sandboxes that are below the build (the caller's ongoing calls): they
@@ -1180,9 +1187,21 @@ void QoreSandboxBudgetStack::enterInBuild(int tid, QoreSandboxManager* sm, const
     Frame& frame = frames.back();
     frame.saved_charge = qore_sb_set_charge(carrier->charge);
     frame.charge_set = true;
-    // the loader's code has the stack limit of the loader's calls again, which the module's init closure does not have
-    if (caller_code && floor.loader_stack_limit) {
-        frame.applied_stack_limit = qore_sandbox_tighten_stack_to(floor.loader_stack_limit, frame.saved_stack_limit);
+    // the loader's code has the stack limit of the loader's calls again, which the module's init closure does not have.
+    // The floor of a build or of another module's init closure that the closure runs records no such limit, as the
+    // thread does not have it there: the limit of every init closure that the code is below is applied
+    for (size_t i = build_own ? 0 : charge_floors.size(); i; --i) {
+        const BuildFloor& f = charge_floors[i - 1];
+        if (!f.loader || !f.loader_stack_limit || !hasFrameBelow(f.frames, first, count)) {
+            continue;
+        }
+        size_t saved;
+        if (size_t applied = qore_sandbox_tighten_stack_to(f.loader_stack_limit, saved)) {
+            if (!frame.applied_stack_limit) {
+                frame.saved_stack_limit = saved;
+            }
+            frame.applied_stack_limit = applied;
+        }
     }
 }
 

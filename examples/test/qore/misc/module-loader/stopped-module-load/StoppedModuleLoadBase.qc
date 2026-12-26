@@ -8,7 +8,7 @@ class StoppedModuleLoadBase inherits QUnit::Test {
     public {
         const Modes = ("ast", "ir", "jit", "tiered");
         #! the fixtures in the order in which they are compiled
-        const Fixtures = ("StopLoadModule", "StopLoadDependency", "StopLoadOuter");
+        const Fixtures = ("StopLoadModule", "StopLoadNested", "StopLoadDependency", "StopLoadOuter");
     }
 
     private {

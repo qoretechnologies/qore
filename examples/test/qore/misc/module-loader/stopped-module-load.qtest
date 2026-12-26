@@ -71,8 +71,11 @@ class StoppedModuleLoadTest inherits StoppedModuleLoadBase {
     }
 
     sameSandboxTest() {
-        check("child.q", "same memory", "first: loaded\ncallback: SANDBOX-MEMORY-LIMIT\n" + Usable);
-        check("child.q", "same stack", "first: loaded\ncallback: STACK-LIMIT-EXCEEDED\n" + Usable);
+        # also one level deeper: in a trusted build, or in the init closure of a module that the closure loads
+        foreach string place in (("", " build", " nested")) {
+            check("child.q", "same memory" + place, "first: loaded\ncallback: SANDBOX-MEMORY-LIMIT\n" + Usable);
+            check("child.q", "same stack" + place, "first: loaded\ncallback: STACK-LIMIT-EXCEEDED\n" + Usable);
+        }
     }
 
     lostLimitsTest() {
@@ -86,6 +89,7 @@ class StoppedModuleLoadTest inherits StoppedModuleLoadBase {
         # the closure waits for its thread for longer than the loader's time limit, which is raised in the loader then
         check("child.q", "thread wait", "first: SANDBOX-TIMEOUT\nthread: 20000000\n" + Usable);
         check("child.q", "thread pool", "first: SANDBOX-TIMEOUT\nthread: 20000000\n" + Usable);
+        check("child.q", "thread async", "first: SANDBOX-TIMEOUT\nthread: 20000000\n" + Usable);
         check("child.q", "thread leave", "first: loaded\nthread: 20000000\n" + Usable);
         check("child.q", "destructor", "first: loaded\ndestroyed: 20000000\n" + Usable);
     }

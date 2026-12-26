@@ -450,7 +450,8 @@ public:
     /** The closure runs above a floor, as a trusted build does (see suspendCharge()): its memory is charged to no call
         and the thread has the stack limit from before the calls, and what it starts on other threads captures no
         budget of the calls.  Code of a sandbox that has a budget below the floor is the loader's code: it runs under
-        that budget again, with its charge and with the stack limit of the calls.
+        that budget again, with its charge and with the stack limit of the calls, also in a trusted build or in the
+        init closure of another module that the closure runs.
 
         reserveLoaderFloor() must have been called at the same depth.  Every call must be paired with resumeLoader()
     */
@@ -465,6 +466,9 @@ private:
 
     //! Returns true if \a sm is a sandbox that the build entered as its own (see enterBuildOwn())
     DLLLOCAL bool isBuildOwnSandbox(size_t floor_frames, const QoreSandboxManager* sm) const;
+
+    //! Returns true if a call below a floor with \a floor_frames frames has a budget of one of \a count sandboxes
+    DLLLOCAL bool hasFrameBelow(size_t floor_frames, QoreSandboxManager* const* managers, size_t count) const;
 
 public:
 

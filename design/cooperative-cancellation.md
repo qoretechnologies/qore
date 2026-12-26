@@ -1038,7 +1038,8 @@ The closure runs above a floor of the thread's sandbox call budgets, as a truste
 (`QoreSandboxBudgetStack::suspendLoader()`): what it starts on other threads captures no budget of the loader's calls.
 Restricted code that the closure calls runs under its own limits, never deferred (see below).  Code of the loader's own
 sandbox (a callback that it registered, a destructor) has a budget below the floor: it runs under that budget again, so
-it is charged to the loader's calls and has their stack limit.  A load whose own limits cannot be enforced
+it is charged to the loader's calls and has their stack limit, also in a trusted build or in the init closure of
+another module that the closure runs.  A load whose own limits cannot be enforced
 (`QoreSandboxBudgetStack::isLost()`) fails before the closure starts, so the module can still be loaded.
 
 A module that untrusted code chose (`QoreAbstractModule::isTenantChosen()`) is initialized under that code's limits: no
