@@ -53,7 +53,7 @@ public class QoreNamespacePriorityTest inherits QUnit::Test {
         assertEq("NON-EXISTENT-METHOD-CALL", h.err);
     }
 
-    #! a constant is found first in the namespace of the code, except in a top-level statement
+    #! a constant is found first in the namespace of the code, the root namespace for a top-level statement
     private qoreConstantPriority() {
         Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
         p.parse("
@@ -72,10 +72,10 @@ namespace N {
         bool sub inner() { return NT_NOTHING == Qore::NT_NOTHING; }
     }
 }
-our bool top_builtin = M_PI == Qore::M_PI;
+our bool top_own = M_PI == 3;
 our bool top_other = NT_NOTHING == Qore::NT_NOTHING;
 our bool top_enum = DateUnit::Day === Qore::DateUnit::Day;
-hash<auto> sub top() { return {\"root\": top_builtin, \"other\": top_other, \"enum\": top_enum}; }
+hash<auto> sub top() { return {\"root\": top_own, \"other\": top_other, \"enum\": top_enum}; }
 ", "constant-priority");
         p.run();
         assertEq(3, p.callFunction("init"), "initializer");

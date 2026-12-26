@@ -103,3 +103,6 @@ sub main() {
 }
 
 main();
+printf("no path, top level: %y\n", (Second, Month, M_PI, PO_NEW_STYLE, NT_STRING));
+code top = list<int> sub () { return (Second, Month, M_PI, PO_NEW_STYLE, NT_STRING); };
+printf("no path, closure: %y\n", top());

@@ -146,8 +146,8 @@ AMBIGUOUS-CALL-RESOLUTION: call to function 'f()' is ambiguous; matches: 'A::f()
     is a parse-time-known string, applying @ref exists to an optional reference, or assigning a direct map result
     with a statically optional source to a required list, or declaring a function, class, constant, hashdecl, typedef or
     global variable with the name of a symbol of the same kind in the @ref Qore "Qore" namespace, which
-    @ref unqualified_symbol_resolution "unqualified resolution" reaches instead (for a constant, only in top-level
-    statements and in the code of other namespaces, see @ref unqualified_constant_resolution; it is raised once, at the
+    @ref unqualified_symbol_resolution "unqualified resolution" reaches instead (for a constant, only in the
+    code of other namespaces, see @ref unqualified_constant_resolution; it is raised once, at the
     declaration, and not in a @ref user_modules "user module" nor with
     @ref broken-namespace-resolution "%broken-namespace-resolution"), or giving a class a constant and a member
     or static variable with the same name in the class hierarchy: in a class, an unscoped name refers to a member

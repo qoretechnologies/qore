@@ -42,6 +42,8 @@ no path, namespace: 11, True
 no path, module: [301, 302]
 builtin: True, True, True
 builtin, no path: True, True
+no path, top level: [1, 2, 3, 4, 5]
+no path, closure: [1, 2, 3, 4, 5]
 ";
     }
 

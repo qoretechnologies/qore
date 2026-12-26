@@ -3441,6 +3441,11 @@ QoreValue qore_root_ns_private::parseResolveBarewordIntern(const QoreProgramLoca
     QoreValue rv{};
 
     qore_ns_private* nscx = parse_get_ns();
+    // a top-level statement has no namespace context: it is code of the root namespace, as a function declared outside
+    // of a namespace is
+    if (!nscx) {
+        nscx = this;
+    }
     //printd(5, "qore_root_ns_private::parseResolveBarewordIntern() bword: %s nscx: %p ('%s' root: %d)\n", bword,
     //  nscx, nscx ? nscx->name.c_str() : "n/a", nscx ? nscx->root : false);
     if (!defer_source_global && nscx) {
@@ -4678,8 +4683,8 @@ void qore_root_ns_private::parseWarnShadowedByQoreSymbol(const QoreProgramLocati
     std::string qore_name = qore_path + name + suffix;
 
     QoreDiagnosticMetadata metadata("USER-SYMBOL-SHADOWED-BY-QORE", is_constant
-        ? "unqualified resolution of a constant's name selects the constant of the Qore namespace first in top-level "
-            "statements and in the code of other namespaces than the one that declares a constant with the same name"
+        ? "unqualified resolution of a constant's name selects the constant of the Qore namespace first in "
+            "the code of other namespaces than the one that declares a constant with the same name"
         : "unqualified resolution of a name selects the symbol of the Qore namespace first, so the symbol that the "
             "program declares with the same name is reached only through a namespace path");
     metadata.addFact("kind", kind);
@@ -4691,8 +4696,8 @@ void qore_root_ns_private::parseWarnShadowedByQoreSymbol(const QoreProgramLocati
 
     QoreStringNode* desc = is_constant
         ? new QoreStringNodeMaker("constant '%s' declared in namespace '%s' is not reachable by an unqualified "
-            "reference in top-level statements and in the code of other namespaces: unqualified resolution selects "
-            "'%s' first there; use '%s' or rename it", name,
+            "reference in the code of other namespaces: unqualified resolution selects '%s' first there; "
+            "use '%s' or rename it", name,
             declared_path.empty() ? "::" : declared_path.c_str(), qore_name.c_str(), declared_name.c_str())
         : new QoreStringNodeMaker("%s '%s' declared in namespace '%s' is not reachable by an unqualified %s: "
             "unqualified resolution selects '%s' first; %s '%s' or rename it", kind, name,
