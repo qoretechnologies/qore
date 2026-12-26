@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.28";
+    version = "1.29";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -541,6 +541,11 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_29 HttpServer 1.29
+    - a stop of a server or a listener no longer waits the whole drain timeout for a connection that was closed after
+      its response (see HttpServerAsyncIo 1.12;
+      <a href="https://github.com/qoretechnologies/qore/issues/10149">issue 10149</a>)
 
     @section http1_28 HttpServer 1.28
     - undocumented values of the \c http_version listener option are now refused with
