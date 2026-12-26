@@ -22,6 +22,7 @@ class EnvironmentHandlersTest inherits QUnit::Test {
         string dir = get_script_dir();
 
         const Text = "the text of x";
+        const Report = "error loading FileLocationHandler module \"EnvironmentHandlersBroken\"";
     }
 
     constructor() : QUnit::Test("handler modules of the environment", "1.0", \ARGV) {
@@ -29,6 +30,7 @@ class EnvironmentHandlersTest inherits QUnit::Test {
             foreach string event in (("nothing", "interrupt", "cancel", "refused")) {
                 addTestCase(sprintf("%s mode, first caller: %s", mode, event), \check(), (mode, event));
             }
+            addTestCase(sprintf("%s mode, a module that no caller can load", mode), \brokenModule(), mode);
         }
         set_return_value(main());
     }
@@ -45,13 +47,34 @@ class EnvironmentHandlersTest inherits QUnit::Test {
         if (!refused) {
             module_dir = dir + (module_dir.val() ? PathSep + module_dir : "");
         }
-        # closures run in the execution mode at once; the errors of "refused" are reported on stderr
-        assertEq(expected, ExecModeHarness::run_stdout(sprintf("env -u QORE_DATA_PROVIDERS "
+        # the errors of "refused" are reported on stderr
+        assertEq(expected, ExecModeHarness::run_stdout(getCommand(mode, event, module_dir),
+            ExecModeHarness::NativeCheck::None));
+    }
+
+    #! The error of the host is reported also if the first caller's sandbox refused the same module before
+    private brokenModule(string mode) {
+        hash<ModeRunResult> r = ExecModeHarness::run_command(getCommand(mode, "refused", ENV.QORE_MODULE_DIR ?? "",
+            "EnvironmentHandlersBroken"));
+        assertEq(0, r.rc, r.stderr);
+        assertEq(sprintf("the first caller: LOCATION-ERROR\nanother sandbox: LOCATION-ERROR\na trusted build: %s\n"
+            "the host: %s\nanother sandbox then: %s\n", Text, Text, Text), r.stdout);
+        list<string> reports = r.stderr.split(Report);
+        # one for all sandboxes, and one for the code that loads the modules for the process
+        assertEq(3, reports.size(), r.stderr);
+        assertFalse(reports[1] =~ /BROKEN-HANDLER-MODULE/, r.stderr);
+        assertRegex("BROKEN-HANDLER-MODULE", reports[2] ?? "", r.stderr);
+    }
+
+    private string getCommand(string mode, string event, string module_dir, *string more) {
+        # closures run in the execution mode at once
+        return sprintf("env -u QORE_DATA_PROVIDERS "
             "-u QORE_FILE_LOCATION_CONNECTIONS QORE_MODULE_DIR=%s QORE_FILE_LOCATION_HANDLERS=%s QORE_IR_THRESHOLD=1 "
             "%s%s --exec-mode=%s %s %s", shellQuote(module_dir),
-            shellQuote("EnvironmentHandlersFirst" + PathSep + "EnvironmentHandlersSecond"), shellQuote(qore_bin),
-            refused ? " --define=RefusedModules" : "", mode,
-            shellQuote(dir + "/EnvironmentHandlers.q"), event), ExecModeHarness::NativeCheck::None));
+            shellQuote("EnvironmentHandlersFirst" + PathSep + "EnvironmentHandlersSecond"
+                + (more ? PathSep + more : "")), shellQuote(qore_bin),
+            event == "refused" ? " --define=RefusedModules" : "", mode,
+            shellQuote(dir + "/EnvironmentHandlers.q"), event);
     }
 
     private static string shellQuote(string value) {

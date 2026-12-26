@@ -129,7 +129,8 @@ module AssemblyAiDataProvider {
     @section AssemblyAiDataProviderRelnotes Release Notes
     @subsection AssemblyAiDataProviderv1_3 AssemblyAiDataProvider v1.3
     - the fields of the transcription request and response types are built for the whole process when they are first
-      used, so that the types work for every caller also after code in a sandbox created one of them first
+      used, so that the types work for every caller also after code in a sandbox created one of them first; the
+      static members \c Fields of the types were removed: use \c getFields()
       (<a href="https://github.com/qoretechnologies/qore/issues/10220">issue 10220</a>)
 
     @subsection AssemblyAiDataProviderv1_2 AssemblyAiDataProvider v1.2
