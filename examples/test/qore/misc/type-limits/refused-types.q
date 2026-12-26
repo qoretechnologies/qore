@@ -21,6 +21,10 @@ class Holder inherits Serializable {
     constructor(auto x) { v = x; }
 }
 
+class Pair<T, U> {
+    auto emptyList() { list<Pair<T, U>> y = (); return y; }
+}
+
 class Saved<T> inherits Serializable {
     public { *int i; }
     auto testType(auto x) { return x instanceof C<C<C<T>>>; }
@@ -111,6 +115,8 @@ class C<T> {
     # the type of the list is beyond a limit when that of its elements is not
     auto ownList(auto x) { list<C<T>> y = (x,); return y.size(); }
     auto emptyList() { list<C<T>> y = (); return y; }
+    auto emptyHash() { hash<string, C<T>> y = {}; return y; }
+    auto pair() { return new Pair<C<T>, int>(); }
 
     private auto castDefault(auto y = cast<*C<C<C<T>>>>(noValue())) { return y; }
 
@@ -636,6 +642,7 @@ sub main() {
     object o = new C<int>();
     # ordinary types: what the rows below give for a type that is just within the limits
     ordinary(o, o.next().next());
+    savedLevels(o);
     variants();
     foreach string name in (PlainNames) {
         printf("plain %s: %s\n", name, plain(name, (1, NOTHING), 0));
@@ -678,21 +685,50 @@ sub ordinary(object o, object next) {
 
 # a list of the object's type is saved and restored with its type
 string sub savedList(object o) {
-    auto l = o.emptyList();
-    binary b = (new Holder(l)).serialize();
+    return savedValue(o.emptyList());
+}
+
+# a value is saved and restored with its type
+string sub savedValue(auto x) {
     return restored(auto sub () {
-        auto v = Serializable::deserialize(b).v;
-        return v.typeCode() == NT_LIST && l.fullType() == v.fullType();
+        auto v = Serializable::deserialize((new Holder(x)).serialize()).v;
+        return v.typeCode() == x.typeCode() && (x,).fullType() == (v,).fullType();
     });
 }
 
-# a type in serialized data has the limits of a type that is named by a string: fewer levels than a value's type can have
+# a type in serialized data has the limits of a type that is named by a string: fewer levels than a value's type can
+# have; a value that could not be restored is not saved
 string sub restored(code f) {
     try {
         return sprintf("%y", f());
     } catch (hash<ExceptionInfo> ex) {
-        return ex.err == "DESERIALIZATION-ERROR" && ex.desc =~ /can be nested in at most 6 levels/ ? "limit" : ex.err;
+        return ex.err == "SERIALIZATION-ERROR"
+            && ex.desc =~ /(can be nested in at most 6 levels|can have a total of at most 256)/
+            ? "not saved" : ex.err;
     }
+}
+
+# the types of the elements, of the values and of the object have the number of levels given
+sub savedLevels(object o) {
+    object v = o;
+    for (int levels = 1; levels <= 8; ++levels) {
+        if (levels == 1 || levels >= 6) {
+            printf("saved levels %d: %s, %s, %s\n", levels, savedValue(v.emptyList()), savedValue(v.emptyHash()),
+                savedValue(savedObject(v)));
+        }
+        v = v.next();
+    }
+    # both names have 6 levels: the first one has 256 types as they are counted, the second one 258
+    C<union<int, string, date, binary>> u();
+    v = u;
+    for (int levels = 1; levels < 4; ++levels) {
+        v = v.next();
+    }
+    printf("saved size: %s, %s\n", savedValue(v.next().emptyList()), savedValue(v.pair().emptyList()));
+}
+
+object sub savedObject<T>(C<T> v) {
+    return new Saved<C<T>>();
 }
 
 %ifdef QoreDebug
@@ -730,9 +766,8 @@ sub limits(object o) {
     }
     foreach object value in ((o, objects[objects.size() - 2])) {
         object s = saved(value);
-        binary b = s.serialize();
         printf("saved: %s, %s\n", restored(auto sub () {
-            object v = Serializable::deserialize(b);
+            object v = Serializable::deserialize(s.serialize());
             return s.fullType() == v.fullType() && !v.testType(1);
         }), result(s, "testType", 1));
     }

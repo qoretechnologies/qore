@@ -1894,6 +1894,9 @@ protected:
     std::atomic<bool> unsafe_receiver{false};
     //! true for a type that is beyond a limit of types; see isBeyondLimit()
     bool beyond_limit = false;
+    //! if the text of the type can be read back: 0 is unknown, 1 yes, 2 no; see qore_check_serialized_type()
+    mutable std::atomic<unsigned char> text_readable{0};
+    friend int qore_check_serialized_type(const QoreTypeInfo* ti, const char* what, ExceptionSink* xsink);
     //! the instance serial number of the class, hashdecl or enum that made this type as its own type, otherwise 0
     /** Set by the constructors of the types of classes, hashdecls and enums, which are freed with their owners; see
         qore_get_type_identity_serial()
@@ -6206,6 +6209,18 @@ enum class QoreTypeTextState : unsigned char {
     TooLargeToCompare,
     NoStack,
 };
+
+//! Checks that the text that serialized data has for a type can be read back
+/** The limits for the text of a type are lower than the ones for a type that is made at run time.  The answer is stored
+    in the type.
+
+    @param ti the type; can be nullptr
+    @param what what is serialized, for the error message
+    @param xsink SERIALIZATION-ERROR is raised here if the text cannot be read back
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+DLLLOCAL int qore_check_serialized_type(const QoreTypeInfo* ti, const char* what, ExceptionSink* xsink);
 
 //! Returns if the text of a type can be read; reads no more than QORE_MAX_TYPE_TEXT_LEN of it
 /** @param str the text of the type

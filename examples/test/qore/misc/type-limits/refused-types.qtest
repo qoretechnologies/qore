@@ -453,16 +453,25 @@ main();
             } else if (line =~ /^own list saved/) {
                 ++seen{"own list saved"};
                 # the type of the second one has more levels than a type in serialized data can have
-                assertEq("own list saved: " + (seen{"own list saved"} == 1 ? "True" : "limit"), line);
+                assertEq("own list saved: " + (seen{"own list saved"} == 1 ? "True" : "not saved"), line);
             } else if (line =~ /^own list/) {
                 ++seen{"own list"};
                 assertEq("own list: 1 RUNTIME-TYPE-ERROR", line);
             } else if (line =~ /^objects/) {
                 ++seen{"objects"};
                 assertEq("objects: 128 " + Error, line);
+            } else if (*list<*string> sl = (line =~ x/^saved levels (\d+): (.*), (.*), (.*)$/)) {
+                ++seen{"saved levels"};
+                # the type of the object has one more level than those of the elements and values
+                int levels = sl[0].toInt();
+                string container = levels <= 6 ? "True" : "not saved";
+                assertEq((container, container, levels <= 5 ? "True" : "not saved"), (sl[1], sl[2], sl[3]), line);
+            } else if (line =~ /^saved size/) {
+                ++seen{"saved size"};
+                assertEq("saved size: True, not saved", line);
             } else if (line =~ /^saved/) {
                 ++seen{"saved"};
-                assertEq("saved: " + (seen.saved == 1 ? "True, False" : "limit, " + Error), line);
+                assertEq("saved: " + (seen.saved == 1 ? "True, False" : "not saved, " + Error), line);
             } else {
                 assertEq(True, line == "end", line);
             }
@@ -472,6 +481,8 @@ main();
                 "ordinary": Ordinary.size(),
                 "own list": 1,
                 "own list saved": 1,
+                "saved levels": 4,
+                "saved size": 1,
                 "variants": Variants.size(),
                 "plain": Plain.size(),
                 "map member": MapMember.size(),
@@ -483,6 +494,8 @@ main();
             "ordinary": Ordinary.size(),
             "own list": 2,
             "own list saved": 2,
+            "saved levels": 4,
+            "saved size": 1,
             "variants": Variants.size(),
             "plain": Plain.size(),
             "map member": MapMember.size(),

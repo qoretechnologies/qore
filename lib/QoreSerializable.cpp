@@ -785,6 +785,9 @@ imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject
     h->setKeyValue("_class", new QoreStringNode(cls.getNamespacePath()), xsink);
     const QoreTypeInfo* object_type_info = self.getInstantiatedTypeInfo();
     if (object_type_info) {
+        if (qore_check_serialized_type(object_type_info, "an object of", xsink)) {
+            return context.imap.end();
+        }
         h->setKeyValue("_object_type", new QoreStringNode(QoreTypeInfo::getPath(object_type_info)), xsink);
     }
 
@@ -1025,6 +1028,9 @@ imap_t::iterator QoreSerializable::serializeHashToIndexIntern(const QoreHashNode
         //printd(5, "QoreSerializable::serializeHashToData() vti: '%s'\n", QoreTypeInfo::getName(vti));
         // Persist namespace-qualified types: short class names can resolve to a different
         // module when several schema providers are loaded in the same program.
+        if (qore_check_serialized_type(vti, "a hash with values of", xsink)) {
+            return context.imap.end();
+        }
         rv->setKeyValue("_hash", new QoreStringNodeMaker("^%s", QoreTypeInfo::getPath(vti)), xsink);
     }
 
@@ -1088,6 +1094,9 @@ imap_t::iterator QoreSerializable::serializeListToIndexIntern(const QoreListNode
     // issue #3318: write complex type to stream, if any
     const QoreTypeInfo* vti = l.getValueTypeInfo();
     //printd(5, "QoreSerializable::serializeHashToData() vti: '%s'\n", QoreTypeInfo::getName(vti));
+    if (qore_check_serialized_type(vti, "a list with elements of", xsink)) {
+        return context.imap.end();
+    }
     rv->setKeyValue("_list", new QoreStringNode(QoreTypeInfo::getPath(vti)), xsink);
 
     ReferenceHolder<QoreListNode> serialized_list(xsink);

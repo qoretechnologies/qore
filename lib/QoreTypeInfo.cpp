@@ -7328,20 +7328,22 @@ static QoreTypeTextState qore_check_type_text_compared(const char* str) {
         ? QoreTypeTextState::TooLargeToCompare : QoreTypeTextState::Ok;
 }
 
-QoreTypeTextState qore_get_type_text_state(const char* str, bool nested) {
+//! checks the text of a type against all limits that depend on the text alone
+/** For the text that is read, and for the one that is written to serialized data
+*/
+static QoreTypeTextState qore_check_type_text_limits(const char* str, bool nested) {
     if (strnlen(str, QORE_MAX_TYPE_TEXT_LEN + 1) > QORE_MAX_TYPE_TEXT_LEN) {
         return QoreTypeTextState::TooLong;
     }
     if (qore_type_text_too_deep(str)) {
         return QoreTypeTextState::TooDeep;
     }
-    if (!nested) {
-        QoreTypeTextState compared = qore_check_type_text_compared(str);
-        if (compared != QoreTypeTextState::Ok) {
-            return compared;
-        }
-    }
-    return qore_type_stack_used() ? QoreTypeTextState::NoStack : QoreTypeTextState::Ok;
+    return nested ? QoreTypeTextState::Ok : qore_check_type_text_compared(str);
+}
+
+QoreTypeTextState qore_get_type_text_state(const char* str, bool nested) {
+    QoreTypeTextState state = qore_check_type_text_limits(str, nested);
+    return state == QoreTypeTextState::Ok && qore_type_stack_used() ? QoreTypeTextState::NoStack : state;
 }
 
 QoreParseTypeInfo* qore_check_type_text(const char* str, bool nested) {
@@ -7428,6 +7430,38 @@ static std::string qore_get_type_limit_text(QoreTypeTextState state) {
     rv.sprintf("the name of a type can have at most %d characters, and its type arguments can be nested in at most "
         "%d levels", (int)QORE_MAX_TYPE_NAME_LEN, (int)QORE_MAX_TYPE_NESTING);
     return rv.c_str();
+}
+
+int qore_check_serialized_type(const QoreTypeInfo* ti, const char* what, ExceptionSink* xsink) {
+    if (!ti) {
+        return 0;
+    }
+    unsigned char readable = ti->text_readable.load(std::memory_order_relaxed);
+    if (readable == 1) {
+        return 0;
+    }
+    // the name and the path of a type that is beyond a limit are shortened
+    bool ok = !QoreTypeInfo::isBeyondLimit(ti);
+    QoreTypeTextState state = QoreTypeTextState::Ok;
+    if (ok) {
+        // the checks for reading: of the text, and of the name of the type that it gives (see qore_resolve_type_text())
+        state = qore_check_type_text_limits(QoreTypeInfo::getPath(ti), false);
+        if (state == QoreTypeTextState::Ok) {
+            state = qore_check_type_text_compared(QoreTypeInfo::getName(ti));
+        }
+        ok = state == QoreTypeTextState::Ok;
+    }
+    if (!readable) {
+        // the answer depends on the name and the path of the type alone: all threads store the same one
+        ti->text_readable.store(ok ? 1 : 2, std::memory_order_relaxed);
+    }
+    if (ok) {
+        return 0;
+    }
+    xsink->raiseException("SERIALIZATION-ERROR", "cannot serialize %s type '%s', as the type could not be read back: "
+        "%s", what, qore_get_type_text_shown(QoreTypeInfo::getName(ti)).c_str(),
+        qore_get_type_limit_text(state).c_str());
+    return -1;
 }
 
 std::string qore_get_type_text_reason(const char* str) {
