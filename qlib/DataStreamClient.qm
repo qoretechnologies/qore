@@ -190,6 +190,7 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     @section datastreamclientrelnotes Release Notes
 
     @subsection datastreamclient_v1_13 DataStreamClient v1.13
+    - errors of all stream methods are masked in the same way, also those that the callbacks given to them raise
     - harmless fields of an error that the server returned, such as \c auth_state, keep their types and values in the
       argument of the exception raised for it
       (<a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
@@ -523,6 +524,15 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
             } catch () {
                 # the reference does not take a hash
             }
+        }
+
+        # redact echoed sensitive and credential-derived request header values from all error paths (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? hdr));
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
         }
 
         # prepare path
@@ -962,6 +972,15 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
             ds_set_chunked_headers(\hdr, seh.ce, True);
         }
 
+        # redact echoed sensitive and credential-derived request header values from all error paths (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? hdr));
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
+
         # prepare path
         preparePath(\path);
 
@@ -1091,6 +1110,14 @@ hash<auto> h = rest.sendRawStream(sender, "POST", uri_path, 20s);
                 # the reference does not take a hash
             }
         }
+        # the exception of the HTTP client has the response, which can echo the headers of the request (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? req_hdr));
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
         if (!req_hdr.Accept) {
             req_hdr.Accept = DataStreamMimeTypeYaml;
         }
@@ -1156,6 +1183,14 @@ hash<auto> h = rest.getRawStream(recv, "GET", uri_path, 20s);
             } catch () {
                 # the reference does not take a hash
             }
+        }
+        # the exception of the HTTP client has the response, which can echo the headers of the request (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return getSafeDiagnostic(ex, getEchoRequestHeaders(info.headers ?? req_hdr));
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
         }
         hash<auto> rvhdr;
         code mrecv_callback = sub (hash<auto> h) {

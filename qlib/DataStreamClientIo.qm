@@ -141,6 +141,7 @@ ds.recvDataStream(
     @section datastreamclientiorelnotes Release Notes
 
     @subsection datastreamclientiov1_9 DataStreamClientIo v1.9
+    - errors of all stream methods are masked in the same way, also those that the callbacks given to them raise
     - harmless fields of an error that the server returned, such as \c auth_state, keep their types and values in the
       argument of the exception raised for it
       (<a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
@@ -863,6 +864,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         }
         # Prepare headers
         hash<auto> merged_hdr = getDefaultHeaders() + req_hdr;
+        # echoed credentials are redacted as in the errors of the other stream methods (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
+                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
 
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(
             getUrl());
@@ -990,6 +1000,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
         # Prepare headers
         hash<auto> merged_hdr = getDefaultHeaders() + req_hdr;
+        # echoed credentials are redacted as in the errors of the other stream methods (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
+                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
 
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(
             getUrl());
@@ -1177,6 +1196,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             }
         }
         hash<auto> merged_hdr = getDefaultHeaders() + (hdr ?? {});
+        # echoed credentials are redacted as in the errors of the other stream methods (qore#9536)
+        on_error {
+            *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                return RestClient::RestDiagnostics::redact(ex, merged_hdr,
+                    getSensitiveHeaderSet(), getRedactedValueHeaderSet());
+            });
+            set_masked_chain(safe.next);
+            rethrow safe.err, safe.desc, safe.arg;
+        }
         setConnectStreamingHeaders(\merged_hdr);
         HttpClientIo::HttpClientStreamHandle stream = getConnectionManager().acquireStream(getUrl());
         string effective_path = applyConnectionPath(path);
