@@ -171,7 +171,10 @@ int main(int argc, char** argv) {
         vobj->evalMethodVariant(*copy, copy_v, nullptr, &xsink).discard(&xsink);
         if (!expect_err(xsink, "ILLEGAL-EXPLICIT-METHOD-CALL", "evalMethodVariant(copy)")) rc = 1;
         vobj->evalMethodVariant(*normal, dtor_v, nullptr, &xsink).discard(&xsink);
-        if (!expect_err(xsink, "ILLEGAL-EXPLICIT-METHOD-CALL", "evalMethodVariant(normal, dtor_v)")) rc = 1;
+        if (!expect_err(xsink, "METHOD-ERROR", "evalMethodVariant(normal, dtor_v)")) rc = 1;
+        vobj->evalMethodVariant(*normal,
+            reinterpret_cast<const QoreExternalMethodVariant*>(fn_a->getFirstVariant()), nullptr, &xsink).discard(&xsink);
+        if (!expect_err(xsink, "METHOD-ERROR", "evalMethodVariant(normal, non_method_fn_v)")) rc = 1;
 
         vobj->evalMethodVariant(*dtor, vcls, dtor_v, nullptr, &xsink).discard(&xsink);
         if (!expect_err(xsink, "ILLEGAL-EXPLICIT-METHOD-CALL", "evalMethodVariant(dtor, cls)")) rc = 1;
@@ -291,6 +294,18 @@ int main(int argc, char** argv) {
             if (!expect_err(xsink, "METHOD-ERROR", "evalPseudoMethod(normal)")) rc = 1;
             str_pseudo->evalPseudoMethod(pseudo_size, normal_v, QoreValue(*sv), nullptr, &xsink).discard(&xsink);
             if (!expect_err(xsink, "METHOD-ERROR", "evalPseudoMethod(pseudo_size, normal_v)")) rc = 1;
+            // BUILTIN variant of another pseudo-method (<string>::size() passed to <list>::size()): passes
+            // dynamic_cast<const BuiltinNormalMethodVariantBase*>() and must be refused by hasVariant()
+            const QoreClass* list_pseudo = qore_pseudo_get_class(NT_LIST);
+            const QoreMethod* list_pseudo_size = list_pseudo ? list_pseudo->findLocalMethod("size") : nullptr;
+            if (!list_pseudo || !list_pseudo_size) {
+                rc = fail("list pseudo-class lookup failed");
+            } else {
+                ReferenceHolder<QoreListNode> lv(new QoreListNode(autoTypeInfo), &xsink);
+                lv->push(1, &xsink);
+                list_pseudo->evalPseudoMethod(list_pseudo_size, pseudo_size_v, QoreValue(*lv), nullptr, &xsink).discard(&xsink);
+                if (!expect_err(xsink, "METHOD-ERROR", "evalPseudoMethod(<list>::size, <string>::size_v)")) rc = 1;
+            }
             vcls->evalPseudoMethod(pseudo_size, pseudo_size_v, QoreValue(*sv), nullptr, &xsink).discard(&xsink);
             if (!expect_err(xsink, "METHOD-ERROR", "non_pseudo_cls->evalPseudoMethod")) rc = 1;
             // positive control: legitimate evalPseudoMethod still works

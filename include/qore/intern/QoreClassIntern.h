@@ -8301,19 +8301,19 @@ public:
         }
         if (variant) {
             const AbstractQoreFunctionVariant* av = reinterpret_cast<const AbstractQoreFunctionVariant*>(variant);
-            const QoreMethod* vm = reinterpret_cast<const MethodVariantBase*>(variant)->method();
-            if (vm && isSpecialLifecycleMethod(*vm)) {
-                xsink->raiseException("ILLEGAL-EXPLICIT-METHOD-CALL",
-                    "explicit calls to ::%s() methods are not allowed", vm->getName());
-                return -1;
-            }
-            // Check membership in m's variant list rather than vm == &m: a class imported via Program::importClass()
-            // creates new QoreMethod objects that share the source class's variant pointers (so vm points to the
-            // source class's QoreMethod, while m's own function contains av).
+            // Check membership in m's variant list first, before dereferencing variant as a MethodVariantBase:
+            // this ensures variant is a real variant of m (even for a class imported via Program::importClass(),
+            // which creates new QoreMethod objects sharing the source class's variant pointers).
             if (!reinterpret_cast<const QoreFunction*>(m.getFunction())->hasVariant(av)) {
                 xsink->raiseException("METHOD-ERROR",
                     "variant does not belong to method '%s::%s()'",
                     m.getClassName(), m.getName());
+                return -1;
+            }
+            const QoreMethod* vm = reinterpret_cast<const MethodVariantBase*>(variant)->method();
+            if (vm && isSpecialLifecycleMethod(*vm)) {
+                xsink->raiseException("ILLEGAL-EXPLICIT-METHOD-CALL",
+                    "explicit calls to ::%s() methods are not allowed", vm->getName());
                 return -1;
             }
         }
