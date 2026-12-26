@@ -134,7 +134,7 @@ public class ConnectClient {
     #! Create a Connect client
     /** @param url base URL (e.g., \c "https://example.com:8080"); a login in it is sent with every call as HTTP basic
         authentication, unless the \c metadata option of the call has an \c Authorization field, in any case (since
-        Connect 1.13)
+        Connect 1.14)
         @param codec serialization codec (default: @ref YamlConnectCodec)
         @param opts connection options
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when it is

@@ -332,6 +332,11 @@ message: "Hello, Hello, World!!"
     @section datastreamutil_v1_9 DataStreamUtil v1.9
     - added the \a max_record_size argument to @ref ds_get_recv() and
       @ref DataStreamUtil::connect_get_recv() "connect_get_recv()": the maximum size of each message, compressed or not
+    - added the \a max_decoded_size argument to @ref ds_get_recv(),
+      @ref DataStreamUtil::connect_get_recv() "connect_get_recv()",
+      @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()", and
+      @ref DataStreamUtil::ds_decode_content_streams() "ds_decode_content_streams()": the maximum size of a decompressed
+      message, 128 MiB by default
 
     @section datastreamutil_v1_8 DataStreamUtil v1.8
     - added the \a remote_error_callback argument to @ref ds_get_recv(), which is called with the argument of an error
