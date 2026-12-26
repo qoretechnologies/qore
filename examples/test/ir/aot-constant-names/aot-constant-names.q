@@ -4,7 +4,8 @@
 # Copyright 2026 Qore Technologies, s.r.o.
 
 # prints the values of constants that have the names of builtin constants; run by aot-constant-names.qtest
-# a name without a path names the builtin constant, so the constants of the script are read with their paths
+# the constants of the script are read with their paths, and in a function, a method and an initializer by their names
+# as well: the namespace of the code is searched first there
 
 %modern
 
@@ -36,6 +37,25 @@ const list<hash<Item>> Minute = items(7);
 const Sum = ::Second + ::Month + ::M_PI + ::PO_NEW_STYLE + ::NT_STRING + Alpha;
 const hash<auto> Names = {"second": ::Second, "list": (::M_PI, ::NT_STRING), "minute": ::Minute};
 
+# read without a path in an initializer
+const NoPath = (Second, Month, M_PI, PO_NEW_STYLE, NT_STRING);
+
+# read without a path in a function
+list<int> sub get_no_path() {
+    return (Second, Month, M_PI, PO_NEW_STYLE, NT_STRING);
+}
+
+# read without a path in a class that has no constants of these names
+class NoPathReader {
+    static list<int> getStatic() {
+        return (Second, Month, M_PI, PO_NEW_STYLE, NT_STRING);
+    }
+
+    list<int> get() {
+        return (Second, Month, M_PI, PO_NEW_STYLE, NT_STRING);
+    }
+}
+
 namespace N1 {
     public const Month = value(11);
     public const M_PI = 12;
@@ -64,7 +84,13 @@ sub main() {
     printf("namespace: %y, %y, %y\n", N1::Month, N1::M_PI, N1::Both);
     printf("class: %y, %y, %y, %y\n", Constants::Month, Constants::M_PI, Constants::Own, Constants::get());
     printf("module: %y, %y, %y, %y\n", ::Hour, ::M_E, AotConstantNames::Day, AotConstantNames::get_module_values());
-    # the builtin constants, by their paths and without them
+    printf("no path, initializer: %y\n", NoPath);
+    printf("no path, function: %y\n", get_no_path());
+    printf("no path, static method: %y\n", NoPathReader::getStatic());
+    printf("no path, method: %y\n", new NoPathReader().get());
+    printf("no path, declared type: %y, %s\n", Minute, Minute.fullType());
+    printf("no path, module: %y\n", get_root_module_values());
+    # the builtin constants, by their paths and, for names that the script does not declare, without them
     printf("builtin: %y, %y, %y\n", Qore::DateUnit::Second == cast<DateUnit>("second"), Qore::M_PI > 3.14
         && Qore::M_PI < 3.15, Qore::NT_STRING == "".typeCode());
     printf("builtin, no path: %y, %y\n", NT_INT == 1.typeCode(), NT_FLOAT == 1.0.typeCode());

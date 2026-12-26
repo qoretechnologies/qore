@@ -33,6 +33,12 @@ in constants: 21, {second: 1, list: [3, 5], minute: [{y: 7}]}
 namespace: 11, 12, [11, 12]
 class: 21, 22, [21, 22], [21, 22]
 module: 301, 302, 303, [301, 302, 303]
+no path, initializer: [1, 2, 3, 4, 5]
+no path, function: [1, 2, 3, 4, 5]
+no path, static method: [1, 2, 3, 4, 5]
+no path, method: [1, 2, 3, 4, 5]
+no path, declared type: [{y: 7}], list<hash<Item>>
+no path, module: [301, 302]
 builtin: True, True, True
 builtin, no path: True, True
 ";
