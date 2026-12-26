@@ -256,9 +256,10 @@ DLLLOCAL int rc_tls_swap_element(int element);
     expression that it evaluates before the call, such as the object of a method call; the frame takes it (see
     take_runtime_call_location()), so that each frame's location is the location of its call expression, and it is
     cleared after the call, also when the call was not made, so that a call site never applies to another call.  No
-    code runs between a call site and the frame that takes it (the member initializers that run before the frame of
-    a constructor run with no call site: QoreHideCallSiteHelper), so the call site is clear when a call sets it,
-    unless the IR or native instruction of the same call has set it, as when it evaluates the call's node.
+    code runs between a call site and the frame that takes it, with two exceptions, which run with no call site
+    (QoreHideCallSiteHelper): the member initializers that run before the frame of a constructor, and the code of a
+    call reference that a module implements, which creates no frame of its own.  So the call site is clear when a call
+    sets it, unless the IR or native instruction of the same call has set it, as when it evaluates the call's node.
 
     The slot is written through the RuntimeConfig that the call is evaluated with, which is the thread's own, without
     a thread-local lookup, as every call of the AST interpreter sets it; a thread without thread data (a

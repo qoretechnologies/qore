@@ -5,7 +5,8 @@
 # Module code calls code of another language that a restricted caller gives it.  The call reference is implemented by a
 # binary module, so no Qore frame takes the location of the module's call, and the first call of a builtin that the
 # foreign code makes could take it.  Such a call is checked against the restrictions of the Program that the code
-# belongs to, and never as one that the module's code writes.
+# belongs to, and never as one that the module's code writes; also when the foreign code first releases an object, whose
+# destructor is then the first Qore frame.
 
 %modern
 %no-child-restrictions
@@ -45,6 +46,15 @@ def set_name(a):
 def new_queue(a):
     Qore.Thread.Queue()
     return \"ok\"
+held = [Qore.TreeMap()]
+def release_name(a):
+    held.pop()
+    Qore.set_thread_name(\"x\")
+    return \"ok\"
+def release_queue(a):
+    held.pop()
+    Qore.Thread.Queue()
+    return \"ok\"
 def nothing(a):
     return \"ok\"
 def nested_name(a):
@@ -59,14 +69,22 @@ def nested_queue(a):
 ";
 
         const V8Code = "
+# the object that a JavaScript function releases with an assignment
+class Holder {
+    public { auto tree = new TreeMap(); }
+}
 our JavaScriptProgram jsp('
 globalThis.set_name = function(a) { qore.Qore.set_thread_name(\"x\"); return \"ok\"; };
 globalThis.new_queue = function(a) { new qore.Qore.Thread.Queue(); return \"ok\"; };
+globalThis.hold = function() { globalThis.held = new qore.Holder(); };
+globalThis.release_name = function(a) { held.tree = null; qore.Qore.set_thread_name(\"x\"); return \"ok\"; };
+globalThis.release_queue = function(a) { held.tree = null; new qore.Qore.Thread.Queue(); return \"ok\"; };
 globalThis.nothing = function(a) { return \"ok\"; };
 globalThis.nested_name = function(a) { return qore.nested(\"set_name\"); };
 globalThis.nested_queue = function(a) { return qore.nested(\"new_queue\"); };
 ', 'module-written-calls.js');
 code sub get_reference(string call) {
+    jsp.getGlobal().hold();
     return jsp.getGlobal().getProperty(call).toData();
 }
 ";
@@ -78,21 +96,32 @@ code sub get_reference(string call) {
 package org.qore.test;
 import org.qore.jni.QoreClosureMarker;
 import org.qore.jni.QoreJavaApi;
+import org.qore.jni.QoreObject;
 public class CallerCode implements QoreClosureMarker {
     private final String what;
-    public CallerCode(String what) {
+    private QoreObject held;
+    public CallerCode(String what) throws Throwable {
         this.what = what;
+        if (what.startsWith(\"release_\")) {
+            held = QoreJavaApi.newObjectSave(\"TreeMap\");
+        }
     }
     public Object call(Object a) throws Throwable {
+        if (held != null) {
+            held.release();
+            held = null;
+        }
         switch (what) {
+            case \"release_name\":
             case \"set_name\": QoreJavaApi.callFunction(\"set_thread_name\", \"x\"); break;
+            case \"release_queue\":
             case \"new_queue\": QoreJavaApi.newObjectSave(\"Queue\").release(); break;
             case \"nested_name\": return QoreJavaApi.callFunction(\"nested\", \"set_name\");
             case \"nested_queue\": return QoreJavaApi.callFunction(\"nested\", \"new_queue\");
         }
         return \"ok\";
     }
-    public static QoreClosureMarker get(String what) {
+    public static QoreClosureMarker get(String what) throws Throwable {
         return new CallerCode(what);
     }
 }
@@ -130,18 +159,24 @@ auto sub run_reference(string how, string call) {
         case 'other rules: in map': return (new LexicalRunner()).runInMap(c);
         case 'other rules: in an argument': return (new LexicalRunner()).runInArgument(c);
         case 'other rules: code member of a hash': return (new LexicalRunner()).runMethod({'go': c});
+        case 'other rules: reference to a code member': {
+            hash<auto> h = {'go': c};
+            code m = \\h.go();
+            return (new LexicalRunner()).run(m);
+        }
     }
     return 'unknown form';
 }
 ";
 
         #! what the references do: "nested_*" call the module again, which calls the reference "set_name" or "new_queue"
-        const Calls = ("set_name", "new_queue", "nested_name", "nested_queue");
+        #! "release_*" release an object with a destructor first
+        const Calls = ("set_name", "new_queue", "nested_name", "nested_queue", "release_name", "release_queue");
 
         const Ways = ("untyped", "in map", "in an argument", "call_function", "in a closure",
             "code member of a hash", "reference to a code member", "own call",
             "other rules: untyped", "other rules: in map", "other rules: in an argument",
-            "other rules: code member of a hash");
+            "other rules: code member of a hash", "other rules: reference to a code member");
     }
 
     constructor() : Test("module-written-calls-native", "1.0", \ARGV) {

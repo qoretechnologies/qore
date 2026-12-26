@@ -2042,7 +2042,9 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchValue(const QoreListNode* ar
     // a code member of a hash with the name of the method, as a direct call calls (QoreDotEvalOperatorNode)
     ReferenceHolder<QoreHashNode> member_hash(xsink);
     if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash)) {
-        return ref->execValue(args, xsink);
+        // not execValue(): a reference that a module implements runs in the scope of a native callback, which hides
+        // the location of this call
+        return ref->invoke(args, xsink);
     }
     return pseudo_classes_eval(val, method.c_str(), args, xsink);
 }
@@ -2062,7 +2064,7 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchLexicalValue(const QoreListN
         if (policy.hasCallStep()) {
             return qore_resolved_call_reference_node_ops(ref).invokeLexical(args, xsink, policy);
         }
-        return ref->execValue(args, xsink);
+        return ref->invoke(args, xsink);
     }
     return pseudo_classes_eval(policy, val, method.c_str(), args, xsink);
 }
