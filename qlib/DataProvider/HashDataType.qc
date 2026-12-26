@@ -435,13 +435,12 @@ auto v = t.getDefaultValue();
             return True;
         }
         # the check of the default value is counted in the check in progress, if any, with whatever error it ends
-        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+        *Priv::ValueCheckBudget budget = Priv::ValueCheckBudget::getCurrent();
         return budget && budget.isUsedUp();
     }
 
-    #! Checks the fields that are not declared; see @ref ValueCheckBudget::begin()
+    #! Checks the fields that are not declared; see Priv::ValueCheckBudget::begin()
     private:internal hash<auto> acceptsOutermostOtherFields(hash<auto> others) {
-        ValueCheckBudget::begin(others);
         on_exit {
             # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
             remove Priv::checked_value;
@@ -449,14 +448,15 @@ auto v = t.getDefaultValue();
             Priv::alternatives = Priv::nested = Priv::checks = 0;
             remove Priv::part_limits;
         }
+        Priv::ValueCheckBudget::begin(others);
         hash<auto> rv;
         try {
             rv = acceptsOtherFields(others, False);
         } catch (hash<ExceptionInfo> ex) {
-            ValueCheckBudget::finishCurrent();
+            Priv::ValueCheckBudget::finishCurrent();
             rethrow;
         }
-        ValueCheckBudget::finishCurrent();
+        Priv::ValueCheckBudget::finishCurrent();
         return rv;
     }
 
@@ -514,9 +514,9 @@ auto v = t.getDefaultValue();
         # the fields are counted when they are checked, if this is the check of an alternative of a union: an
         # alternative that refuses the value at its first field does not check the others
         bool counting = False;
-        if (Priv::alternatives) {
+        if (Priv::alternatives && Priv::check_budget) {
             counting = True;
-            if ((Priv::checks += value.size() / Priv::PartsPerCheck) > Priv::next_stop) {
+            if ((Priv::checks += (elements value) / Priv::PartsPerCheck) > Priv::next_stop) {
                 Priv::check_budget.stop();
             }
         }

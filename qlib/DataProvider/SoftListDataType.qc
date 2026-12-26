@@ -93,9 +93,8 @@ public class SoftListDataType inherits ListDataType {
         # this method intentionally left blank
     }
 
-    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::begin()
+    #! Checks a value that is not a part of another value; see Priv::ValueCheckBudget::begin()
     private:internal auto acceptsOutermostValue(auto value) {
-        ValueCheckBudget::begin(value);
         on_exit {
             # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
             remove Priv::checked_value;
@@ -103,14 +102,15 @@ public class SoftListDataType inherits ListDataType {
             Priv::alternatives = Priv::nested = Priv::checks = 0;
             remove Priv::part_limits;
         }
+        Priv::ValueCheckBudget::begin(value);
         auto rv;
         try {
             rv = SoftListDataType::acceptsValue(value);
         } catch (hash<ExceptionInfo> ex) {
-            ValueCheckBudget::finishCurrent();
+            Priv::ValueCheckBudget::finishCurrent();
             rethrow;
         }
-        ValueCheckBudget::finishCurrent();
+        Priv::ValueCheckBudget::finishCurrent();
         return rv;
     }
 
@@ -150,7 +150,7 @@ public class SoftListDataType inherits ListDataType {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value", name);
             }
         }
-        *bool counting = ValueCheckBudget::countSize(value);
+        *bool counting = Priv::ValueCheckBudget::countSize(value);
         string typename = value.type();
         if (counting && typename != Type::List && ++Priv::checks > Priv::next_stop) {
             Priv::check_budget.stop();

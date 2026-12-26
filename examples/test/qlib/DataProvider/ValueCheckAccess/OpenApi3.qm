@@ -1,0 +1,17 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# A module with the name of a module that counts the checks of a value; tests load it by its path
+%modern
+%requires(reexport) DataProvider
+
+module OpenApi3 {
+    version = "1.0";
+    desc = "test module with the name of a module that counts the checks of a value";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! Returns the access to the count of the checks, if this module may have it
+public ValueCheckAccess sub get_test_check_access() {
+    return ValueCheckAccess::get();
+}

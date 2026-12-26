@@ -366,9 +366,8 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         return False;
     }
 
-    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::begin()
+    #! Checks a value that is not a part of another value; see Priv::ValueCheckBudget::begin()
     private:internal auto acceptsOutermostValue(auto value) {
-        ValueCheckBudget::begin(value);
         on_exit {
             # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
             remove Priv::checked_value;
@@ -376,14 +375,15 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             Priv::alternatives = Priv::nested = Priv::checks = 0;
             remove Priv::part_limits;
         }
+        Priv::ValueCheckBudget::begin(value);
         auto rv;
         try {
             rv = QoreUnionDataType::acceptsValue(value);
         } catch (hash<ExceptionInfo> ex) {
-            ValueCheckBudget::finishCurrent();
+            Priv::ValueCheckBudget::finishCurrent();
             rethrow;
         }
-        ValueCheckBudget::finishCurrent();
+        Priv::ValueCheckBudget::finishCurrent();
         return rv;
     }
 
@@ -422,22 +422,24 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
             return acceptsValueExclusive(value);
         }
         *hash<ExceptionInfo> last_exception;
-        # each alternative is counted here and not by the budget, see ValueCheckBudget::getMode() and useAlternative():
+        # each alternative is counted here and not by the budget, see ValueCheckAccess::getMode() and useAlternative():
         # the calls would cost more than the check of a small value
-        ValueCheckBudget budget = Priv::check_budget ?? cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
-        bool parts = value.typeCode() == NT_LIST || value.typeCode() == NT_HASH;
+        Priv::ValueCheckBudget budget = Priv::check_budget
+            ?? cast<Priv::ValueCheckBudget>(Priv::ValueCheckBudget::getCurrent());
+        bool parts = value instanceof list<auto> || value instanceof hash<auto>;
         bool counting = parts || Priv::alternatives || Priv::nested;
         int start = Priv::checks;
         int cost;
         if (counting) {
-            cost = 1 + ++Priv::alternatives / Priv::LevelsPerCheck + (parts ? value.size() / Priv::PartsPerCheck : 0);
+            cost = 1 + ++Priv::alternatives / Priv::LevelsPerCheck
+                + (parts ? (elements value) / Priv::PartsPerCheck : 0);
         } else {
             ++Priv::nested;
         }
         on_exit if (!counting) {
             --Priv::nested;
         } else if (Priv::part_limits) {
-            budget.leave(ValueCheckBudget::Counted);
+            budget.leave(ValueCheckAccess::Counted);
         } else {
             --Priv::alternatives;
         }
@@ -505,22 +507,24 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         *hash<ExceptionInfo> last_exception;
         list<string> matched = ();
         auto rv;
-        # each alternative is counted here and not by the budget, see ValueCheckBudget::getMode() and useAlternative():
+        # each alternative is counted here and not by the budget, see ValueCheckAccess::getMode() and useAlternative():
         # the calls would cost more than the check of a small value
-        ValueCheckBudget budget = Priv::check_budget ?? cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
-        bool parts = value.typeCode() == NT_LIST || value.typeCode() == NT_HASH;
+        Priv::ValueCheckBudget budget = Priv::check_budget
+            ?? cast<Priv::ValueCheckBudget>(Priv::ValueCheckBudget::getCurrent());
+        bool parts = value instanceof list<auto> || value instanceof hash<auto>;
         bool counting = parts || Priv::alternatives || Priv::nested;
         int start = Priv::checks;
         int cost;
         if (counting) {
-            cost = 1 + ++Priv::alternatives / Priv::LevelsPerCheck + (parts ? value.size() / Priv::PartsPerCheck : 0);
+            cost = 1 + ++Priv::alternatives / Priv::LevelsPerCheck
+                + (parts ? (elements value) / Priv::PartsPerCheck : 0);
         } else {
             ++Priv::nested;
         }
         on_exit if (!counting) {
             --Priv::nested;
         } else if (Priv::part_limits) {
-            budget.leave(ValueCheckBudget::Counted);
+            budget.leave(ValueCheckAccess::Counted);
         } else {
             --Priv::alternatives;
         }

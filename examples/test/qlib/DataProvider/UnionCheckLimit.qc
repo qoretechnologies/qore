@@ -78,7 +78,7 @@ class UnionCheckLimitBase inherits QUnit::Test {
         try {
             # the class that counts the checks is not known in modules without the limit
             Program p(PO_NEW_STYLE);
-            p.parse("%requires DataProvider\nbool sub active() { return exists ValueCheckBudget::getCurrent(); }\n",
+            p.parse("%requires DataProvider\nint sub mode() { return ValueCheckAccess::Counted; }\n",
                 "limit");
         } catch (hash<ExceptionInfo> ex) {
             testSkip(sprintf("%y has no limit of the checks: %s", get_module_hash().DataProvider.filename, ex.err));
@@ -362,21 +362,29 @@ class UnionCheckLimitBase inherits QUnit::Test {
         }
     }
 
-    private budgetTest() {
-        requireLimit();
+    #! Returns a Program with the access to the count of the checks
+    /** Only the modules of the library that count checks get it, and a module with the name of one that trusted code
+        loads by its path
+    */
+    private static Program getAccessProgram(string src = "") {
         # the class is not known at parse time in a module without the limit
         Program p(PO_NEW_STYLE);
-        p.parse("%requires DataProvider\n"
-            "bool sub active() { return exists ValueCheckBudget::getCurrent(); }\n"
-            "auto sub run(code c) { return ValueCheckBudget::run(1, c); }\n"
-            "bool sub same() { return ValueCheckBudget::run(1, bool sub () {\n"
-            "    *ValueCheckBudget b = ValueCheckBudget::getCurrent();\n"
-            "    return ValueCheckBudget::run(2, bool sub () { return b == ValueCheckBudget::getCurrent(); })\n"
-            "        && b == ValueCheckBudget::getCurrent(); }); }\n", "budget");
+        p.loadModule(get_script_dir() + "/ValueCheckAccess/OpenApi3.qm");
+        p.parse("ValueCheckAccess sub access() { return get_test_check_access(); }\n"
+            "bool sub active() { return access().isInProgress(); }\n"
+            "auto sub run(code c) { return access().run(1, c); }\n" + src, "access");
+        return p;
+    }
+
+    private budgetTest() {
+        requireLimit();
+        Program p = getAccessProgram();
         assertFalse(p.callFunction("active"));
         assertTrue(p.callFunction("run", bool sub () { return p.callFunction("active"); }), "in the check");
         assertFalse(p.callFunction("active"), "after a check");
-        assertTrue(p.callFunction("same"), "a check in a check uses its budget");
+        assertTrue(p.callFunction("run", bool sub () {
+            return p.callFunction("run", bool sub () { return p.callFunction("active"); }) && p.callFunction("active");
+        }), "a check in a check does not end it");
         assertThrows("TEST-ERROR", sub () { p.callFunction("run", sub () { throw "TEST-ERROR"; }); });
         assertFalse(p.callFunction("active"), "after an exception");
         list<auto> values = (
@@ -393,23 +401,18 @@ class UnionCheckLimitBase inherits QUnit::Test {
     #! The end of the outermost check resets the counts, also if the end of a union in it could not run
     private leftCountTest() {
         requireLimit();
-        # the class is not known at parse time in a module without the limit
-        Program p(PO_NEW_STYLE);
-        p.parse("%requires DataProvider\n"
-            "class LeftType inherits QoreDataType {\n"
+        Program p = getAccessProgram("class LeftType inherits QoreDataType {\n"
             "    private { int mode; }\n"
             "    constructor(int mode) : QoreDataType(IntType) { self.mode = mode; }\n"
             "    auto acceptsValue(auto value) {\n"
-            "        ValueCheckBudget::getCurrent().enter(mode);\n"
+            "        access().getCurrent().enter(mode);\n"
             "        throw \"STACK-LIMIT-EXCEEDED\", \"ended\";\n"
             "    }\n"
             "}\n"
             "object sub make(bool counted) {\n"
-            "    return new LeftType(counted ? ValueCheckBudget::Counted : ValueCheckBudget::CountNested);\n"
+            "    return new LeftType(counted ? ValueCheckAccess::Counted : ValueCheckAccess::CountNested);\n"
             "}\n"
-            "auto sub run(object type) {\n"
-            "    return ValueCheckBudget::run(1, auto sub () { return type.acceptsValue(1); });\n"
-            "}\n", "left");
+            "auto sub run_type(object type) { return access().run(1, auto sub () { return type.acceptsValue(1); }); }\n");
         foreach bool counted in ((True, False)) {
             AbstractDataProviderType left = p.callFunction("make", counted);
             HashDataType others("others");
@@ -425,7 +428,7 @@ class UnionCheckLimitBase inherits QUnit::Test {
                 assertEq("STACK-LIMIT-EXCEEDED", check(i.value[0], i.value[1]), msg);
                 assertEq((), refusedAfterCheck(), "after: " + msg);
             }
-            assertThrows("STACK-LIMIT-EXCEEDED", sub () { p.callFunction("run", left); });
+            assertThrows("STACK-LIMIT-EXCEEDED", sub () { p.callFunction("run_type", left); });
             assertEq((), refusedAfterCheck(), "after run()");
         }
     }

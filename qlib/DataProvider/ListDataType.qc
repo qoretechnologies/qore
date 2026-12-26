@@ -152,9 +152,8 @@ public class ListDataType inherits QoreDataType {
         # this method intentionally left blank
     }
 
-    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::begin()
+    #! Checks a value that is not a part of another value; see Priv::ValueCheckBudget::begin()
     private:internal auto acceptsOutermostValue(auto value) {
-        ValueCheckBudget::begin(value);
         on_exit {
             # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
             remove Priv::checked_value;
@@ -162,14 +161,15 @@ public class ListDataType inherits QoreDataType {
             Priv::alternatives = Priv::nested = Priv::checks = 0;
             remove Priv::part_limits;
         }
+        Priv::ValueCheckBudget::begin(value);
         auto rv;
         try {
             rv = ListDataType::acceptsValue(value);
         } catch (hash<ExceptionInfo> ex) {
-            ValueCheckBudget::finishCurrent();
+            Priv::ValueCheckBudget::finishCurrent();
             rethrow;
         }
-        ValueCheckBudget::finishCurrent();
+        Priv::ValueCheckBudget::finishCurrent();
         return rv;
     }
 
@@ -185,7 +185,7 @@ public class ListDataType inherits QoreDataType {
             return acceptsOutermostValue(value);
         }
         # the elements are converted as a whole before they are checked one by one
-        *bool counting = ValueCheckBudget::countSize(value);
+        *bool counting = Priv::ValueCheckBudget::countSize(value);
         value = QoreDataType::acceptsValue(value);
         if (element_type.hasType()) {
             if (counting) {

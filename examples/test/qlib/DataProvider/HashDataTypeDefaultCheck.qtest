@@ -5,6 +5,8 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires DataProvider
+# gets the access to the count of the checks, as it has the name of a module that counts them
+%requires ./ValueCheckAccess/OpenApi3.qm
 %exec-class HashDataTypeDefaultCheckTest
 
 #! a string type whose check reads a file, which a sandbox denies to the code that it runs for
@@ -50,6 +52,9 @@ class SandboxedErrorType inherits QoreStringDataType {
 class HashDataTypeDefaultCheckTest inherits QUnit::Test {
     private {
         Program tenant;
+
+        #! The access to the count of the checks
+        static ValueCheckAccess check_access = get_test_check_access();
     }
 
     constructor() : QUnit::Test("HashDataType default value check", "1.0") {
@@ -111,11 +116,12 @@ auto sub read_default(object t) {
     private static auto runInCheck(code run, int checks) {
         try {
             # the check of a value without parts can use 5000 checks
-            return ValueCheckBudget::run(1, auto sub () {
-                ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
-                budget.enter(ValueCheckBudget::Counted);
-                on_exit budget.leave(ValueCheckBudget::Counted);
-                budget.use(checks);
+            return check_access.run(1, auto sub () {
+                ValueCheckAccess access = cast<ValueCheckAccess>(check_access.getCurrent());
+                access.enter(ValueCheckAccess::Counted);
+                on_exit access.leave(ValueCheckAccess::Counted);
+                # a list counts one check, and one more for each 20 elements
+                access.countCheck(map $1, xrange(0, (checks - 1) * 20));
                 return run();
             });
         } catch (hash<ExceptionInfo> ex) {

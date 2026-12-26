@@ -95,7 +95,7 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
         try {
             # the class that counts the checks is not known in modules without the limit
             Program p(PO_NEW_STYLE);
-            p.parse("%requires AsyncApi\nbool sub active() { return exists ValueCheckBudget::getCurrent(); }\n",
+            p.parse("%requires AsyncApi\nint sub mode() { return ValueCheckAccess::Counted; }\n",
                 "limit");
         } catch (hash<ExceptionInfo> ex) {
             testSkip(sprintf("%y has no limit of the checks: %s", get_module_hash().AsyncApi.filename, ex.err));

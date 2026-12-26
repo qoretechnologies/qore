@@ -57,6 +57,9 @@ module OpenApi3 {
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    init = sub () {
+        Priv::init_check_access();
+    };
 }
 
 /** @mainpage OpenApi3 module
@@ -4190,7 +4193,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     #! Runs getMultipartWireValue() for a value that is not a part of another value
     private:internal static auto getOutermostMultipartWireValue(string name, auto value,
             AbstractDataProviderType type) {
-        return ValueCheckBudget::run(value, auto sub () {
+        return (Priv::check_access ?? Priv::get_check_access()).run(value, auto sub () {
             return OperationObject::getMultipartWireValue(name, value, type);
         });
     }
@@ -4206,7 +4209,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     */
     static auto getMultipartWireValue(string name, auto value, AbstractDataProviderType type) {
         if (type instanceof QoreUnionDataType) {
-            *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+            *ValueCheckAccess budget = (Priv::check_access ?? Priv::get_check_access()).getCurrent();
             if (!budget) {
                 return OperationObject::getOutermostMultipartWireValue(name, value, type);
             }
@@ -6455,9 +6458,11 @@ public class OpenApi3HashDataType inherits HashDataType {
         return result;
     }
 
-    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    #! Checks a value that is not a part of another value; see ValueCheckAccess::run()
     private:internal auto acceptsOutermostValue(auto value) {
-        return ValueCheckBudget::run(value, auto sub () { return OpenApi3HashDataType::acceptsValue(value); });
+        return (Priv::check_access ?? Priv::get_check_access()).run(value, auto sub () {
+            return OpenApi3HashDataType::acceptsValue(value);
+        });
     }
 
     #! Validates the value against the schema including composition rules
@@ -6468,7 +6473,7 @@ public class OpenApi3HashDataType inherits HashDataType {
         @throw TYPE-VALUE-ERROR if the value does not match the schema
     */
     auto acceptsValue(auto input_value) {
-        if (!ValueCheckBudget::isInProgress()) {
+        if (!(Priv::check_access ?? Priv::get_check_access()).isInProgress()) {
             return acceptsOutermostValue(input_value);
         }
 
@@ -6946,9 +6951,11 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
             (map $1.getName(), getUnionTypes()).join(", "));
     }
 
-    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    #! Checks a value that is not a part of another value; see ValueCheckAccess::run()
     private:internal auto acceptsOutermostValue(auto value) {
-        return ValueCheckBudget::run(value, auto sub () { return OpenApi3UnionDataType::acceptsValue(value); });
+        return (Priv::check_access ?? Priv::get_check_access()).run(value, auto sub () {
+            return OpenApi3UnionDataType::acceptsValue(value);
+        });
     }
 
     #! Returns the value if the value can be assigned according to the OpenAPI composition keyword
@@ -6960,7 +6967,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         if (!exists value && isOrNothingType()) {
             return;
         }
-        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+        *ValueCheckAccess budget = (Priv::check_access ?? Priv::get_check_access()).getCurrent();
         if (!budget) {
             return acceptsOutermostValue(value);
         }
@@ -6977,7 +6984,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         on_exit budget.leave(mode);
         for (int i = 0; i < types.size(); ++i) {
             try {
-                if (mode == ValueCheckBudget::Counted) {
+                if (mode == ValueCheckAccess::Counted) {
                     budget.useAlternative(mode, start, value);
                 }
                 auto candidate = multipart_wire_types
@@ -7127,7 +7134,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                     return False;
                 }
                 if (s.items) {
-                    ValueCheckBudget::countSize(value);
+                    (Priv::check_access ?? Priv::get_check_access()).countSize(value);
                     foreach auto element in (value) {
                         if (!OpenApi3UnionDataType::branchMatchesShape(s.items, element)) {
                             return False;
@@ -8922,7 +8929,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     #! Runs check() for a value that is not a part of another value and returns the normalized value
     private:internal auto getCheckedOutermostValue(bool serialize, bool request, string path, string method,
             string name, auto value) {
-        return ValueCheckBudget::run(value, auto sub () {
+        return (Priv::check_access ?? Priv::get_check_access()).run(value, auto sub () {
             SchemaObject::check(serialize, request, path, method, name, \value);
             return value;
         });
@@ -8941,8 +8948,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     */
     check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
         # the check of a single value has no other checks in it, if there is no composition
-        if (!ValueCheckBudget::countCheck(value) && (allOf || oneOf || anyOf || value.typeCode() == NT_HASH
-            || value.typeCode() == NT_LIST)) {
+        if (!(Priv::check_access ?? Priv::get_check_access()).countCheck(value)
+            && (allOf || oneOf || anyOf || value.typeCode() == NT_HASH || value.typeCode() == NT_LIST)) {
             value = getCheckedOutermostValue(serialize, request, path, method, name, value);
             return;
         }
@@ -8970,7 +8977,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Object compositions are checked with their merged property context in checkIntern().
         # Scalar and array alternatives must also enforce their own bounds and enum constraints.
         if ((allOf || oneOf || anyOf) && value.typeCode() != NT_HASH) {
-            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+            ValueCheckAccess budget = cast<ValueCheckAccess>(
+                (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             if (allOf) {
                 # the elements of a list are checked by each member and by this schema, so the checks of the members are
                 # counted like those of alternatives
@@ -8978,7 +8986,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 int start = budget.enter(mode);
                 on_exit budget.leave(mode);
                 foreach SchemaObject member in (allOf) {
-                    if (mode == ValueCheckBudget::Counted) {
+                    if (mode == ValueCheckAccess::Counted) {
                         budget.useAlternative(mode, start, value);
                     }
                     member.check(serialize, request, path, method, name, \value);
@@ -8995,7 +9003,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 int start = budget.enter(mode);
                 on_exit budget.leave(mode);
                 foreach SchemaObject member in (branches) {
-                    if (mode == ValueCheckBudget::Counted) {
+                    if (mode == ValueCheckAccess::Counted) {
                         budget.useAlternative(mode, start, value);
                     }
                     if (!SchemaObject::matchesScalarBranch(member, value)) {
@@ -9266,7 +9274,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # check "oneOf" schemas, if any - value must match exactly one schema
         if (oneOf) {
-            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+            ValueCheckAccess budget = cast<ValueCheckAccess>(
+                (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             int matches = 0;
             list<string> matched_schemas;
             # the properties are checked again by the schema that has this one in its "allOf"
@@ -9309,7 +9318,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # check "anyOf" schemas, if any - value must match at least one schema
         if (anyOf) {
-            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+            ValueCheckAccess budget = cast<ValueCheckAccess>(
+                (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             bool matched = False;
             # the properties are checked again by the schema that has this one in its "allOf"
             int mode = budget.getMode(value, !no_check_others && hasOneCheck());
@@ -9342,7 +9352,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # check "not" schema, if any - value must NOT match the schema
         if (notSchema) {
-            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+            ValueCheckAccess budget = cast<ValueCheckAccess>(
+                (Priv::check_access ?? Priv::get_check_access()).getCurrent());
             int mode = budget.getMode(value);
             int start = budget.enter(mode);
             on_exit budget.leave(mode);
@@ -9899,6 +9910,38 @@ public class ScopesObject inherits ObjectBase {
 
 # private namespace for internal definitions
 namespace Priv {
+    #! The access to the count of the checks of a value, for the code of this module only (see get_check_access())
+    our *ValueCheckAccess shared_check_access;
+
+    #! The same object for the checks in this thread, as a global variable is read with a lock
+    thread_local *ValueCheckAccess check_access;
+
+    #! Returns the access to the count of the checks of a value
+    /** It is taken when the module is initialized.  If the DataProvider module could not tell then that this is a
+        module of its library (as it was loaded by its path), it is taken at the first check of a value, or that check
+        fails: no value is checked without the limit.
+
+        @throw VALUE-CHECK-ACCESS-ERROR this module may not have it, as restricted code loaded it from another place
+    */
+    ValueCheckAccess sub get_check_access() {
+        ValueCheckAccess access = shared_check_access ?? ValueCheckAccess::get();
+        shared_check_access = access;
+        check_access = access;
+        return access;
+    }
+
+    #! Takes the access to the count of the checks of a value in the initialization of the module, if possible
+    sub init_check_access() {
+        try {
+            get_check_access();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "VALUE-CHECK-ACCESS-ERROR") {
+                rethrow;
+            }
+            # the first check of a value tries it again and reports the error
+        }
+    }
+
     #! Per-traversal mutable memo; avoids repeatedly filtering a large hash through nested typed references
     class OpenApi3ResponseCopyContext {
         public { hash<string, AbstractDataProviderType> copies = {}; }

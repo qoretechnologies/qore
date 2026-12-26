@@ -108,8 +108,8 @@ class JsonSseHandler inherits ServerSentEventHandler {
 }
 
 #! A validator whose check of each message reaches the limit of the checks at once
-/** The checks are counted in one step and not made, as a test that waits for them would depend on the speed of the
-    machine; AsyncApiCheckLimit.qtest tests the messages that reach the limit
+/** The checks are not made, as a test that waits for them would depend on the speed of the machine;
+    AsyncApiCheckLimit.qtest tests the messages that reach the limit
 */
 class CheckLimitSchema inherits AsyncApi::AsyncApi3Schema {
     constructor() : AsyncApi::AsyncApi3Schema("", {
@@ -119,12 +119,10 @@ class CheckLimitSchema inherits AsyncApi::AsyncApi3Schema {
     }
 
     validateIncomingMessage(string channel, reference<auto> msg, hash<auto> headers) {
-        ValueCheckBudget::run(msg, any sub () {
-            ValueCheckBudget budget = ValueCheckBudget::getCurrent();
-            budget.enter(ValueCheckBudget::Counted);
-            # more checks than any message can have
-            budget.use(MAXINT / 2);
-        });
+        # the error of the DataProvider module, as only the modules that count the checks can raise it there
+        throw "SCHEMA-CHECK-LIMIT-ERROR", "the check of the value was ended before it was known if the value is valid, "
+            "as it needs more than 5100 checks in the alternatives of its type, the limit for 1 list elements and hash "
+            "members";
     }
 }
 

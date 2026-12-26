@@ -1,0 +1,416 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires DataProvider
+%requires Util
+%requires FsUtil
+%requires json
+
+%exec-class ValueCheckAccessTest
+
+#! A type that runs code in its check
+class CallType inherits QoreDataType {
+    private {
+        code call;
+    }
+
+    constructor(code call) : QoreDataType(IntType) {
+        self.call = call;
+    }
+
+    auto acceptsValue(auto value) {
+        call(value);
+        return value;
+    }
+}
+
+#! An object whose methods have the names of those that tell the kind and size of a list
+class ListLikeObject {
+    public {
+        int count;
+    }
+
+    constructor(int count) {
+        self.count = count;
+    }
+
+    int typeCode() {
+        return NT_LIST;
+    }
+
+    int size() {
+        return count;
+    }
+}
+
+class ValueCheckAccessTest inherits QUnit::Test {
+    private {
+        const Limit = "SCHEMA-CHECK-LIMIT-ERROR";
+
+        const TenantOptions = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_NO_FILESYSTEM | PO_NO_NETWORK
+            | PO_NO_PROCESS_CONTROL | PO_NO_THREAD_CONTROL;
+
+        AbstractDataProviderType int_type = AbstractDataProviderTypeMap."int";
+        AbstractDataProviderType string_type = AbstractDataProviderTypeMap."string";
+    }
+
+    constructor() : Test("ValueCheckAccess", "1.0", \ARGV) {
+        # this case must be the first: no check was made in the process, and the schema modules are not loaded
+        addTestCase("restricted code makes the first check with a schema module", \firstCheckTest());
+        addTestCase("restricted code can leave no check in progress", \leftCheckTest());
+        addTestCase("the count is given only to the modules that need it", \accessTest());
+        addTestCase("a check that ends with an error leaves nothing behind", \endedTest());
+        addTestCase("restricted code in a check counts for the value that is checked", \callbackTest());
+        addTestCase("the methods of an object in a value do not change the count", \objectTest());
+        addTestCase("a check in another thread has a count of its own", \threadTest());
+        set_return_value(main());
+    }
+
+    private string check(AbstractDataProviderType type, auto value) {
+        try {
+            type.acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    #! Returns the errors of four checks of valid values in this thread
+    /** @param records the number of records in a list, whose check makes at least 4 checks in alternatives for each
+    */
+    private list<string> refused(int records = 20) {
+        HashDataType pair("pair");
+        pair.addField(new QoreDataField("a", "a", IntType));
+        pair.addField(new QoreDataField("b", "b", IntType));
+        QoreUnionDataType union((int_type, string_type));
+        HashDataType record("record");
+        record.addField(new QoreDataField("a", "a", union));
+        ListDataType list_type("records", new QoreUnionDataType((string_type, record)));
+        list<auto!> l = ();
+        for (int i = 0; i < records; ++i) {
+            push l, {"a": i};
+        }
+        list<auto> checks = ((pair, {"a": 1, "b": 2}), (union, "x"), (list_type, l), (pair, {"a": 1, "b": 2}));
+        list<string> rv = ();
+        foreach list<auto> i in (checks) {
+            string err = check(i[0], i[1]);
+            if (err != "ok") {
+                push rv, i[0].getName() + ": " + err;
+            }
+        }
+        return rv;
+    }
+
+    #! Runs code in a restricted Program; returns "ok" or the error
+    private string runTenant(string src) {
+        Program p(TenantOptions);
+        try {
+            p.parse("%requires DataProvider\n" + src, "tenant");
+            p.callFunction("run");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "ok";
+    }
+
+    #! The schema modules get the access also if restricted code loads them and makes the first check
+    private firstCheckTest() {
+        foreach string mod in (("OpenApi3", "AsyncApi")) {
+            if (get_module_hash(){mod}) {
+                testSkip(mod + " is loaded already");
+            }
+        }
+        # five alternatives in each level, whose innermost value is refused
+        hash<auto!> schemas = {"s6": {"type": "string"}};
+        hash<auto!> value = {"n": 1};
+        for (int i = 5; i >= 0; --i) {
+            hash<auto> alternative = {
+                "type": "object",
+                "properties": {"n": {"$ref": "#/components/schemas/s" + (i + 1)}},
+            };
+            schemas{"s" + i} = {"anyOf": (map alternative, xrange(1, 5))};
+            if (i) {
+                hash<auto!> outer = {};
+                outer.n = value;
+                value = outer;
+            }
+        }
+        hash<string, string> docs = {
+            "OpenApi3": make_json({
+                "openapi": "3.1.0", "info": {"title": "t", "version": "1"}, "paths": {},
+                "components": {"schemas": schemas},
+            }),
+            "AsyncApi": make_json({
+                "asyncapi": "3.0.0", "info": {"title": "t", "version": "1"},
+                "channels": {"c": {"address": "c", "messages": {
+                    "m": {"payload": {"$ref": "#/components/schemas/s0"}},
+                }}},
+                "operations": {"in": {"action": "receive", "channel": {"$ref": "#/channels/c"}}},
+                "components": {"schemas": schemas},
+            }),
+        };
+        hash<string, string> calls = {
+            "OpenApi3": "OpenApi3Schema s = OpenApi3Loader::fromString(doc, True);\n"
+                "    auto v = value; s.components.schemas.s0.check(True, True, \"/\", \"post\", \"v\", \\v);",
+            "AsyncApi": "AsyncApi3Schema s = AsyncApi3Loader::fromString(doc, True);\n"
+                "    auto v = value; s.validateIncomingMessage(\"c\", \\v, {});",
+        };
+        foreach hash<auto> i in (docs.pairIterator()) {
+            Program p(TenantOptions);
+            p.parse(sprintf("%%requires %s\nstring sub run(string doc, auto value) {\n    try {\n    %s\n"
+                "    } catch (hash<ExceptionInfo> ex) { return ex.err; }\n    return \"ok\";\n}\n", i.key,
+                calls{i.key}), "first");
+            assertEq(Limit, p.callFunction("run", i.value, value), i.key);
+            assertEq((), refused(), "after: " + i.key);
+        }
+    }
+
+    private leftCheckTest() {
+        hash<string, string> sources = {
+            "a check that is not ended": "sub run() { ValueCheckBudget::begin(1); }",
+            "a count that is used up": "sub run() {\n"
+                "    ValueCheckBudget::begin(1);\n"
+                "    ValueCheckBudget b = ValueCheckBudget::getCurrent();\n"
+                "    b.enter(ValueCheckBudget::Counted);\n"
+                "    try { b.use(1000000); } catch (hash<ExceptionInfo> ex) {}\n"
+                "}",
+            "a budget that is kept": "sub run() {\n"
+                "    *ValueCheckBudget b;\n"
+                "    ValueCheckBudget::run(1, sub () { b = ValueCheckBudget::getCurrent(); });\n"
+                "    b.enter(ValueCheckBudget::Counted);\n"
+                "    try { b.use(1000000); } catch (hash<ExceptionInfo> ex) {}\n"
+                "}",
+            "the state by its name": "sub run() { DataProvider::Priv::alternatives = 1; }",
+            "the class by its name": "sub run() { DataProvider::Priv::ValueCheckBudget::begin(1); }",
+        };
+        assertEq((), refused(1500));
+        foreach hash<auto> i in (sources.pairIterator()) {
+            string err = runTenant(i.value);
+            # a state that is left behind also fails the next rows
+            assertEq((), refused(1500), "after: " + i.key);
+            assertEq("PARSE-EXCEPTION", err, i.key);
+        }
+    }
+
+    private accessTest() {
+        # the host's own code does not get it either
+        assertThrows("VALUE-CHECK-ACCESS-ERROR", sub () { ValueCheckAccess::get(); });
+        hash<string, list<string>> sources = {
+            "a call": ("VALUE-CHECK-ACCESS-ERROR",
+                "sub run() { ValueCheckAccess::get(); }"),
+            "a call reference": ("VALUE-CHECK-ACCESS-ERROR",
+                "sub run() { code c = \\ValueCheckAccess::get(); c(); }"),
+            "the constructor": ("PARSE-TYPE-ERROR",
+                "sub run() { new ValueCheckAccess(); }"),
+            "a derived class": ("PARSE-EXCEPTION",
+                "class C inherits ValueCheckAccess {}\nsub run() { new C(); }"),
+            "reflection: the class": ("REFLECTION-ACCESS-ERROR",
+                "%requires reflection\n"
+                "sub run() { Class::forName(\"::DataProvider::ValueCheckAccess\").newObject(); }"),
+            "reflection: the state": ("UNKNOWN-CLASS",
+                "%requires reflection\n"
+                "sub run() { Class::forName(\"::DataProvider::Priv::ValueCheckBudget\"); }"),
+            "a module's variable": ("PARSE-EXCEPTION",
+                "%requires OpenApi3\nsub run() { OpenApi3::Priv::shared_check_access.enter(2); }"),
+            "a module's function": ("PARSE-EXCEPTION",
+                "%requires OpenApi3\nsub run() { OpenApi3::Priv::get_check_access().enter(2); }"),
+            "a module's variable (AsyncApi)": ("PARSE-EXCEPTION",
+                "%requires AsyncApi\nsub run() { Priv::shared_check_access.enter(2); }"),
+            "a module's function (AsyncApi)": ("PARSE-EXCEPTION",
+                "%requires AsyncApi\nsub run() { Priv::get_check_access().enter(2); }"),
+        };
+        foreach hash<auto> i in (sources.pairIterator()) {
+            assertEq(i.value[0], runTenant(i.value[1]), i.key);
+            assertEq((), refused(), "after: " + i.key);
+        }
+
+        # the members of the public classes of the module that restricted code can derive from have no access object
+        Program p(TenantOptions);
+        p.parse("%requires OpenApi3\nclass S inherits OpenApi3::SchemaObject {\n"
+            "    constructor(hash<auto> oh, OpenApi3::OpenApi3Schema s)\n"
+            "        : SchemaObject(\"s\", oh, s, NOTHING, NOTHING, NOTHING, NOTHING, {}) {}\n"
+            "    list<string> held() { return map $1.key, self.pairIterator(),\n"
+            "        $1.value.typeCode() == NT_OBJECT && $1.value.className() =~ /ValueCheck/; }\n}\n"
+            "list<string> sub run() {\n"
+            "    OpenApi3Schema s = OpenApi3Loader::fromString(\"{\\\"openapi\\\": \\\"3.1.0\\\", \\\"info\\\": "
+            "{\\\"title\\\": \\\"t\\\", \\\"version\\\": \\\"1\\\"}, \\\"paths\\\": {}}\", True);\n"
+            "    S o({\"anyOf\": ({\"type\": \"string\"}, {\"type\": \"integer\"})}, s);\n"
+            "    auto v = (1, 2); try { o.check(True, True, \"/\", \"post\", \"v\", \\v); }"
+            " catch (hash<ExceptionInfo> ex) {}\n"
+            "    return o.held();\n}\n", "derived");
+        assertEq((), p.callFunction("run"));
+
+        # a module with the name of one of the modules gets it only if trusted code loads it
+        string path = get_script_dir() + "/ValueCheckAccess/OpenApi3.qm";
+        hash<string, int> loaders = {
+            "host": PO_NEW_STYLE,
+            "restricted": PO_NEW_STYLE | PO_NO_NETWORK | PO_NO_PROCESS_CONTROL,
+        };
+        foreach hash<auto> i in (loaders.pairIterator()) {
+            hash<auto> rv = runLoader(path, i.value);
+            assertEq(i.key == "host" ? "ok" : "VALUE-CHECK-ACCESS-ERROR", rv.err, i.key + ": " + rv.desc);
+        }
+        assertEq((), refused());
+    }
+
+    #! Loads the test module by its path in a process of its own, as OpenApi3 is loaded in this one
+    private hash<auto> runLoader(string path, int options) {
+        string src = sprintf("%%modern\n%%prepend-module-path %y\n%%requires json\n%%requires DataProvider\n"
+            "hash<auto> rv = {\"err\": \"ok\", \"desc\": \"\"};\n"
+            "Program p(%d);\ntry {\n    p.loadModule(%y);\n"
+            "    p.parse(\"sub run() { get_test_check_access(); }\", \"p\");\n    p.callFunction(\"run\");\n"
+            "} catch (hash<ExceptionInfo> ex) {\n    rv = {\"err\": ex.err, \"desc\": ex.desc};\n}\n"
+            "print(\"\\nresult: \" + make_json(rv));\n",
+            get_script_dir() + "/../../../../qlib", options, path);
+        TmpDir tmp("value-check-access-");
+        string file = tmp.path + "/loader.q";
+        {
+            File f();
+            f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write(src);
+        }
+        string out = backquote(sprintf("%s %s", TestInterpreter::qore_interpreter(), file));
+        *string line = (out =~ x/result: (.*)$/)[0];
+        return line ? parse_json(line) : {"err": "no result", "desc": out};
+    }
+
+    private endedTest() {
+        hash<string, code> ends = {
+            "TEST-ERROR": sub () { throw "TEST-ERROR", "ended"; },
+            "STACK-LIMIT-EXCEEDED": sub () { throw "STACK-LIMIT-EXCEEDED", "ended"; },
+            "THREAD-CANCELLED": sub () {
+                # the end of the sleep raises the error
+                sleep(60s);
+            },
+        };
+        foreach hash<auto> i in (ends.pairIterator()) {
+            Counter started(1);
+            CallType call(sub (auto v) {
+                started.dec();
+                i.value();
+            });
+            HashDataType others("others");
+            others.setDefaultOtherFieldType(call);
+            hash<string, list<auto>> types = {
+                "union": (new QoreUnionDataType((call, call)), (1,)),
+                "list": (new ListDataType("list", call), (1,)),
+                "soft list": (new SoftListDataType(call), 1),
+                "undeclared field": (others, {"a": 1}),
+            };
+            foreach hash<auto> t in (types.pairIterator()) {
+                started = new Counter(1);
+                Queue q();
+                int tid = background sub () {
+                    string err = check(t.value[0], t.value[1]);
+                    # a cancelled thread can do nothing else, but the state is that of the thread
+                    if (i.key != "THREAD-CANCELLED") {
+                        q.push((err, refused()));
+                        return;
+                    }
+                    defer_thread_cancel(sub () { q.push((err, refused())); });
+                }();
+                if (i.key == "THREAD-CANCELLED") {
+                    started.waitForZero();
+                    cancel_thread(tid);
+                }
+                list<auto> rv = q.get();
+                # a union and the field of a hash report another error of their type as a refused value
+                assertEq(i.key == "TEST-ERROR" && (t.key == "union" || t.key == "undeclared field")
+                    ? "TYPE-VALUE-ERROR" : i.key, rv[0],
+                    t.key + ", " + i.key);
+                assertEq((), rv[1], "after: " + t.key + ", " + i.key);
+            }
+        }
+    }
+
+    private callbackTest() {
+        Program p(TenantOptions);
+        p.parse("%requires DataProvider\n"
+            "sub use_up() {\n"
+            "    ListDataType t(\"l\", new QoreUnionDataType((AbstractDataProviderTypeMap.\"string\", "
+            "AbstractDataProviderTypeMap.\"int\")));\n"
+            "    list<auto> l = map $1, xrange(1, 100);\n"
+            "    for (int i = 0; i < 200; ++i) { t.acceptsValue(l); }\n"
+            "}\n", "callback");
+        CallType call(sub (auto v) { p.callFunction("use_up"); });
+        QoreUnionDataType union((call, string_type));
+        assertEq(Limit, check(union, (1,)), "the value in whose check the code runs");
+        assertEq((), refused());
+        # outside of a check, each of its checks has a count of its own
+        assertEq(NOTHING, p.callFunction("use_up"));
+        assertEq((), refused());
+    }
+
+    #! A value with a list-like object, or a hash with such members, is counted like one with another single value
+    private objectTest() {
+        # each level tries five alternatives, and each of them refuses the innermost value
+        AbstractDataProviderType type = int_type;
+        for (int i = 0; i < 6; ++i) {
+            HashDataType level("level");
+            level.addField(new QoreDataField("n", "the next level", type));
+            level.addField(new QoreDataField("o", "another value", AbstractDataProviderTypeMap."any"));
+            type = new QoreUnionDataType((map level, xrange(1, 6)));
+        }
+        hash<string, auto> others = {
+            "a single value": 1,
+            "a negative size": new ListLikeObject(-1000000),
+            "no size": new ListLikeObject(0),
+            "a large size": new ListLikeObject(MAXINT / 4),
+            "members with these names": {
+                "size": int sub () { return -1000000; },
+                "typeCode": int sub () { return NT_STRING; },
+                "values": list<auto> sub () { return (1,); },
+            },
+        };
+        foreach hash<auto> i in (others.pairIterator()) {
+            auto value = "x";
+            for (int l = 0; l < 6; ++l) {
+                value = {"n": value, "o": i.value};
+            }
+            # in a thread that can be cancelled, as a count that does not end would not fail the test
+            Queue q();
+            int tid = background sub () {
+                try {
+                    type.acceptsValue(value);
+                    q.push("ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.desc);
+                }
+            }();
+            string desc;
+            try {
+                desc = q.get(120s);
+            } catch (hash<ExceptionInfo> ex) {
+                cancel_thread(tid);
+                desc = "not ended";
+            }
+            # 5000 checks, and 100 for each of the members: 2 in each level, and those of the hash in each
+            int parts = 12 + (i.value instanceof hash<auto> ? 18 : 0);
+            assertRegex(sprintf("more than %d checks .* limit for %d list", 5000 + 100 * parts, parts), desc, i.key);
+        }
+        assertEq((), refused());
+    }
+
+    private threadTest() {
+        *list<string> other;
+        CallType call(sub (auto v) {
+            # nearly the whole count of the value is used
+            ListDataType t("l", new QoreUnionDataType((string_type, int_type)));
+            list<auto> l = map $1, xrange(1, 100);
+            for (int i = 0; i < 15; ++i) {
+                t.acceptsValue(l);
+            }
+            Queue q();
+            background sub () { q.push(refused()); }();
+            other = q.get();
+        });
+        assertEq("ok", check(new QoreUnionDataType((call, string_type)), (1,)));
+        assertEq((), other);
+        assertEq((), refused());
+    }
+}

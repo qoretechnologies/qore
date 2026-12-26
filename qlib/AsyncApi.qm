@@ -47,6 +47,9 @@ module AsyncApi {
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    init = sub () {
+        Priv::init_check_access();
+    };
 }
 
 /** @mainpage AsyncApi module
@@ -1344,7 +1347,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     #! Runs check() for a value that is not a part of another value and returns the normalized value
     private:internal auto getCheckedOutermostValue(bool serialize, bool request, string channel, string operation,
             string pname, auto value) {
-        return ValueCheckBudget::run(value, auto sub () {
+        return (Priv::check_access ?? Priv::get_check_access()).run(value, auto sub () {
             SchemaObject::check(serialize, request, channel, operation, pname, \value);
             return value;
         });
@@ -1401,8 +1404,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
     */
     check(bool serialize, bool request, string channel, string operation, string pname, reference<auto> value) {
         # the check of a single value has no other checks in it, if there is no composition
-        if (!ValueCheckBudget::countCheck(value) && (allOf || oneOf || anyOf || notSchema
-            || value.typeCode() == NT_HASH || value.typeCode() == NT_LIST)) {
+        if (!(Priv::check_access ?? Priv::get_check_access()).countCheck(value)
+            && (allOf || oneOf || anyOf || notSchema || value.typeCode() == NT_HASH
+                || value.typeCode() == NT_LIST)) {
             value = getCheckedOutermostValue(serialize, request, channel, operation, pname, value);
             return;
         }
@@ -1417,11 +1421,11 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must equal %y; got: %y", pname, constValue, value);
         }
 
-        *ValueCheckBudget budget;
-        int mode = ValueCheckBudget::NotCounted;
+        *ValueCheckAccess budget;
+        int mode = ValueCheckAccess::NotCounted;
         int start = 0;
         if (allOf || oneOf || anyOf || notSchema) {
-            budget = ValueCheckBudget::getCurrent();
+            budget = (Priv::check_access ?? Priv::get_check_access()).getCurrent();
             if (checks_parts_again ?? checksPartsAgain()) {
                 mode = budget.getMode(value);
                 start = budget.enter(mode);
@@ -1434,7 +1438,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         # Handle allOf - must match all schemas
         if (allOf) {
             foreach SchemaObject schema in (allOf) {
-                if (mode == ValueCheckBudget::Counted) {
+                if (mode == ValueCheckAccess::Counted) {
                     budget.useAlternative(mode, start, value);
                 }
                 schema.check(serialize, request, channel, operation, pname, \value);
@@ -1445,7 +1449,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (oneOf) {
             int matches = 0;
             foreach SchemaObject schema in (oneOf) {
-                if (mode == ValueCheckBudget::Counted) {
+                if (mode == ValueCheckAccess::Counted) {
                     budget.useAlternative(mode, start, value);
                 }
                 if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
@@ -1474,7 +1478,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         if (anyOf) {
             bool matched = False;
             foreach SchemaObject schema in (anyOf) {
-                if (mode == ValueCheckBudget::Counted) {
+                if (mode == ValueCheckAccess::Counted) {
                     budget.useAlternative(mode, start, value);
                 }
                 if (value.typeCode() == NT_HASH && schema.excludesObject(value)) {
@@ -1499,7 +1503,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Handle not - must NOT match the schema
         if (notSchema) {
-            if (mode == ValueCheckBudget::Counted) {
+            if (mode == ValueCheckAccess::Counted) {
                 budget.useAlternative(mode, start, value);
             }
             try {
@@ -3614,3 +3618,38 @@ public class AsyncApiSchemaGenerator {
 }
 
 } # namespace AsyncApi
+
+# private namespace for internal definitions
+namespace Priv {
+#! The access to the count of the checks of a value, for the code of this module only (see get_check_access())
+our *ValueCheckAccess shared_check_access;
+
+#! The same object for the checks in this thread, as a global variable is read with a lock
+thread_local *ValueCheckAccess check_access;
+
+#! Returns the access to the count of the checks of a value
+/** It is taken when the module is initialized.  If the DataProvider module could not tell then that this is a
+    module of its library (as it was loaded by its path), it is taken at the first check of a value, or that check
+    fails: no value is checked without the limit.
+
+    @throw VALUE-CHECK-ACCESS-ERROR this module may not have it, as restricted code loaded it from another place
+*/
+ValueCheckAccess sub get_check_access() {
+    ValueCheckAccess access = shared_check_access ?? ValueCheckAccess::get();
+    shared_check_access = access;
+    check_access = access;
+    return access;
+}
+
+#! Takes the access to the count of the checks of a value in the initialization of the module, if possible
+sub init_check_access() {
+    try {
+        get_check_access();
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err != "VALUE-CHECK-ACCESS-ERROR") {
+            rethrow;
+        }
+        # the first check of a value tries it again and reports the error
+    }
+}
+}
