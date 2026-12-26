@@ -36,7 +36,7 @@
 %requires FileLocationHandler >= 3.11
 
 module GoogleDataProvider {
-    version = "2.6";
+    version = "2.7";
     desc = "user module providing a base data provider API for Google REST cloud services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -89,7 +89,7 @@ AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchem
     - in a request, the value can be binary data or text in the base64 or base64url encoding, with or without padding
       characters; it is always sent as base64url text without padding.  Data that was read can be sent as it is.
 
-    A text that is not encoded data is refused with an error that names the member and does not show the text.
+    Responses accept only base64url text, with correct padding or none. Invalid text is refused with an error that names the member and does not show the text.
 
     @note When a result is written as JSON, a binary value is written as text in the standard base64 encoding (with
     \c "+", \c "/" and padding characters).  A reader of the JSON text decodes it once; decoding it twice can give
@@ -104,6 +104,13 @@ string mime = msg.raw.toString();
     @endcode
 
     @section googledataprovider_relnotes Release Notes
+
+    @subsection googledataprovider_v2_7 GoogleDataProvider v2.7
+    - behaviour change: remove any decoding of @ref googledataprovider_binary "binary response members", which
+      now contain decoded bytes. Requests accept binary data and either base64 alphabet and send base64url
+      (<a href="https://github.com/qoretechnologies/qore/issues/10177">issue 10177</a>)
+    - a path argument in a request takes precedence over a body member of the same name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10178">issue 10178</a>)
 
     @subsection googledataprovider_v2_6 GoogleDataProvider v2.6
     - default values in Google's Discovery documents have the types of their fields, so a boolean member that a
@@ -330,14 +337,23 @@ public class Base64UrlDataTypeBase inherits DataProvider::QoreDataType {
 
     #! Returns the value as base64url text; a missing value that the type accepts is returned as it is
     private auto getEncodedValue(auto value) {
+        if (value.typeCode() == NT_STRING) {
+            value = replace(replace(value, "+", "-"), "/", "_");
+        }
         auto rv = getBinaryValue(value);
         return rv.typeCode() == NT_BINARY ? make_base64_url_string(rv) : rv;
     }
 
-    #! Decodes base64 or base64url text
+    #! Decodes one complete base64url value
     private:internal static binary decode(string value) {
         try {
-            return parse_base64_url_string(replace(replace(value, "+", "-"), "/", "_"));
+            binary decoded = parse_base64_url_string(value);
+            # The decoder stops at the first padding character. Compare the entire input, including unused bits.
+            string canonical = make_base64_url_string(decoded);
+            if (value == canonical || (canonical.size() % 4 == 2 && value == canonical + "==")
+                    || (canonical.size() % 4 == 3 && value == canonical + "=")) {
+                return decoded;
+            }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "BASE64-PARSE-ERROR") {
                 rethrow;

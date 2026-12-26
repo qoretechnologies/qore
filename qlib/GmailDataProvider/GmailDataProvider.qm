@@ -31,14 +31,14 @@
 # enable all warnings
 
 %requires(reexport) DataProvider >= 3.27
-%requires(reexport) GoogleDataProvider
+%requires(reexport) GoogleDataProvider >= 2.7
 %requires(reexport) GoogleRestClient
 %requires MailMessage >= 1.5.1
 
 module GmailDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "User module providing a data provider API for Gmail REST cloud services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -758,6 +758,10 @@ module GmailDataProvider {
     data in responses and is given as binary data or as base64 or base64url text in requests; see
     @ref googledataprovider_binary.
 
+    An update uses the ID from the request or the constructor in the path only. Gmail replaces the resource
+    with the supplied values, so include every value to keep. To change individual values, use \c labels/patch
+    or \c settings/sendAs/patch.
+
     @section gmaildataprovider_factory Gmail Data Provider Factory
 
     The name of the Gmail data provider factory is <b><tt>gmail</tt></b>.
@@ -768,6 +772,14 @@ module GmailDataProvider {
 
 
     @section gmaildataprovider_relnotes Release Notes
+
+    @subsection gmaildataprovider_v1_4 GmailDataProvider v1.4
+    - behaviour change: \c raw and \c data in @ref gmaildataprovider_actions "action responses" now contain
+      decoded binary data. Remove any decoding of these values. Empty message data in a watch event now gives
+      @ref nothing instead of an empty binary value. Requests send base64url text
+      (<a href="https://github.com/qoretechnologies/qore/issues/10177">issue 10177</a>)
+    - update and patch actions accept an ID in the request and omit it from the body
+      (<a href="https://github.com/qoretechnologies/qore/issues/10178">issue 10178</a>)
 
     @subsection gmaildataprovider_v1_3 GmailDataProvider v1.3
     - the message event type of \c GmailMessageWatchDataProvider::getMessageEventType() is built as library code and

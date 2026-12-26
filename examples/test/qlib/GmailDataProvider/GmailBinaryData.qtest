@@ -70,6 +70,9 @@ public class GmailBinaryDataTest inherits QUnit::Test {
 
     constructor() : Test("Gmail binary data", "1.0") {
         addTestCase("the data in responses is decoded", \responseTest());
+        addTestCase("send response", \sendResponseTest());
+        addTestCase("modify response", \modifyResponseTest());
+        addTestCase("response alphabet and padding", \encodingTest());
         addTestCase("a message part without data", \emptyTest());
         addTestCase("the messages of list-with-metadata are decoded once", \listTest());
         addTestCase("requests send base64url text", \requestTest());
@@ -135,6 +138,32 @@ public class GmailBinaryDataTest inherits QUnit::Test {
         BinaryDataClient rest();
         rest.replies."messages/1" = GmailBinaryDataTest::getMessage(Base64Url + "==");
         checkMessage(Data, request(rest, "users/messages/get", {"id": "1"}), "padding");
+    }
+
+    sendResponseTest() {
+        BinaryDataClient rest();
+        rest.replies."messages/send" = GmailBinaryDataTest::getMessage(Base64Url);
+        checkMessage(Data, request(rest, "users/messages/send", {"raw": Base64}), "send");
+    }
+
+    modifyResponseTest() {
+        BinaryDataClient rest();
+        rest.replies."messages/1/modify" = GmailBinaryDataTest::getMessage(Base64Url);
+        checkMessage(Data, request(rest, "users/messages/modify", {"id": "1", "addLabelIds": ("x",)}), "modify");
+    }
+
+    encodingTest() {
+        BinaryDataClient rest();
+        foreach string value in (("YQ==YQ==", "YQ=", "YQ===", "YQ==.", Base64, "YQ==\n", "YR==")) {
+            rest.replies."messages/1" = {"raw": value};
+            rest.replies."messages/1/attachments/a" = {"data": value};
+            checkError("raw", value, sub () { request(rest, "users/messages/get", {"id": "1"}); }, "message");
+            checkError("data", value, sub () {
+                request(rest, "users/messages/attachments/get", {"messageId": "1", "id": "a"});
+            }, "attachment");
+        }
+        rest.replies."messages/1" = {"raw": "YWI="};
+        assertEq(binary("ab"), request(rest, "users/messages/get", {"id": "1"}).raw);
     }
 
     emptyTest() {
@@ -262,6 +291,7 @@ public class GmailBinaryDataTest inherits QUnit::Test {
         assertEq(Data, type.getField("raw").acceptsValue(Base64Url), "raw");
         AbstractDataProviderType payload = type.getField("payload").getType();
         hash<auto> body = {"size": 7, "data": Base64Url};
+        assertNothing(payload.getField("body").acceptsValue({"data": ""})."data");
         assertEq(body + {"data": Data}, payload.getField("body").acceptsValue(body), "body");
         AbstractDataProviderType part = payload.getField("parts").getType().getElementType();
         assertEq(body + {"data": Data}, part.getField("body").acceptsValue(body), "part");
@@ -295,7 +325,9 @@ public class GmailBinaryDataTest inherits QUnit::Test {
             AbstractDataProviderType out_type = output.getField(name).getType();
             AbstractDataProviderType in_type = input.getField(name).getType();
             foreach auto value in ((Data, Base64, Base64Url)) {
-                assertEq(Data, out_type.acceptsValue(value), name + " in a response");
+                if (value !== Base64) {
+                    assertEq(Data, out_type.acceptsValue(value), name + " in a response");
+                }
                 assertEq(Base64Url, in_type.acceptsValue(value), name + " in a request");
             }
         }
@@ -307,7 +339,7 @@ public class GmailBinaryDataTest inherits QUnit::Test {
         assertNothing(input.getField("required").getType().getOrNothingType().acceptsValue(NOTHING));
         assertNothing(output.getField("required").getType().getOrNothingType().acceptsValue(NOTHING));
 
-        assertEq((Data, Data), output.getField("repeated").acceptsValue((Base64Url, Base64)));
+        assertEq((Data, Data), output.getField("repeated").acceptsValue((Base64Url, Base64Url + "==")));
         assertEq((Base64Url, Base64Url), input.getField("repeated").acceptsValue((Data, Base64)));
     }
 }
