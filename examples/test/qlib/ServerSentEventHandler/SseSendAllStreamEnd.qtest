@@ -24,6 +24,7 @@ const HangGuard = 60s;
 class ErrorConnection inherits ServerSentEventConnection {
     public {
         *string error;
+        bool ended = False;
     }
 
     constructor(SseHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid)
@@ -36,6 +37,10 @@ class ErrorConnection inherits ServerSentEventConnection {
             throw error, "the send failed";
         }
         ServerSentEventConnection::send(msg);
+    }
+
+    bool isStreamOpen() {
+        return !ended && ServerSentEventConnection::isStreamOpen();
     }
 }
 
@@ -56,6 +61,10 @@ class SseSendAllStreamEndTest inherits QUnit::Test {
             addTestCase(err + " ends one client only", \testStreamEnd(), err);
         }
         addTestCase("another error of an open stream is raised", \testOtherError());
+        foreach string err in (("SSE-EVENT-ERROR", "ASYNCAPI-VALIDATION-ERROR", "SCHEMA-VALIDATION-ERROR",
+                "SCHEMA-CHECK-LIMIT-ERROR")) {
+            addTestCase(err + " is an error of the message", \testMessageError(), err);
+        }
         set_return_value(main());
     }
 
@@ -101,6 +110,15 @@ class SseSendAllStreamEndTest inherits QUnit::Test {
             assertRegex("to-all", readData(clients[0], "to-all"));
             assertRegex("to-all", readData(clients[2], "to-all"), "the client after it gets the message");
             assertEq(2, handler.getConnectionIds().size(), "the client is no longer registered");
+        });
+    }
+
+    #! an error of the message is raised also if the stream of the connection has ended
+    testMessageError(string err) {
+        run(sub (SseHandler handler, list<ErrorConnection> conns, list<Socket> clients) {
+            conns[1].error = err;
+            conns[1].ended = True;
+            assertThrows(err, \handler.sendAll(), <SseMessageInfo>{"data": "to-all"});
         });
     }
 

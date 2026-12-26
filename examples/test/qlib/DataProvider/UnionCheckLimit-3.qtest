@@ -1,0 +1,18 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%include UnionCheckLimit.qc
+
+%exec-class UnionCheckLimitPart3
+
+#! runs part 3 of 9 of the cases of UnionCheckLimitBase: one limit for a list or a hash
+class UnionCheckLimitPart3 inherits UnionCheckLimitBase {
+    constructor() : UnionCheckLimitBase("UnionCheckLimitPart3", 3) {
+    }
+}

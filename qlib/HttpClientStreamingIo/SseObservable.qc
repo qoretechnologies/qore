@@ -1040,7 +1040,8 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 validateIncomingEvent(evt_hash);
             } catch (hash<ExceptionInfo> ex) {
                 notifyClosed({
-                    "reason": ex.err == "SCHEMA-VALIDATION-ERROR" ? "validation-error" : "deserialize-error",
+                    "reason": ex.err == "SCHEMA-VALIDATION-ERROR" || ex.err == "SCHEMA-CHECK-LIMIT-ERROR"
+                        ? "validation-error" : "deserialize-error",
                     "error": ex,
                     "event": evt_hash,
                 }, id);

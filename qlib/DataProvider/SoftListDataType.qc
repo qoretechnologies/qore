@@ -93,6 +93,27 @@ public class SoftListDataType inherits ListDataType {
         # this method intentionally left blank
     }
 
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::begin()
+    private:internal auto acceptsOutermostValue(auto value) {
+        ValueCheckBudget::begin(value);
+        on_exit {
+            # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
+            remove Priv::checked_value;
+            remove Priv::check_budget;
+            Priv::alternatives = Priv::nested = Priv::checks = 0;
+            remove Priv::part_limits;
+        }
+        auto rv;
+        try {
+            rv = SoftListDataType::acceptsValue(value);
+        } catch (hash<ExceptionInfo> ex) {
+            ValueCheckBudget::finishCurrent();
+            rethrow;
+        }
+        ValueCheckBudget::finishCurrent();
+        return rv;
+    }
+
     #! returns the value if the value can be assigned to the type
     /** @param value the value to assign to the type
 
@@ -112,6 +133,10 @@ public class SoftListDataType inherits ListDataType {
         @endcode
     */
     auto acceptsValue(auto value) {
+        if (!Priv::checked_value) {
+            return acceptsOutermostValue(value);
+        }
+
         on_error rethrow $1.err, sprintf("%s (while accepting a value of type %y for type %y (%s)", $1.desc,
             value.fullType(), name, type.getName());
 
@@ -125,9 +150,16 @@ public class SoftListDataType inherits ListDataType {
                 throw "TYPE-VALUE-ERROR", sprintf("type %y requires a value", name);
             }
         }
+        *bool counting = ValueCheckBudget::countSize(value);
         string typename = value.type();
+        if (counting && typename != Type::List && ++Priv::checks > Priv::next_stop) {
+            Priv::check_budget.stop();
+        }
         auto rv = typename == Type::List
-            ? (map element_type.acceptsValue($1), value)
+            ? (counting
+                ? (map element_type.acceptsValue($1), value,
+                    ++Priv::checks <= Priv::next_stop || Priv::check_budget.stop())
+                : (map element_type.acceptsValue($1), value))
             : (element_type.acceptsValue(value),);
         checkConstraints(rv);
         return rv;

@@ -371,6 +371,34 @@ excluded from the union and make it @ref RestSchemaValidator::AbstractSchemaObje
 alternative accepts a value as it is given, in its %Qore form: a \c unix-time integer alternative accepts an integer \
 or a date, and a \c date-time string property of an object alternative a date
 
+    @subsection openapi3_check_limit Limit of the Checks in Alternatives
+
+    Each alternative of \c oneOf, \c anyOf and \c not checks the same parts of a value again, and an alternative that
+    has a composition of its own multiplies this at each level.  The checks that are made in alternatives are therefore
+    counted while a value is checked, with a limit of 5000 checks, another 100 for each of the first 10,000 list
+    elements and hash members of the value, and another 10 for each further one, up to 5,000,000 checks.  The part of
+    the value that each composition checks has a limit, too, of 5000 checks and another 100 for each of its first
+    10,000 elements and members.  A check of an array or object with 20 or more elements or properties counts as more
+    than one, one more for each 20 of them, as it looks at all of them.  Checks outside of alternatives are not
+    counted, so a long list whose elements have a schema without alternatives needs none of them.  This also applies to
+    a composition whose only other alternative is of the type \c "null", such as "array or null", in a schema that
+    declares nothing else about the parts of the value (but not to a member of an \c allOf around an object, as the
+    schema with the \c allOf checks the properties, too), and to the alternatives of a value that is no array or
+    object, such as "string or number"; those that are nested in them are counted.  The checks of the members of an \c
+    allOf around an array are counted, as the elements are checked by each member and by the schema itself; an array
+    that is only described with an \c allOf can therefore have about 900,000 elements at most, or fewer if several
+    members check them.
+
+    For example, an object with 20 properties and a \c oneOf with 10 objects needs 40 checks, if the other nine do not
+    have one of its properties that they require: 2 for each alternative and 1 for each property.  An array can therefore
+    have 100,000 of these objects, but an array that is itself checked in an alternative can have only about 23,000.
+    The data type of the schema checks each alternative with its schema and with its type, which needs about twice as
+    many checks, so an array of about 60,000 of these objects is accepted by the type.
+
+    When the limit is reached, the check ends with \c SCHEMA-CHECK-LIMIT-ERROR.  This says nothing about the value,
+    only that its check would take too long, so no other alternative is tried.  The limit is the one of the DataProvider
+    module (@ref dataprovider_check_limit), whose types report the error with this code, too.
+
     @section openapi3_security Security Requirements
 
     @ref OpenApi3::OpenApi3Schema::security stores document-level requirements as a list of hashes.
@@ -4159,6 +4187,14 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
         value = files ? checked + files : checked;
     }
 
+    #! Runs getMultipartWireValue() for a value that is not a part of another value
+    private:internal static auto getOutermostMultipartWireValue(string name, auto value,
+            AbstractDataProviderType type) {
+        return ValueCheckBudget::run(value, auto sub () {
+            return OperationObject::getMultipartWireValue(name, value, type);
+        });
+    }
+
     #! Decodes named files only at declared binary positions
     /** @param name field name used in validation errors
         @param value the multipart input, including optional upload metadata
@@ -4170,12 +4206,23 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
     */
     static auto getMultipartWireValue(string name, auto value, AbstractDataProviderType type) {
         if (type instanceof QoreUnionDataType) {
+            *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+            if (!budget) {
+                return OperationObject::getOutermostMultipartWireValue(name, value, type);
+            }
+            int mode = budget.getMode(value);
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
             foreach AbstractDataProviderType branch in (cast<QoreUnionDataType>(type).getUnionTypes()) {
+                budget.useAlternative(mode, start, value);
                 try {
                     auto wire = OperationObject::getMultipartWireValue(name, value, branch);
                     branch.acceptsValue(wire);
                     return wire;
                 } catch (hash<ExceptionInfo> ex) {
+                    if (budget.isEnded(ex.err)) {
+                        rethrow;
+                    }
                     # The full union validation reports a mismatch if no alternative accepts the value.
                 }
             }
@@ -6151,6 +6198,10 @@ public class ResponseObject inherits ObjectBase, RestSchemaValidator::AbstractRe
                 }
                 matches{content} = True;
             } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                    # it is not known if this representation accepts the value
+                    rethrow;
+                }
                 # Other representations may accept the value; aggregate validation reports an invalid body.
             }
         }
@@ -6404,6 +6455,11 @@ public class OpenApi3HashDataType inherits HashDataType {
         return result;
     }
 
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    private:internal auto acceptsOutermostValue(auto value) {
+        return ValueCheckBudget::run(value, auto sub () { return OpenApi3HashDataType::acceptsValue(value); });
+    }
+
     #! Validates the value against the schema including composition rules
     /**
         @param input_value the value to validate
@@ -6412,6 +6468,10 @@ public class OpenApi3HashDataType inherits HashDataType {
         @throw TYPE-VALUE-ERROR if the value does not match the schema
     */
     auto acceptsValue(auto input_value) {
+        if (!ValueCheckBudget::isInProgress()) {
+            return acceptsOutermostValue(input_value);
+        }
+
         # a request type has no field for a read-only property, which a request cannot give a value for, and a
         # response type none for a write-only property, which a response cannot have
         if (input_value.typeCode() == NT_HASH) {
@@ -6780,6 +6840,9 @@ public class OpenApi3TupleDataType inherits ListDataType {
         try {
             schema.check(False, for_request, "/", "POST", schema.name, \value);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR") {
+                rethrow;
+            }
             # a language error and SCHEMA-DOCUMENT-DESTROYED keep their code; see
             # AbstractDataProviderType::getValueErrorCode()
             rethrow AbstractDataProviderType::getValueErrorCode(ex.err), ex.desc, ex.arg;
@@ -6883,6 +6946,11 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
             (map $1.getName(), getUnionTypes()).join(", "));
     }
 
+    #! Checks a value that is not a part of another value; see @ref ValueCheckBudget::run()
+    private:internal auto acceptsOutermostValue(auto value) {
+        return ValueCheckBudget::run(value, auto sub () { return OpenApi3UnionDataType::acceptsValue(value); });
+    }
+
     #! Returns the value if the value can be assigned according to the OpenAPI composition keyword
     /** @param value value to validate
         @return the value accepted by the first matching alternative
@@ -6892,27 +6960,59 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         if (!exists value && isOrNothingType()) {
             return;
         }
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+        if (!budget) {
+            return acceptsOutermostValue(value);
+        }
 
         int matches = 0;
         auto first_value;
         bool have_first = False;
         *hash<ExceptionInfo> last_exception;
+        # the last alternative if it certainly refuses the value
+        *int excluded;
         list<AbstractDataProviderType> types = getUnionTypes();
+        int mode = budget.getMode(value);
+        int start = budget.enter(mode);
+        on_exit budget.leave(mode);
         for (int i = 0; i < types.size(); ++i) {
             try {
+                if (mode == ValueCheckBudget::Counted) {
+                    budget.useAlternative(mode, start, value);
+                }
                 auto candidate = multipart_wire_types
                     ? OperationObject::getMultipartWireValue("file", value, multipart_wire_types[i]) : value;
                 if (schemas && !OpenApi3UnionDataType::branchMatchesShape(schemas[i], candidate)) {
                     continue;
                 }
-                auto accepted = acceptAlternative(i, types[i], candidate, multipart_wire_types ? value : candidate);
+                # an object that the alternative certainly refuses is not checked, unless the error is needed below
+                if (schemas && !multipart_wire_types && value.typeCode() == NT_HASH
+                    && schemas[i].excludesObject(for_request, value)) {
+                    excluded = i;
+                    continue;
+                }
+                auto accepted = acceptAlternative(i, types[i], candidate, multipart_wire_types ? value : candidate,
+                    exists multipart_wire_types);
                 ++matches;
                 if (!have_first) {
                     first_value = accepted;
                     have_first = True;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    rethrow;
+                }
+                last_exception = ex;
+                remove excluded;
+            }
+        }
+
+        if (!matches && exists excluded) {
+            # no alternative accepts the value: the error of the last one is reported
+            try {
+                acceptAlternative(excluded, types[excluded], value, value, True);
+            } catch (hash<ExceptionInfo> ex) {
+                if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
                 }
                 last_exception = ex;
@@ -6954,6 +7054,8 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
         @param candidate the value as the alternative's schema validates it; for a multipart input, the wire value
         of its files
         @param given the value as the alternative's type is given it
+        @param excluding if the alternative can refuse \a candidate for a constant or an enumeration (see
+        SchemaObject::getExcludingProperty()); @ref False if the caller has made sure that it does not
 
         @return the value that the alternative accepts
 
@@ -6962,9 +7064,16 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
 
         @since OpenApi3 1.0
     */
-    private auto acceptAlternative(int i, AbstractDataProviderType type, auto candidate, auto given) {
+    private auto acceptAlternative(int i, AbstractDataProviderType type, auto candidate, auto given,
+            bool excluding) {
         if (schemas) {
             auto checked = candidate;
+            if (excluding && checked.typeCode() == NT_HASH
+                && (*string key = schemas[i].getExcludingProperty(checked))) {
+                # the error of this property is raised before the other parts of the value are checked
+                auto part = checked{key};
+                cast<SchemaObject>(schemas[i].properties{key}).check(False, for_request, "/", "POST", key, \part);
+            }
             schemas[i].check(False, for_request, "/", "POST", schemas[i].name, \checked);
         }
         try {
@@ -7018,6 +7127,7 @@ public class OpenApi3UnionDataType inherits QoreUnionDataType {
                     return False;
                 }
                 if (s.items) {
+                    ValueCheckBudget::countSize(value);
                     foreach auto element in (value) {
                         if (!OpenApi3UnionDataType::branchMatchesShape(s.items, element)) {
                             return False;
@@ -8809,6 +8919,15 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return getField(name, desc).getExampleValue();
     }
 
+    #! Runs check() for a value that is not a part of another value and returns the normalized value
+    private:internal auto getCheckedOutermostValue(bool serialize, bool request, string path, string method,
+            string name, auto value) {
+        return ValueCheckBudget::run(value, auto sub () {
+            SchemaObject::check(serialize, request, path, method, name, \value);
+            return value;
+        });
+    }
+
     #! Validates the value against the schema definition
     /** @param serialize whether to serialize the value for transport
         @param request whether this is request data
@@ -8817,8 +8936,17 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @param name the property being validated
         @param value the value to validate and normalize
         @throw SCHEMA-VALIDATION-ERROR the value violates the schema
+        @throw SCHEMA-CHECK-LIMIT-ERROR the check was ended, as it needs too many checks in the alternatives of
+        compositions; see @ref openapi3_check_limit
     */
     check(bool serialize, bool request, string path, string method, string name, reference<auto> value) {
+        # the check of a single value has no other checks in it, if there is no composition
+        if (!ValueCheckBudget::countCheck(value) && (allOf || oneOf || anyOf || value.typeCode() == NT_HASH
+            || value.typeCode() == NT_LIST)) {
+            value = getCheckedOutermostValue(serialize, request, path, method, name, value);
+            return;
+        }
+
         if (has_const && !SchemaObject::equalJsonValue(value, const_value)) {
             throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: property %y does not match its const value",
                 method.upr(), path, name);
@@ -8841,9 +8969,20 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # Object compositions are checked with their merged property context in checkIntern().
         # Scalar and array alternatives must also enforce their own bounds and enum constraints.
-        if (value.typeCode() != NT_HASH) {
-            foreach SchemaObject member in (allOf) {
-                member.check(serialize, request, path, method, name, \value);
+        if ((allOf || oneOf || anyOf) && value.typeCode() != NT_HASH) {
+            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+            if (allOf) {
+                # the elements of a list are checked by each member and by this schema, so the checks of the members are
+                # counted like those of alternatives
+                int mode = budget.getMode(value, value.typeCode() != NT_LIST && allOf.size() == 1);
+                int start = budget.enter(mode);
+                on_exit budget.leave(mode);
+                foreach SchemaObject member in (allOf) {
+                    if (mode == ValueCheckBudget::Counted) {
+                        budget.useAlternative(mode, start, value);
+                    }
+                    member.check(serialize, request, path, method, name, \value);
+                }
             }
             foreach string keyword in (("oneOf", "anyOf")) {
                 list<SchemaObject> branches = keyword == "oneOf" ? oneOf : anyOf;
@@ -8852,7 +8991,13 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 }
                 int matches = 0;
                 auto accepted;
+                int mode = budget.getMode(value, hasOneCheck());
+                int start = budget.enter(mode);
+                on_exit budget.leave(mode);
                 foreach SchemaObject member in (branches) {
+                    if (mode == ValueCheckBudget::Counted) {
+                        budget.useAlternative(mode, start, value);
+                    }
                     if (!SchemaObject::matchesScalarBranch(member, value)) {
                         continue;
                     }
@@ -8864,8 +9009,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                         }
                         ++matches;
                     } catch (hash<ExceptionInfo> ex) {
-                        # this alternative does not accept the value, unless its check failed
-                        if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                        # this alternative does not accept the value, unless its check failed or was ended
+                        if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                             rethrow;
                         }
                     }
@@ -8906,6 +9051,80 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             SchemaBase::check(serialize, request, type, wire_format, NOTHING, path, method, name, \value);
         } else {
             SchemaBase::check(serialize, request, type, wire_format, items, path, method, name, \value);
+        }
+    }
+
+    #! Returns @ref True if the parts of a value are checked only once although the schema has a composition
+    /** This is so for a composition with one alternative besides \c "null", such as "array or null", if the schema does
+        not declare the parts of the value itself; the checks are then not multiplied
+
+        @return @ref True if the parts of a value are checked only once
+
+        @since OpenApi3 1.10
+    */
+    private bool hasOneCheck() {
+        if (allOf || (oneOf && anyOf) || notSchema || items || prefix_items || properties
+            || additionalProperties instanceof SchemaObject) {
+            return False;
+        }
+        int alternatives = 0;
+        foreach SchemaObject member in (oneOf ? oneOf : anyOf) {
+            if (!member.nullType && ++alternatives > 1) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns @ref True if the check of an object as an alternative of a composition certainly refuses it
+    /** This decides nothing that checkIntern() does not decide: it finds, without checking the other parts of the
+        object, a required property that is missing or a property that names another kind of object.
+
+        @param request whether this is request data
+        @param value the object
+
+        @return @ref True if the object is certainly refused; @ref False means only that it has to be checked
+
+        @since OpenApi3 1.10
+    */
+    bool excludesObject(bool request, hash<auto> value) {
+        # a schema with a discriminator mapping passes the object on to the schema that the value names
+        if (required && !(discriminatorMapping && !oneOf && !anyOf)) {
+            foreach string key in (keys required) {
+                if (!value.hasKey(key)) {
+                    *SchemaObject prop = cast<*SchemaObject>(properties{key});
+                    if (!(request ? prop.readOnly : prop.writeOnly)) {
+                        return True;
+                    }
+                }
+            }
+        }
+        return exists getExcludingProperty(value);
+    }
+
+    #! Returns a property of an object whose constant or enumeration certainly refuses the object, if any
+    /** The property that names the kind of an object has such a constant or enumeration
+
+        @param value the object
+
+        @return the name of the property
+
+        @since OpenApi3 1.10
+    */
+    *string getExcludingProperty(hash<auto> value) {
+        if (type != "object" || (discriminatorMapping && !oneOf && !anyOf)) {
+            return;
+        }
+        foreach hash<auto> i in (value.pairIterator()) {
+            *SchemaObject prop = cast<*SchemaObject>(properties{i.key});
+            if (!prop || !exists i.value) {
+                continue;
+            }
+            if (prop.has_const ? !SchemaObject::equalJsonValue(i.value, prop.const_value)
+                : (prop.enumValues && prop.type == "string" && !prop.format && i.value.typeCode() == NT_STRING
+                    && !prop.enumValues{i.value})) {
+                return i.key;
+            }
         }
     }
 
@@ -9047,9 +9266,18 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # check "oneOf" schemas, if any - value must match exactly one schema
         if (oneOf) {
+            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
             int matches = 0;
             list<string> matched_schemas;
+            # the properties are checked again by the schema that has this one in its "allOf"
+            int mode = budget.getMode(value, !no_check_others && hasOneCheck());
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
             foreach SchemaObject schema in (oneOf) {
+                budget.useAlternative(mode, start, value);
+                if (schema.excludesObject(request, value)) {
+                    continue;
+                }
                 try {
                     hash<auto> test_value = value;
                     # the properties are checked, unlike for "allOf" above: an alternative is chosen by
@@ -9063,6 +9291,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     ++matches;
                     matched_schemas += schema.name;
                 } catch (hash<ExceptionInfo> ex) {
+                    if (budget.isEnded(ex.err)) {
+                        rethrow;
+                    }
                     # schema didn't match, continue
                 }
             }
@@ -9078,8 +9309,17 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # check "anyOf" schemas, if any - value must match at least one schema
         if (anyOf) {
+            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
             bool matched = False;
+            # the properties are checked again by the schema that has this one in its "allOf"
+            int mode = budget.getMode(value, !no_check_others && hasOneCheck());
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
             foreach SchemaObject schema in (anyOf) {
+                budget.useAlternative(mode, start, value);
+                if (schema.excludesObject(request, value)) {
+                    continue;
+                }
                 try {
                     hash<auto> test_value = value;
                     # the properties are checked, for the same reason as "oneOf" above
@@ -9088,6 +9328,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     matched = True;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
+                    if (budget.isEnded(ex.err)) {
+                        rethrow;
+                    }
                     # schema didn't match, continue
                 }
             }
@@ -9099,7 +9342,12 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
 
         # check "not" schema, if any - value must NOT match the schema
         if (notSchema) {
+            ValueCheckBudget budget = cast<ValueCheckBudget>(ValueCheckBudget::getCurrent());
+            int mode = budget.getMode(value);
+            int start = budget.enter(mode);
+            on_exit budget.leave(mode);
             try {
+                budget.useAlternative(mode, start, value);
                 hash<auto> test_value = value;
                 notSchema.checkIntern(serialize, request, notSchema.type ?? type, NOTHING, path, method, name, v,
                     \test_value, NOTHING, True);
@@ -9107,7 +9355,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("%s %s: value for %y must not match the 'not' schema",
                     method.upr(), path, name);
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "SCHEMA-VALIDATION-ERROR" && ex.desc !~ /must not match/) {
+                if (!budget.isUsedUp() && ex.err == "SCHEMA-VALIDATION-ERROR" && ex.desc !~ /must not match/) {
                     # good - the value didn't match the "not" schema
                 } else {
                     rethrow;

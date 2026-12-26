@@ -365,12 +365,17 @@ auto v = t.getDefaultValue();
 
         @throw STACK-LIMIT-EXCEEDED the stack was exhausted while the default value was checked
         @throw THREAD-CANCELLED the thread was cancelled while the default value was checked
+        @throw PROGRAM-INTERRUPTED the Program was interrupted while the default value was checked
+        @throw SANDBOX-TIMEOUT a time limit of a sandbox was reached while the default value was checked
+        @throw SANDBOX-MEMORY-LIMIT the memory limit of a sandbox was reached while the default value was checked
+        @throw SCHEMA-CHECK-LIMIT-ERROR the default value was read in the check of another value, which reached its
+        limit; see @ref dataprovider_check_limit
 
         @note The default value is checked against the type when it is first read, and the result is kept for every
-        caller of the type: a default value that the type refuses is removed.  A check that fails in the context of
-        its caller (see the exceptions above) is not kept, and neither is a failed check by a caller that a sandbox
-        governs, which gets no default value from that call, as its sandbox can deny something to the code of the
-        type (qore#7734)
+        caller of the type: a default value that the type refuses, or whose own check reaches the limit, is removed.  A
+        check that fails in the context of its caller (see the exceptions above) is not kept, and neither is a failed
+        check by a caller that a sandbox governs, which gets no default value from that call, as its sandbox can deny
+        something to the code of the type (qore#7734)
     */
     *hash<auto> getDefaultValue() {
         if (default_value && default_value_needs_check) {
@@ -423,9 +428,58 @@ auto v = t.getDefaultValue();
     }
 
     #! Returns True if the error raised by the check of the default value means that the check failed in the context
-    #! of its caller, whatever the value: an exhausted stack or a cancelled thread; see getDefaultValue()
+    #! of its caller, whatever the value: the work of the thread was ended, or the limit of the check of another
+    #! value that is in progress in this thread; see getDefaultValue()
     private:internal static bool isContextError(string err) {
-        return err == "STACK-LIMIT-EXCEEDED" || err == "THREAD-CANCELLED";
+        if (AbstractDataProviderType::isCheckEnded(err)) {
+            return True;
+        }
+        # the check of the default value is counted in the check in progress, if any, with whatever error it ends
+        *ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+        return budget && budget.isUsedUp();
+    }
+
+    #! Checks the fields that are not declared; see @ref ValueCheckBudget::begin()
+    private:internal hash<auto> acceptsOutermostOtherFields(hash<auto> others) {
+        ValueCheckBudget::begin(others);
+        on_exit {
+            # inline, as a call can fail at the stack limit, which can also have left the counts of the unions too high
+            remove Priv::checked_value;
+            remove Priv::check_budget;
+            Priv::alternatives = Priv::nested = Priv::checks = 0;
+            remove Priv::part_limits;
+        }
+        hash<auto> rv;
+        try {
+            rv = acceptsOtherFields(others, False);
+        } catch (hash<ExceptionInfo> ex) {
+            ValueCheckBudget::finishCurrent();
+            rethrow;
+        }
+        ValueCheckBudget::finishCurrent();
+        return rv;
+    }
+
+    #! Checks the fields that are not declared with the type for them
+    /** @param others the fields
+        @param counting if the checks are counted
+
+        @return the fields with the accepted values
+    */
+    private:internal hash<auto> acceptsOtherFields(hash<auto> others, bool counting) {
+        hash<auto> rv = {};
+        foreach hash<auto> i in (others.pairIterator()) {
+            if (counting && ++Priv::checks > Priv::next_stop) {
+                Priv::check_budget.stop();
+            }
+            try {
+                rv{i.key} = default_other_field_type.acceptsValue(i.value);
+            } catch (hash<ExceptionInfo> ex) {
+                rethrow AbstractDataProviderType::getRefusalErrorCode(ex.err, exists i.value),
+                    sprintf("Error in type %y default field %y: %s: %s", getName(), i.key, ex.err, ex.desc);
+            }
+        }
+        return rv;
     }
 
     #! Returns the value if the value can be assigned to the type
@@ -457,6 +511,15 @@ auto v = t.getDefaultValue();
             return;
         }
         *hash<auto> value_copy = value;
+        # the fields are counted when they are checked, if this is the check of an alternative of a union: an
+        # alternative that refuses the value at its first field does not check the others
+        bool counting = False;
+        if (Priv::alternatives) {
+            counting = True;
+            if ((Priv::checks += value.size() / Priv::PartsPerCheck) > Priv::next_stop) {
+                Priv::check_budget.stop();
+            }
+        }
         # check fields if any are defined
         foreach AbstractDataField field in (fields.iterator()) {
             string key = field.getName();
@@ -474,6 +537,9 @@ auto v = t.getDefaultValue();
                         getName(), key);
                 }
             }
+            if (counting && ++Priv::checks > Priv::next_stop) {
+                Priv::check_budget.stop();
+            }
             try {
                 value{key} = field.acceptsValue(val);
             } catch (hash<ExceptionInfo> ex) {
@@ -488,15 +554,10 @@ auto v = t.getDefaultValue();
         if (value_copy) {
             if (default_other_field_type) {
                 if (has_default_other_field_type) {
-                    foreach hash<auto> i in (value_copy.pairIterator()) {
-                        try {
-                            value{i.key} = default_other_field_type.acceptsValue(i.value);
-                        } catch (hash<ExceptionInfo> ex) {
-                            rethrow AbstractDataProviderType::getRefusalErrorCode(ex.err, exists i.value),
-                                sprintf("Error in type %y default field %y: %s: %s", getName(), i.key, ex.err,
-                                ex.desc);
-                        }
-                    }
+                    # the number of these fields depends on the value, so they have one budget
+                    value += Priv::checked_value
+                        ? acceptsOtherFields(value_copy, counting)
+                        : acceptsOutermostOtherFields(value_copy);
                 } else {
                     value += value_copy;
                 }
