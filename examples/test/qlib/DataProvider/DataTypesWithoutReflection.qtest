@@ -18,6 +18,7 @@
 %exec-class DataTypesWithoutReflectionTest
 
 enum Color { Red = 1 }
+enum Num { Three = 3, Big = 99 }
 
 #! A type of the user's own that raises an error with the code that a refused call has
 class RefusingType inherits Reflection::Type {
@@ -31,6 +32,54 @@ class RefusingType inherits Reflection::Type {
     auto acceptsValue(auto value) {
         ++calls;
         throw "INVALID-FUNCTION-ACCESS", "from the type";
+    }
+}
+
+#! A type of the host's own that overrides nothing
+class PlainOwnType inherits Reflection::Type {
+    public {
+        int calls = 0;
+    }
+
+    constructor(string name) : Type(name) {
+    }
+}
+
+#! A type of the host's own that overrides only its name
+class NamedOwnType inherits PlainOwnType {
+    constructor(string name) : PlainOwnType(name) {
+    }
+
+    string getName() {
+        return "small";
+    }
+}
+
+#! A type of the host's own that takes only numbers up to 10, or code that returns such a number
+class SmallOwnType inherits PlainOwnType {
+    constructor(string name) : PlainOwnType(name) {
+    }
+
+    auto acceptsValue(auto value) {
+        ++calls;
+        if ((value.callp() ? value() : value.toInt()) > 10) {
+            throw "RUNTIME-TYPE-ERROR", "only up to 10";
+        }
+        return value;
+    }
+}
+
+#! A type of the host's own whose optional and mandatory types have the same class
+class DerivingOwnType inherits SmallOwnType {
+    constructor(string name) : SmallOwnType(name) {
+    }
+
+    Type getOrNothingType() {
+        return new DerivingOwnType("*int");
+    }
+
+    Type getMandatoryType() {
+        return new DerivingOwnType("int");
     }
 }
 
@@ -314,6 +363,7 @@ hash<auto> sub own_types() {
         addTestCase("the types of a REST schema", sub () { compare("s_", 3); });
         addTestCase("the Program's own reflection stays refused", \ownReflectionTest());
         addTestCase("a type of the user's own converts the value", \ownTypeTest());
+        addTestCase("types of the host's own classes", \hostTypeTest());
 
         set_return_value(main());
     }
@@ -547,5 +597,90 @@ hash<auto> sub own_types() {
             assertEq(h.given, h.got, sprintf("sandbox: %y", exists po));
             assertEq("enum<Color>", h.color);
         }
+    }
+
+    #! Gives a value to a type in a Program; returns the result or the error, and the calls of the type's own method
+    private static hash<auto> convertWith(Program p, PlainOwnType own, auto value, *hash<auto> info) {
+        QoreDataType t(cast<hash<QoreTypeInfo>>({"type": own} + info));
+        try {
+            auto v = p.callFunction("convert", t, value);
+            return {"type": v.fullType(), "value": v.callp() ? v() : v, "calls": own.calls};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc, "calls": own.calls};
+        }
+    }
+
+    private hostTypeTest() {
+        const string OwnCode = "auto sub convert(DataProvider::QoreDataType t, auto v) { return t.acceptsValue(v); }";
+        Program unrestricted = makeProgram(NOTHING, OwnCode);
+        foreach hash<auto> i in (Restrictions.pairIterator()) {
+            Program p = makeProgram(i.value, OwnCode);
+            # the type's own method decides about every value, and it is called once
+            foreach auto value in ((3, 99, Num::Three, Num::Big, int sub () { return 3; }, int sub () { return 99; })) {
+                bool accepted = (value.callp() ? value() : value.toInt()) == 3;
+                string label = sprintf("%s: %s %d", i.key, value.fullType(), accepted ? 3 : 99);
+                hash<auto> h = convertWith(p, new SmallOwnType(value.callp() ? "code" : "int"), value);
+                assertEq(1, h.calls, label);
+                if (accepted) {
+                    assertEq(value.fullType(), h.type, label);
+                } else {
+                    assertEq("TYPE-VALUE-ERROR", h.err, label);
+                    assertEq("only up to 10", h.desc, label);
+                }
+            }
+            # a method that the class inherits gives what it gives without restrictions: conversions, refusals and the
+            # name of the type in the error for a value that is not one of its choices
+            foreach string type_name in (("int", "softint", "*softint", "softdate", "*int", "string", "code",
+                "softlist<string>", "auto")) {
+                foreach string cls in ("PlainOwnType", "NamedOwnType") {
+                    foreach auto value in ((3, "3", "x", 1.5, 2026-12-26Z, True, <00>, {"a": 1}, (1, "a"), NULL,
+                        NOTHING, Num::Three, int sub () { return 3; })) {
+                        foreach *hash<auto> info in ((NOTHING, {"allowed_values": (<AllowedValueInfo>{"value": 7},)})) {
+                            code make = PlainOwnType sub () {
+                                return cls == "PlainOwnType" ? new PlainOwnType(type_name)
+                                    : new NamedOwnType(type_name);
+                            };
+                            hash<auto> expected = convertWith(unrestricted, make(), value, info);
+                            hash<auto> got = convertWith(p, make(), value, info);
+                            # a refused enum value or code is refused as the member of a hash: the text differs
+                            if (value.isEnum() || value.callp()) {
+                                remove expected.desc;
+                                remove got.desc;
+                            }
+                            assertEq(expected, got, sprintf("%s: %s %s: %s, choices: %y", i.key, cls,
+                                type_name, value.fullType(), exists info));
+                        }
+                    }
+                }
+            }
+        }
+        # types that are made from a type of such a class: a copy, and the optional and the mandatory form, whose Qore type
+        # can have such a class or not
+        {
+            Program p = makeProgram(Restrictions.tenant, OwnCode);
+            foreach string how in (("copy", "optional", "mandatory")) {
+                QoreDataType t(new DerivingOwnType(how == "mandatory" ? "*int" : "int"));
+                t = how == "copy" ? t.copy() : (how == "optional" ? t.getOrNothingType() : t.getMandatoryType());
+                assertEq(Num::Three, p.callFunction("convert", t, Num::Three), how);
+                assertThrows("TYPE-VALUE-ERROR", "only up to 10", \p.callFunction(), ("convert", t, Num::Big), how);
+                QoreDataType plain(new PlainOwnType(how == "mandatory" ? "*int" : "int"));
+                plain = how == "copy" ? plain.copy()
+                    : (how == "optional" ? plain.getOrNothingType() : plain.getMandatoryType());
+                assertEq(99, p.callFunction("convert", plain, 99), how);
+                assertThrows("TYPE-VALUE-ERROR", \p.callFunction(), ("convert", plain, "x"), how);
+            }
+        }
+        # a type that is read from serialized data
+        {
+            Program p = makeProgram(Restrictions.tenant, OwnCode);
+            QoreDataType t = Serializable::deserialize(new QoreDataType(new DerivingOwnType("int")).serialize());
+            assertEq(Num::Three, p.callFunction("convert", t, Num::Three));
+            assertThrows("TYPE-VALUE-ERROR", "only up to 10", \p.callFunction(), ("convert", t, Num::Big));
+        }
+        # the choices are checked with the type's name
+        hash<auto> h = convertWith(makeProgram(Restrictions.tenant, OwnCode), new NamedOwnType("int"), 3,
+            {"allowed_values": (<AllowedValueInfo>{"value": 7},)});
+        assertEq("TYPE-VALUE-ERROR", h.err);
+        assertRegex("\"small\" does not accept value 3", h.desc);
     }
 }
