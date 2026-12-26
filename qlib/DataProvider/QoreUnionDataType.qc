@@ -375,7 +375,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     bool isAssignableFrom(AbstractDataProviderType t) {
         bool outer = Priv::open_type_comparison();
         on_exit if (outer) {
-            Priv::close_type_comparison();
+            remove Priv::type_comparison;
         }
         string pair = Priv::get_type_pair(self, t);
         *bool known = Priv::type_comparison.results{pair};
@@ -385,11 +385,21 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         # any other return refuses the pair
         bool accepted = False;
         int mark = Priv::type_comparison.accepted.size();
-        on_error Priv::forget_accepted_pairs(mark);
+        # inline here and below, as a call can fail at the stack limit
+        on_error {
+            while ((elements Priv::type_comparison.accepted) > mark) {
+                string forgotten = pop Priv::type_comparison.accepted;
+                remove Priv::type_comparison.results{forgotten};
+            }
+        }
         on_success if (accepted) {
             Priv::accept_type_pair(pair);
         } else {
-            Priv::refuse_type_pair(pair, mark);
+            while ((elements Priv::type_comparison.accepted) > mark) {
+                string forgotten = pop Priv::type_comparison.accepted;
+                remove Priv::type_comparison.results{forgotten};
+            }
+            Priv::type_comparison.results{pair} = False;
         }
         if (t instanceof QoreUnionDataType) {
             foreach AbstractDataProviderType other in (cast<QoreUnionDataType>(t).getUnionTypes()) {
@@ -420,7 +430,7 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     bool isAssignableFrom(Type t) {
         bool outer = Priv::open_type_comparison();
         on_exit if (outer) {
-            Priv::close_type_comparison();
+            remove Priv::type_comparison;
         }
         string pair = Priv::get_type_pair(self, t);
         *bool known = Priv::type_comparison.results{pair};
@@ -430,11 +440,21 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         # any other return refuses the pair
         bool accepted = False;
         int mark = Priv::type_comparison.accepted.size();
-        on_error Priv::forget_accepted_pairs(mark);
+        # inline here and below, as a call can fail at the stack limit
+        on_error {
+            while ((elements Priv::type_comparison.accepted) > mark) {
+                string forgotten = pop Priv::type_comparison.accepted;
+                remove Priv::type_comparison.results{forgotten};
+            }
+        }
         on_success if (accepted) {
             Priv::accept_type_pair(pair);
         } else {
-            Priv::refuse_type_pair(pair, mark);
+            while ((elements Priv::type_comparison.accepted) > mark) {
+                string forgotten = pop Priv::type_comparison.accepted;
+                remove Priv::type_comparison.results{forgotten};
+            }
+            Priv::type_comparison.results{pair} = False;
         }
         foreach AbstractDataProviderType type in (types) {
             if (type.isAssignableFrom(t)) {

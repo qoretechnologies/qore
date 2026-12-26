@@ -102,7 +102,7 @@ public class DataTypeGraphBuilder {
         # the examples of all fields in the table have one count
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
-            Priv::close_examples();
+            remove Priv::exmade;
         }
         # the table is only extended when every new type is described
         hash<string, hash<DataTypeInfo>> new_types = {};

@@ -915,7 +915,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         # the examples of all fields in the description have one count
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
-            Priv::close_examples();
+            remove Priv::exmade;
         }
         # to catch recursive fields
         string uh = get_object_unique_hash(self);
@@ -1965,7 +1965,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         # if the caller gives \a emap
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
-            Priv::close_examples();
+            remove Priv::exmade;
         }
         bool outermost = !exlimit;
         if (outermost) {
@@ -3094,7 +3094,8 @@ const int MaxExampleValues = 10000;
 const int MaxDescriptionExampleValues = 25000;
 
 #! Starts the count of the values made for examples if there is none in this thread
-/** @return @ref True if the caller must call close_examples()
+/** @return @ref True if the caller must remove the count when it ends, without a call, as a call can fail at the stack
+    limit
 */
 bool sub open_examples() {
     if (exists exmade) {
@@ -3102,11 +3103,6 @@ bool sub open_examples() {
     }
     exmade = 0;
     return True;
-}
-
-#! Ends the count of the values made for examples
-sub close_examples() {
-    remove exmade;
 }
 
 #! An entry in the soft type conversion memo

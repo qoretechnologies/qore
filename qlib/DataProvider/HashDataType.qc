@@ -597,7 +597,7 @@ auto v = t.getDefaultValue();
     bool isAssignableFrom(AbstractDataProviderType t) {
         bool outer = Priv::open_type_comparison();
         on_exit if (outer) {
-            Priv::close_type_comparison();
+            remove Priv::type_comparison;
         }
         string pair = Priv::get_type_pair(self, t);
         *bool known = Priv::type_comparison.results{pair};
@@ -607,9 +607,19 @@ auto v = t.getDefaultValue();
         # any other return refuses the pair
         bool accepted = False;
         int mark = Priv::type_comparison.accepted.size();
-        on_error Priv::forget_accepted_pairs(mark);
+        # inline here and below, as a call can fail at the stack limit
+        on_error {
+            while ((elements Priv::type_comparison.accepted) > mark) {
+                string forgotten = pop Priv::type_comparison.accepted;
+                remove Priv::type_comparison.results{forgotten};
+            }
+        }
         on_success if (!accepted) {
-            Priv::refuse_type_pair(pair, mark);
+            while ((elements Priv::type_comparison.accepted) > mark) {
+                string forgotten = pop Priv::type_comparison.accepted;
+                remove Priv::type_comparison.results{forgotten};
+            }
+            Priv::type_comparison.results{pair} = False;
         }
         # a recursive type compares a pair of types again while the pair is being compared; the pair is assignable as
         # far as the comparison in progress goes, so that the comparison of two recursive types terminates
@@ -1154,7 +1164,7 @@ const int MaxComparedAlternatives = 16384;
 thread_local *hash<TypeComparison> type_comparison;
 
 #! Opens a comparison of types if none is running in this thread
-/** @return @ref True if the caller has the outermost call and must call close_type_comparison()
+/** @return @ref True if the caller has the outermost call and must remove the state when it ends
 */
 bool sub open_type_comparison() {
     if (type_comparison) {
@@ -1171,11 +1181,6 @@ sub refuse_type_comparison(QoreUnionDataType type) {
     throw "TYPE-COMPARISON-ERROR", sprintf("the types are too large to compare: there is no result after %d comparisons "
         "with alternatives of unions, the most for two types; the last union, %y, has %d alternatives",
         MaxComparedAlternatives, get_type_text_shown(type.getName()), type.getUnionTypes().size());
-}
-
-#! Removes the results of the comparison
-sub close_type_comparison() {
-    remove type_comparison;
 }
 
 #! Returns the key of a pair: the identity of the type assigned to and of the type assigned, in this order
@@ -1230,19 +1235,5 @@ bool sub is_hashdecl_class(Class cls) {
 sub accept_type_pair(string pair) {
     type_comparison.accepted += pair;
     type_comparison.results{pair} = True;
-}
-
-#! Stores a pair as refused and forgets the pairs accepted since it was begun
-sub refuse_type_pair(string pair, int mark) {
-    forget_accepted_pairs(mark);
-    type_comparison.results{pair} = False;
-}
-
-#! Forgets the pairs that were accepted after the first \a mark pairs
-sub forget_accepted_pairs(int mark) {
-    while (type_comparison.accepted.size() > mark) {
-        string pair = pop type_comparison.accepted;
-        remove type_comparison.results{pair};
-    }
 }
 }

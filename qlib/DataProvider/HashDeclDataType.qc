@@ -129,7 +129,7 @@ public class HashDeclDataType inherits QoreDataType {
     bool isAssignableFrom(AbstractDataProviderType t) {
         bool outer = Priv::open_type_comparison();
         on_exit if (outer) {
-            Priv::close_type_comparison();
+            remove Priv::type_comparison;
         }
         string pair = Priv::get_type_pair(self, t);
         *bool known = Priv::type_comparison.results{pair};
@@ -139,9 +139,19 @@ public class HashDeclDataType inherits QoreDataType {
         # any other return refuses the pair
         bool accepted = False;
         int mark = Priv::type_comparison.accepted.size();
-        on_error Priv::forget_accepted_pairs(mark);
+        # inline here and below, as a call can fail at the stack limit
+        on_error {
+            while ((elements Priv::type_comparison.accepted) > mark) {
+                string forgotten = pop Priv::type_comparison.accepted;
+                remove Priv::type_comparison.results{forgotten};
+            }
+        }
         on_success if (!accepted) {
-            Priv::refuse_type_pair(pair, mark);
+            while ((elements Priv::type_comparison.accepted) > mark) {
+                string forgotten = pop Priv::type_comparison.accepted;
+                remove Priv::type_comparison.results{forgotten};
+            }
+            Priv::type_comparison.results{pair} = False;
         }
         # a recursive hashdecl compares a pair of types again while the pair is being compared; the pair is assignable as
         # far as the comparison in progress goes, so that the comparison of two recursive types terminates
