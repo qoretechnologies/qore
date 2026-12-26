@@ -1808,12 +1808,12 @@
           "message": "Pobierz podgląd"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.short_desc": {
-          "source": "Get a PDF preview of a document",
-          "message": "Pobierz podgląd PDF dokumentu"
+          "source": "Get a preview of a document",
+          "message": "Pobierz podgląd dokumentu"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.desc": {
-          "source": "Returns a PDF preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read - a Word file, a spreadsheet, a presentation - can still be shown or archived as a PDF.",
-          "message": "Zwraca podgląd dokumentu w formacie PDF.\n\nDropbox go renderuje, dzięki czemu dokument w formacie, którego ten system nie może odczytać — plik programu Word, arkusz kalkulacyjny, prezentacja — może być nadal wyświetlany lub archiwizowany jako plik PDF."
+          "source": "Returns a preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read can still be shown or archived. The preview of a spreadsheet is an HTML page; the preview of a Word file or a presentation is a PDF.",
+          "message": "Zwraca podgląd dokumentu.\n\nDropbox go renderuje, dzięki czemu dokument w formacie, którego ten system nie może odczytać, może być nadal wyświetlany lub archiwizowany. Podgląd arkusza kalkulacyjnego jest stroną HTML, a podgląd pliku programu Word lub prezentacji — plikiem PDF."
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
           "source": "File path",
@@ -1824,8 +1824,8 @@
           "message": "Ścieżka pliku"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.desc": {
-          "source": "The path of the document to render as a PDF preview",
-          "message": "Ścieżka dokumentu do wyrenderowania jako podgląd PDF"
+          "source": "The path of the document to render as a preview",
+          "message": "Ścieżka dokumentu do wyrenderowania jako podgląd"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.display_name": {
           "source": "Share file with people",

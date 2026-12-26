@@ -406,9 +406,10 @@ public class DropboxGetThumbnailDataProvider inherits DropboxDataProviderBase {
     }
 }
 
-#! Returns a PDF preview of a document
+#! Returns a preview of a document
 /** Dropbox renders the preview itself, so a document in a format this system cannot read -- a Word file, a
-    spreadsheet -- can still be shown or archived as a PDF.
+    spreadsheet -- can still be shown or archived.  The preview of a spreadsheet is an HTML page, that of other
+    documents a PDF.
 */
 public class DropboxGetPreviewDataProvider inherits DropboxDataProviderBase {
     public {

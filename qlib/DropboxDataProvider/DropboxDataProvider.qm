@@ -652,10 +652,11 @@ module DropboxDataProvider {
             "path": "/get-preview",
             "action": "get-preview",
             "display_name": "Get preview",
-            "short_desc": "Get a PDF preview of a document",
-            "desc": "Returns a PDF preview of a document.\n\n"
-                "Dropbox renders it, so a document in a format this system cannot read - a Word file, a "
-                "spreadsheet, a presentation - can still be shown or archived as a PDF.",
+            "short_desc": "Get a preview of a document",
+            "desc": "Returns a preview of a document.\n\n"
+                "Dropbox renders it, so a document in a format this system cannot read can still be shown or "
+                "archived. The preview of a spreadsheet is an HTML page; the preview of a Word file or a "
+                "presentation is a PDF.",
             "action_code": DPAT_API,
             "mutates_state": False,
             "groups": ("Files",),
