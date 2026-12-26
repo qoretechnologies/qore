@@ -998,6 +998,34 @@ class GitLabDataProviderTest inherits QUnit::Test {
                 assertEq(i[3], rest.bound(rest.last().path, "before"), label + ": before");
             }
 
+            # text that has the form of a date but is not one: GitLab gets no bound, a search finds nothing, and an
+            # update and a delete are refused before the first change
+            foreach string text in (("2026-02-30T12:00:00Z", "2026-13-01T12:00:00Z", "2026-03-01T25:00:00+01:00",
+                    "soon")) {
+                foreach string op in (">=", "<=") {
+                    hash<DataProvider::DataProviderExpression> cond = DataProvider::parseDpqlExpression(
+                        sprintf("@last_activity_at %s \"%s\"", op, text));
+                    string label = sprintf("%s %s, %s", op, text, inclusive ? "inclusive" : "exclusive");
+                    rest.reset();
+                    assertEq((), (map $1.id, table.searchRecords(cond)), label);
+                    assertEq(1, rest.requests.size(), label);
+                    assertNothing(rest.last().path =~ x/(last_activity_[a-z]+=)/, label + ": no bound");
+                    foreach bool update in (False, True) {
+                        rest.reset();
+                        assertThrows((update ? "UPDATE" : "DELETE") + "-RECORDS-ERROR",
+                            "WHERE-ERROR.*field \"last_activity_at\"", sub () {
+                                if (update) {
+                                    table.updateRecords({"name": "new"}, cond);
+                                } else {
+                                    table.deleteRecords(cond);
+                                }
+                            }, NOTHING, label);
+                        assertEq((), (map $1.method, rest.requests, $1.method != "GET"),
+                            label + ": nothing is changed");
+                    }
+                }
+            }
+
             # only the records that fit are deleted
             rest.reset();
             assertEq(3, table.deleteRecords(DataProvider::parseDpqlExpression(

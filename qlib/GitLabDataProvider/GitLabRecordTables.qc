@@ -420,16 +420,25 @@ public class GitLabRecordTables {
     }
 
     #! Returns a value as a point in time
-    /** Any value that is not a date or ISO 8601 text with a time zone gives @ref nothing: GitLab gets no bound then,
-        and the condition is only evaluated here.
+    /** Any value that is not a date or ISO 8601 text with a time zone gives @ref nothing, also text that has this form
+        but is not a date, such as \c "2026-02-30T12:00:00Z": GitLab gets no bound then, and the condition is only
+        evaluated here.
     */
     private:internal static *date getPointInTime(auto value) {
         switch (value.typeCode()) {
             case NT_DATE:
                 return value.absolute() ? value : NOTHING;
             case NT_STRING:
-                return value =~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)\z/
-                    ? date(value) : NOTHING;
+                if (!value.isEncodingValid()
+                    || value !~ /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d:\d\d)\z/) {
+                    return;
+                }
+                try {
+                    return date(value);
+                } catch (hash<ExceptionInfo> ex) {
+                    # the text has the form of a date but is not one
+                    return;
+                }
         }
     }
 }
