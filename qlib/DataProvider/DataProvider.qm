@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.43";
+    version = "3.44";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2337,6 +2337,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_44 DataProvider v3.44
+    - if a @ref dataprovider_lazy_actions "catalog worker" cannot register and no other worker can take the queued
+      jobs, waiting readers now get \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry (qore#10027)
 
     @section dataprovider_v3_43 DataProvider v3.43
     - the argument of the \c parse_yaml() expression function is read with the limits for aliases in YAML documents
