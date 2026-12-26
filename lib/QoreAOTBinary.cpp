@@ -22379,6 +22379,14 @@ bool QoreAOTBinaryDeserializer::deserializeMethods(std::string& error) {
             bool is_constructor = method_name && strcmp(method_name, "constructor") == 0;
             bool is_destructor = method_name && strcmp(method_name, "destructor") == 0;
             bool is_copy = method_name && strcmp(method_name, "copy") == 0;
+            if (is_static && (is_constructor || is_destructor || is_copy)) {
+                error = "AOT method '";
+                error += qc->getName();
+                error += "::";
+                error += method_name;
+                error += "' cannot be static";
+                return false;
+            }
             if (is_const_method && (is_static || is_constructor || is_destructor || is_copy)) {
                 error = "AOT method '";
                 error += qc->getName();

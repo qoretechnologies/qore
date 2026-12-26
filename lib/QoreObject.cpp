@@ -7681,7 +7681,8 @@ QoreValue QoreObject::evalMethod(const char* name, const QoreClass* class_ctx, c
 
 QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink) {
     // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
-    if (qore_check_method_deleted_owner(method, xsink)) {
+    if (qore_check_method_deleted_owner(method, xsink)
+            || qore_class_private::checkExplicitMethodCall(method, nullptr, xsink)) {
         return QoreValue();
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -7691,7 +7692,8 @@ QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreListNode* a
 QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreClass* class_ctx, const QoreListNode* args,
         ExceptionSink* xsink) {
     // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
-    if (qore_check_method_deleted_owner(method, xsink)) {
+    if (qore_check_method_deleted_owner(method, xsink)
+            || qore_class_private::checkExplicitMethodCall(method, nullptr, xsink)) {
         return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
@@ -7706,6 +7708,9 @@ QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreClass* clas
 */
 static int qore_check_caller_method_variant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
         ExceptionSink* xsink) {
+    if (qore_class_private::checkExplicitMethodCall(method, variant, xsink)) {
+        return -1;
+    }
     if (!variant) {
         return qore_check_method_deleted_owner(method, xsink);
     }
@@ -7745,7 +7750,13 @@ QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreClas
 
 QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink) {
     // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
-    if (qore_check_method_deleted_owner(method, xsink)) {
+    if (qore_check_method_deleted_owner(method, xsink)
+            || qore_class_private::checkExplicitMethodCall(method, nullptr, xsink)) {
+        return QoreValue();
+    }
+    if (method.getMethodType() != MT_Static) {
+        xsink->raiseException("METHOD-ERROR", "method '%s::%s()' is not a static method",
+            method.getClassName(), method.getName());
         return QoreValue();
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -7755,7 +7766,13 @@ QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreListN
 QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreClass* class_ctx, const QoreListNode* args,
         ExceptionSink* xsink) {
     // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
-    if (qore_check_method_deleted_owner(method, xsink)) {
+    if (qore_check_method_deleted_owner(method, xsink)
+            || qore_class_private::checkExplicitMethodCall(method, nullptr, xsink)) {
+        return QoreValue();
+    }
+    if (method.getMethodType() != MT_Static) {
+        xsink->raiseException("METHOD-ERROR", "method '%s::%s()' is not a static method",
+            method.getClassName(), method.getName());
         return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
@@ -7767,6 +7784,11 @@ QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const Qo
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
     if (qore_check_caller_method_variant(method, variant, xsink)) {
+        return QoreValue();
+    }
+    if (method.getMethodType() != MT_Static) {
+        xsink->raiseException("METHOD-ERROR", "method '%s::%s()' is not a static method",
+            method.getClassName(), method.getName());
         return QoreValue();
     }
     // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
@@ -7782,6 +7804,11 @@ QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const Qo
         const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
     if (qore_check_caller_method_variant(method, variant, xsink)) {
+        return QoreValue();
+    }
+    if (method.getMethodType() != MT_Static) {
+        xsink->raiseException("METHOD-ERROR", "method '%s::%s()' is not a static method",
+            method.getClassName(), method.getName());
         return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));

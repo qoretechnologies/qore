@@ -58,7 +58,8 @@ DestructorMethod::constructor(Class[QoreReflectionClass] cls) {
     }
 
     // the class pointer must be valid here
-    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(cls->cls, "destructor", xsink), xsink);
+    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(cls->cls, "destructor", xsink, MT_Destructor),
+        xsink);
     if (*xsink) {
         return;
     }
@@ -89,7 +90,8 @@ DestructorMethod::constructor(string class_name) {
         return;
     }
 
-    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(npath->c_str(), "destructor", xsink), xsink);
+    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(npath->c_str(), "destructor", xsink,
+        MT_Destructor), xsink);
     if (*xsink) {
         return;
     }

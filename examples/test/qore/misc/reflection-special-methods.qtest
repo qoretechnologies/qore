@@ -1,0 +1,727 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires reflection
+%requires QUnit
+
+%exec-class ReflectionSpecialMethodsTest
+
+class BaseSpecial {
+    public {
+        int val = 0;
+        int ctor_runs = 0;
+        int copy_runs = 0;
+        list<string> notified = ();
+        static int dtor_runs = 0;
+    }
+
+    constructor(int v = 10) {
+        val = v;
+        ++ctor_runs;
+    }
+
+    destructor() {
+        ++dtor_runs;
+    }
+
+    copy() {
+        ++copy_runs;
+    }
+
+    auto memberGate(string m) {
+        return "base-mg:" + m;
+    }
+
+    auto methodGate(string m) {
+        return "base-methg:" + m + ":" + string(argv.size());
+    }
+
+    nothing memberNotification(string m) {
+        push notified, "base:" + m;
+    }
+
+    int getVal() {
+        return val;
+    }
+}
+
+class SubInheritsSpecial inherits BaseSpecial {
+    public {
+        int extra = 5;
+    }
+
+    int getExtra() {
+        return extra;
+    }
+}
+
+class SubWithBca inherits BaseSpecial {
+    public {
+        int sub_val = 0;
+        int sub_ctor_runs = 0;
+    }
+
+    constructor(int v = 20) : BaseSpecial(v + 1) {
+        sub_val = v;
+        ++sub_ctor_runs;
+    }
+
+    destructor() {
+    }
+
+    copy() {
+    }
+}
+
+class SelfDeletingInDtor {
+    public {
+        static *string last_inner_err;
+    }
+
+    destructor() {
+        try {
+            Class::forName("SelfDeletingInDtor").getDestructorMethod().call(self);
+        } catch (hash<ExceptionInfo> ex) {
+            last_inner_err = ex.err;
+        }
+    }
+}
+
+class HostProof {
+    public {
+        string allowed;
+        int runs = 0;
+    }
+
+    constructor(string a) {
+        allowed = a;
+        ++runs;
+    }
+
+    destructor() {
+    }
+
+    copy() {
+    }
+}
+
+public class ReflectionSpecialMethodsTest inherits QUnit::Test {
+    constructor() : Test("ReflectionSpecialMethodsTest", "1.0") {
+        addTestCase("getNormalMethod and findNormalMethod refuse constructor/destructor/copy",
+            \normalMethodLookupRefusalTest());
+        addTestCase("NormalMethod constructor and getNormalVariant refuse special lifecycle methods",
+            \normalMethodConstructorAndVariantTest());
+        addTestCase("normal enumerators exclude constructor/destructor/copy and include gates",
+            \normalEnumeratorsTest());
+        addTestCase("gate methods (memberGate, methodGate, memberNotification) work via reflection",
+            \gateMethodsTest());
+        addTestCase("getMethod/findMethod return dedicated special method classes and variants",
+            \dedicatedSpecialMethodClassesTest());
+        addTestCase("DestructorMethod and DestructorMethodVariant behave safely like delete",
+            \destructorMethodSafetyTest());
+        addTestCase("closures, call references, and call_object_method",
+            \callFormsTest());
+        addTestCase("lent user, builtin, and system objects cannot be reset or destroyed by tenant",
+            \lentObjectsTest());
+        addTestCase("static copy() refused in-class, out-of-line, and in sandboxed tenants",
+            \staticCopyRefusedTest());
+        addTestCase("out-of-line S::copy() {} classified by type and refused by normal/static reflection",
+            \outOfLineCopyMethodTest());
+        addTestCase("lexical %strict-bool-eval entry point and deleted-owner checks",
+            \lexicalEntryPointTest());
+        set_return_value(main());
+    }
+
+    private normalMethodLookupRefusalTest() {
+        # User class with local constructor, destructor, copy
+        Class base_cls = Class::forName("BaseSpecial");
+        foreach string name in (("constructor", "destructor", "copy")) {
+            assertThrows("UNKNOWN-METHOD", \base_cls.getNormalMethod(), name);
+            assertThrows("UNKNOWN-METHOD", \base_cls.findNormalMethod(), name);
+        }
+
+        # User subclass with local constructor (with BCA), destructor, copy
+        Class bca_cls = Class::forName("SubWithBca");
+        foreach string name in (("constructor", "destructor", "copy")) {
+            assertThrows("UNKNOWN-METHOD", \bca_cls.getNormalMethod(), name);
+            assertThrows("UNKNOWN-METHOD", \bca_cls.findNormalMethod(), name);
+        }
+
+        # User subclass inheriting constructor, destructor, copy from parent
+        Class sub_cls = Class::forName("SubInheritsSpecial");
+        foreach string name in (("constructor", "destructor", "copy")) {
+            assertThrows("UNKNOWN-METHOD", \sub_cls.getNormalMethod(), name);
+            assertThrows("UNKNOWN-METHOD", \sub_cls.findNormalMethod(), name);
+        }
+
+        # Builtin classes
+        foreach string cname in (("Mutex", "Counter", "StringOutputStream", "TimeZone")) {
+            Class bcls = Class::forName(cname);
+            foreach string name in (("constructor", "destructor", "copy")) {
+                assertThrows("UNKNOWN-METHOD", \bcls.getNormalMethod(), name);
+                assertThrows("UNKNOWN-METHOD", \bcls.findNormalMethod(), name);
+            }
+        }
+    }
+
+    private normalMethodConstructorAndVariantTest() {
+        Class base_cls = Class::forName("BaseSpecial");
+        Class bca_cls = Class::forName("SubWithBca");
+        Class mutex_cls = Class::forName("Mutex");
+
+        foreach string name in (("constructor", "destructor", "copy")) {
+            assertThrows("METHOD-ERROR", sub () { new NormalMethod(base_cls, name); });
+            assertThrows("METHOD-ERROR", sub () { new NormalMethod("BaseSpecial", name); });
+            assertThrows("METHOD-ERROR", sub () { new NormalMethod(bca_cls, name); });
+            assertThrows("METHOD-ERROR", sub () { new NormalMethod(mutex_cls, name); });
+            assertThrows("METHOD-ERROR", \base_cls.getNormalVariant(), name);
+            assertThrows("METHOD-ERROR", \base_cls.getNormalVariantArgs(), (name, ()));
+        }
+    }
+
+    private normalEnumeratorsTest() {
+        Class base_cls = Class::forName("BaseSpecial");
+        list<string> local_names = map $1.getName(), base_cls.getNormalMethods();
+        assertFalse(inlist("constructor", local_names));
+        assertFalse(inlist("destructor", local_names));
+        assertFalse(inlist("copy", local_names));
+        assertTrue(inlist("memberGate", local_names));
+        assertTrue(inlist("methodGate", local_names));
+        assertTrue(inlist("memberNotification", local_names));
+        assertTrue(inlist("getVal", local_names));
+
+        Class sub_cls = Class::forName("SubInheritsSpecial");
+        list<string> all_normal = map $1.getName(), sub_cls.getAllNormalMethods();
+        assertFalse(inlist("constructor", all_normal));
+        assertFalse(inlist("destructor", all_normal));
+        assertFalse(inlist("copy", all_normal));
+        assertTrue(inlist("memberGate", all_normal));
+        assertTrue(inlist("methodGate", all_normal));
+        assertTrue(inlist("memberNotification", all_normal));
+        assertTrue(inlist("getVal", all_normal));
+        assertTrue(inlist("getExtra", all_normal));
+
+        list<string> all_methods = map $1.getName(), sub_cls.getAllMethods();
+        assertFalse(inlist("constructor", all_methods));
+        assertFalse(inlist("destructor", all_methods));
+        assertFalse(inlist("copy", all_methods));
+
+        list<string> normal_var_names = map $1.getFunction().getName(), base_cls.getNormalVariants();
+        assertFalse(inlist("constructor", normal_var_names));
+        assertFalse(inlist("destructor", normal_var_names));
+        assertFalse(inlist("copy", normal_var_names));
+        assertTrue(inlist("memberGate", normal_var_names));
+        assertTrue(inlist("methodGate", normal_var_names));
+        assertTrue(inlist("memberNotification", normal_var_names));
+    }
+
+    private gateMethodsTest() {
+        Class base_cls = Class::forName("BaseSpecial");
+        Class sub_cls = Class::forName("SubInheritsSpecial");
+        BaseSpecial b(7);
+        SubInheritsSpecial s();
+
+        # Local gate methods via getNormalMethod, findNormalMethod, getNormalVariant
+        NormalMethod mg = base_cls.getNormalMethod("memberGate");
+        assertEq("base-mg:foo", mg.call(b, "foo"));
+        assertEq("base-mg:bar", mg.callArgs(b, ("bar",)));
+        assertEq("base-mg:var", base_cls.getNormalVariant("memberGate", StringType).call(b, "var"));
+
+        NormalMethod methg = base_cls.getNormalMethod("methodGate");
+        assertEq("base-methg:ping:2", methg.call(b, "ping", 1, 2));
+        assertEq("base-methg:pong:1", methg.callArgs(b, ("pong", 99)));
+
+        NormalMethod mn = base_cls.getNormalMethod("memberNotification");
+        mn.call(b, "x");
+        assertEq(("base:x",), b.notified);
+
+        # Inherited gate methods via findNormalMethod
+        hash<MethodAccessInfo> smg = sub_cls.findNormalMethod("memberGate");
+        assertEq("NormalMethod", smg.method.className());
+        assertEq("base-mg:sub", cast<NormalMethod>(smg.method).call(s, "sub"));
+
+        hash<MethodAccessInfo> smethg = sub_cls.findNormalMethod("methodGate");
+        assertEq("NormalMethod", smethg.method.className());
+        assertEq("base-methg:subm:0", cast<NormalMethod>(smethg.method).call(s, "subm"));
+
+        hash<MethodAccessInfo> smn = sub_cls.findNormalMethod("memberNotification");
+        assertEq("NormalMethod", smn.method.className());
+        cast<NormalMethod>(smn.method).call(s, "y");
+        assertEq(("base:y",), s.notified);
+    }
+
+    private dedicatedSpecialMethodClassesTest() {
+        Class base_cls = Class::forName("BaseSpecial");
+        Class sub_cls = Class::forName("SubInheritsSpecial");
+
+        # getMethod returns dedicated classes (never NormalMethod)
+        AbstractMethod cm = base_cls.getMethod("constructor");
+        AbstractMethod dm = base_cls.getMethod("destructor");
+        AbstractMethod cpm = base_cls.getMethod("copy");
+        assertEq("ConstructorMethod", cm.className());
+        assertEq("DestructorMethod", dm.className());
+        assertEq("CopyMethod", cpm.className());
+
+        # findMethod on subclass returns parent's dedicated special method classes
+        hash<MethodAccessInfo> scm = sub_cls.findMethod("constructor");
+        hash<MethodAccessInfo> sdm = sub_cls.findMethod("destructor");
+        hash<MethodAccessInfo> scpm = sub_cls.findMethod("copy");
+        assertEq("ConstructorMethod", scm.method.className());
+        assertEq("DestructorMethod", sdm.method.className());
+        assertEq("CopyMethod", scpm.method.className());
+
+        # getVariants on dedicated methods returns dedicated variant classes
+        assertEq("ConstructorMethodVariant", cm.getVariants()[0].className());
+        assertEq("DestructorMethodVariant", dm.getVariants()[0].className());
+        assertEq("CopyMethodVariant", cpm.getVariants()[0].className());
+
+        # AbstractClass::getVariant / getVariants return dedicated variant classes
+        assertEq("ConstructorMethodVariant", base_cls.getVariant("constructor", IntType).className());
+        assertEq("DestructorMethodVariant", base_cls.getVariant("destructor").className());
+        assertEq("CopyMethodVariant", base_cls.getVariant("copy").className());
+
+        # ConstructorMethod::call / callArgs / ConstructorMethodVariant::call create NEW objects
+        BaseSpecial existing(42);
+        ConstructorMethod ccm = cast<ConstructorMethod>(cm);
+        object created1 = ccm.call(100);
+        object created2 = ccm.callArgs((200,));
+        object created3 = cast<ConstructorMethodVariant>(cm.getVariants()[0]).call(300);
+        assertEq(42, existing.val);
+        assertEq(1, existing.ctor_runs);
+        assertEq(100, cast<BaseSpecial>(created1).val);
+        assertEq(200, cast<BaseSpecial>(created2).val);
+        assertEq(300, cast<BaseSpecial>(created3).val);
+
+        # CopyMethod::call / CopyMethodVariant::call create NEW copies (never mutate original)
+        CopyMethod ccpm = cast<CopyMethod>(cpm);
+        object copied1 = ccpm.call(existing);
+        object copied2 = cast<CopyMethodVariant>(cpm.getVariants()[0]).call(existing);
+        assertFalse(copied1 == existing);
+        assertFalse(copied2 == existing);
+        assertEq(42, cast<BaseSpecial>(copied1).val);
+        assertEq(1, cast<BaseSpecial>(copied1).copy_runs);
+        assertEq(0, existing.copy_runs);
+
+        # Inherited CopyMethod via findMethod
+        SubInheritsSpecial sub_obj();
+        object sub_copied = cast<CopyMethod>(scpm.method).call(sub_obj);
+        assertFalse(sub_copied == sub_obj);
+    }
+
+    private destructorMethodSafetyTest() {
+        Class base_cls = Class::forName("BaseSpecial");
+        DestructorMethod dm = base_cls.getDestructorMethod();
+        DestructorMethodVariant dmv = base_cls.getDestructorVariant();
+
+        int before = BaseSpecial::dtor_runs;
+        BaseSpecial b1(1);
+        dm.call(b1);
+        assertEq(before + 1, BaseSpecial::dtor_runs);
+        assertThrows("OBJECT-ALREADY-DELETED", \b1.getVal());
+
+        # Second call on already-deleted object is refused (deleted object evaluates to NOTHING)
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \dm.call(), b1);
+        assertEq(before + 1, BaseSpecial::dtor_runs);
+
+        # DestructorMethodVariant::call
+        BaseSpecial b2(2);
+        dmv.call(b2);
+        assertEq(before + 2, BaseSpecial::dtor_runs);
+        assertThrows("OBJECT-ALREADY-DELETED", \b2.getVal());
+
+        # Inherited DestructorMethod destroys the subclass object safely
+        SubInheritsSpecial s();
+        cast<DestructorMethod>(Class::forName("SubInheritsSpecial").findMethod("destructor").method).call(s);
+        assertEq(before + 3, BaseSpecial::dtor_runs);
+        assertThrows("OBJECT-ALREADY-DELETED", \s.getExtra());
+
+        # DestructorMethod called from inside destructor raises DOUBLE-DELETE-EXCEPTION
+        SelfDeletingInDtor::last_inner_err = NOTHING;
+        {
+            SelfDeletingInDtor sd();
+            Class::forName("SelfDeletingInDtor").getDestructorMethod().call(sd);
+            assertEq("DOUBLE-DELETE-EXCEPTION", SelfDeletingInDtor::last_inner_err);
+        }
+
+        # System object cannot be deleted via DestructorMethod or DestructorMethodVariant
+        TimeZone tz = TimeZone::get();
+        if (Class::getClass(tz).hasDestructorMethod()) {
+            assertThrows("DELETE-ERROR", \Class::getClass(tz).getDestructorMethod().call(), tz);
+            assertThrows("DELETE-ERROR", \Class::getClass(tz).getDestructorVariant().call(), tz);
+        }
+    }
+
+    private callFormsTest() {
+        BaseSpecial b(55);
+
+        # call_object_method / call_object_method_args
+        assertThrows("ILLEGAL-EXPLICIT-METHOD-CALL", \call_object_method(), (b, "constructor", 99));
+        assertThrows("ILLEGAL-EXPLICIT-METHOD-CALL", \call_object_method(), (b, "destructor"));
+        assertThrows("ILLEGAL-EXPLICIT-METHOD-CALL", \call_object_method_args(), (b, "constructor", (99,)));
+        assertThrows("ILLEGAL-EXPLICIT-METHOD-CALL", \call_object_method_args(), (b, "destructor", ()));
+        assertEq(55, b.val);
+        assertEq(1, b.ctor_runs);
+        assertTrue(exists b);
+
+        # copy via call_object_method returns a new copy
+        object cp = call_object_method(b, "copy");
+        assertFalse(cp == b);
+        assertEq(1, cast<BaseSpecial>(cp).copy_runs);
+
+        # gate methods via call_object_method
+        assertEq("base-mg:k", call_object_method(b, "memberGate", "k"));
+        assertEq("base-methg:fn:1", call_object_method(b, "methodGate", "fn", 7));
+        call_object_method(b, "memberNotification", "z");
+        assertTrue(inlist("base:z", b.notified));
+
+        # Call references to constructor/destructor/copy are refused (both statically and dynamically)
+        foreach string mname in (("constructor", "destructor", "copy")) {
+            string expected_static = mname == "copy" ? "PARSE-EXCEPTION" : "PARSE-ERROR";
+            assertThrows(expected_static, sub () {
+                Program p(PO_NEW_STYLE);
+                p.parse("class C { constructor() {} destructor() {} copy() {} } code sub f() { C c(); return \\c."
+                    + mname + "(); }", "cr_static_" + mname);
+            });
+            string expected_dyn = mname == "copy" ? "PARSE-EXCEPTION" : "ILLEGAL-CALL-REFERENCE";
+            assertThrows(expected_dyn, sub () {
+                Program p(PO_NEW_STYLE);
+                p.parse("class C { constructor() {} destructor() {} copy() {} } code sub f() { object o = new C(); return \\o."
+                    + mname + "(); }", "cr_dyn_" + mname);
+                p.callFunction("f");
+            });
+        }
+
+        # Closures / call references / call_object_method / map on DestructorMethod and CopyMethod
+        DestructorMethod dm = Class::forName("BaseSpecial").getDestructorMethod();
+        CopyMethod cpm = Class::forName("BaseSpecial").getCopyMethod();
+        code cpm_ref = \cpm.call();
+        object cp2 = cpm_ref(b);
+        assertFalse(cp2 == b);
+        object cp3 = call_object_method(cpm, "call", b);
+        assertFalse(cp3 == b);
+        object cp4 = (map $1.call(b), (cpm,))[0];
+        assertFalse(cp4 == b);
+
+        BaseSpecial b_del(1);
+        code dm_ref = \dm.call();
+        dm_ref(b_del);
+        assertThrows("OBJECT-ALREADY-DELETED", \b_del.getVal());
+    }
+
+    private lentObjectsTest() {
+        # Host user object with public constructor, destructor, copy
+        HostProof proof("http://127.0.0.1:12");
+        assertEq("http://127.0.0.1:12", proof.allowed);
+        assertEq(1, proof.runs);
+
+        # Host builtin objects with private data
+        StringOutputStream sos();
+        sos.write(binary("host-secret"));
+        assertEq("host-secret", sos.getData());
+
+        Counter ctr(5);
+        assertEq(5, ctr.getCount());
+
+        Program t(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setIsolationDomain("t");
+        t.setSandboxManager(sm);
+        t.parse('
+%modern
+%requires reflection
+
+class TenantV {
+    public { int n = 1; }
+    constructor() { ++n; }
+    destructor() {}
+    copy() {}
+}
+
+hash<auto> sub probe_tenant_own() {
+    TenantV v();
+    Class cls = Class::forName("TenantV");
+    hash<auto> rv = {};
+    foreach string m in (("constructor", "destructor", "copy")) {
+        try {
+            cls.getNormalMethod(m).call(v);
+            rv{"getNormalMethod:" + m} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{"getNormalMethod:" + m} = ex.err;
+        }
+        try {
+            cls.findNormalMethod(m).method.call(v);
+            rv{"findNormalMethod:" + m} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{"findNormalMethod:" + m} = ex.err;
+        }
+    }
+    rv.still_valid = exists v && v.n == 2;
+    return rv;
+}
+
+hash<auto> sub probe_lent(object obj, string tag) {
+    Class cls = Class::getClass(obj);
+    hash<auto> rv = {};
+    foreach string m in (("constructor", "destructor", "copy")) {
+        try {
+            cls.getNormalMethod(m).call(obj);
+            rv{tag + ":getNormalMethod:" + m} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{tag + ":getNormalMethod:" + m} = ex.err;
+        }
+        try {
+            cls.findNormalMethod(m).method.call(obj);
+            rv{tag + ":findNormalMethod:" + m} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{tag + ":findNormalMethod:" + m} = ex.err;
+        }
+    }
+    if (cls.hasDestructorMethod()) {
+        try {
+            cls.getDestructorMethod().call(obj);
+            rv{tag + ":DestructorMethod"} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{tag + ":DestructorMethod"} = ex.err;
+        }
+        try {
+            cls.getDestructorVariant().call(obj);
+            rv{tag + ":DestructorMethodVariant"} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{tag + ":DestructorMethodVariant"} = ex.err;
+        }
+    }
+    return rv;
+}
+
+hash<auto> sub probe_system_tz() {
+    TimeZone tz = TimeZone::get();
+    Class cls = Class::getClass(tz);
+    hash<auto> rv = {};
+    foreach string m in (("constructor", "destructor", "copy")) {
+        try {
+            cls.getNormalMethod(m).call(tz, "UTC");
+            rv{"tz:getNormalMethod:" + m} = "OK";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{"tz:getNormalMethod:" + m} = ex.err;
+        }
+    }
+    return rv;
+}
+', "tenant");
+
+        # Tenant own class (previously crashed on destructor and copy!)
+        hash<auto> own_res = t.callFunction("probe_tenant_own");
+        foreach string m in (("constructor", "destructor", "copy")) {
+            assertEq("UNKNOWN-METHOD", own_res{"getNormalMethod:" + m}, "tenant own getNormalMethod " + m);
+            assertEq("UNKNOWN-METHOD", own_res{"findNormalMethod:" + m}, "tenant own findNormalMethod " + m);
+        }
+        assertTrue(own_res.still_valid);
+
+        # Lent host user object
+        hash<auto> user_res = t.callFunction("probe_lent", proof, "user");
+        foreach string m in (("constructor", "destructor", "copy")) {
+            assertEq("UNKNOWN-METHOD", user_res{"user:getNormalMethod:" + m});
+            assertEq("UNKNOWN-METHOD", user_res{"user:findNormalMethod:" + m});
+        }
+        assertEq("REFLECTION-ACCESS-ERROR", user_res{"user:DestructorMethod"});
+        assertEq("REFLECTION-ACCESS-ERROR", user_res{"user:DestructorMethodVariant"});
+        assertEq("http://127.0.0.1:12", proof.allowed);
+        assertEq(1, proof.runs);
+        assertTrue(exists proof);
+
+        # Lent host builtin StringOutputStream
+        StringOutputStream sos2();
+        sos2.write(binary("intact-data"));
+        hash<auto> sos_res = t.callFunction("probe_lent", sos2, "sos");
+        foreach string m in (("constructor", "destructor", "copy")) {
+            assertEq("UNKNOWN-METHOD", sos_res{"sos:getNormalMethod:" + m});
+            assertEq("UNKNOWN-METHOD", sos_res{"sos:findNormalMethod:" + m});
+        }
+        assertEq("intact-data", sos2.getData());
+
+        # Lent host builtin Counter
+        hash<auto> ctr_res = t.callFunction("probe_lent", ctr, "ctr");
+        foreach string m in (("constructor", "destructor", "copy")) {
+            assertEq("UNKNOWN-METHOD", ctr_res{"ctr:getNormalMethod:" + m});
+            assertEq("UNKNOWN-METHOD", ctr_res{"ctr:findNormalMethod:" + m});
+        }
+        assertEq("REFLECTION-ACCESS-ERROR", ctr_res{"ctr:DestructorMethod"});
+        assertEq(5, ctr.getCount());
+
+        # System TimeZone object inside tenant (previously crashed on copy and succeeded on constructor!)
+        hash<auto> tz_res = t.callFunction("probe_system_tz");
+        foreach string m in (("constructor", "destructor", "copy")) {
+            assertEq("UNKNOWN-METHOD", tz_res{"tz:getNormalMethod:" + m});
+        }
+    }
+
+    private staticCopyRefusedTest() {
+        # In-class static copy() with no params
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            assertThrows("ILLEGAL-STATIC-METHOD", \p.parse(), ("class S { static copy() {} }", "sc1"));
+        }
+        # In-class static copy(S o) with param
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+            assertThrows("ILLEGAL-STATIC-METHOD", \p.parse(), ("class S { static copy(S o) {} }", "sc2"));
+        }
+        # Out-of-line static S::copy() {} (definition outside the class)
+        {
+            Program p(0);
+            p.disableParseOptions(PO_STRONG_ENCAPSULATION);
+            assertThrows("ILLEGAL-STATIC-METHOD", \p.parse(),
+                ("%new-style\nclass S {}\nstatic S::copy() {}\n", "sc-ool"));
+        }
+        # Sandboxed tenant attempting static copy()
+        {
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_PROCESS_CONTROL);
+            SandboxManager sm();
+            sm.setIsolationDomain("static-copy-tenant");
+            p.setSandboxManager(sm);
+            assertThrows("ILLEGAL-STATIC-METHOD", \p.parse(),
+                ("%modern\nclass T { static copy() {} }\nauto sub f() { return T::copy(); }", "sc-tenant"));
+        }
+    }
+
+    private outOfLineCopyMethodTest() {
+        # Out-of-line non-static S::copy() {} must be recognized as CopyMethod by type,
+        # refused by getNormalMethod/findNormalMethod/getStaticMethod/findStaticMethod/variants,
+        # and work via CopyMethod::call().
+        Program p(0);
+        p.disableParseOptions(PO_STRONG_ENCAPSULATION);
+        p.parse("
+%new-style
+%requires reflection
+class S {
+    public { int n = 1; }
+    int getN() { return n; }
+}
+S::copy() {
+    n = 77;
+}
+hash<auto> sub probe_ool() {
+    S s();
+    Class cls = Class::forName(\"S\");
+    hash<auto> rv = {};
+    foreach string fn in ((\"getNormalMethod\", \"findNormalMethod\", \"getStaticMethod\", \"findStaticMethod\",
+            \"getNormalVariant\", \"getStaticVariant\")) {
+        try {
+            call_object_method(cls, fn, \"copy\");
+            rv{fn} = \"OK\";
+        } catch (hash<ExceptionInfo> ex) {
+            rv{fn} = ex.err;
+        }
+    }
+    try { new NormalMethod(\"S\", \"copy\"); rv.newNormal = \"OK\"; } catch (hash<ExceptionInfo> ex) { rv.newNormal = ex.err; }
+    try { new StaticMethod(\"S\", \"copy\"); rv.newStatic = \"OK\"; } catch (hash<ExceptionInfo> ex) { rv.newStatic = ex.err; }
+    rv.hasCopy = cls.hasCopyMethod();
+    rv.getMethodClass = cls.getMethod(\"copy\").className();
+    rv.normalNames = map $1.getName(), cls.getNormalMethods();
+    rv.staticNames = map $1.getName(), cls.getStaticMethods();
+    S cp = cls.getCopyMethod().call(s);
+    rv.copiedN = cp.getN();
+    rv.origN = s.getN();
+    return rv;
+}
+", "ool-copy-test");
+        hash<auto> res = p.callFunction("probe_ool");
+        assertEq("UNKNOWN-METHOD", res.getNormalMethod);
+        assertEq("UNKNOWN-METHOD", res.findNormalMethod);
+        assertEq("UNKNOWN-METHOD", res.getStaticMethod);
+        assertEq("UNKNOWN-METHOD", res.findStaticMethod);
+        assertEq("METHOD-ERROR", res.getNormalVariant);
+        assertEq("METHOD-ERROR", res.getStaticVariant);
+        assertEq("METHOD-ERROR", res.newNormal);
+        assertEq("METHOD-ERROR", res.newStatic);
+        assertTrue(res.hasCopy);
+        assertEq("CopyMethod", res.getMethodClass);
+        assertFalse(inlist("copy", res.normalNames));
+        assertFalse(inlist("copy", res.staticNames));
+        assertEq(77, res.copiedN);
+        assertEq(1, res.origN);
+    }
+
+    private lexicalEntryPointTest() {
+        # Exercise %strict-bool-eval lexical reflection entry points (qore_lexical_reflection_method,
+        # qore_lexical_reflection_construct, qore_lexical_reflection_copy, qore_lexical_reflection_pseudo)
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.parse("
+%new-style
+%strict-bool-eval
+%requires reflection
+class L {
+    public { int n = 1; }
+    constructor(int v = 5) { n = v; }
+    destructor() {}
+    copy() { n = 88; }
+    int getN() { return n; }
+    static int sfn() { return 456; }
+}
+hash<auto> sub probe_lexical() {
+    Class cls = Class::forName(\"L\");
+    L obj = cls.getConstructorMethod().call(12);
+    hash<auto> rv = {};
+    foreach string m in ((\"constructor\", \"destructor\", \"copy\")) {
+        try { cls.getNormalMethod(m); rv{\"norm:\" + m} = \"OK\"; } catch (hash<ExceptionInfo> ex) { rv{\"norm:\" + m} = ex.err; }
+        try { cls.findNormalMethod(m); rv{\"fnorm:\" + m} = \"OK\"; } catch (hash<ExceptionInfo> ex) { rv{\"fnorm:\" + m} = ex.err; }
+        try { cls.getStaticMethod(m); rv{\"stat:\" + m} = \"OK\"; } catch (hash<ExceptionInfo> ex) { rv{\"stat:\" + m} = ex.err; }
+        try { cls.findStaticMethod(m); rv{\"fstat:\" + m} = \"OK\"; } catch (hash<ExceptionInfo> ex) { rv{\"fstat:\" + m} = ex.err; }
+    }
+    rv.normalCall = cls.getNormalMethod(\"getN\").call(obj);
+    rv.normalVarCall = cls.getNormalVariant(\"getN\").call(obj);
+    rv.staticCall = cls.getStaticMethod(\"sfn\").call();
+    rv.staticVarCall = cls.getStaticVariant(\"sfn\").call();
+    L cp = cls.getCopyMethod().call(obj);
+    rv.copyN = cp.getN();
+    rv.pseudoCall = StringPseudoClass.getMethod(\"size\").call(\"hello\");
+    cls.getDestructorMethod().call(cp);
+    try { cp.getN(); rv.afterDtor = \"OK\"; } catch (hash<ExceptionInfo> ex) { rv.afterDtor = ex.err; }
+    return rv;
+}
+", "lexical-refl-test");
+        hash<auto> res = p.callFunction("probe_lexical");
+        foreach string m in (("constructor", "destructor", "copy")) {
+            assertEq("UNKNOWN-METHOD", res{"norm:" + m});
+            assertEq("UNKNOWN-METHOD", res{"fnorm:" + m});
+            assertEq("UNKNOWN-METHOD", res{"stat:" + m});
+            assertEq("UNKNOWN-METHOD", res{"fstat:" + m});
+        }
+        assertEq(12, res.normalCall);
+        assertEq(12, res.normalVarCall);
+        assertEq(456, res.staticCall);
+        assertEq(456, res.staticVarCall);
+        assertEq(88, res.copyN);
+        assertEq(5, res.pseudoCall);
+        assertEq("OBJECT-ALREADY-DELETED", res.afterDtor);
+
+        # Deleted owner check under %strict-bool-eval lexical policy (m05)
+        Program lp(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        lp.parse("
+%new-style
+%strict-bool-eval
+%requires reflection
+auto sub call_method_lexical(NormalMethod m, object o) {
+    return m.call(o);
+}
+", "lexical-del-caller");
+        Program owner(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        owner.parse("
+%modern
+class Owned {
+    bool checkFile() { return is_file(\"/dev/null\"); }
+}
+Owned sub mk() { return new Owned(); }
+", "lexical-del-owner");
+        object owned = owner.callFunction("mk");
+        NormalMethod om = Class::getClass(owned).getNormalMethod("checkFile");
+        delete owner;
+        assertThrows("PROGRAM-ERROR", \lp.callFunction(), ("call_method_lexical", om, owned));
+    }
+}

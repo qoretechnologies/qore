@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a C++ program built with the toolchain links libqore directly
+# Copyright (c) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestBuildTools.qm
+%requires ../../../QoreBuildTree.qm
+
+%exec-class ReflectionSpecialMethodsCppTest
+
+public class ReflectionSpecialMethodsCppTest inherits QUnit::Test {
+    constructor() : Test("ReflectionSpecialMethodsCppTest", "1.0") {
+        addTestCase("C++ method-pointer entry points refuse constructor, destructor, and copy", \check());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private check() {
+        string root = realpath(get_script_dir() + "/../../../../..");
+        string libdir;
+        if (ENV.QORE_LIBDIR) {
+            libdir = realpath(ENV.QORE_LIBDIR);
+        } else {
+            *string dir = QoreBuildTree::build_dir();
+            if (!dir) {
+                testSkip("the qore under test is not in a build tree: set QORE_LIBDIR or run with a build-tree qore");
+            }
+            libdir = dir;
+        }
+        list<string> cxx = TestBuildTools::command_words(ENV.CXX, "c++");
+        if (!TestBuildTools::find_command(cxx[0])) {
+            testSkip(sprintf("no C++ compiler to build the program: %y is not available", cxx[0]));
+        }
+        TmpDir dir("qore-reflection-special-methods-cpp-");
+        string exe = dir.path + "/reflection-special-methods-cpp";
+        list<string> args = cxx + ("-std=c++17", "-pthread", "-g", "-O2",
+            "-I" + root + "/include", "-I" + libdir + "/include",
+            get_script_dir() + "/reflection_special_methods_cpp.cpp", "-L" + libdir, "-Wl,-rpath," + libdir, "-lqore",
+            "-o", exe);
+        if (PlatformOS == "Linux") {
+            push args, "-ldl";
+        }
+        *list<*string> target = (Qore::CFLAGS =~ x/(-mmacosx-version-min=\S+)/);
+        if (target) {
+            push args, target[0];
+        }
+        args += QoreBuildTree::sanitizer_flags(libdir);
+        int status;
+        string output = backquote((map quote($1), args).join(" ") + " 2>&1", \status);
+        assertEq(0, status, output);
+        output = backquote("LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " "
+            + quote(exe) + " 2>&1", \status);
+        assertEq(0, status, output);
+        assertEq("reflection-special-methods-cpp: ok\n", output);
+    }
+}

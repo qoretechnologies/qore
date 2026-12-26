@@ -7,6 +7,14 @@
     This module is always delivered with %Qore and therefore mirrors the %Qore version.
 
     @section reflection_3_0 reflection Module Version 3.0
+    - @ref Qore::Reflection::Class::getNormalMethod() "Class::getNormalMethod()",
+      @ref Qore::Reflection::Class::findNormalMethod() "Class::findNormalMethod()",
+      @ref Qore::Reflection::Class::getStaticMethod() "Class::getStaticMethod()", and
+      @ref Qore::Reflection::Class::findStaticMethod() "Class::findStaticMethod()" classify methods by function type
+      and refuse constructors, destructors, and copy methods (throwing \c UNKNOWN-METHOD); explicit method-pointer
+      calls on constructors, destructors, or copy methods throw \c ILLEGAL-EXPLICIT-METHOD-CALL, non-static or
+      mismatched-variant C++ method-pointer calls throw \c METHOD-ERROR, and declaring a \c static \c copy() method
+      throws \c ILLEGAL-STATIC-METHOD
     - the two-argument \c isAssignableFrom() method of @ref Qore::Reflection::Type "Type" retains
       \c RET_VALUE_ONLY and no longer reports \c CONSTANT because it writes the \c may_not_match
       output reference (issue #9044)
