@@ -444,7 +444,8 @@ main();
                 assertEq("refused variant: " + Error, line);
             } else if (line =~ /^own list saved/) {
                 ++seen{"own list saved"};
-                assertEq("own list saved: True", line);
+                # the type of the second one has more levels than a type in serialized data can have
+                assertEq("own list saved: " + (seen{"own list saved"} == 1 ? "True" : "limit"), line);
             } else if (line =~ /^own list/) {
                 ++seen{"own list"};
                 assertEq("own list: 1 RUNTIME-TYPE-ERROR", line);
@@ -453,7 +454,7 @@ main();
                 assertEq("objects: 128 " + Error, line);
             } else if (line =~ /^saved/) {
                 ++seen{"saved"};
-                assertEq("saved True: " + Error, line);
+                assertEq("saved: " + (seen.saved == 1 ? "True, False" : "limit, " + Error), line);
             } else {
                 assertEq(True, line == "end", line);
             }
@@ -482,7 +483,7 @@ main();
             "refused variant": 1,
             "objects": 1,
             "limits": 3 * Ordinary.size(),
-            "saved": 1,
+            "saved": 2,
             "stack": 5 * (Stack.size() - 1) + 4,
             "wildcard": 3 * 6,
             "changed": 2 * Changed.size(),

@@ -633,14 +633,26 @@ sub ordinary(object o, object next) {
         printf("ordinary %s: next %s, other %s\n", method, result(o, method, next), result(o, method, 1));
     }
     printf("own list: %s %s\n", result(o, "ownList", o), result(o, "ownList", 1));
-    printf("own list saved: %y\n", savedList(o));
+    printf("own list saved: %s\n", savedList(o));
 }
 
 # a list of the object's type is saved and restored with its type
-bool sub savedList(object o) {
+string sub savedList(object o) {
     auto l = o.emptyList();
-    auto restored = Serializable::deserialize((new Holder(l)).serialize()).v;
-    return restored.typeCode() == NT_LIST && l.fullType() == restored.fullType();
+    binary b = (new Holder(l)).serialize();
+    return restored(auto sub () {
+        auto v = Serializable::deserialize(b).v;
+        return v.typeCode() == NT_LIST && l.fullType() == v.fullType();
+    });
+}
+
+# a type in serialized data has the limits of a type that is named by a string: fewer levels than a value's type can have
+string sub restored(code f) {
+    try {
+        return sprintf("%y", f());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err == "DESERIALIZATION-ERROR" && ex.desc =~ /can be nested in at most 6 levels/ ? "limit" : ex.err;
+    }
 }
 
 %ifdef QoreDebug
@@ -668,7 +680,7 @@ sub limits(object o) {
     }
     printf("own list: %s %s\n", result(objects.last(), "ownList", objects.last()),
         result(objects.last(), "ownList", 1));
-    printf("own list saved: %y\n", savedList(objects.last()));
+    printf("own list saved: %s\n", savedList(objects.last()));
     # the type argument of the parent class is beyond a limit when the type of the object is not
     printf("parent: %s, limit %s\n", parentResults(new WildChild<int>()),
         parentResults(wildChild(objects[objects.size() - 2])));
@@ -676,9 +688,14 @@ sub limits(object o) {
     foreach hash<auto> code in (ParseCode.pairIterator()) {
         printf("parse %s: %d %s\n", code.key, objects.size(), parseError(code.value, objects.size()));
     }
-    object s = saved(objects[objects.size() - 2]);
-    object restored = Serializable::deserialize(s.serialize());
-    printf("saved %y: %s\n", s.fullType() == restored.fullType(), result(restored, "testType", 1));
+    foreach object value in ((o, objects[objects.size() - 2])) {
+        object s = saved(value);
+        binary b = s.serialize();
+        printf("saved: %s, %s\n", restored(auto sub () {
+            object v = Serializable::deserialize(b);
+            return s.fullType() == v.fullType() && !v.testType(1);
+        }), result(s, "testType", 1));
+    }
 }
 
 object sub wildChild<T>(T v) {
