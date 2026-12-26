@@ -258,7 +258,8 @@ class WeakObjectSoftListTest inherits QUnit::Test {
     #! the argument's cleanup slot of the fast path of a compiled guard is optimized away (qore#7850)
     /** The slot of the read of a weakly assigned local that no closure uses is not given to the call: the call that the
         guard sends through the runtime (an argument that fails the check) takes no slots, and the function releases
-        the value after either call.
+        the value after either call.  The read of one that a closure uses too owns the value, so its slot is given: the
+        call through the runtime is given a slot of its own, not the slot of the fast path.
     */
     testCompiledGuardCleanupSlots() {
         TmpDir tmp("qore-weak-object-soft-list-slots-");
@@ -269,24 +270,43 @@ class WeakObjectSoftListTest inherits QUnit::Test {
             "int sub size_of(list<int> l) { return l.size(); }\n"
             "int sub weak_loop(int n) { list<int> l = (1, 2); list<int> w; w := l; int t = 0; "
             "for (int i = 0; i < n; ++i) { t += size_of(w); } return t; }\n"
-            "printf(\"%d\\n\", weak_loop(3));\n");
+            "int sub closure_loop(int n) { list<int> l = (1, 2); list<int> w; w := l; "
+            "code c = int sub () { return w.size(); }; int t = 0; "
+            "for (int i = 0; i < n; ++i) { t += size_of(w); } return t + c(); }\n"
+            "printf(\"%d %d\\n\", weak_loop(3), closure_loop(3));\n");
         f.close();
         string exe = tmp.path + DirSep + "slots";
         string qcc_bin = TestInterpreter::require_qcc_compiler();
         string out = backquote(sprintf("%s QORE_DUMP_IR_AFTER_OPT=1 %s -O3 -o %s %s 2>&1", getEnv(), qcc_bin, exe,
             src));
         assertTrue(is_file(exe), out);
-        *list<*string> fn = (out =~ x/(define [^\n]*@weak_loop[^\n]*\n(?:[^\n]*\n)*?\}\n)/);
-        assertTrue(exists fn[0], "the optimized function is dumped: " + out);
-        string body = fn[0] ?? "";
+        string body = getOptimizedFunction(out, "weak_loop");
         # the slot of the weakly assigned local is not given: the call through the runtime takes no slots
         assertRegex("call i64 @qore_rt_call_direct_aot\\(", body,
             "the call with a weakly assigned local through the runtime takes no cleanup slots");
         assertFalse(body =~ /_consume_args/, "the call is not given the slot of a weakly assigned local: " + body);
         assertFalse(body =~ /%cleanup[0-9]* = alloca/, "the slot of the weakly assigned local is optimized away: "
             + body);
-        assertEq("6", trim(ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
+
+        # the slot of the read that owns the value is given: the call through the runtime takes a copy of the slot
+        body = getOptimizedFunction(out, "closure_loop");
+        assertRegex("call i64 @qore_rt_call_direct_aot_consume_args\\([^\\n]*%aot_fallback_arg_cleanups", body,
+            "the call through the runtime is given the copies of the cleanup slots");
+        *list<*string> arg = (body =~ x/store i64 (%[^ ,]+), ptr %aot_fallback_arg_cleanup,/);
+        assertTrue(exists arg[0], "the copy of the slot holds the argument: " + body);
+        # the function has the slots of other values, such as the list assigned
+        assertFalse(regex(body, "store i64 " + arg[0] + ", ptr %cleanup[0-9]*,|" + arg[0]
+            + " = load i64, ptr %cleanup[0-9]*,"), "the cleanup slot of the argument is optimized away: " + body);
+
+        assertEq("6 8", trim(ExecModeHarness::run_command(sprintf("%s %s", getEnv(), exe), NOTHING,
             "QORE_JIT_TIMING=1").out));
+    }
+
+    #! returns the optimized code of the function \a name from the output of qcc
+    private string getOptimizedFunction(string out, string name) {
+        *list<*string> fn = regex_extract(out, "(define [^\\n]*@" + name + "[^\\n]*\\n(?:[^\\n]*\\n)*?\\}\\n)");
+        assertTrue(exists fn[0], "the optimized function " + name + "() is dumped: " + out);
+        return fn[0] ?? "";
     }
 
     #! returns the path of valgrind, if it is in the PATH
