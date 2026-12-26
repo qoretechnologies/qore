@@ -64,6 +64,9 @@ hashdecl %pG<T> {
 }
 hash<auto> sub mk() { hash<%pG<int>> h(); return h; }";
 
+        #! the most rounds of free(), reached only if the test fails
+        const MaxRounds = 100;
+
         #! the timeout of a wait for a hold; reached only if the test fails
         const WaitTimeout = 120000;
 
@@ -306,12 +309,25 @@ hash<auto> sub mk() { hash<%pG<int>> h(); return h; }";
     }
 
     #! frees what can be freed, so that a count does not include what another row of the test leaves
-    /** In threads of their own: a thread frees nothing that has been retired since it began to run code
+    /** In threads of their own: a thread frees nothing that has been retired since it began to run code.  Declarations
+        that keep each other are freed in several steps, and one round can make a single step: the new thread can run
+        before this one waits for it, which holds back what is retired in the meantime.  So the rounds end when one has
+        changed nothing although no thread held anything back: each one had published the current epoch before it
+        began.  What is left then stays, and the caller's check of the counts fails
     */
     private free() {
         call_function("dbg_wait_bg_compile_idle");
-        for (int i = 0; i < 3; ++i) {
+        hash<auto> last;
+        for (int i = 0; i < MaxRounds; ++i) {
             thread_join(background sub () { map call_function("dbg_type_retirement_free"), xrange(4); }());
+            hash<auto> info = call_function("dbg_type_retirement_info"){"epoch", "min active epoch",
+                "pending declarations", "pending derived types", "freed declarations", "freed derived types"};
+            if (info == last && info."min active epoch" == info.epoch) {
+                return;
+            }
+            last = info;
         }
+        throw "FREE-ERROR", sprintf("the retired declarations were still being freed, or a thread held them back, "
+            "after %d rounds: %y; blockers: %y", MaxRounds, last, call_function("dbg_type_retirement_blockers"));
     }
 }
