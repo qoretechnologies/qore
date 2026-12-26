@@ -4645,6 +4645,8 @@
         @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
+      - a request header set to \c NOTHING now suppresses the default header regardless of letter case
+        (@ref restclientv2_41; <a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
       - a response that is larger than its limit does not end the persistence of a client
         (@ref restclientv2_23; <a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>)
       - the origins that TLS credentials are bound to are read strictly in every URL parse mode, and a host that can
