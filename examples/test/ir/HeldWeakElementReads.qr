@@ -140,6 +140,48 @@ string sub assign_variable(list<hash<auto>> l) {
     return rv;
 }
 
+# the list holds a weak reference to a variable of the same function: the variable of the loop shows a change of the
+# hash, made through itself, or through the other variable in a statement or a block that follows the read
+
+string sub source_self() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    string rv;
+    foreach hash<auto> v in (l) {
+        int n = v.a + (v.a = 5);
+        rv = sprintf("%d %y %y", n, v, h);
+    }
+    return rv;
+}
+
+string sub source_statement() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    string rv;
+    foreach hash<auto> v in (l) {
+        int n = v.a;
+        h.a = 5;
+        rv = sprintf("%d %y %y", n, v, h);
+    }
+    return rv;
+}
+
+string sub source_block() {
+    hash<auto> h = {"a": 1};
+    list<hash<auto>> l();
+    l[0] := h;
+    string rv;
+    foreach hash<auto> v in (l) {
+        if (v.a == 1) {
+            h.a = 5;
+        }
+        rv = sprintf("%y %y", v, h);
+    }
+    return rv;
+}
+
 # the reads of a list element without a reference
 
 list<auto> sub identity(list<auto> l) {
@@ -210,6 +252,10 @@ sub main() {
         printf(" %y %y\n", c1, c3);
         printf("assigned: %s", assign_variable(weak_hashes(\c1, \c2)));
         printf(" %y %y\n", c1, c2);
+    }
+
+    for (int i = 0; i < 3; ++i) {
+        printf("source: %s, %s, %s\n", source_self(), source_statement(), source_block());
     }
 
     # the lists and hashes are released before anything reads the weak references

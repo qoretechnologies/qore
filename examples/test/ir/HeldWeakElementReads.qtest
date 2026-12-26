@@ -83,6 +83,8 @@ class HeldWeakElementReadsTest inherits QUnit::Test {
         assertEq(True, expected =~ /\nlive many: 600\n/, "live hashes in a loop");
         assertEq(2, (expected =~ x/(changed list: \[1, "a string that is not short", 2, 1\] )/g).size(),
             "a list changed through the variable");
+        assertEq(3, (expected =~ x/\n(source: 6 \{a: 5\} \{a: 5\}, 1 \{a: 5\} \{a: 5\}, \{a: 5\} \{a: 5\})/g).size(),
+            "a change of the source shows in the loop");
         assertEq(True, expected =~ /\nreleased many: RUNTIME-TYPE-ERROR\n/, "released hashes in a typed loop");
         assertEq(True, expected =~ /\nreleased identity many: 0\n/, "released hashes and lists in a map");
     }
