@@ -137,8 +137,9 @@ class ForkLeafLocksTest inherits QUnit::Test {
             testSkip("the test needs a debug build of the library");
         }
         foreach string name in (OtherLeafLocks) {
-            # all of them are registered on Linux; another platform can lack the feature of one (QUIC, for example)
-            if (PlatformOS != "Linux") {
+            # all of them are registered on Linux with glibc; another platform can lack the feature of one (QUIC, for
+            # example), and modules are not isolated with musl, which has no RTLD_DEEPBIND
+            if (PlatformOS != "Linux" || (name == "isolated_modules" && glob("/lib/ld-musl-*"))) {
                 try {
                     forkWhileHeld(name);
                 } catch (hash<ExceptionInfo> ex) {
