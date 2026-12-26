@@ -383,7 +383,7 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
             assertEq("THREAD-CANCELLED", result.get(), keyword);
         }
         # nor is the error taken as a refusal if nothing is checked after the alternative
-        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+        foreach string err in (("STACK-LIMIT-EXCEEDED", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
             hash<string, string> result = {};
             foreach string keyword in ("anyOf", "oneOf", "not") {
                 hash<auto> desc = {};
@@ -400,6 +400,14 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
                     result{keyword} = "ok";
                 } catch (hash<ExceptionInfo> ex) {
                     result{keyword} = ex.err;
+                }
+            }
+            # the second message accepts every value; it belongs to the same operation or to one of its own
+            foreach int operations in (1, 2) {
+                AsyncApi3Schema messages = load(makeApi(({"type": "integer"}, Anything), {}, operations));
+                messages.channels.c.messages.m0.payload = new EndedSchema(messages, err);
+                foreach bool send in (False, True) {
+                    result{sprintf("%d operations, send: %y", operations, send)} = check(messages, 1, send);
                 }
             }
             assertEq((map {$1.key: err}, result.pairIterator()), result, err);

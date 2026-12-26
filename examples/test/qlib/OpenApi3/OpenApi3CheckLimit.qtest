@@ -541,7 +541,7 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
             assertEq("THREAD-CANCELLED", result.get(), keyword);
         }
         # nor is the error taken as a refusal if nothing is checked after the alternative
-        foreach string err in (("THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+        foreach string err in (("STACK-LIMIT-EXCEEDED", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
             hash<string, string> result = {};
             foreach string keyword in ("anyOf", "oneOf", "not") {
                 hash<auto> object = {"type": "object", "properties": {"a": {"type": "integer"}}};
@@ -570,6 +570,18 @@ class OpenApi3CheckLimitTest inherits QUnit::Test {
             }
             QoreUnionDataType parts(types);
             result."multipart" = getError(sub () { OperationObject::getMultipartWireValue("part", 1, parts); });
+            # the first content type accepts every value
+            OpenApi3Schema other = OpenApi3Loader::fromString(make_json({"openapi": "3.1.0",
+                "info": {"title": "Types", "version": "1"},
+                "paths": {"/a": {"get": {"responses": {"200": {"description": "an object", "content": {
+                    "application/yaml": {"schema": {}},
+                    "application/json": {"schema": {"type": "object", "properties": {"a": {"type": "integer"}}}},
+                }}}}}},
+            }), True);
+            ResponseObject response = other.paths.tryMatch("/a").getOperation("get", "/a").responses.responses."200";
+            SchemaObject content = response.getContentSchema("application/json");
+            content.properties.a = new EndedSchema(other, err);
+            result."content type" = getError(sub () { response.getMatchingContentTypes({"a": 1}, "/a", "GET"); });
             assertEq((map {$1.key: err}, result.pairIterator()), result, err);
         }
     }

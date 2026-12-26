@@ -1141,7 +1141,7 @@ hash<auto> headers = {};
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # the end of the check says nothing about the message
-                if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR") {
+                if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
                     rethrow;
                 }
                 lastEx = ex;
@@ -1868,7 +1868,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     return;  # Success - message validated
                 } catch (hash<ExceptionInfo> ex) {
                     # the end of the check says nothing about the message
-                    if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR") {
+                    if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
                         rethrow;
                     }
                     lastEx = ex;  # Store the error and try next operation
@@ -1897,7 +1897,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     return;  # Success - message validated
                 } catch (hash<ExceptionInfo> ex) {
                     # the end of the check says nothing about the message
-                    if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR") {
+                    if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
                         rethrow;
                     }
                     lastEx = ex;  # Store the error and try next operation

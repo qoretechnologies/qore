@@ -366,6 +366,8 @@ auto v = t.getDefaultValue();
         @throw STACK-LIMIT-EXCEEDED the stack was exhausted while the default value was checked
         @throw THREAD-CANCELLED the thread was cancelled while the default value was checked
         @throw PROGRAM-INTERRUPTED the Program was interrupted while the default value was checked
+        @throw SANDBOX-TIMEOUT a time limit of a sandbox was reached while the default value was checked
+        @throw SANDBOX-MEMORY-LIMIT the memory limit of a sandbox was reached while the default value was checked
         @throw SCHEMA-CHECK-LIMIT-ERROR the default value was read in the check of another value, which reached its
         limit; see @ref dataprovider_check_limit
 

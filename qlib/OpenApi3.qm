@@ -5575,7 +5575,7 @@ public class ResponseObject inherits ObjectBase, RestSchemaValidator::AbstractRe
                 }
                 matches{content} = True;
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR") {
+                if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
                     # it is not known if this representation accepts the value
                     rethrow;
                 }
