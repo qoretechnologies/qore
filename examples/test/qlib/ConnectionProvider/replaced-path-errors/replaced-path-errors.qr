@@ -4,8 +4,9 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # Run by ReplacedPathErrors.qtest: prints one "caller|files|case|error" line per check.  TEST_DIR is a directory that
-# does not exist, and TEST_REAL one that has the file "f", for some cases "api.json", the links "outside" and
-# "dangling" and the directory "sub"; the paths of both hold TEST_NAME.  TEST_WORD is also the host of the URLs,
+# does not exist, and TEST_REAL one that has the file "f", for some cases "api.json" or "tls.key", "tls.crt" and
+# "copy-ca.pem" (which client_with_credentials() makes), the links "outside" and "dangling" and the directory "sub"; the
+# paths of both hold TEST_NAME.  TEST_WORD is also the host of the URLs,
 # TEST_HOST is a host that is never found, TEST_DOT is a path that begins with "./", TEST_CYCLE names itself, and the
 # directory TEST_PLAIN has a file with the value of TEST_CYCLE as its name
 
@@ -365,6 +366,8 @@ const Cases = {
     "client copy with other settings": sub () { copy_client(True); },
     # code without a sandbox got the client before
     "copy of a client with CA certificates": sub () { lent_ca_client.copyWithUrl("https://127.0.0.1:1/other"); },
+    # the copy of a client that got the certificate and the key of its connection is made in another way
+    "copy of a client with TLS credentials": sub () { lent_ca_client.copyWithUrl("https://127.0.0.1:1/other"); },
     "given, number of a line": sub () {
         new TextConnection({"ssl_ca_file": "$TEST_DIR/ca.pem"}).raise(ENV.TEST_DIR + "/ca.pem:12: bad");
     },
@@ -478,12 +481,37 @@ our hash<string, AbstractConnection> failed_conns = {
 
 our RestClient::RestClient lent_ca_client;
 
+#! returns the client of a connection with a client certificate, whose file of CA certificates is gone afterwards
+/** The connection reads the certificate and the key itself only if their paths have no variable
+*/
+RestClient::RestClient sub client_with_credentials(Program p) {
+    SSLPrivateKey key = SSLPrivateKey::generate();
+    string cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{"subject": {"CN": "x"}}).getPEM();
+    foreach hash<auto> i in ({"tls.key": key.getPEM(), "tls.crt": cert, "copy-ca.pem": cert}.pairIterator()) {
+        File f();
+        f.open2(ENV.TEST_REAL + "/" + i.key, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        f.write(i.value);
+    }
+    AbstractConnection c = create_object("RestConnection", ConnInfo + {
+        "url": "rests://127.0.0.1:1/",
+        "opts": {
+            "ssl_ca_file": "$TEST_REAL/copy-ca.pem",
+            "ssl_cert_path": ENV.TEST_REAL + "/tls.crt",
+            "ssl_key_path": ENV.TEST_REAL + "/tls.key",
+        },
+    });
+    RestClient::RestClient rv = p.callFunction("get", c);
+    unlink(ENV.TEST_REAL + "/copy-ca.pem");
+    return rv;
+}
+
 #! prints the error of a case, with everything that it holds
 sub report(string caller, string files, string name, code c) {
-    if (name == "copy of a client with CA certificates") {
+    if (name =~ /^copy of a client /) {
         Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
         p.parse("object sub get(object c) { return c.get(False); }", "restricted");
-        lent_ca_client = p.callFunction("get", client_conn("RestConnection", "rests", {"ssl_ca_path": "$TEST_REAL"}));
+        lent_ca_client = name =~ /TLS credentials$/ ? client_with_credentials(p)
+            : p.callFunction("get", client_conn("RestConnection", "rests", {"ssl_ca_path": "$TEST_REAL"}));
     }
     if (name =~ /^client copy/) {
         File f();
