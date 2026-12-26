@@ -40,6 +40,8 @@ OWN_DATA = {
         "the configuration hash that the pool's own data source returns"),
     "lib/ExceptionSink.cpp": (4,
         "the call stack of an exception, made by the library; the suggestions have a type check on the same line"),
+    "lib/ModuleManager.cpp": (1,
+        "the hashes of the child modules in a listing entry, made by the library for this entry"),
     "lib/NewComplexTypeNode.cpp": (1,
         "the type of the element is checked just above"),
     "lib/QC_DebugProgram.qpp": (1,
