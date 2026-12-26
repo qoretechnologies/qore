@@ -257,7 +257,7 @@ public class GrokDataProviderCommon inherits DataProvider::AbstractDataProvider 
     private bool retry(hash<ExceptionInfo> ex, reference<int> retries) {
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
             if (++retries == MaxIoRetries) {
-                LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
+                LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
             }
             warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));

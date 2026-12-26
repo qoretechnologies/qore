@@ -264,7 +264,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
         # retry on I/O errors
         if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet)) {
             if (++retries == MaxIoRetries) {
-                LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
+                LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
             }
             warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
@@ -274,7 +274,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
         if (ex.err == "REST-RESPONSE-ERROR" && (ex.arg.status_code >= 301 && ex.arg.status_code <= 308)
                 && ex.arg.headers.location) {
             if (++retries == MaxRedirects) {
-                LoggerWrapper::error(sprintf("Maximum redirects exceeded (%d)", retries));
+                LoggerWrapper::error("Maximum redirects exceeded (%d)", retries);
                 return False;
             }
             redirect_path = ex.arg.headers.location;
@@ -285,7 +285,7 @@ public class HuggingFaceDataProviderCommon inherits DataProvider::AbstractDataPr
         if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429
                 && !DataProviderRetryUtil::retriesSuppressed()) {
             if (++retries == MaxIoRetries) {
-                LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
+                LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
             }
             # use retry-after header if available

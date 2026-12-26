@@ -39,7 +39,7 @@ module WebUtil {
     # subclass sets or a method that it overrides (the proxy check of qore#9125 guards that); a template is not
     # compiled for code restricted from the domain
     domains = "EMBEDDED_LOGIC";
-    version = "1.12";
+    version = "1.13";
     desc = "user module supporting web server operations";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -229,6 +229,9 @@ FileHandler fh("/var/www/site", "/", {"template_sandbox": sm});
     are given with the \c template_headers option.
 
     @section webutil_relnotes Release Notes
+
+    @subsection webutil_v1_13 WebUtil v1.13
+    - the text of an answer about an error of a template is no longer formatted twice
 
     @subsection webutil_v1_12 WebUtil v1.12
     - a template that is compiled in a governed call is also checked against the restrictions of the governed
@@ -2659,7 +2662,7 @@ public class FileHandler inherits public HttpServer::AbstractUrlHandler, private
         } else {
             desc = errstr;
         }
-        return makeResponse(500, desc);
+        return makeResponse(500, "%s", desc);
     }
 
     #! tries to serve the request from the filesystem

@@ -34,7 +34,7 @@
 %no-debugging
 
 module DebugCmdLine {
-    version = "0.2.0";
+    version = "0.2.1";
     desc = "user module providing common command line debug stuff";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.org>";
     url = "http://qoretechnologies.org";
@@ -48,6 +48,9 @@ module DebugCmdLine {
     @section debugcmdlineintro Introduction to the DebugCmdLine Module
 
     The %DebugCmdLine module provides common functionality for implementing debugger client utilities
+
+    @subsection dcl_v0_2_1 v0.2.1
+    - percent signs in the statements and conditions of a debugged program are shown as they are
 
     @subsection dcl_v0_2_0 v0.2.0
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -1264,11 +1267,11 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                                     data.value = dcl.getStatementValue(args);
                                     *hash<auto> sd = dcl.doCommand(data, False);
                                     if (exists sd.result) {
-                                        printfImpl(formatStatement(sd.result));
+                                        printfImpl("%s", formatStatement(sd.result));
                                         if (sd.result.breakpoints) {
                                             printfImpl(" Breakpoints:\n");
                                             foreach hash<auto> b in (sd.result.breakpoints) {
-                                                printfImpl("  "+formatBreakpoint(b));
+                                                printfImpl("  %s", formatBreakpoint(b));
                                             }
                                         }
                                     }
@@ -1294,7 +1297,7 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
                                             stmt.column = DebugCommandLine::getCharColumn(dcl.getSourceLine(
                                                 value.file, stmt.start_line), stmt.start_column);
                                         }
-                                        printfImpl(dcl.formatStatement(stmt));
+                                        printfImpl("%s", dcl.formatStatement(stmt));
                                     }
                                 },
                                 'desc': 'List the statements of a line with their columns, for a breakpoint on one of '
@@ -2509,10 +2512,10 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
 
         public showBreakpoints(*list<auto> bkpts) {
             foreach hash<auto> b in (sort(bkpts ?? (), int sub (hash l, hash r) { return l.id <=> r.id; })) {
-                printfImpl(formatBreakpoint(b));
+                printfImpl("%s", formatBreakpoint(b));
                 if (b.statements) {
                     foreach hash<auto> stmt in (b.statements) {
-                        printfImpl("  "+formatStatement(stmt));
+                        printfImpl("  %s", formatStatement(stmt));
                     }
                     printfImpl("\n");
                 }
