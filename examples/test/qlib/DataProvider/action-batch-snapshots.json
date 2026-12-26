@@ -2645,12 +2645,12 @@
     "Salesforce": {
       "order": ["create","find_single","find","update","upsert","delete"],
       "actions": {
-        "create": {"action_code":6,"display_name":"Create record","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"90ebe09e77ff9d6428ebd1ba03fc83c2e3372e2884c3782249fb01f97df7b1cf"},
-        "delete": {"action_code":9,"display_name":"Delete records","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"73d4d325bd2073f6253126954995aaff4780afe908cc5bd3258b863e9a9727ef"},
-        "find": {"action_code":4,"display_name":"Find matching records","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"1a0868179511660c7b6cd015b55159ba07c4cee4e34155b98b9602d47b56f98d"},
-        "find_single": {"action_code":5,"display_name":"Find single record","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"a692da16079be5e0771b08dcbb96dc37ca45cfdb477d5fe321eee4050747b034"},
-        "update": {"action_code":8,"display_name":"Update records","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"9c496c15ea3cdea517bd00c17ba8e182699adf8b6683b96f8845222bbf4d4b86"},
-        "upsert": {"action_code":7,"display_name":"Upsert records","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"15d70026e841a24efce9396ba6520d537861e7f93c5b3f092b5da573b61484bb"}
+        "create": {"action_code":6,"display_name":"Create record","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"8b33240f0928af7d05d5fed0b92877b537a81ac1b98cb5706caa513e83f3b448"},
+        "delete": {"action_code":9,"display_name":"Delete records","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"33d9bf1ddd4d0d6015b650a87dc26cd3185e0cd63a2015c7246198aec1dd5edd"},
+        "find": {"action_code":4,"display_name":"Find matching records","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"c39e1e8ad343d00cf91f37ccb8b3b51ee70a9abbfd20f29e524bd296bcbd73f6"},
+        "find_single": {"action_code":5,"display_name":"Find single record","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"fb6126f6ad1cde337a0b96cdb5b9dd2c6edd9b9bf1eaf8b33aaba9a652518f04"},
+        "update": {"action_code":8,"display_name":"Update records","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"4ee7851d18d357936217fbf2b741887496c9492df433bdb70114ccad71fd79a6"},
+        "upsert": {"action_code":7,"display_name":"Upsert records","groups":[],"mutates_state":false,"options":{},"output_type":"<none>","path":"/tables/{table}","path_vars":["table"],"sha256":"7440d53b96fcac6e1353eea44d7b26f226baea96680e7b2d75fa7fc59fcce7bf"}
       }
     }
   },
