@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DebuggerModuleRoutesTest
+
+#! Verifies that every module route that can reach debugger functionality is refused for callers without
+#! PO_ALLOW_DEBUGGER, both in an ordinary Program and in a sandboxed Program (issue #9274)
+class DebuggerModuleRoutesTest inherits QUnit::Test {
+    public {
+        #! Sandboxed Program parse options (locked down without PO_ALLOW_DEBUGGER, allowing modules/threads/net/db)
+        const SandboxedPo = PO_NEW_STYLE
+            | (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_NETWORK | PO_NO_DATABASE))
+            | PO_NO_UNCONTROLLED_APIS;
+
+        #! Every module route named in issue #9274
+        const Routes = (
+            {
+                "name": "QoreRepl with PO_ALLOW_DEBUGGER parse_options",
+                "src": "%modern\n%requires QoreRepl\n"
+                    "auto sub t() {\n"
+                    "    QoreRepl r({'parse_options': PO_NEW_STYLE | PO_ALLOW_DEBUGGER});\n"
+                    "    auto h = r.eval('ProgramControl::getAllPrograms().size();');\n"
+                    "    if (h.error) { throw h.error.err, h.error.desc; }\n"
+                    "    return h;\n"
+                    "}\n",
+                "ordinary_err": "^INVALID-FUNCTION-ACCESS$",
+                "sandboxed_err": "^(INVALID-METHOD|INVALID-FUNCTION-ACCESS|PARSE-EXCEPTION)$",
+            },
+            {
+                "name": "DebugMcpLocalSession direct",
+                "src": "%modern\n%requires DebugMcpServer\n"
+                    "auto sub t() { DebugMcpLocalSession s(); return s.className(); }\n",
+                "ordinary_err": "^PARSE-EXCEPTION$",
+                "sandboxed_err": "^PARSE-EXCEPTION$",
+            },
+            {
+                "name": "DebugMcpLocalSession subclass",
+                "src": "%modern\n%requires DebugMcpServer\n"
+                    "class X inherits DebugMcpLocalSession { constructor() : DebugMcpLocalSession() {} }\n"
+                    "auto sub t() { X s(); return s.className(); }\n",
+                "ordinary_err": "^PARSE-EXCEPTION$",
+                "sandboxed_err": "^PARSE-EXCEPTION$",
+            },
+            {
+                "name": "DebugProgramControl direct",
+                "src": "%modern\n%requires DebugProgramControl\n"
+                    "auto sub t() { DebugProgramControl s('x'); return s.className(); }\n",
+                "ordinary_err": "^ILLEGAL-CLASS-INSTANTIATION$",
+                "sandboxed_err": "^ILLEGAL-CLASS-INSTANTIATION$",
+            },
+            {
+                "name": "DebugProgramControl subclass",
+                "src": "%modern\n%requires DebugProgramControl\n"
+                    "class X inherits DebugProgramControl { constructor() : DebugProgramControl('x') {} }\n"
+                    "auto sub t() { X s(); return s.className(); }\n",
+                "ordinary_err": "^ILLEGAL-CLASS-DEFINITION$",
+                "sandboxed_err": "^ILLEGAL-CLASS-DEFINITION$",
+            },
+            {
+                "name": "LineCoverage create_recorder()",
+                "src": "%modern\n%requires LineCoverage\n"
+                    "auto sub t() { return create_recorder().className(); }\n",
+                "ordinary_err": "^PARSE-EXCEPTION$",
+                "sandboxed_err": "^PARSE-EXCEPTION$",
+            },
+            {
+                "name": "QUnit DependencyInjectedTest subclass (ProgramControl + DebugProgram)",
+                "src": "%modern\n%requires QUnit\n"
+                    "class T inherits QUnit::DependencyInjectedTest {\n"
+                    "    public { *string first_err; }\n"
+                    "    constructor() : DependencyInjectedTest('T', '1.0', ()) {}\n"
+                    "    private int getParseOptions() {\n"
+                    "        return PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS | PO_ALLOW_INJECTION | PO_ALLOW_DEBUGGER;\n"
+                    "    }\n"
+                    "    private string getScriptPathImpl() { return '/dev/null'; }\n"
+                    "    private performInjectionsImpl() {}\n"
+                    "    private reloadSelf() {\n"
+                    "        child.parse(\"%modern\\n\"\n"
+                    "            \"int sub check_pc() { return ProgramControl::getAllPrograms().size(); }\\n\"\n"
+                    "            \"class MyDbg inherits DebugProgram {\\n\"\n"
+                    "            \"    onAttach(ProgramControl pgm, reference rs, reference rts) {}\\n\"\n"
+                    "            \"    onDetach(ProgramControl pgm, reference rs, reference rts) {}\\n\"\n"
+                    "            \"    onStep(ProgramControl pgm, int bsid, *int sid, *int bpid, reference flow, \"\n"
+                    "            \"reference rs, reference rts) {}\\n\"\n"
+                    "            \"    onFunctionEnter(ProgramControl pgm, int sid, reference rs, reference rts) {}\\n\"\n"
+                    "            \"    onFunctionExit(ProgramControl pgm, int sid, reference rv, reference rs, \"\n"
+                    "            \"reference rts) {}\\n\"\n"
+                    "            \"    onException(ProgramControl pgm, int sid, hash ex, reference dismiss, \"\n"
+                    "            \"reference rs, reference rts) {}\\n\"\n"
+                    "            \"    onExit(ProgramControl pgm, int sid, reference rv, reference rs, \"\n"
+                    "            \"reference rts) {}\\n\"\n"
+                    "            \"}\\n\"\n"
+                    "            \"string sub check_dp() { MyDbg dp(); return dp.className(); }\\n\", 'dbg');\n"
+                    "        try {\n"
+                    "            child.callFunction('check_pc');\n"
+                    "            throw 'TEST-UNEXPECTED-ALLOW', 'ProgramControl::getAllPrograms() succeeded';\n"
+                    "        } catch (hash<ExceptionInfo> ex) {\n"
+                    "            if (ex.err != 'INVALID-FUNCTION-ACCESS') { rethrow; }\n"
+                    "            first_err = ex.err;\n"
+                    "        }\n"
+                    "        child.callFunction('check_dp');\n"
+                    "    }\n"
+                    "}\n"
+                    "auto sub t() { T x(); return x.main(); }\n",
+                "ordinary_err": "^INVALID-FUNCTION-ACCESS$",
+                "sandboxed_err": "^PARSE-EXCEPTION$",
+            },
+        );
+    }
+
+    constructor() : QUnit::Test("DebuggerModuleRoutesTest", "1.0") {
+        addTestCase("every debugger module route is refused without PO_ALLOW_DEBUGGER (ordinary and sandboxed)",
+            \testAllRoutesRefused());
+        addTestCase("routes succeed when caller has PO_ALLOW_DEBUGGER", \testAllowedWithDebugger());
+        set_return_value(main());
+    }
+
+    testAllRoutesRefused() {
+        foreach hash<auto> route in (Routes) {
+            foreach hash<auto> ctx in ((
+                {"label": "ordinary", "po": PO_NEW_STYLE, "sm": False, "err_re": route.ordinary_err},
+                {"label": "sandboxed", "po": SandboxedPo, "sm": True, "err_re": route.sandboxed_err},
+            )) {
+                string desc = sprintf("%s (%s)", route.name, ctx.label);
+                bool refused = False;
+                try {
+                    Program p(ctx.po);
+                    if (ctx.sm) {
+                        SandboxManager sm();
+                        p.setSandboxManager(sm);
+                    }
+                    p.parse(route.src, "route-test");
+                    p.callFunction("t");
+                } catch (hash<ExceptionInfo> ex) {
+                    refused = True;
+                    assertRegex(ctx.err_re, ex.err, sprintf("%s error code (got %s: %s)", desc, ex.err, ex.desc));
+                }
+                assertTrue(refused, desc + " must be refused");
+            }
+        }
+    }
+
+    testAllowedWithDebugger() {
+        # Positive control: a Program with PO_ALLOW_DEBUGGER can use LineCoverage::create_recorder() and
+        # subclass DebugProgramControl
+        Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        p.parse("%modern\n%requires LineCoverage\n%requires DebugProgramControl\n"
+            "class OkDpc inherits DebugProgramControl {\n"
+            "    constructor(string n) : DebugProgramControl(n) {}\n"
+            "    broadcastDataImpl(auto data) {}\n"
+            "    sendDataImpl(hash<auto> cx, auto data) {}\n"
+            "}\n"
+            "hash<auto> sub t() {\n"
+            "    auto r = create_recorder();\n"
+            "    OkDpc d('ok');\n"
+            "    return {'rec': r.className(), 'dbg': d.className()};\n"
+            "}\n", "allowed-test");
+        hash<auto> rv = p.callFunction("t");
+        assertTrue(rv.rec.size() > 0, "LineCoverage recorder created with PO_ALLOW_DEBUGGER");
+        assertEq("OkDpc", rv.dbg, "DebugProgramControl subclass created with PO_ALLOW_DEBUGGER");
+    }
+}
