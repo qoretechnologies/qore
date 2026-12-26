@@ -99,6 +99,29 @@ constexpr bool code_is_string(qore_stream_type t) {
 }
 }
 
+//! Frees the entries of a list that its caller holds and that no code can reach; the list stays valid
+/** The list can hold itself, directly or through its entries
+*/
+static void qore_clear_unreachable_list(QoreListNode& l, ExceptionSink* xsink) {
+    qore_list_private* p = qore_list_private::get(l);
+    const size_t len = p->length;
+    p->length = 0;
+    p->obj_count = 0;
+    for (size_t i = 0; i < len; ++i) {
+        p->entry[i].discard(xsink);
+    }
+}
+
+//! Frees the members of a hash that its caller holds and that no code can reach; the hash stays valid
+/** The hash can hold itself, directly or through its members
+*/
+static void qore_clear_unreachable_hash(QoreHashNode& h, ExceptionSink* xsink) {
+    qore_hash_private* p = qore_hash_private::get(h);
+    p->freeMembersOutOfLine(xsink);
+    p->obj_count = 0;
+    p->sbClear();
+}
+
 ObjectIndexMap::~ObjectIndexMap() {
     if (*xs || std::uncaught_exceptions() > uncaught) {
         // Keep every indexed owner until all incomplete objects are invalidated.
@@ -107,6 +130,25 @@ ObjectIndexMap::~ObjectIndexMap() {
         for (auto& i : *this) {
             if (i.second.getType() == NT_OBJECT) {
                 qore_object_private::get(*i.second.get<QoreObject>())->obliterateMembers(xs);
+            }
+        }
+        // Lists and hashes that hold each other or themselves would keep each other when the index releases them, and
+        // are emptied, if no object of the index was filled and no static variable was set.  No code can hold or read
+        // one of them then: they were made by this deserialization, only it has made weak references to them, and
+        // the code that can run while they are filled (the default values of hashdecl members, the methods of an
+        // iterator that is converted to the list type of such a member, the deserializers of plugin values) is not
+        // given any of them.  This holds for the destructors that run here as well.
+        // Each is held by the index while it is emptied, and its elements are released without recursion, whatever
+        // the depth (see qore_container_free_helper).
+        // Later, a method can have kept a list or hash, also for another thread, which can change the reference
+        // counts while they are read: the lists and hashes are only released then.
+        if (!reachable) {
+            for (auto& i : *this) {
+                if (i.second.getType() == NT_LIST) {
+                    qore_clear_unreachable_list(*i.second.get<QoreListNode>(), xs);
+                } else if (i.second.getType() == NT_HASH) {
+                    qore_clear_unreachable_hash(*i.second.get<QoreHashNode>(), xs);
+                }
             }
         }
     }
@@ -1771,6 +1813,7 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 continue;
             }
             QoreObject* obj = context.oimap.find(key)->second.get<QoreObject>();
+            context.oimap.setReachable();
 
             const QoreClass& cls = *obj->getClass();
 
@@ -1995,6 +2038,8 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 return QoreValue();
             }
             const QoreHashNode* svars = val.get<const QoreHashNode>();
+            // a static variable of a class can be read by any thread
+            context.oimap.setReachable();
             if (deserializeStaticClassVars(xsink, *svars, context)) {
                 return QoreValue();
             }

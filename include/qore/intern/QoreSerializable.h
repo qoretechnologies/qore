@@ -355,13 +355,23 @@ public:
     DLLLOCAL ObjectIndexMap(ExceptionSink* xs) : xs(xs), uncaught(std::uncaught_exceptions()) {
     }
 
+    //! if the deserialization failed, invalidates the objects and empties the lists and hashes of the index
     DLLLOCAL ~ObjectIndexMap();
+
+    //! called before an object of the index is filled or a static variable of a class is set
+    /** From then on, code can hold lists and hashes of the index
+    */
+    DLLLOCAL void setReachable() {
+        reachable = true;
+    }
 
 protected:
     ExceptionSink* xs;
     //! the C++ exceptions that were in flight when the map was made: with one more (std::bad_alloc), the
     //! deserialization failed without an exception in \a xs
     int uncaught;
+    //! false as long as only the deserialization can hold or read the lists and hashes of the index
+    bool reachable = false;
 };
 
 class QoreInternalDeserializationContext {
