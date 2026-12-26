@@ -738,7 +738,24 @@ public const hash<auto> DefaultGenericSearchOpMap = {
     ),
     DP_SEARCH_OP_IN: (
         "code": bool sub (hash<auto> cmd, auto field_value, string field_name, hash<auto> rec) {
-            return cmd.arg ? (cmd.arg{field_value} ?? False) : !field_value.val();
+            # without a value in the operator, the records with an empty value are found
+            if (!cmd.arg) {
+                return !field_value.val();
+            }
+            if (cmd.arg.typeCode() == NT_HASH) {
+                return cmd.arg{field_value} ?? False;
+            }
+            # a field or a list element without a value is not equal to any value
+            if (!exists field_value || field_value === NULL) {
+                return False;
+            }
+            # compared as DP_SEARCH_OP_EQ does
+            foreach auto val in (cmd.arg) {
+                if (exists val && val !== NULL && field_value == val) {
+                    return True;
+                }
+            }
+            return False;
         },
     ),
     DP_SEARCH_OP_NOT: (
@@ -762,6 +779,10 @@ public const hash<auto> DefaultGenericSearchOpMap = {
     - dp_op_eq(): for the \c "=" operator when comparing field values to immediate values
     - dp_op_not(): for negating other operators
     - dp_op_regex(): for the regular expression matches
+
+    With a data provider that has no search expressions, a float and an arbitrary-precision number are equal only if
+    their values are exactly equal, while an expression compares the number with the first 15 significant digits of the
+    float; see @ref dpql_number_float "Numbers and Floats".
 */
 #/@{
 #! returns an @ref SearchOperatorInfo hash
