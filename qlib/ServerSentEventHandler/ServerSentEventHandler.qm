@@ -43,7 +43,7 @@
 %requires json
 
 module ServerSentEventHandler {
-    version = "1.3.3";
+    version = "1.4";
     desc = "User module for handling SSE connections";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -88,6 +88,10 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
     @endcode
 
     @section serversenteventhandler_relnotes ServerSentEventHandler Release History
+
+    @subsection serversenteventhandler_v1_4 Version 1.4
+    - the end of the stream of an @ref ServerSentEventHandler::SseObservableBridge "SseObservableBridge" in a thread
+      that is cancelled raises no second exception
 
     @subsection serversenteventhandler_v1_3_3 Version 1.3.3
     - a connection is also removed from the handler when

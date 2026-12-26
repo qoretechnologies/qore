@@ -46,6 +46,7 @@ public class ProviderIndexReloadTest inherits QUnit::Test {
         addTestCase("an index read from its canonical file is reloaded", \canonicalTest());
         addTestCase("cache edits made by the process survive a reload", \liveEditsTest());
         addTestCase("a corrupt routing index is not reloaded", \corruptRoutingTest());
+        addTestCase("the index can be reloaded after the thread of a reload was cancelled", \cancelledTest());
         addTestCase("an index with a missing manifest is not reloaded", \missingManifestTest());
         addTestCase("an unpublished index is reloaded as an empty index", \unpublishedTest());
         addTestCase("the index cannot be reloaded in build mode", \buildModeTest());
@@ -361,6 +362,52 @@ public class ProviderIndexReloadTest inherits QUnit::Test {
         assertTrue(info.reloaded);
         assertEq(NOTHING, info.error);
         assertEq(NOTHING, ProviderIndexUtil::getIndexReadError());
+        assertEq(v1_sha256, info.previous_sha256);
+        assertEq("orders v2", ProviderIndexUtil::tryGetAppInfo(Orders).desc);
+    }
+
+    cancelledTest() {
+        checkModules();
+
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        code<nothing()> restore = useIndexDir(dir);
+        on_exit restore();
+
+        writeIndex(getV1Maps(), getV1Actions());
+        resetIndexState();
+        *string v1_sha256 = ProviderIndexUtil::getIndexSha256();
+
+        # the reload logs the error of this index, and is cancelled there
+        File f();
+        f.open2(dir + DirSep + "qore-routing-index.yaml", O_CREAT | O_TRUNC | O_WRONLY);
+        f.write("version: 4\nrouting_sha256: not-a-digest\n");
+        f.close();
+        WaitingAppender appender();
+        Logger logger("provider-index-reload-test", LoggerLevel::LevelAll);
+        logger.addAppender(appender);
+        ProviderIndexUtil::setGlobalLogger(logger);
+        on_exit ProviderIndexUtil::setGlobalLogger();
+
+        Queue result();
+        int tid = background sub () {
+            try {
+                ProviderIndexUtil::reloadIndex();
+                result.push("no error");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertEq(tid, appender.waiting.get(30s));
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(30s));
+        ProviderIndexUtil::setGlobalLogger();
+
+        # a reload waits for the end of the one before; in a thread, so that the test ends if it does not
+        writeIndex(getV2Maps(), getV2Actions());
+        background sub () { result.push(ProviderIndexUtil::reloadIndex()); }();
+        hash<ProviderIndexReloadInfo> info = result.get(30s);
+        assertTrue(info.reloaded);
         assertEq(v1_sha256, info.previous_sha256);
         assertEq("orders v2", ProviderIndexUtil::tryGetAppInfo(Orders).desc);
     }
@@ -762,6 +809,28 @@ public class ProviderIndexReloadTest inherits QUnit::Test {
                 },
             },
         };
+    }
+}
+
+#! waits, once, until the thread that logs is cancelled
+class WaitingAppender inherits LoggerAppenderWithLayout {
+    public {
+        #! gets the thread that waits
+        Queue waiting();
+        bool wait = True;
+    }
+
+    constructor() : LoggerAppenderWithLayout("waiting", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG && wait) {
+            wait = False;
+            waiting.push(gettid());
+            Counter never(1);
+            never.waitForZero(1m);
+        }
     }
 }
 

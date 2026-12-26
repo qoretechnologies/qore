@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.17";
+    version = "2.18";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -455,6 +455,13 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_18 v2.18
+    - a @ref WebSocketClient::WebSocketClient::connect() "connect()",
+      @ref WebSocketClient::WebSocketClient::disconnect() "disconnect()" or
+      @ref WebSocketClient::WebSocketClient::reconnect() "reconnect()" whose thread is cancelled reports the connection
+      that it closed as closed, and a later reconnect is made
+    - messages are also delivered after the thread of a message callback was cancelled
 
     @section wsc_v2_17 v2.17
     - an error of a file that an option of the connection names, also one raised by a poll operation, gives the path as
@@ -1891,18 +1898,21 @@ public class WscConnection {
     #! Releases the connection's hold of its run, once; called by any thread once the connection has been reported
     #! closed, or when it was not started (qore#8815)
     releaseRun() {
-        *ProducerClose::ProducerCloseRun r;
-        {
-            AutoLock al(run_lock);
-            r = remove run;
-            if (state) {
-                state.clearConnection(self);
-                remove state;
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            *ProducerClose::ProducerCloseRun r;
+            {
+                AutoLock al(run_lock);
+                r = remove run;
+                if (state) {
+                    state.clearConnection(self);
+                    remove state;
+                }
             }
-        }
-        if (r) {
-            r.releaseHold();
-        }
+            if (r) {
+                r.releaseHold();
+            }
+        });
     }
 
     private:internal {
@@ -2002,10 +2012,13 @@ public class WscRunState {
 
     #! Forgets the given connection if it is the run's current connection
     clearConnection(WscConnection c) {
-        AutoLock al(m);
-        if (conn == c) {
-            remove conn;
-        }
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            if (conn == c) {
+                remove conn;
+            }
+        });
     }
 
     #! Records the stream whose handshake response a connect of the run waits for
@@ -2022,10 +2035,13 @@ public class WscRunState {
 
     #! Forgets the given handshake stream
     clearStream(HttpClientIo::HttpClientStreamHandle stream) {
-        AutoLock al(m);
-        if (self.stream == stream) {
-            remove self.stream;
-        }
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            if (self.stream == stream) {
+                remove self.stream;
+            }
+        });
     }
 
     #! Records the connection manager that a connect of the run acquires its connection from
@@ -2042,10 +2058,13 @@ public class WscRunState {
 
     #! Forgets the given connection manager
     clearManager(HttpClientIo::HttpClientConnectionManager mgr) {
-        AutoLock al(m);
-        if (self.mgr == mgr) {
-            remove self.mgr;
-        }
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            AutoLock al(m);
+            if (self.mgr == mgr) {
+                remove self.mgr;
+            }
+        });
     }
 
     #! The close signal of the run: never waits
@@ -3203,7 +3222,8 @@ ws.connect();
         CONNECT, did not arrive within the \c connect_timeout; the extended CONNECT request is not sent
 
         @note An open connection replaced by this call is reported closed after the new connection is open, before
-        this method returns
+        this method returns; if the thread is cancelled then, this method raises \c THREAD-CANCELLED, and the client is
+        connected with the new connection (see isOpen())
     */
     hash<auto> connect(*hash<auto> opts, *reference<hash<auto>> info) {
         # the destructor waits until this call returned if it waits for the action (issue #5983)
@@ -3626,6 +3646,16 @@ ws.connect();
         *hash<WscAsyncIoResources> res;
         # a hold of the client's run of the close contract until the reconnect thread was started in it (qore#8815)
         *ProducerClose::ProducerCloseRun reconnect_hold;
+        # set while the in-flight latch is this call's: no thread makes the reconnect if this call fails before it has
+        # started it, and the next call can start one
+        bool latched = False;
+        on_error if (latched && self) {
+            # also in a cancelled thread, which gets no lock
+            defer_thread_cancel(sub () {
+                AutoLock al(m);
+                do_reconnect = False;
+            });
+        }
         on_exit if (reconnect_hold) {
             reconnect_hold.releaseHold();
         }
@@ -3667,6 +3697,7 @@ ws.connect();
                 }
                 # the reconnect belongs to the client's run, opened if the client has none (qore#8815)
                 reconnect_hold = takeConnectRunUnlocked().run;
+                latched = True;
                 do_reconnect = True;
                 need_start = True;
                 # the reconnect is made unless a connection is published before it runs
@@ -3674,6 +3705,7 @@ ws.connect();
             } else {
                 # the reconnect belongs to the client's run, opened if the client has none (qore#8815)
                 reconnect_hold = takeConnectRunUnlocked().run;
+                latched = True;
                 do_reconnect = True;
                 # Close and take the connection and run its close handshake (RFC 6455 section 5.5.1); the lock is
                 # released while waiting.
@@ -3696,6 +3728,7 @@ ws.connect();
             }
             releaseClaimedConnection(res);
             if (!notifyClosed(res)) {
+                latched = False;
                 return True;
             }
         }
@@ -3705,11 +3738,7 @@ ws.connect();
                 startReconnect();
             } catch (hash<ExceptionInfo> ex) {
                 # Recovery itself failed (e.g. ServiceApi::startThread() threw).
-                # Release the in-flight latch so the next reconnect() call can retry.
-                {
-                    AutoLock al(m);
-                    do_reconnect = False;
-                }
+                # The in-flight latch is released, so the next reconnect() call can retry (see above).
                 try {
                     logError("startReconnect from reconnect() failed: %s",
                         log_get_masked_exception_string(ex));
@@ -3990,14 +4019,18 @@ ws.connect();
         @since WebSocketClient 2.5
     */
     private ensureConnected(WscConnection c) {
-        {
+        bool report;
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
             AutoLock al(delivery_mutex);
-            if (c.connected_issued) {
-                return;
+            if (!c.connected_issued) {
+                c.connected_issued = True;
+                report = True;
             }
-            c.connected_issued = True;
+        });
+        if (report) {
+            raiseConnected(c);
         }
-        raiseConnected(c);
     }
 
     #! Makes the open report of a connection whose report the calling thread claimed; called without \c m held
@@ -4006,12 +4039,27 @@ ws.connect();
         @since WebSocketClient 2.5
     */
     private raiseConnected(WscConnection c) {
-        pushEventConnectionId(c.cid);
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () { pushEventConnectionId(c.cid); });
         on_exit popEventConnectionId();
         try {
-            connectionOpened({"cid": c.cid, "http2": c.http2, "http3": c.http3});
+            runEventCallback(sub () { connectionOpened({"cid": c.cid, "http2": c.http2, "http3": c.http3}); });
         } catch (hash<ExceptionInfo> ex) {
-            logError("Exception in the connection callback: %s", log_get_masked_exception_string(ex));
+            defer_thread_cancel(sub () {
+                logError("Exception in the connection callback: %s", log_get_masked_exception_string(ex));
+            });
+        }
+    }
+
+    #! Runs the callback of an event that is reported once, also in a cancelled thread
+    /** A cancelled thread ends at the first wait and gets no lock, so the callback is then called with the cancellation
+        deferred.  In any other thread it is called as usual: a cancellation made while it waits ends the wait
+    */
+    private:internal runEventCallback(code<nothing()> callback) {
+        if (thread_cancelled()) {
+            defer_thread_cancel(callback);
+        } else {
+            callback();
         }
     }
 
@@ -4124,12 +4172,15 @@ ws.connect();
         if (!self) {
             return;
         }
-        AutoLock al(delivery_mutex);
-        string t = gettid().toString();
-        pop event_cids{t};
-        if (!event_cids{t}) {
-            remove event_cids{t};
-        }
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            AutoLock al(delivery_mutex);
+            string t = gettid().toString();
+            pop event_cids{t};
+            if (!event_cids{t}) {
+                remove event_cids{t};
+            }
+        });
     }
 
     #! Delivers the frames that an HTTP/2 or HTTP/3 connection received before its async I/O started; called without \c m held
@@ -4951,7 +5002,7 @@ ws.setEventQueue();
         *hash<WscAsyncIoResources> res;
         {
             # taken also when sending the close frame fails
-            on_exit res = claimConnectionUnlocked(c);
+            on_exit defer_thread_cancel(sub () { res = claimConnectionUnlocked(c); });
             sendCloseFrameUnlocked(cmd);
         }
         return res;
@@ -4981,7 +5032,9 @@ ws.setEventQueue();
         if (res) {
             {
                 m.unlock();
-                on_exit m.lock();
+                on_exit defer_thread_cancel(sub () { m.lock(); });
+                # the callers do not get the connection if this thread is cancelled while it waits
+                on_error releaseAndNotifyClosed((res,));
                 waitCloseHandshake(res);
             }
             # Refresh close info after the handshake completes: detachAsyncIo() ran before waitCloseHandshake(), so
@@ -5004,6 +5057,12 @@ ws.setEventQueue();
     */
     private list<hash<WscAsyncIoResources>> closeAllConnectionsUnlocked() {
         list<hash<WscAsyncIoResources>> rv = ();
+        # the callers do not get the connections taken if this thread is cancelled at the next one
+        on_error if (rv && self) {
+            m.unlock();
+            on_exit defer_thread_cancel(sub () { m.lock(); });
+            releaseAndNotifyClosed(rv);
+        }
         while (conn) {
             *hash<WscAsyncIoResources> res = closeAndWaitUnlocked(WSCC_GoingAway);
             if (res) {
@@ -5017,6 +5076,9 @@ ws.setEventQueue();
     /** In order, until the object is destroyed in a callback.  Recursive, with no loop: also called in cleanup on a
         cancelled thread (e.g. by an \c on_exit block), where a loop is a cancellation point at each iteration that
         would skip the connections left (see WscActionWaiters); the list is short (the connections of one client).
+        Every connection is released and reported closed, also in a cancelled thread.
+
+        @param l the resources of the connections
 
         @since WebSocketClient 2.5
     */
@@ -5122,11 +5184,14 @@ ws.setEventQueue();
     private releaseClaimedConnection(hash<WscAsyncIoResources> res) {
         releaseAsyncIo(res);
         if (res.wake_socket) {
-            try {
-                res.wake_socket.shutdown();
-                res.wake_socket.close();
-            } catch () {
-            }
+            # also in a cancelled thread, which gets no lock
+            defer_thread_cancel(sub () {
+                try {
+                    res.wake_socket.shutdown();
+                    res.wake_socket.close();
+                } catch () {
+                }
+            });
         }
     }
 
@@ -5148,32 +5213,39 @@ ws.setEventQueue();
             ensureConnected(res.conn);
         }
         string t = gettid().toString();
-        {
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
             AutoLock al(delivery_mutex);
             # a stack: a closing callback can report another connection closed on the same thread
             push closing_info{t}, {"cause": res.close_cause ?? "", "cid": res.conn ? res.conn.cid : -1,
                 "code": res.close_code, "reason": res.close_reason};
             # getEventConnectionId() in the closing callback gives the closed connection's ID too
             push event_cids{t}, res.conn ? res.conn.cid : -1;
-        }
+        });
         on_exit {
             if (self) {
-                AutoLock al(delivery_mutex);
-                pop closing_info{t};
-                if (!closing_info{t}) {
-                    remove closing_info{t};
-                }
-                pop event_cids{t};
-                if (!event_cids{t}) {
-                    remove event_cids{t};
-                }
+                # also in a cancelled thread, which gets no lock
+                defer_thread_cancel(sub () {
+                    AutoLock al(delivery_mutex);
+                    pop closing_info{t};
+                    if (!closing_info{t}) {
+                        remove closing_info{t};
+                    }
+                    pop event_cids{t};
+                    if (!event_cids{t}) {
+                        remove event_cids{t};
+                    }
+                });
             }
         }
         try {
-            closingConnection();
+            runEventCallback(sub () { closingConnection(); });
         } catch (hash<ExceptionInfo> ex) {
             try {
-                logError("Exception in closing WebSocketClient callback: %s", log_get_masked_exception_string(ex));
+                defer_thread_cancel(sub () {
+                    logError("Exception in closing WebSocketClient callback: %s",
+                        log_get_masked_exception_string(ex));
+                });
             } catch (hash<ExceptionInfo> ex2) {
                 if (ex2.err == "OBJECT-ALREADY-DELETED") {
                     return False;
@@ -5193,7 +5265,8 @@ ws.setEventQueue();
     */
     private *hash<WscAsyncIoResources> takeUnstartedConnectionUnlocked(WscConnection c) {
         try {
-            return claimConnectionUnlocked(c);
+            # also in a cancelled thread, which gets no lock
+            return defer_thread_cancel(*hash<WscAsyncIoResources> sub () { return claimConnectionUnlocked(c); });
         } catch (hash<ExceptionInfo> ex) {
             logDebug("error taking a connection that did not start: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
@@ -5215,10 +5288,11 @@ ws.setEventQueue();
         try {
             releaseClaimedConnection(res);
             bool opened;
-            {
+            # also in a cancelled thread, which gets no lock
+            defer_thread_cancel(sub () {
                 AutoLock al(delivery_mutex);
                 opened = res.conn.connected_issued;
-            }
+            });
             if (opened) {
                 notifyClosed(res);
             }
@@ -5428,13 +5502,16 @@ ws.setEventQueue();
         @since WebSocketClient 2.5
     */
     private releaseFailedConnectUnlocked() {
-        try {
-            stopAsyncIo();
-            shutdownAndCloseUnlocked();
-        } catch (hash<ExceptionInfo> ex) {
-            logDebug("error releasing the resources of a failed connect: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
-        }
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            try {
+                stopAsyncIo();
+                shutdownAndCloseUnlocked();
+            } catch (hash<ExceptionInfo> ex) {
+                logDebug("error releasing the resources of a failed connect: %s: %s", ex.err,
+                    log_get_masked_exception_desc(ex));
+            }
+        });
     }
 
     #! Starts an action: connect, disconnect, reconnect, or an attempt of an automatic reconnect; must be called with \c m held
@@ -5860,30 +5937,37 @@ ws.setEventQueue();
         # the data queued on an HTTP/2 or HTTP/3 stream (such as the client's close frame, or its answer to the
         # server's, when it waited for flow-control credit) is sent before the stream is canceled and the connection
         # closed, within the close timeout (issue #6001); not after a lost connection or a close handshake that timed
-        # out (1006), when the connection is closed at once (RFC 6455 section 7.1.7)
-        if (res.stream && !(res.op instanceof WebSocketClientHcioPollOp
-                && cast<WebSocketClientHcioPollOp>(res.op).closeEndedAbnormally())) {
-            flushStream(res.stream);
-        }
-        if (res.owner) {
-            try {
-                AsyncSocketIo::AsyncSocketIoController controller =
-                    AsyncSocketIo::getGlobalAsyncIoController();
-                controller.cancelByOwner(res.owner);
-            } catch (hash<ExceptionInfo> ex) {
-                logDebug("async I/O cancel error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+        # out (1006), when the connection is closed at once (RFC 6455 section 7.1.7); only this wait ends when the
+        # thread is cancelled: the connection is closed then too
+        try {
+            if (res.stream && !(res.op instanceof WebSocketClientHcioPollOp
+                    && cast<WebSocketClientHcioPollOp>(res.op).closeEndedAbnormally())) {
+                flushStream(res.stream);
             }
+        } catch () {
+            # the thread is cancelled
         }
+        defer_thread_cancel(sub () {
+            if (res.owner) {
+                try {
+                    AsyncSocketIo::AsyncSocketIoController controller =
+                        AsyncSocketIo::getGlobalAsyncIoController();
+                    controller.cancelByOwner(res.owner);
+                } catch (hash<ExceptionInfo> ex) {
+                    logDebug("async I/O cancel error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                }
+            }
 
-        # Clean up HttpClientIo resources — shut down the connection manager
-        # so its pooled connections are removed from the async I/O controller's
-        # cache, preventing cache leaks across test runs
-        if (res.mgr) {
-            try {
-                res.mgr.closeAll();
-            } catch () {
+            # Clean up HttpClientIo resources — shut down the connection manager
+            # so its pooled connections are removed from the async I/O controller's
+            # cache, preventing cache leaks across test runs
+            if (res.mgr) {
+                try {
+                    res.mgr.closeAll();
+                } catch () {
+                }
             }
-        }
+        });
     }
 
     #! Waits until the data queued on the stream of a connection taken from the client has been sent
@@ -6017,12 +6101,13 @@ ws.setEventQueue();
             # Controller may be stopped during shutdown; the flag set above is this connection's own
             delivery_thread_counter.dec();
             list<int> left;
-            {
+            # also in a cancelled thread, which gets no lock
+            defer_thread_cancel(sub () {
                 AutoLock al(delivery_mutex);
                 c.delivery_active = False;
                 # the work handed over to the task that does not run: the cleanup does not wait for it
                 left = remove pending_cleanup_work{c.seq} ?? ();
-            }
+            });
             map AsyncIoController::releaseModuleCleanupWork($1), left;
         }
     }
@@ -6072,6 +6157,34 @@ ws.setEventQueue();
         # Track this thread's TID so the destructor can detect the self-deadlock case
         # (destructor called from a user callback on this thread)
         string t = gettid().toString();
+        # True once this thread is in delivery_tids
+        bool counted;
+        # True while the connection's delivery flag is this task's
+        bool active = True;
+        on_error if (self && active) {
+            # this task is cancelled, or an error could not be logged: another one delivers the messages left, and the
+            # work of the module cleanup left to this task goes to it; a cancelled thread gets no lock
+            defer_thread_cancel(sub () {
+                {
+                    AutoLock al(delivery_mutex);
+                    c.delivery_active = False;
+                }
+                scheduleDelivery(c);
+            });
+        }
+        on_exit {
+            # check !self for the self-deadlock case where the destructor has already completed and members are
+            # destroyed
+            if (self && counted) {
+                # also in a cancelled thread, which gets no lock
+                defer_thread_cancel(sub () {
+                    AutoLock al(delivery_mutex);
+                    if (!--delivery_tids{t}) {
+                        remove delivery_tids{t};
+                    }
+                });
+            }
+        }
         {
             AutoLock al(delivery_mutex);
             if (c.claimed) {
@@ -6080,16 +6193,7 @@ ws.setEventQueue();
                 return;
             }
             ++delivery_tids{t};
-        }
-        on_exit {
-            # check !self for the self-deadlock case where the destructor has already completed and members are
-            # destroyed
-            if (self) {
-                AutoLock al(delivery_mutex);
-                if (!--delivery_tids{t}) {
-                    remove delivery_tids{t};
-                }
-            }
+            counted = True;
         }
 
         while (True) {
@@ -6139,6 +6243,7 @@ ws.setEventQueue();
                     if (!c.connected_issued) {
                         c.connected_issued = True;
                         c.delivery_active = False;
+                        active = False;
                         open_here = True;
                         # the task that this one starts below delivers the messages: the work of the module cleanup
                         # left to this task goes to it (qore#7339)
@@ -6149,7 +6254,8 @@ ws.setEventQueue();
                 if (open_here) {
                     # a new task delivers the messages, also while the report's callbacks wait for one (e.g. an
                     # EVENT_WS_CONNECTED observer that waits for a reply); the report was claimed before any of them
-                    scheduleDelivery(c);
+                    # also in a cancelled thread, which gets no lock: nobody else does either
+                    defer_thread_cancel(sub () { scheduleDelivery(c); });
                     raiseConnected(c);
                     return;
                 }
@@ -6232,7 +6338,8 @@ ws.setEventQueue();
 
         *hash<WscAsyncIoResources> res;
         bool should_reconnect;
-        {
+        # also in a cancelled thread, which gets no lock: no other task gets the message of the end
+        defer_thread_cancel(sub () {
             m.lock();
             on_exit m.unlock();
 
@@ -6259,6 +6366,9 @@ ws.setEventQueue();
             } else {
                 logInfo("Disconnected websocket connection; reconnect flag not set (async)");
             }
+        });
+        if (!res) {
+            return;
         }
 
         # the connection holds its run of the close contract until it has been reported closed and its reconnect,
@@ -6266,7 +6376,7 @@ ws.setEventQueue();
         *ProducerClose::ProducerCloseRun crun = c.getRun();
         on_exit c.releaseRun();
         if (!should_reconnect && crun) {
-            finishRun(crun);
+            defer_thread_cancel(sub () { finishRun(crun); });
         }
         # release the connection and report it closed without the lock
         releaseClaimedConnection(res);
@@ -6275,7 +6385,8 @@ ws.setEventQueue();
         }
         if (should_reconnect) {
             try {
-                startReconnect();
+                # also if the thread was cancelled in the closing callback
+                defer_thread_cancel(sub () { startReconnect(); });
             } catch (hash<ExceptionInfo> ex) {
                 # the client's host closed the run meanwhile: no reconnect is made (qore#8815)
                 if (c.isClosing()) {
@@ -6649,10 +6760,11 @@ ws.setEventQueue();
             }
             handshake_stream = stream;
         }
-        on_exit {
+        # also in a cancelled thread, which gets no lock
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(handshake_lock);
             remove handshake_stream;
-        }
+        });
         # the host's close request of the connect's run cancels the stream (qore#8815)
         *WscRunState st = connect_state;
         if (st) {
@@ -6730,11 +6842,14 @@ ws.setEventQueue();
 
     #! Forgets the connection manager recorded by checkHandshakeCanceled()
     private clearHandshakeMgr() {
-        AutoLock al(handshake_lock);
-        *HttpClientIo::HttpClientConnectionManager mgr = remove handshake_mgr;
-        if (mgr && connect_state) {
-            connect_state.clearManager(mgr);
-        }
+        # also in a cancelled thread, which gets no lock
+        defer_thread_cancel(sub () {
+            AutoLock al(handshake_lock);
+            *HttpClientIo::HttpClientConnectionManager mgr = remove handshake_mgr;
+            if (mgr && connect_state) {
+                connect_state.clearManager(mgr);
+            }
+        });
     }
 
     #! Cancels a handshake in progress, and every later one, for the destructor
@@ -6823,8 +6938,11 @@ ws.setEventQueue();
         }
         on_exit {
             if (self) {
-                AutoLock al(m);
-                remove reconnect_tokens{t};
+                # also in a cancelled thread, which gets no lock
+                defer_thread_cancel(sub () {
+                    AutoLock al(m);
+                    remove reconnect_tokens{t};
+                });
             }
         }
         try {
@@ -6952,8 +7070,11 @@ ws.setEventQueue();
             # reconnect() in its "another caller already kicked off recovery"
             # short-circuit.
             try {
-                AutoLock al(m);
-                do_reconnect = False;
+                # also in a cancelled thread, which gets no lock
+                defer_thread_cancel(sub () {
+                    AutoLock al(m);
+                    do_reconnect = False;
+                });
             } catch (hash<ExceptionInfo> ex0) {
                 if (ex0.err != "OBJECT-ALREADY-DELETED") {
                     rethrow;
@@ -7001,7 +7122,7 @@ ws.setEventQueue();
             return False;
         }
         m.unlock();
-        on_exit m.lock();
+        on_exit defer_thread_cancel(sub () { m.lock(); });
         c();
         return True;
     }

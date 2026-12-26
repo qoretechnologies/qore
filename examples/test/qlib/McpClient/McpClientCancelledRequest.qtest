@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires Logger
+%requires HttpServer
+%requires McpClient
+
+%exec-class McpClientCancelledRequestTest
+
+#! keeps every request until the test ends
+class HoldHandler inherits HttpServer::AbstractHttpRequestHandler {
+    public {
+        #! gets an entry for each request received
+        Queue held();
+        #! ends the requests
+        Counter release(1);
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        held.push(body);
+        release.waitForZero(60s);
+        return <HttpHandlerResponseInfo>{"code": 503, "body": "ended"};
+    }
+}
+
+#! Gives access to the round trips of the three transports and to the records of the requests in progress
+class ProbeClient inherits McpClient::McpClient {
+    constructor(string url) : McpClient(url) {
+    }
+
+    modern() {
+        sendModernRequestOnce("ping");
+    }
+
+    legacy() {
+        sendRequestLegacy("ping");
+    }
+
+    streamable() {
+        sendRequestStreamable("ping");
+    }
+
+    httpSse() {
+        sendRequestHttpSse("ping");
+    }
+
+    int inProgress() {
+        return inflight_requests.size() + sse_pending.size();
+    }
+
+    #! the transport is up
+    private bool initHttpSseTransport() {
+        return True;
+    }
+
+    #! the endpoint that the server announced
+    private *string waitForSsePostEndpoint(timeout tmo) {
+        return "/messages";
+    }
+}
+
+#! A request does not stay recorded as being in progress when its thread is cancelled
+class McpClientCancelledRequestTest inherits QUnit::Test {
+    private {
+        HttpServer::HttpServer http;
+        HoldHandler handler();
+        ProbeClient client;
+        const Guard = 60s;
+    }
+
+    constructor() : Test("McpClientCancelledRequest", "1.0") {
+        http = new HttpServer::HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::FATAL)});
+        http.setHandler("hold", "/", MimeTypeText, handler);
+        http.setDefaultHandler("hold", handler);
+        hash<auto> l = http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        on_exit delete http;
+        # the server ends only when the requests have ended
+        on_exit handler.release.dec();
+        client = new ProbeClient("http://127.0.0.1:" + l.port);
+        on_exit client.close();
+
+        addTestCase("modern HTTP transport", \cancelTest(), \client.modern());
+        addTestCase("HTTP transport of older servers", \cancelTest(), \client.legacy());
+        addTestCase("streamable HTTP transport", \cancelTest(),
+            (\client.streamable(), "MCP-STREAMABLE-ERROR"));
+        addTestCase("HTTP+SSE transport", \cancelTest(), \client.httpSse());
+        set_return_value(main());
+    }
+
+    private cancelTest(code request, string expected = "THREAD-CANCELLED") {
+        Queue result();
+        int tid = background sub () {
+            string err = "OK";
+            try {
+                request();
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            defer_thread_cancel(sub () { result.push(err); });
+        }();
+        assertRegex("\"method\"\\s*:\\s*\"ping\"", handler.held.get(Guard), "the server has the request");
+        assertEq(1, client.inProgress(), "the request is recorded");
+        cancel_thread(tid);
+        assertEq(expected, result.get(Guard), "the request ends with the cancellation");
+        assertEq(0, client.inProgress(), "the record is removed");
+    }
+}

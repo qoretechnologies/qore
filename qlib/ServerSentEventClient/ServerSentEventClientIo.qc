@@ -774,9 +774,12 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                 ++disconnect_pending;
             }
         }
+        # also in a cancelled thread, which gets no lock
         on_exit if (!in_run) {
-            AutoLock al(m);
-            --disconnect_pending;
+            defer_thread_cancel(sub () {
+                AutoLock al(m);
+                --disconnect_pending;
+            });
         }
         # the close request runs outside of the lock: the run's completion can call the host, which can release the
         # client
@@ -993,10 +996,12 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         # lock too) until then; a close request made after the release finds it released
         on_exit {
             scope.release();
-            AutoLock al(m);
-            if (state.scope == scope) {
-                remove state.scope;
-            }
+            defer_thread_cancel(sub () {
+                AutoLock al(m);
+                if (state.scope == scope) {
+                    remove state.scope;
+                }
+            });
         }
         {
             AutoLock al(m);

@@ -1035,9 +1035,12 @@ sse.connect();
         ProducerClose::ProducerCloseRun run;
         SseClientRunState state;
         *string pending_key;
+        # also in a cancelled thread, which gets no lock
         on_exit if (exists pending_key) {
-            AutoLock al(m);
-            remove pending_states{pending_key};
+            defer_thread_cancel(sub () {
+                AutoLock al(m);
+                remove pending_states{pending_key};
+            });
         }
         if (!reconnect) {
             {
@@ -1136,7 +1139,7 @@ sse.connect();
             # cancellation point (a lock too) until then; a close request made after the release finds it released
             on_exit {
                 scope.release();
-                state.clearScope();
+                defer_thread_cancel(\state.clearScope());
             }
             if (!state.setScope(scope)) {
                 raiseError("the client for %y was closed while it was %s", hc.getSafeURL(), closed_desc);
@@ -1147,7 +1150,7 @@ sse.connect();
             } catch (hash<ExceptionInfo> ex) {
                 if (state.stop) {
                     scope.release();
-                    state.clearScope();
+                    defer_thread_cancel(\state.clearScope());
                     disconnectQuiet();
                     # the original error is the argument: a failure that raced the request can still be diagnosed
                     throw "SSE-ERROR", sprintf("the client for %y was closed while it was %s", hc.getSafeURL(),
@@ -2189,10 +2192,10 @@ sse.setEventQueue();
             AutoLock al(m);
             reconnect_runs{gettid()} = (run, state);
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(m);
             remove reconnect_runs{gettid()};
-        }
+        });
         doReconnect();
     }
 

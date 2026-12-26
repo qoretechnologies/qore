@@ -2344,6 +2344,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     @section dataprovider_v3_45 DataProvider v3.45
     - if a @ref dataprovider_lazy_actions "catalog worker" cannot register and no other worker can take the queued
       jobs, waiting readers now get \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry (qore#10027)
+    - the run of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" ends with \c PIPELINE-FAILED when the
+      thread of one of its queues is cancelled; before, the threads that waited for the run did not return
 
     @section dataprovider_v3_44 DataProvider v3.44
     - the action catalog records the module of an app or an action with the name that the module loader has for it, also

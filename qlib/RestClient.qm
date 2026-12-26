@@ -373,6 +373,8 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     @section restclientv2_35 RestClient v2.35
     - an error of a file that a copy of a client reads again gives the path as the option of the connection gives it, as
       the other errors of the client do
+    - the value of a field such as \c author_passkey or \c author_p12 in an error that an application returned in a
+      response body is replaced as that of \c author_pfx is
 
     @section restclientv2_34 RestClient v2.34
     - the \c allow_any_response, \c negotiate_auth, \c negotiate_preemptive, \c no_charset,
@@ -1296,8 +1298,9 @@ public class RestDiagnostics {
         #! Words that make a name such as \c author_hash the name of a credential; the form is that of the names above
         /** @since RestClient 2.33
         */
-        const CredentialWordPattern = "(^|_)(access|basic|blobs?|cert(ificate)?s?|challenges?|codes?|digests?|grants?"
-            "|hash(es)?|keystores?|magic|nonces?|pem|pfx|private|proofs?|raw|refresh|salts?|seeds?|sigs?|tickets?"
+        const CredentialWordPattern = "(^|_)(access|basic|blobs?|cer|cert(ificate)?s?|challenges?|codes?|crt|digests?"
+            "|grants?|hash(es)?|jks|keystores?|magic|nonces?|p12|passkeys?|pem|pfx|private|proofs?|psk"
+            "|raw|refresh|salts?|seeds?|sigs?|tickets?"
             "|values?)(_|$)";
 
         #! Keys whose values are message bodies, whose keys are not header names

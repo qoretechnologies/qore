@@ -122,6 +122,8 @@ class EventObserver inherits DataProvider::Observer {
 class CountingStreamHandle inherits Http1ClientStreamHandle {
     public {
         Sequence cancelled();
+        #! runs when the stream has been cancelled
+        *code<nothing()> on_cancel;
     }
 
     constructor() : Http1ClientStreamHandle(new Http1ClientConnection(parse_url("http://127.0.0.1:1"), 1s)) {
@@ -130,6 +132,44 @@ class CountingStreamHandle inherits Http1ClientStreamHandle {
     cancel() {
         cancelled.next();
         Http1ClientStreamHandle::cancel();
+        if (on_cancel) {
+            on_cancel();
+        }
+    }
+}
+
+#! a stream whose thread is cancelled when its request has been sent
+class SentStreamHandle inherits CountingStreamHandle {
+    public {
+        #! gets the thread that starts the stream
+        Queue starting();
+    }
+
+    hash<auto> startSseStreamingWithNotifier(string method, string path, *hash<auto> headers, *data body) {
+        try {
+            starting.push(gettid());
+            Counter never(1);
+            never.waitForZero(60s);
+        } catch (hash<ExceptionInfo> ex) {
+            # the cancellation is raised again at the next cancellation point
+        }
+        return {"queue": new Queue(), "notifier": new EventNotifier()};
+    }
+}
+
+#! a manager that gives one stream
+class OneStreamManager inherits HttpClientConnectionManager {
+    public {
+        HttpClientStreamHandle handle;
+    }
+
+    constructor(HttpClientStreamHandle handle) {
+        self.handle = handle;
+    }
+
+    HttpClientStreamHandle acquireStream(string url, *bool non_blocking, *timeout timeout_ms,
+            *reference<bool> expired_before_wait) {
+        return handle;
     }
 }
 
@@ -138,6 +178,10 @@ class StartedObservable inherits SseObservable {
     public {
         #! runs in the start; returns the closure that cancels it
         *code<*code<bool()>()> starter;
+        #! runs before a poll operation delivers events
+        *code<nothing(int)> before_drain;
+        #! gets the number of the start of each poll operation that has ended
+        Queue ended();
     }
 
     constructor(HttpClientConnectionManager mgr, code starter)
@@ -160,6 +204,17 @@ class StartedObservable inherits SseObservable {
 
     bool isStarting() {
         return startup_active;
+    }
+
+    private bool drainNotifierEvents(int id) {
+        if (before_drain) {
+            before_drain(id);
+        }
+        bool rv = SseObservable::drainNotifierEvents(id);
+        if (rv) {
+            ended.push(id);
+        }
+        return rv;
     }
 
     bool hasStream() {
@@ -186,7 +241,26 @@ class SseObservableCancelledTest inherits QUnit::Test {
         addTestCase("the stream of a failed start is recorded later", \lateActivationTest());
         addTestCase("a recorded stream is ended if the start fails afterwards", \failureAfterActivationTest());
         addTestCase("a start that fails after stopEvents()", \stoppedStartTest());
+        hash<string, code<nothing(Queue)>> ends = {
+            "the end of the stream": nothing sub (Queue events) { events.push(); },
+            "an error of the stream": nothing sub (Queue events) { events.push({"err": "E", "desc": "d"}); },
+        };
+        foreach hash<auto> i in (ends.pairIterator()) {
+            addTestCase("the stream is started again in the closed event after " + i.key, \restartAfterEndTest(),
+                i.value);
+        }
+        addTestCase("the stream is started again in the closed event of a cancelled start",
+            \restartAfterCancelledStartTest());
+        addTestCase("the stream is started again in a data event", \restartInDataTest());
+        addTestCase("the stream is started again while the first one is alive", \restartLiveStreamTest());
+        addTestCase("the first poll operation runs when the second stream is recorded", \latePollTest());
+        addTestCase("a late operation of the first start does not touch the second one", \lateOperationTest());
+        addTestCase("the thread is cancelled when the request has been sent", \cancelledRequestTest());
         addTestCase("the stream is started again when the end of a start is reported", \restartTest());
+        addTestCase("the stream is started again while another thread stops it", \restartInStopTest(), False);
+        addTestCase("a start is in progress again while another thread stops the stream", \restartInStopTest(), True);
+        addTestCase("the stream is started again while a start is in progress", \restartInProgressTest());
+        addTestCase("the stream is started again while a start is made", \restartInStartTest());
         addTestCase("a wait in the closed event is cancelled", \closedEventTest());
         set_return_value(main());
     }
@@ -342,6 +416,19 @@ class SseObservableCancelledTest inherits QUnit::Test {
         assertEq(0, observer.log.size());
     }
 
+    #! the observable sends the request itself, without a startup operation
+    cancelledRequestTest() {
+        SentStreamHandle handle();
+        OneStreamManager mgr(handle);
+        SseObservable obs(mgr, "http://127.0.0.1:1", "GET", "/", NOTHING, NOTHING, {"idle_timeout": 0});
+        Queue result();
+        int tid = background sub () { result.push(start(obs)); }();
+        assertEq(tid, handle.starting.get(HangGuard));
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(HangGuard));
+        assertTrue(handle.cancelled.getCurrent() > 0, "the request is ended");
+    }
+
     #! stopEvents() reports the end of an operation that it stopped; the start reports it if stopEvents() had none
     stoppedStartTest() {
         HttpClientConnectionManager mgr();
@@ -437,6 +524,136 @@ class SseObservableCancelledTest inherits QUnit::Test {
     }
 
     #! the failure of the first start does not end the second one
+    #! stopEvents() returns, and the second start, which nobody stopped, goes on
+    /** The result is the same whether stopEvents() waits already or not when the second start is made
+    */
+    restartInStopTest(bool in_progress) {
+        HttpClientConnectionManager mgr();
+        list<CountingStreamHandle> handles = (new CountingStreamHandle(), new CountingStreamHandle());
+        list<Queue> events = (new Queue(), new Queue());
+        list<EventNotifier> notifiers = (new EventNotifier(), new EventNotifier());
+        Sequence starts();
+        Sequence cancels();
+        StartedObservable obs(mgr, sub () {});
+        obs.starter = *code<bool()> sub () {
+            int i = starts.next();
+            if (i && in_progress) {
+                return bool sub () { cancels.next(); return True; };
+            }
+            obs.activateStartedStream(handles[i], events[i], notifiers[i], obs.getStartId());
+            return NOTHING;
+        };
+        on_exit remove obs.starter;
+        EventObserver observer();
+        Counter in_data(1);
+        Counter go(1);
+        Counter restarted(1);
+        observer.on_data = sub () {
+            remove observer.on_data;
+            in_data.dec();
+            go.waitForZero(HangGuard);
+        };
+        observer.on_closed = sub () {
+            remove observer.on_closed;
+            obs.observersReady();
+            restarted.dec();
+        };
+        on_exit {
+            remove observer.on_data;
+            remove observer.on_closed;
+        }
+        obs.registerObserver(observer);
+        obs.observersReady();
+        assertEq("connected", observer.log.get(HangGuard));
+        events[0].push(<SseMessageInfo>{"event": "message", "data": "1"});
+        notifiers[0].notify();
+        assertEq(0, in_data.waitForZero(HangGuard));
+        assertEq("data", observer.log.get(HangGuard));
+
+        # the event ends when the other thread is in stopEvents()
+        handles[0].on_cancel = sub () {
+            remove handles[0].on_cancel;
+            go.dec();
+        };
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            obs.stopEvents();
+        }();
+        assertEq(0, stopped.waitForZero(HangGuard), "stopEvents() returns");
+        assertEq("closed: -", observer.log.get(HangGuard), "the end of the first start is reported");
+        assertEq(0, restarted.waitForZero(HangGuard));
+        assertFalse(obs.isStopped(), "the second start is not stopped");
+        assertEq(0, handles[1].cancelled.getCurrent());
+        if (!in_progress) {
+            assertEq("connected", observer.log.get(HangGuard));
+        }
+        assertEq(0, observer.log.size(), "the second start is not reported closed");
+        obs.stopEvents();
+        assertEq("closed: -", observer.log.get(HangGuard));
+        assertEq(in_progress ? 1 : 0, cancels.getCurrent());
+        assertEq(0, observer.log.size());
+    }
+
+    #! the request of the first start is ended
+    restartInProgressTest() {
+        HttpClientConnectionManager mgr();
+        CountingStreamHandle handle();
+        Queue events();
+        EventNotifier stream_notifier();
+        Sequence starts();
+        Sequence cancels();
+        StartedObservable obs(mgr, sub () {});
+        obs.starter = *code<bool()> sub () {
+            if (!starts.next()) {
+                return bool sub () { cancels.next(); return True; };
+            }
+            obs.activateStartedStream(handle, events, stream_notifier, obs.getStartId());
+            return NOTHING;
+        };
+        on_exit remove obs.starter;
+        EventObserver observer();
+        obs.registerObserver(observer);
+        obs.observersReady();
+        assertEq(0, cancels.getCurrent());
+        obs.observersReady();
+        assertEq(1, cancels.getCurrent(), "the first request is ended");
+        assertEq("connected", observer.log.get(HangGuard));
+        assertEq(0, handle.cancelled.getCurrent());
+        obs.stopEvents();
+        assertEq("closed: -", observer.log.get(HangGuard));
+        assertEq(1, cancels.getCurrent());
+    }
+
+    #! the first start returns the closure that ends its request when the second one has been made already
+    restartInStartTest() {
+        HttpClientConnectionManager mgr();
+        CountingStreamHandle handle();
+        Queue events();
+        EventNotifier stream_notifier();
+        Sequence starts();
+        Sequence cancels();
+        StartedObservable obs(mgr, sub () {});
+        obs.starter = *code<bool()> sub () {
+            if (!starts.next()) {
+                obs.observersReady();
+                return bool sub () { cancels.next(); return True; };
+            }
+            obs.activateStartedStream(handle, events, stream_notifier, obs.getStartId());
+            return NOTHING;
+        };
+        on_exit remove obs.starter;
+        EventObserver observer();
+        obs.registerObserver(observer);
+        obs.observersReady();
+        assertEq(1, cancels.getCurrent(), "the first request is ended");
+        assertEq("connected", observer.log.get(HangGuard));
+        assertEq(0, handle.cancelled.getCurrent(), "the second stream is not ended");
+        obs.stopEvents();
+        assertEq("closed: -", observer.log.get(HangGuard));
+        assertEq(0, observer.log.size());
+    }
+
     restartTest() {
         HttpClientConnectionManager mgr();
         CountingStreamHandle handle();
@@ -472,6 +689,226 @@ class SseObservableCancelledTest inherits QUnit::Test {
         assertEq("data", observer.log.get(HangGuard));
         obs.stopEvents();
         assertEq("closed: -", observer.log.get(HangGuard));
+        assertEq(0, observer.log.size());
+    }
+
+    #! an observer that starts the stream again gets the events of the second stream, and stopEvents() ends it
+    restartAfterEndTest(code<nothing(Queue)> end) {
+        HttpClientConnectionManager mgr();
+        list<CountingStreamHandle> handles = (new CountingStreamHandle(), new CountingStreamHandle());
+        list<Queue> events = (new Queue(), new Queue());
+        list<EventNotifier> notifiers = (new EventNotifier(), new EventNotifier());
+        Sequence starts();
+        StartedObservable obs(mgr, sub () {});
+        obs.starter = *code<bool()> sub () {
+            int i = starts.next();
+            obs.activateStartedStream(handles[i], events[i], notifiers[i], obs.getStartId());
+            return NOTHING;
+        };
+        on_exit remove obs.starter;
+        EventObserver observer();
+        observer.on_closed = sub () {
+            remove observer.on_closed;
+            obs.observersReady();
+        };
+        on_exit remove observer.on_closed;
+        obs.registerObserver(observer);
+        obs.observersReady();
+        assertEq("connected", observer.log.get(HangGuard));
+        end(events[0]);
+        notifiers[0].notify();
+        assertTrue(observer.log.get(HangGuard) =~ /^closed: /);
+        checkSecondStream(obs, observer, handles, events[1], notifiers[1]);
+    }
+
+    #! the notifier poll operation reports the end of the cancelled start
+    restartAfterCancelledStartTest() {
+        HttpClientConnectionManager mgr();
+        list<CountingStreamHandle> handles = (new CountingStreamHandle(), new CountingStreamHandle());
+        EventNotifier stream_notifier();
+        StartedObservable obs = getLiveObservable(mgr, handles[0], new Queue(), stream_notifier);
+        Queue events();
+        EventNotifier stream_notifier2();
+        EventObserver observer();
+        observer.on_closed = sub () {
+            remove observer.on_closed;
+            obs.starter = *code<bool()> sub () {
+                obs.activateStartedStream(handles[1], events, stream_notifier2, obs.getStartId());
+                remove obs.starter;
+                return NOTHING;
+            };
+            obs.observersReady();
+        };
+        on_exit remove observer.on_closed;
+        obs.registerObserver(observer);
+        Queue result();
+        int tid = background sub () { result.push(start(obs)); }();
+        assertEq(tid, starting.get(HangGuard));
+        assertEq("connected", observer.log.get(HangGuard));
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", result.get(HangGuard));
+        assertEq("closed: startup-error", observer.log.get(HangGuard));
+        checkSecondStream(obs, observer, handles, events, stream_notifier2);
+    }
+
+    #! the first stream is ended without an event, as the observer has given it up
+    restartInDataTest() {
+        HttpClientConnectionManager mgr();
+        list<CountingStreamHandle> handles = (new CountingStreamHandle(), new CountingStreamHandle());
+        list<Queue> events = (new Queue(), new Queue());
+        list<EventNotifier> notifiers = (new EventNotifier(), new EventNotifier());
+        Sequence starts();
+        StartedObservable obs(mgr, sub () {});
+        obs.starter = *code<bool()> sub () {
+            int i = starts.next();
+            obs.activateStartedStream(handles[i], events[i], notifiers[i], obs.getStartId());
+            return NOTHING;
+        };
+        on_exit remove obs.starter;
+        EventObserver observer();
+        observer.on_data = sub () {
+            remove observer.on_data;
+            obs.observersReady();
+        };
+        on_exit remove observer.on_data;
+        obs.registerObserver(observer);
+        events[0].push(<SseMessageInfo>{"event": "message", "data": "1"});
+        events[0].push(<SseMessageInfo>{"event": "message", "data": "2"});
+        obs.observersReady();
+        assertEq("connected", observer.log.get(HangGuard));
+        assertEq("data", observer.log.get(HangGuard));
+        checkSecondStream(obs, observer, handles, events[1], notifiers[1]);
+    }
+
+    #! another thread starts the stream again
+    restartLiveStreamTest() {
+        HttpClientConnectionManager mgr();
+        list<CountingStreamHandle> handles = (new CountingStreamHandle(), new CountingStreamHandle());
+        Queue events();
+        list<EventNotifier> notifiers = (new EventNotifier(), new EventNotifier());
+        Sequence starts();
+        Sequence ended();
+        Queue first_events();
+        StartedObservable obs(mgr, sub () {});
+        obs.starter = *code<bool()> sub () {
+            switch (starts.next()) {
+                case 0:
+                    obs.activateStartedStream(handles[0], first_events, notifiers[0], obs.getStartId());
+                    return NOTHING;
+                case 1:
+                    # this start is in progress until it is stopped
+                    return bool sub () { ended.next(); return True; };
+            }
+            obs.activateStartedStream(handles[1], events, notifiers[1], obs.getStartId());
+            return NOTHING;
+        };
+        on_exit remove obs.starter;
+        EventObserver observer();
+        obs.registerObserver(observer);
+        obs.observersReady();
+        assertEq("connected", observer.log.get(HangGuard));
+        first_events.push(<SseMessageInfo>{"event": "message", "data": "1"});
+        notifiers[0].notify();
+        assertEq("data", observer.log.get(HangGuard));
+        int first = obs.getStartId();
+
+        obs.observersReady();
+        assertTrue(handles[0].cancelled.getCurrent() > 0, "the first stream is ended");
+        assertEq(first, obs.ended.get(HangGuard), "the first poll operation has ended");
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            obs.stopEvents();
+        }();
+        assertEq(0, stopped.waitForZero(HangGuard), "stopEvents() does not wait for the first poll operation");
+        assertEq(1, ended.getCurrent(), "the second start is ended");
+        assertEq("closed: -", observer.log.get(HangGuard));
+
+        obs.observersReady();
+        checkSecondStream(obs, observer, handles, events, notifiers[1]);
+        assertEq(first + 2, obs.ended.get(HangGuard));
+    }
+
+    latePollTest() {
+        HttpClientConnectionManager mgr();
+        list<CountingStreamHandle> handles = (new CountingStreamHandle(), new CountingStreamHandle());
+        list<Queue> events = (new Queue(), new Queue());
+        list<EventNotifier> notifiers = (new EventNotifier(), new EventNotifier());
+        Sequence starts();
+        StartedObservable obs(mgr, sub () {});
+        obs.starter = *code<bool()> sub () {
+            int i = starts.next();
+            obs.activateStartedStream(handles[i], events[i], notifiers[i], obs.getStartId());
+            return NOTHING;
+        };
+        on_exit remove obs.starter;
+        EventObserver observer();
+        obs.registerObserver(observer);
+        Counter reached(1);
+        Counter go(1);
+        obs.before_drain = nothing sub (int id) {
+            remove obs.before_drain;
+            reached.dec();
+            go.waitForZero(HangGuard);
+        };
+        obs.observersReady();
+        int first = obs.getStartId();
+        assertEq("connected", observer.log.get(HangGuard));
+        assertEq(0, reached.waitForZero(HangGuard), "the first poll operation runs");
+        obs.observersReady();
+        go.dec();
+        assertEq(first, obs.ended.get(HangGuard), "the first poll operation has ended");
+        checkSecondStream(obs, observer, handles, events[1], notifiers[1]);
+    }
+
+    #! an operation gives the number of its start
+    lateOperationTest() {
+        HttpClientConnectionManager mgr();
+        CountingStreamHandle handle();
+        Queue events();
+        EventNotifier stream_notifier();
+        StartedObservable obs(mgr, sub () {});
+        EventObserver observer();
+        obs.registerObserver(observer);
+        obs.setStarting();
+        int first = obs.getStartId();
+        obs.starter = *code<bool()> sub () {
+            remove obs.starter;
+            return bool sub () { return True; };
+        };
+        obs.observersReady();
+        assertEq(first + 1, obs.getStartId());
+        # the second start is in progress
+        CountingStreamHandle late();
+        obs.activateStartedStream(late, new Queue(), new EventNotifier(), first);
+        assertTrue(late.cancelled.getCurrent() > 0, "the stream of the first start is ended");
+        obs.startupFailed(<ExceptionInfo>{"err": "START-ERROR", "desc": "refused"}, first);
+        assertTrue(obs.isStarting(), "the second start goes on");
+        assertFalse(obs.hasStream());
+        assertEq(0, observer.log.size(), "nothing is reported");
+        obs.activateStartedStream(handle, events, stream_notifier, first + 1);
+        assertEq("connected", observer.log.get(HangGuard));
+        obs.startupFailed(<ExceptionInfo>{"err": "START-ERROR", "desc": "refused"}, first);
+        assertEq(0, handle.cancelled.getCurrent());
+        obs.stopEvents();
+        assertEq("closed: -", observer.log.get(HangGuard));
+    }
+
+    #! the second stream is alive, and is ended by stopEvents()
+    private checkSecondStream(SseObservable obs, EventObserver observer, list<CountingStreamHandle> handles,
+            Queue events, EventNotifier stream_notifier) {
+        assertEq("connected", observer.log.get(HangGuard), "the stream is started again");
+        # the poll operation of the first stream has ended when the second one delivers events
+        foreach int i in ((1, 2)) {
+            events.push(<SseMessageInfo>{"event": "message", "data": string(i)});
+            stream_notifier.notify();
+            assertEq("data", observer.log.get(HangGuard), "the second stream delivers events");
+        }
+        assertTrue(handles[0].cancelled.getCurrent() > 0, "the first stream is ended");
+        assertEq(0, handles[1].cancelled.getCurrent(), "the second one is not");
+        obs.stopEvents();
+        assertEq("closed: -", observer.log.get(HangGuard));
+        assertTrue(handles[1].cancelled.getCurrent() > 0);
         assertEq(0, observer.log.size());
     }
 

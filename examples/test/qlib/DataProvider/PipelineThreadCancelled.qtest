@@ -1,0 +1,163 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# PipelineThreadCancelled.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class PipelineThreadCancelledTest
+
+#! the longest time that a test waits for an event; it is reached only when the event does not happen
+const HangGuard = 30s;
+
+#! waits, once, until the thread is cancelled
+class CancelPoint {
+    public {
+        #! gets the thread that waits
+        Queue waiting();
+        #! where to wait
+        string place;
+    }
+
+    constructor(string place) {
+        self.place = place;
+    }
+
+    reached(string here) {
+        if (here == place) {
+            place = "";
+            waiting.push(gettid());
+            Counter never(1);
+            never.waitForZero(HangGuard * 2);
+        }
+    }
+}
+
+#! passes its records on
+class PassProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        CancelPoint point;
+    }
+
+    constructor(CancelPoint point) {
+        self.point = point;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        point.reached("processor");
+        enqueue(_data);
+    }
+
+    private flushImpl(code<nothing(auto)> enqueue) {
+        point.reached("flush");
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! takes the metrics of a pipeline
+class NullCollector inherits DataProvider::AbstractPipelineMetricsCollector {
+    int getIntervalMs() {
+        return 0;
+    }
+
+    int getRecordInterval() {
+        return 1;
+    }
+
+    reportMetrics(hash<PipelineMetricsSnapshot> snapshot) {
+    }
+
+    shutdown() {
+    }
+}
+
+#! The run of a pipeline ends with an error when the thread of one of its queues is cancelled
+class PipelineThreadCancelledTest inherits QUnit::Test {
+    constructor() : Test("PipelineThreadCancelled", "1.0") {
+        foreach string place in (("processor", "output", "flush")) {
+            addTestCase(place + ", queue 0", \cancelTest(), (place, False, False));
+            addTestCase(place + ", child queue", \cancelTest(), (place, True, False));
+            addTestCase(place + ", with metrics", \cancelTest(), (place, False, True));
+        }
+        addTestCase("a submission waits for the full queue", \fullQueueTest());
+        set_return_value(main());
+    }
+
+    cancelTest(string place, bool child, bool metrics) {
+        CancelPoint point(place);
+        list<auto> output = ();
+        DataProviderPipeline pipe = getPipeline(point, child, metrics, sub (auto v) { push output, v; });
+        Queue result();
+        background sub () {
+            result.push(getErrors(sub () {
+                map pipe.submit({"a": $1}), xrange(3);
+                pipe.waitDone();
+            }));
+        }();
+        cancel_thread(point.waiting.get(HangGuard));
+        list<string> errs = result.get(HangGuard);
+        if (errs[0] == "PIPELINE-SUBMISSION-ABORTED") {
+            # the queue was cancelled before all records were submitted
+            errs = getErrors(sub () { pipe.waitDone(); });
+        }
+        assertEq(("PIPELINE-FAILED", "THREAD-CANCELLED"), errs, "the run ends with the error");
+
+        # the pipeline can be used again
+        output = ();
+        pipe.reset();
+        map pipe.submit({"a": $1}), xrange(3);
+        pipe.waitDone();
+        assertEq(({"a": 0}, {"a": 1}, {"a": 2}), output);
+    }
+
+    fullQueueTest() {
+        CancelPoint point("processor");
+        DataProviderPipeline pipe = getPipeline(point, False, False, sub (auto v) {});
+        Queue result();
+        pipe.submit({"a": 1});
+        int tid = point.waiting.get(HangGuard);
+        # the queue holds one record: the next submission waits
+        pipe.submit({"a": 2});
+        background sub () { result.push(getErrors(sub () { pipe.submit({"a": 3}); })); }();
+        cancel_thread(tid);
+        assertEq("PIPELINE-SUBMISSION-ABORTED", result.get(HangGuard)[0]);
+        assertEq(("PIPELINE-FAILED", "THREAD-CANCELLED"), getErrors(sub () { pipe.waitDone(); }));
+    }
+
+    private DataProviderPipeline getPipeline(CancelPoint point, bool child, bool metrics,
+            code<nothing(auto)> output) {
+        hash<PipelineOptionInfo> opts({
+            "name": "test",
+            "output_callback": nothing sub (auto v) {
+                point.reached("output");
+                output(v);
+            },
+        });
+        if (metrics) {
+            opts.metrics_collector = new NullCollector();
+        }
+        DataProviderPipeline pipe(opts);
+        pipe.append(child ? pipe.appendQueue(0) : 0, new PassProcessor(point));
+        return pipe;
+    }
+
+    #! returns the code of the exception raised by the call and those of the errors of the queues
+    private list<string> getErrors(code<nothing()> call) {
+        try {
+            call();
+        } catch (hash<ExceptionInfo> ex) {
+            list<string> rv = (ex.err,);
+            if (ex.err == "PIPELINE-FAILED") {
+                rv += map $1.err, ex.arg;
+            }
+            return rv;
+        }
+        return ();
+    }
+}

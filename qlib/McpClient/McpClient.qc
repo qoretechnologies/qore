@@ -2335,11 +2335,12 @@ public class McpClient {
             on_exit inflight_lck.unlock();
             inflight_requests{id_str} = True;
         }
-        on_exit {
+        # also in a cancelled thread, which gets no lock
+        on_exit defer_thread_cancel(sub () {
             inflight_lck.lock();
             on_exit inflight_lck.unlock();
             remove inflight_requests{id_str};
-        }
+        });
 
         hash<auto> resp = mgr.request(url, "POST", url_path, getModernHeaders(method, req_params),
             body, streamable_read_timeout);
@@ -2617,11 +2618,12 @@ public class McpClient {
             on_exit sse_pending_lck.unlock();
             sse_pending{id_str} = q;
         }
-        on_exit {
+        # also in a cancelled thread, which gets no lock
+        on_exit defer_thread_cancel(sub () {
             sse_pending_lck.lock();
             on_exit sse_pending_lck.unlock();
             remove sse_pending{id_str};
-        }
+        });
 
         hash<auto!> request = {
             "jsonrpc": JsonRpcVersion,
@@ -2700,11 +2702,12 @@ public class McpClient {
             on_exit inflight_lck.unlock();
             inflight_requests{id_str} = True;
         }
-        on_exit {
+        # also in a cancelled thread, which gets no lock
+        on_exit defer_thread_cancel(sub () {
             inflight_lck.lock();
             on_exit inflight_lck.unlock();
             remove inflight_requests{id_str};
-        }
+        });
 
         # Build headers
         hash<auto> headers = {
@@ -2757,11 +2760,12 @@ public class McpClient {
             on_exit inflight_lck.unlock();
             inflight_requests{id_str} = True;
         }
-        on_exit {
+        # also in a cancelled thread, which gets no lock
+        on_exit defer_thread_cancel(sub () {
             inflight_lck.lock();
             on_exit inflight_lck.unlock();
             remove inflight_requests{id_str};
-        }
+        });
 
         hash<auto> headers = {
             "Content-Type": "application/json",

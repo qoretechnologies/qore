@@ -60,6 +60,9 @@ module HttpClientStreamingIo {
       (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
     - the activation of an @ref HttpClientStreamingIo::SseObservable "SseObservable" raises no exception if its stream
       ends at once (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - the request of an @ref HttpClientStreamingIo::SseObservable "SseObservable" is ended if its start fails after it
+      was sent
+    - an observer can start the stream again in the closed event: the end of a start does not touch the next one
 
     @subsection httpclientstreamingio_v1_4 HttpClientStreamingIo v1.4
     - the cleanup of an event stream also runs completely in a cancelled thread

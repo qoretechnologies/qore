@@ -1,0 +1,65 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# SseObservableBridgeCancelled.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ServerSentEventHandler
+
+%exec-class SseObservableBridgeCancelledTest
+
+const HangGuard = 30s;
+
+#! waits, once, in the deregistration of an observer until the thread is cancelled
+class WaitingObservable inherits DataProvider::Observable {
+    public {
+        Queue waiting();
+        bool wait = True;
+    }
+
+    bool deregisterObserver(Observer observer) {
+        if (wait) {
+            wait = False;
+            waiting.push(gettid());
+            Counter never(1);
+            never.waitForZero(HangGuard * 2);
+        }
+        return Observable::deregisterObserver(observer);
+    }
+}
+
+#! The end of a stream leaves its bridge usable when the thread is cancelled meanwhile
+class SseObservableBridgeCancelledTest inherits QUnit::Test {
+    constructor() : Test("SseObservableBridgeCancelled", "1.0") {
+        addTestCase("end of the stream", \endTest());
+        set_return_value(main());
+    }
+
+    endTest() {
+        WaitingObservable source();
+        SseObservableBridge bridge(source);
+        bridge.close();
+        Queue result();
+        int tid = background sub () {
+            string rv = "end";
+            try {
+                while (bridge.nextChunk()) {
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                rv = ex.err + (ex.next ? "+" + ex.next.err : "");
+            }
+            result.push(rv);
+        }();
+        assertEq(tid, source.waiting.get(HangGuard));
+        cancel_thread(tid);
+        assertEq("end", result.get(HangGuard), "no exception is raised");
+        assertEq(NOTHING, bridge.nextChunk());
+    }
+}
