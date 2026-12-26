@@ -56,6 +56,8 @@ public class QuicClientCompletedStreamsTest inherits QUnit::Test {
         addTestCase("a connection that closed takes no new request while its responses are dispatched",
             \drainingTest());
         addTestCase("HttpClientIo makes no request again that has its response", \clientIoRetryTest());
+        addTestCase("a stream that is marked as streaming while the connection closes gives what has arrived",
+            \markedStreamTest());
         set_return_value(main());
     }
 
@@ -77,6 +79,7 @@ public class QuicClientCompletedStreamsTest inherits QUnit::Test {
     }
 
     oneDatagramTest() {
+        checkDebug();
         Socket sock();
         on_exit sock.close();
         AbstractPollOperation op = connect(sock);
@@ -189,6 +192,7 @@ public class QuicClientCompletedStreamsTest inherits QUnit::Test {
 
     #! A stream that is cancelled when its response has arrived, and is not taken yet, is skipped
     cancelledStreamTest() {
+        checkDebug();
         Socket sock();
         on_exit sock.close();
         AbstractPollOperation op = connect(sock);
@@ -262,6 +266,7 @@ public class QuicClientCompletedStreamsTest inherits QUnit::Test {
     }
 
     clientIoTest() {
+        checkDebug();
         HttpClientConnectionManager mgr = getManager();
         on_exit delete mgr;
         list<auto> futures = requestResponses(mgr, 3);
@@ -396,9 +401,84 @@ public class QuicClientCompletedStreamsTest inherits QUnit::Test {
         assertEq((200, 200, 200), (map $1.get(HangGuard).status_code, futures), "each request has its response");
     }
 
+    #! A request marks its stream as streaming when the headers have arrived and the client has looked for a response
+    markedStreamTest() {
+        checkDebug();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+        string url = sprintf("https://127.0.0.1:%d", port);
+        auto first = mgr.requestAsync(url, "GET", "/first");
+        answer(getRequests(1));
+        server_op.continuePoll();
+        assertEq(200, first.get(HangGuard).status_code, "the first request");
+        Http3ClientConnection conn = cast<Http3ClientConnection>(mgr.acquireStream(url).getConnection());
+
+        hash<string, hash<string, Counter>> hold = map {$1: {"reached": new Counter(1), "release": new Counter(1)}},
+            ("h3-mark-streaming", "h3-pre-flush", "h3-register", "h3-response-buffered");
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            map $1.release.dec(), hold.iterator(), $1.release.getCount();
+        }
+        code arm = sub (string point) {
+            call_function("dbg_http_hold_at", point, hold{point}.reached, hold{point}.release);
+        };
+
+        # the thread of the request is held before it marks the stream
+        arm("h3-mark-streaming");
+        Channel ch(-1);
+        Queue submitted();
+        background sub () {
+            try {
+                submitted.push(conn.submitRequestStreamingWithChannel("GET", "/streamed", NOTHING, NOTHING, ch));
+            } catch (hash<ExceptionInfo> ex) {
+                submitted.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        assertEq(0, hold."h3-mark-streaming".reached.waitForZero(HangGuard), "the request has a stream");
+        # the client has read the headers when it has the response to a later request
+        auto second = mgr.requestAsync(url, "GET", "/second");
+        hash<string, hash<auto>> requests = map {$1.path: $1}, getRequests(2);
+        hash<auto> streamed = requests."/streamed";
+        passSendDelay();
+        server.submitQuicResponseStreaming(streamed.session_id, streamed.stream_id, 200, {"x-part": "headers"});
+        server_op.continuePoll();
+        answer((requests."/second",));
+        server_op.continuePoll();
+        assertEq(200, second.get(HangGuard).status_code, "the second request");
+        assertEq(1, mgr.getStats().total_connections, "one connection");
+
+        # the I/O thread is held in a pass, after its last look for a response
+        map arm($1), ("h3-pre-flush", "h3-response-buffered");
+        auto third = mgr.requestAsync(url, "GET", "/third");
+        assertEq(0, hold."h3-pre-flush".reached.waitForZero(HangGuard), "the I/O thread is held");
+        # not earlier: the hook holds the first thread that registers a request
+        arm("h3-register");
+        hold."h3-mark-streaming".release.dec();
+        assertEq(0, hold."h3-register".reached.waitForZero(HangGuard), "the stream is marked");
+        # the pass closes the connection
+        call_function("dbg_quic_shift_clock", IdleShiftMs);
+        hold."h3-pre-flush".release.dec();
+        assertEq(0, hold."h3-response-buffered".reached.waitForZero(HangGuard), "the headers are given");
+        # the request is registered before the client finds the close
+        hold."h3-register".release.dec();
+        assertEq(Type::Int, submitted.get(HangGuard).type(), "the request is submitted");
+        hash<auto> part = ch.recv(HangGuard);
+        assertEq((200, "headers"), (part.status_code, part.headers."x-part"), "the headers of the response");
+        hold."h3-response-buffered".release.dec();
+        # the response ends with the error of the connection
+        *hash<auto> end = ch.recv(HangGuard);
+        assertTrue(exists end.err, sprintf("the end of the response: %y", end));
+        try {
+            third.get(HangGuard);
+            fail("a request without a response succeeded");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(end.err, ex.err, "the error of the other request");
+        }
+    }
+
     private checkDebug() {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
-            testSkip("the QUIC clock can only be moved in a library-debug build");
+            testSkip("needs a library-debug build: the case moves the QUIC clock or holds a thread of the client");
         }
     }
 
@@ -540,11 +620,10 @@ public class QuicClientCompletedStreamsTest inherits QUnit::Test {
     }
 
     #! Lets the time pass for which QUIC delays datagrams and acknowledgments: the next call sends all that is pending
-    /** A build without the debug functions relies on the time that has passed; the rows that depend on it most are
-        skipped there.
+    /** The rows that need it are skipped in a build without the debug functions (see checkDebug())
     */
     private passSendDelay() {
-        if (clock_steps && Option::HAVE_LIBRARY_DEBUGGING) {
+        if (clock_steps) {
             call_function("dbg_quic_shift_clock", SendShiftMs);
         }
     }
