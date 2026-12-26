@@ -28,10 +28,14 @@ module StopLoadModule {
                 sleep(1200ms);
                 break;
             case "cpu": {
-                date end = now_us() + 1200ms;
-                int i = 0;
-                while (now_us() < end) {
-                    ++i;
+                # uses about 600 ms of CPU time: a long step between two readings of the clock is time in which another
+                # thread or process had the CPU, and counts as a short one
+                int used_us = 0;
+                int last = clock_get_monotonic_us();
+                while (used_us < 600000) {
+                    int now = clock_get_monotonic_us();
+                    used_us += min(now - last, 100);
+                    last = now;
                 }
                 break;
             }
