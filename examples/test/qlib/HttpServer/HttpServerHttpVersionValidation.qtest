@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - binds real loopback TCP listeners to verify http_version validation
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires HttpServer
+%requires HttpServerAsyncIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerHttpVersionValidationTest
+
+#! Verifies that HttpServer refuses undocumented http_version values before opening a socket (qore#10211)
+class HttpServerHttpVersionValidationTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerHttpVersionValidationTest", "1.0", \ARGV) {
+        addTestCase("valid http_version values are accepted", \testValidHttpVersions());
+        addTestCase("invalid http_version values are refused before opening a socket", \testInvalidHttpVersions());
+        set_return_value(main());
+    }
+
+    private HttpServer makeServer() {
+        return new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelError()),
+            "debug": True,
+        });
+    }
+
+    testValidHttpVersions() {
+        list<string> valid = (
+            HttpVersionMode::Auto,
+            HttpVersionMode::Http10,
+            HttpVersionMode::Http11,
+            HttpVersionMode::Http20,
+            HttpVersionMode::Http30,
+            HttpVersionMode::H2c,
+        );
+        HttpServer server = makeServer();
+        on_exit server.stop();
+
+        foreach string v in (valid) {
+            hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "http_version": v,
+            });
+            assertTrue(linfo.port > 0, sprintf("valid http_version %y bound port", v));
+            server.stopListenerID(linfo.id);
+        }
+    }
+
+    testInvalidHttpVersions() {
+        list<string> invalid = ("h3", "2", "3", "1", "2.1", "HTTP/2", "", "AUTO", "invalid");
+        HttpServer server = makeServer();
+        on_exit server.stop();
+
+        string expected_pat = "http_version.*auto.*1\\.0.*1\\.1.*2\\.0.*3\\.0.*h2c";
+        foreach string bad in (invalid) {
+            assertThrows("HTTPSERVER-ADDLISTENER-ERROR", expected_pat, sub () {
+                server.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "http_version": bad,
+                });
+            }, NOTHING, sprintf("addListener invalid http_version %y", bad));
+            # error must also name the bad value
+            try {
+                server.addListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "http_version": bad,
+                });
+                fail(sprintf("expected exception for %y", bad));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTPSERVER-ADDLISTENER-ERROR", ex.err);
+                assertRegex(sprintf("\"%s\"", bad), ex.desc, sprintf("error names value %y", bad));
+            }
+            assertEq(0, server.getListeners().size(), sprintf("no listener opened for %y", bad));
+        }
+
+        # addListenerAsync() refuses invalid http_version
+        assertThrows("HTTPSERVER-ADDLISTENER-ERROR", expected_pat, sub () {
+            server.addListenerAsync(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "http_version": "h3",
+            }).get();
+        });
+        assertEq(0, server.getListeners().size());
+
+        # addListeners() and addListenersAsync() refuse invalid http_version before opening a socket
+        assertThrows("HTTPSERVER-ADDLISTENER-ERROR", expected_pat, sub () {
+            server.addListeners("127.0.0.1:0", <HttpListenerOptionInfo>{"http_version": "h3"});
+        });
+        assertThrows("HTTPSERVER-ADDLISTENER-ERROR", expected_pat, sub () {
+            server.addListenersAsync(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "http_version": "2",
+            }).get();
+        });
+        assertEq(0, server.getListeners().size());
+
+        # addQuicListener() refuses invalid http_version before reading cert_loc or opening a UDP socket
+        assertThrows("HTTPSERVER-ADDLISTENER-ERROR", expected_pat, sub () {
+            server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "h3",
+            });
+        });
+        assertThrows("HTTPSERVER-ADDLISTENER-ERROR", "http_version.*\"h3\".*auto.*1\\.0.*1\\.1.*2\\.0.*3\\.0.*h2c",
+            sub () {
+                server.addQuicListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "service": 0,
+                    "cert_loc": "/nonexistent/path/does-not-exist-cert.pem",
+                    "http_version": "h3",
+                });
+            });
+        assertEq(0, server.getListeners().size());
+    }
+}

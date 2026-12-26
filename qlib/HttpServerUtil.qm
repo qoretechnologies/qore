@@ -1887,8 +1887,10 @@ public hashdecl HttpListenerOptionInfo {
         - \c "1.1": HTTP/1.1 only
         - \c "2.0": Require HTTP/2, reject connections that don't negotiate HTTP/2
         - \c "3.0": HTTP/3 (QUIC) listener — uses QUIC sockets configured separately
+        - \c "h2c": HTTP/2 without TLS (cleartext HTTP/2 by prior knowledge)
 
-        @note HTTP/2 requires TLS (non-TLS connections always use HTTP/1.x).
+        @note HTTP/2 over TLS (\c "2.0" and \c "auto") requires TLS (non-TLS connections with \c "auto" use HTTP/1.x;
+        use \c "h2c" for cleartext HTTP/2 without TLS).
 
         @note HTTP/3 requires TLS and uses QUIC as the transport protocol; HTTP/3 listeners are configured
         via QUIC-specific paths

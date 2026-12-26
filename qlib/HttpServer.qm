@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.27";
+    version = "1.28";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -541,6 +541,12 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_28 HttpServer 1.28
+    - undocumented values of the \c http_version listener option are now refused with
+      \c HTTPSERVER-ADDLISTENER-ERROR before a socket is opened, and \c "h2c" (HTTP/2 without TLS by prior knowledge)
+      is documented alongside \c "auto", \c "1.0", \c "1.1", \c "2.0", and \c "3.0"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10211">issue 10211</a>)
 
     @section http1_27 HttpServer 1.27
     - a TLS listener refuses verification flags without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER", with which the
@@ -3302,6 +3308,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         if (opts.key_loc) {
             FileLocationHandler::checkCallerLocation(opts.key_loc);
         }
+        checkHttpVersion(opts);
         if (opts.cert_loc && !opts.cert) {
             opts += http_get_ssl_objects(opts.cert_loc, opts.key_loc, opts.key_password);
         }
@@ -7372,6 +7379,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!exists info.node && !exists info.service) {
             throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("missing both \"node\" and \"service\" from listener option hash: %y", info);
         }
+        checkHttpVersion(info);
         checkSseMaxBufferSize(info);
 
         # a listener given only the locations of its certificate reads it here, before it is decided whether the
@@ -8029,6 +8037,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
     private:internal Future addListenersInternAsync(string bind, hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
+        checkHttpVersion(info);
         if (bind !~ /:\w+/) {
             if (bind =~ /^\//) {
                 info.node = bind;
@@ -8049,6 +8058,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
 
     private:internal Future addListenersInternAsync(hash<HttpListenerOptionInfo> info,
             *reference<hash<string, string>> errmap) {
+        checkHttpVersion(info);
         if (exists info.node && !exists info.service) {
             # try to bind without a service, can be a UNIX domain socket
             return addListenerInfoListAsync(info);
@@ -11543,6 +11553,32 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return run;
     }
 
+    public {
+        #! Accepted values for @ref HttpServer::HttpListenerOptionInfo::http_version
+        const ValidListenerHttpVersions = (
+            HttpServerAsyncIo::HttpVersionMode::Auto,
+            HttpServerAsyncIo::HttpVersionMode::Http10,
+            HttpServerAsyncIo::HttpVersionMode::Http11,
+            HttpServerAsyncIo::HttpVersionMode::Http20,
+            HttpServerAsyncIo::HttpVersionMode::Http30,
+            HttpServerAsyncIo::HttpVersionMode::H2c,
+        );
+    }
+
+    private {
+        #! Lookup set for @ref ValidListenerHttpVersions
+        const ValidListenerHttpVersionSet = map {$1: True}, ValidListenerHttpVersions;
+    }
+
+    #! Raises an exception if the \c http_version listener option is not an accepted value
+    private:internal static checkHttpVersion(hash<HttpListenerOptionInfo> info) {
+        if (!ValidListenerHttpVersionSet{info.http_version}) {
+            throw "HTTPSERVER-ADDLISTENER-ERROR", sprintf("listener option \"http_version\" has invalid value %y; "
+                "accepted values: %s", info.http_version,
+                (map sprintf("%y", $1), ValidListenerHttpVersions).join(", "));
+        }
+    }
+
     #! Raises an exception if the \c sse_max_buffer_size listener option is not positive
     private:internal static checkSseMaxBufferSize(hash<HttpListenerOptionInfo> info) {
         if (info.sse_max_buffer_size <= 0) {
@@ -13201,7 +13237,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Returns the HTTP version mode for this listener
-    /** @return the HTTP version mode: "auto", "1.0", "1.1", "2.0", or "3.0"
+    /** @return the HTTP version mode: "auto", "1.0", "1.1", "2.0", "3.0", or "h2c"
 
         @note If get_global_http2_mode() returns "disabled", HTTP/2 is not offered even if the listener is
         configured with "auto" or "2.0"
@@ -13209,11 +13245,12 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         @since HttpServer 1.6
     */
     string getHttpVersion() {
-        string http_version = opts.http_version ?? "auto";
+        string http_version = opts.http_version ?? HttpServerAsyncIo::HttpVersionMode::Auto;
         # Check global HTTP/2 mode - if disabled, don't offer HTTP/2
-        if (http_version == "auto" || http_version == "2.0" || http_version == "2") {
+        if (http_version == HttpServerAsyncIo::HttpVersionMode::Auto
+                || http_version == HttpServerAsyncIo::HttpVersionMode::Http20) {
             if (get_global_http2_mode() == "disabled") {
-                return "1.1";
+                return HttpServerAsyncIo::HttpVersionMode::Http11;
             }
         }
         return http_version;

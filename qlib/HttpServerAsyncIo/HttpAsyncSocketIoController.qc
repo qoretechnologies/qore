@@ -93,7 +93,9 @@ public enum HttpVersionMode : string {
     Http11 = "1.1",
     #! HTTP/2.0
     Http20 = "2.0",
-    #! HTTP/2 cleartext
+    #! HTTP/3.0
+    Http30 = "3.0",
+    #! HTTP/2 cleartext (prior knowledge)
     H2c = "h2c",
     #! HTTP/3 over QUIC (UDP)
     H3 = "h3",
