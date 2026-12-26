@@ -37,7 +37,128 @@
     protobuf), the default recursion limit of protobuf's binary and JSON parsers: deeper data raises
     \c PROTOBUF-DEPTH-ERROR (data from outside the program nested deeper than the parsers allow raises
     \c PROTOBUF-DECODE-ERROR or \c PROTOBUF-JSON-ERROR), and the conversion also stops with
-    \c STACK-LIMIT-EXCEEDED if the thread's stack would be exhausted.
+    \c STACK-LIMIT-EXCEEDED if the thread's stack would be exhausted; it needs 256 KB of free stack.
+
+    When a message is converted to JSON, the message in a \c google.protobuf.Any value is a level also: values that
+    contain each other to more than 100 levels raise \c PROTOBUF-DEPTH-ERROR, and a value that cannot be parsed raises
+    \c PROTOBUF-JSON-ERROR.  This conversion needs 512 KB of free stack.  In a value that can contain others, values of
+    a repeated \c proto2 enum field that the enum does not have come after the others.
+
+    In JSON text, the paths of a \c google.protobuf.FieldMask value can be grouped with parentheses in protobuf 3.21
+    (ex: <tt>a(b,c)</tt> for <tt>a.b,a.c</tt>), so that a short text can stand for very long paths.  The paths of all
+    such values of a text can have 16 MB together and 8 bytes more for each byte of the text, where the path of a group
+    counts for each parenthesis and comma in it.  More raises \c PROTOBUF-JSON-ERROR.
+
+    If all strings of a text together would exceed this limit as paths, \c PROTOBUF-JSON-ERROR is also raised for a
+    text:
+    - that has a key that is no field of its message, an empty key in a message, or two members of a oneof
+    - with a \c google.protobuf.Any value whose type is not known, or is given twice
+    - of a message type for which the paths cannot be told from other strings, or with a \c google.protobuf.Any value
+      that names such a type: one that has or can contain a field with a \c json_name option other than the default, two
+      fields with the same name in JSON, a group, or an enum or message with the name of a type that protobuf handles
+      in a special way (see below)
+
+    protobuf writes some of its own message types in a special JSON format, such as \c google.protobuf.Any,
+    \c google.protobuf.Struct and \c google.protobuf.Timestamp.  A schema can define such a type itself; if its
+    definition has other fields than that of protobuf, or other names (also in JSON), enum types or oneofs for them,
+    ProtobufSchema::toJson() raises \c PROTOBUF-JSON-ERROR for a message of the type.  ProtobufSchema::fromJson()
+    raises it for each message type that can contain such a type, also in a \c google.protobuf.Any value, which can
+    have any type of the schema.  The same applies to a schema that uses a type of protobuf in one file and defines a
+    type with the same name and other fields in a later one, as protobuf finds types by their names when it converts
+    messages from and to JSON.
+
+    ProtobufSchema::fromJson() also raises the exception for message types that can contain:
+    - a field of an enum type with the name of a type that protobuf writes in a special JSON format or of
+      \c google.protobuf.ListValue
+    - a \c google.protobuf.Any value, if the schema was made from serialized descriptors or a schema definition hash and
+      has an enum, a package or another element that is no message with the name of a message type of protobuf, such as
+      \c google.protobuf.Option
+
+    @subsection protobufschemanesting Nesting in a Schema
+
+    protobuf limits the nesting of message types in a schema to about 32 levels (31 in protobuf 3.21).  The text of a
+    schema can have 100 levels of blocks of any kind in braces, square brackets and angle brackets together, not
+    counting those in strings and comments.  A schema that is nested deeper raises \c PROTOBUF-SCHEMA-ERROR.
+
+    The name of a package can have 100 parts; in the text of a schema this applies to all names of a statement
+    together.  A longer name raises \c PROTOBUF-SCHEMA-ERROR, and so does a type with more than 10000 ranges of
+    reserved numbers or of extension numbers, as protobuf compares each one with all others.  The ranges of all
+    types are limited as well: the number of ranges of a type, multiplied with the number of its ranges and of its
+    fields or enum values, added for all types, and the number of extensions, multiplied with the highest number of
+    ranges of extension numbers of a type, can be 200000000 together.  Ranges of a type that have a number in common
+    are refused, and so is a range that ends before it starts.
+
+    protobuf looks for a name in each scope around the element that uses it, and needs time for it in proportion to
+    the size of the names of these scopes.  \c PROTOBUF-SCHEMA-ERROR is raised for a schema where this would take
+    too long: the size of the name and of the scope in bytes, multiplied with the square of the number of periods in
+    both plus 10, can be 20000000000 for all names of types and extensions together (ex: 1000000 names with 5
+    periods and 88 bytes). A name that starts with a period has no scope.
+
+    protobuf can also look through all imports of a file for each scope of a name if the first part of the name (the
+    last one, if the name starts with a period) is a part of the name of a package.  \c PROTOBUF-SCHEMA-ERROR is
+    raised for a schema with too many files with many imports, or names in such files: the number of these scopes
+    (the number of periods in the full name of the element that uses the name, plus 3; 1 for a name that starts with
+    a period), multiplied with the number of imports of its file, added for all names of types, extensions and
+    default values of enumerations, can be 200000000 for all files together (ex: 40000 names with 5 scopes in files
+    with 1000 imports each).  Each import of a file counts for 10 more.  Each public import in any file counts as an
+    import of every file that has imports.
+
+    No type can be found by a name with more than 200 parts: @ref ProtobufSchema::toJson() and
+    @ref ProtobufSchema::fromJson() raise \c PROTOBUF-JSON-ERROR for a \c google.protobuf.Any value with such a type.
+
+    There is no limit for the number of message types that contain each other in a chain.  Types that contain each
+    other in a circle need stack in proportion to their number when a message of such a type is used first; the
+    conversion from and to JSON of a type that can have a \c google.protobuf.Any value needs it in proportion to the
+    longest chain of types in the schema. \c STACK-LIMIT-EXCEEDED is raised if the thread's stack has no room for
+    it.
+
+    Creating a schema needs 256 KB of stack and 256 bytes for each file of the schema, as files can import each other
+    publicly in a chain, and raises \c STACK-LIMIT-EXCEEDED if there is less.
+
+    @subsection protobufschemaoptions Options in a Schema
+
+    The options that protobuf defines (the fields of its message types \c FileOptions, \c MessageOptions,
+    \c FieldOptions and so on, in the version of protobuf that the module is built with) have the effect that protobuf
+    gives them.  \c PROTOBUF-SCHEMA-ERROR is raised with the name of the option and its position in the text of the
+    schema (for \c weak with the name of the field), or, if the schema was made from serialized descriptors, with the
+    name of the element, or of the message for a range of extension numbers and of the package, if there is one, for a
+    file:
+    - for a name without parentheses that protobuf does not define, and for one with nothing between its parentheses
+    - for a value of the wrong type, and for an option that is set twice in the same element
+    - for a value in braces with more than 100 brackets
+    - for the option \c weak of a field, which protobuf does not support in types that are created at runtime
+    - for the option \c map_entry, which only the types that protobuf makes for map fields can have
+
+    Custom options, whose names have parentheses (ex: <tt>option (my_option) = "value";</tt>), are ignored: neither
+    their names nor their values are checked, and the schema does not need their definitions.  An \c import of a file
+    with such definitions must still find the file; it can be removed from the text if nothing else in the file is used.
+    ProtobufSchema::serializeFileDescriptors() and the other methods that serialize descriptors return the options as
+    they were given, also if the schema defines them.  Extensions in the value of an option that protobuf defines (ex:
+    <tt>option features.(pb.cpp).string_type = VIEW;</tt>) are custom options as well and have no effect, also those
+    that change how the C++ library of protobuf handles a field or an enum.
+
+    In a schema definition hash, only fields can have options, and only the option \c packed (outside a \c oneof),
+    a bool or an int.
+    Any other option in an \c options hash there raises \c PROTOBUF-SCHEMA-ERROR with the location of the element;
+    use the text of a schema or serialized descriptors for them.
+
+    All ranges in an \c extensions statement share the options of the statement, but protobuf makes a copy of them for
+    each range after the first one.  \c PROTOBUF-SCHEMA-ERROR is raised if the copies in a text are larger than 64 MiB
+    together.  Each byte of the options counts as two there, and each equals sign and each dot outside of strings and
+    comments as 3072 more, and as another 128 for each block around the statement.
+
+    @subsection protobufschemasize Size of a Schema Definition
+
+    The serialized descriptors of a schema can have 100000000 bytes together; a value that is more than once in the list
+    counts for each use.  There is no such limit for the text of a schema.
+
+    The full names of all elements in the text or in the descriptors of a schema can have 100000000 bytes together.
+    A schema with more raises \c PROTOBUF-SCHEMA-ERROR.
+
+    A schema definition hash can have 100000 elements: messages, fields, oneofs, enums, enum values, services and
+    methods.  Each hash that groups elements of one kind (such as \c nested_messages) and the options of a field are
+    elements also, and so are every 1000 bytes of the full names and types of all elements.  A hash or list that is used
+    more than once counts for each use.  A larger definition raises \c PROTOBUF-SCHEMA-ERROR.
 
     @section protobufextensions Extension Fields
 
@@ -47,6 +168,8 @@
     extension fields that are set in it.  In JSON, extension fields are supported when the module is built with
     protobuf v22 or later; with an earlier version, ProtobufSchema::toJson() raises \c PROTOBUF-JSON-ERROR for a
     message with an extension field set, instead of leaving it out, and ProtobufSchema::fromJson() refuses one.
+    ProtobufSchema::toJson() also raises \c PROTOBUF-JSON-ERROR there for a message with a \c proto2 group set, as
+    those versions of protobuf write the fields of a group as if they were fields of the message around it.
 
     @section protobuflibraryconflict Other Versions of the protobuf Library
 
