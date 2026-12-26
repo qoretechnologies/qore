@@ -75,7 +75,7 @@ list<string> sub child_names(string f) {
         if (sandboxed) {
             SandboxManager sm();
             sm.addFilesystemAllowedPath(dir.path, QSEC_READ);
-            sm.addFilesystemAllowedPath(get_script_dir(), QSEC_READ);
+            sm.addFilesystemAllowedPath(normalize_dir(get_script_dir()), QSEC_READ);
             p.setSandboxManager(sm);
         }
         return p;
@@ -167,7 +167,7 @@ list<string> sub child_names(string f) {
 
     #! a module whose initialization failed when the host loaded it
     failedInitTest() {
-        string path = get_script_dir() + "/SmvInitFail.qm";
+        string path = normalize_dir(get_script_dir()) + "/SmvInitFail.qm";
         assertEq("SMV-HOST-ERR: text of the host", getLoadError(sub () { load_module(path); }));
         Program tenant = getProgram(True);
         assertEq("LOAD-MODULE-ERROR: module 'SmvInitFail' cannot be loaded because its initialization failed",
@@ -200,7 +200,7 @@ list<string> sub child_names(string f) {
 
     #! sandboxed code loads a module into a Program that no sandbox governs
     lentProgramTest() {
-        string path = get_script_dir() + "/SmvInitFail.qm";
+        string path = normalize_dir(get_script_dir()) + "/SmvInitFail.qm";
         # the host's own load fails first
         getLoadError(sub () { load_module(path); });
         Program tenant = getProgram(True);
@@ -214,7 +214,7 @@ list<string> sub child_names(string f) {
 
     #! the error of a child module that failed when other code loaded its parent
     childModuleTest() {
-        string path = get_script_dir() + "/SmvBase.qm";
+        string path = normalize_dir(get_script_dir()) + "/SmvBase.qm";
         load_module(path);
         hash<auto> child = get_module_hash().SmvBase."child-modules".SmvBaseExt;
         assertEq("failed", child.status);
@@ -248,7 +248,7 @@ list<string> sub child_names(string f) {
         }
         # a sandboxed Program loads a module whose initialization fails, while another sandboxed Program and the host
         # wait for the load of the same module
-        string path = get_script_dir() + "/SmvLoadFail.qm";
+        string path = normalize_dir(get_script_dir()) + "/SmvLoadFail.qm";
         Program tenant = getProgram(True);
         Program other = getProgram(True);
         hash<string, string> errs;
