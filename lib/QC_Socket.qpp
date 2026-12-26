@@ -11778,11 +11778,13 @@ nothing Socket::submitQuicConnectResponse(int session_id, int stream_id, int sta
     @endcode
 
     @par Session Closure
-    If the QUIC session is closed while this method is waiting, the read ends at once, and not when the timeout expires.
-    If the client closed the connection, the connection failed, or its idle timeout expired, the data that arrived
-    before is returned first, and then a body that the client had not ended ends with an \c HTTP-BODY-INCOMPLETE
-    exception.  If the server closed the session (for example, because it is shutting down), a \c QUIC-ERROR
-    exception is raised.
+    If the client resets the stream or closes the connection, or if the connection is closed for another reason (e.g.,
+    its idle timeout, or because the server is shutting down), a call that is waiting ends immediately rather than when
+    the timeout expires.  The data that was received before is returned first.  The next call then raises an
+    \c HTTP-BODY-INCOMPLETE exception, or returns @ref nothing if the client had sent the complete body.  On the stream
+    of an extended CONNECT tunnel, whose data has no declared end, the call returns @ref nothing in both cases: after the
+    client's reset, and after the connection has closed.  On a client, a call raises a \c QUIC-ERROR exception if the
+    connection is closed.
 
     @param session_id the QUIC session ID (from \c cx."header-info".session_id)
     @param stream_id the HTTP/3 stream ID (from \c cx."header-info".stream_id)
@@ -11791,18 +11793,20 @@ nothing Socket::submitQuicConnectResponse(int session_id, int stream_id, int sta
     @return binary data if available, or @ref nothing if the stream is complete
     (END_STREAM received and no more buffered data), or if the read was canceled with @ref cancelQuicStreamRead()
 
-    @throw QUIC-ERROR if no QUIC session with the given ID is active, or if the session
-    is closed during the wait (e.g., server shutdown)
+    @throw QUIC-ERROR if no QUIC session with the given ID is active (for example, because the server has closed its
+    listener before the call), or if the session of a client is closed during the wait
     @throw QUIC-STREAM-TIMEOUT if the timeout expires before data arrives or the stream
     completes
     @throw HTTP-BODY-TOO-LARGE the request body exceeded the server's maximum request body size while it was buffered
-    @throw HTTP-HEADER-TOO-LARGE the trailer section of the body, or a chunk size line, is larger than the limit set with setMaxHeaderSize()
     before the request was dispatched; raised after all buffered data has been returned, instead of the end of the
     body
+    @throw HTTP-HEADER-TOO-LARGE the trailer section of the body, or a chunk size line, is larger than the limit set with setMaxHeaderSize()
     @throw HTTP-BODY-INCOMPLETE the request body ended before the client sent FIN: the client reset the stream, the
     stream or the connection was closed, or the server stopped reading it (for example, because the server is
-    stopping); raised after all buffered data has been returned, instead of the end of the body, so the data returned
-    is only a part of the body
+    stopping); raised after all buffered data has been returned, instead of the end of the body, so the data returned is
+    only a part of the body; the argument of the exception is a hash whose key \c ended_by tells who ended the body:
+    \c "client" (it reset the stream), \c "connection" (it was closed) or \c "server" (it stopped reading); the
+    argument is @ref nothing if this is not known
 
     @see @ref cleanupQuicStream()
     @see @ref isQuicStreamComplete()

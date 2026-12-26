@@ -1428,7 +1428,8 @@ public:
 
         Used by handler threads to incrementally read request body data.
         @param stream_id the HTTP/3 stream ID
-        @param complete [out] set to true if body_complete (END_STREAM received) or stream not found
+        @param complete [out] set to true if body_complete (END_STREAM received) or stream not found; on a server, also
+        if the client has reset the stream; the caller tests whether the connection has closed
         @param credit_due [out] if not null, set to true if credit was granted for the data taken (issue #5820): the
         caller wakes the socket's I/O thread to send it
         @return body data as BinaryNode*, or NOTHING if no data available
@@ -1444,11 +1445,14 @@ public:
     /** Called when @ref takeStreamData() reports a complete stream with no more data.
 
         @param stream_id the stream
+        @param ended_by set to who ended the body: "client", "connection" or "server", or to nullptr if this is not
+        known
+
         @return nullptr if the body ended with FIN, if the stream is an extended CONNECT tunnel, or if its read was
         canceled with @ref shutdownStreamRead(); otherwise a description of why the body ended before FIN: the peer
-        reset the stream, the stream was closed, or the reads of all streams were aborted
+        reset the stream, the stream or the connection was closed, or the reads of all streams were aborted
     */
-    DLLLOCAL const char* getStreamBodyIncompleteReason(int64_t stream_id) const;
+    DLLLOCAL const char* getStreamBodyIncompleteReason(int64_t stream_id, const char*& ended_by) const;
 
     //! Check if the QUIC handshake is complete
     DLLLOCAL bool isHandshakeComplete() const;
@@ -1633,8 +1637,7 @@ public:
     }
 
     //! Returns true exactly once, after the session has closed
-    /** The caller ends the datagrams (@ref endDatagrams()) and wakes the readers of stream data
-        (@ref notifyStreamData()), which get no more of it.
+    /** The caller ends the reads of the session (@ref endReads()).
 
         Lets the H3 server poll operation report a per-session close to the
         controller exactly once, so a persistent dedicated handler thread on a
@@ -1672,8 +1675,11 @@ public:
     */
     DLLLOCAL void endDatagrams();
 
-    //! Wakes the controller-backed waiters for stream data, which then test the stream and the connection again
-    DLLLOCAL void notifyStreamData();
+    //! Ends the reads of a closed connection: those of its datagrams and of the data of its streams (issue #9817)
+    /** For the threads that see that the connection has closed (@ref isClosed()); the data received before the close
+        stays readable.  Only the first call wakes the readers: a read that registers later sees the close itself
+    */
+    DLLLOCAL void endReads();
 
     //! Check if session has been marked closed via markClosed()
     DLLLOCAL bool isMarkedClosed() const { return closed_.load(std::memory_order_acquire); }
@@ -3190,6 +3196,8 @@ private:
         close — no CONNECTION_CLOSE frame is sent.
     */
     std::atomic<bool> idle_closed_{false};
+    //! Set by the first call of endReads()
+    std::atomic<bool> reads_ended_{false};
     //! Keepalive grace deadline after the last stream completes; 0 = no cooldown active.
     /** Mirrors curl's `cf_ngtcp2_setup_keep_alive` policy ("disable keepalive when
         no streams pending") plus a defensive cooldown window.  When @c streams_
@@ -3839,6 +3847,11 @@ private:
     DLLLOCAL void wakeStreamDataWaiters();
 
 public:
+    //! Wake controller poll operations waiting for stream data
+    /** They test the stream and the connection again
+    */
+    DLLLOCAL void notifyStreamData();
+
     //! Wake controller poll operations waiting for stream drain
     DLLLOCAL void notifyStreamDrain();
 

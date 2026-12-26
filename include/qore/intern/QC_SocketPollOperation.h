@@ -2918,6 +2918,12 @@ public:
             // concurrent socket destruction (lock ordering: priv->m → quic_sessions_lock)
             AutoLocker al(sock->priv->m);
             int fd = qore_socket_ops(sock->priv->socket).getDescriptor();
+            // the server ends the bodies that are being read: a reader must not take the close below for one of the
+            // client, also if the operation ends with an error of its own (qore#9817); the readers are woken as by
+            // markClosed() below, with the same lock held
+            for (auto& [id, session] : sessions_) {
+                session->shutdownStreamReads();
+            }
             // Graceful QUIC shutdown (nginx pattern, see nginx-1.29.4
             // src/event/quic/ngx_event_quic.c:468-620):
             //   1. Send HTTP/3 GOAWAY on each session so clients stop opening
@@ -3136,6 +3142,12 @@ private:
         Cheap to fold into the existing per-session passes in continuePoll().
     */
     DLLLOCAL void collectSessionLifecycleEvents();
+
+    //! Reports the close of a session once, and ends what waits for it; sock->priv->m held
+    /** The one place for a session that this operation sees closed: its tunnels, its datagrams, the threads that read
+        its streams and its InputStreams; does nothing for a session that is open or was reported
+    */
+    DLLLOCAL void reportSessionClose(int64_t session_id, QuicSession& session);
 
     //! Per-session lifecycle events accumulated during continuePoll(), drained by
     //! takeSessionLifecycleEvents().  Protected by sock->priv->m.

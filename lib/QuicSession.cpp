@@ -2901,8 +2901,11 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
         xsink->raiseException("QUIC-ERROR", "QUIC connection not initialized");
         return -1;
     }
-    // a dropped or fatally-errored connection must not process further packets
-    if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
+    // a dropped or fatally-errored connection must not process further packets, nor one closed by its idle timeout:
+    // ngtcp2 does not change its state then and would process them, so a late packet could add data to a body that was
+    // reported as incomplete (issue #9817)
+    if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)
+            || idle_closed_.load(std::memory_order_acquire)) {
         return 0;
     }
 
@@ -3159,8 +3162,9 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
     for (int i = 0; i < count; ++i) {
         ngtcp2_pkt_info pi{};
 
-        if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
-            break;  // a dropped or fatally-errored connection processes no further packets
+        if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)
+                || idle_closed_.load(std::memory_order_acquire)) {
+            break;  // a dropped, fatally-errored or idle-closed connection processes no further packets
         }
         last_rx_ts_ = nowLocked();
         // guard ngtcp2_conn_read_pkt() just like readPacketLocked() so failed packet reads
@@ -6641,32 +6645,41 @@ bool QuicSession::isStreamBodyTooLarge(int64_t stream_id) const {
     return it != streams_.end() && it->second->body_too_large;
 }
 
-const char* QuicSession::getStreamBodyIncompleteReason(int64_t stream_id) const {
+const char* QuicSession::getStreamBodyIncompleteReason(int64_t stream_id, const char*& ended_by) const {
+    ended_by = nullptr;
     std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     if (it == streams_.end()) {
         // a dispatched stream stays in the map until its handler cleans it up, so a stream that is gone was reset
         // or canceled before its body was read completely
-        return peer_reset_streams_.find(stream_id) != peer_reset_streams_.end()
-            ? "the client reset the stream"
-            : "the stream was closed";
+        if (peer_reset_streams_.find(stream_id) != peer_reset_streams_.end()) {
+            ended_by = "client";
+            return "the client reset the stream";
+        }
+        return "the stream was closed";
     }
     const QuicStreamInfo& info = *it->second;
     if (info.fin_received || info.is_connect) {
         return nullptr;
     }
     if (info.stream_data_aborted) {
+        ended_by = "server";
         return "the server stopped reading the stream";
     }
     if (info.stream_data_shutdown) {
         // the read was canceled with shutdownStreamRead(); its caller tells the cancel from the end of the body
         return nullptr;
     }
-    if (info.peer_stop_sending) {
+    if (info.peer_reset_received || info.peer_stop_sending) {
+        ended_by = "client";
         return "the client reset the stream";
     }
     // the close of a connection closes no stream
-    return !info.body_complete && isClosed() ? "the connection was closed" : "the stream was closed";
+    if (!info.body_complete && (isMarkedClosed() || isClosed())) {
+        ended_by = "connection";
+        return "the connection was closed";
+    }
+    return "the stream was closed";
 }
 
 int QuicSession::resetStream(int64_t stream_id) {
@@ -6756,7 +6769,11 @@ QoreValue QuicSession::takeStreamData(int64_t stream_id, bool& complete, bool* c
     // QuicSession::shutdownStreamReads().  Already-buffered body bytes are
     // still returned on this call; the next call (with empty body) reports
     // complete=true.
-    complete = it->second->body_complete || it->second->stream_data_shutdown;
+    // On a server, no more data arrives either once the client has reset the stream; ngtcp2 closes the stream later
+    // than that, or never (issue #9817).  The caller tests the close of the connection, and
+    // getStreamBodyIncompleteReason() tells it why the body ended.
+    complete = it->second->body_complete || it->second->stream_data_shutdown
+        || (is_server_ && it->second->peer_reset_received);
 
     if (it->second->body.empty()) {
         return QoreValue();  // NOTHING — caller checks 'complete' to decide next step
@@ -6889,6 +6906,21 @@ void QuicSession::endDatagrams() {
 
     // Also wake controller-backed datagram read waiters.
     notifyDatagramData();
+}
+
+void QuicSession::endReads() {
+    assert(isClosed());
+    if (reads_ended_.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+#ifdef DEBUG
+    if (is_server_) {
+        // counted for dbg_quic_read_ends(), which only a debug build has, before a reader can see its end
+        qore_dbg_quic_read_ends_close.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
+    endDatagrams();
+    notifyStreamData();
 }
 
 #ifdef DEBUG
@@ -9159,6 +9191,16 @@ int QuicSession::streamResetCallback(ngtcp2_conn* /* conn */, int64_t stream_id,
         if (it != session->streams_.end()) {
             it->second->peer_reset_received = true;
             it->second->peer_reset_error_code = app_error_code;
+            // a thread that reads the body of the request is told now: the stream closes only once the client has
+            // acknowledged this side's reset, which it does not do if it closes the connection next (issue #9817);
+            // the readers of a client are woken in recordPeerStreamReset()
+            if (session->is_server_) {
+#ifdef DEBUG
+                // counted for dbg_quic_read_ends(), which only a debug build has, before a reader can see its end
+                qore_dbg_quic_read_ends_reset.fetch_add(1, std::memory_order_relaxed);
+#endif
+                session->notifyStreamData();
+            }
         }
         // a request stream of this client (a client-initiated bidirectional stream, RFC 9000 section 2.1); its entry
         // can be gone already, as that of a streaming response whose end was delivered: its side is reset then too,

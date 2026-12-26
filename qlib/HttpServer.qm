@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.29";
+    version = "1.30";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -541,6 +541,15 @@ log("started listener on %s", lh.desc);
     See @subpage http_relnotes "HttpServer Module Release Notes" for the changes in each version.
 */
 /** @page http_relnotes HttpServer Module Release Notes
+
+    @section http1_30 HttpServer 1.30
+    - a handler that reads the body of an HTTP/3 request and does not catch the \c HTTP-BODY-INCOMPLETE error of a body
+      that ended early is answered with status \c 400 if the client or the connection ended it, and with \c 503 if the
+      server stopped reading it, instead of \c 500
+      (<a href="https://github.com/qoretechnologies/qore/issues/9817">issue 9817</a>)
+    - a read of the body of an HTTP/3 request that waits when the server closes the connection raises
+      \c HTTP-BODY-INCOMPLETE after the data that arrived, instead of \c QUIC-ERROR; see
+      @ref Qore::Socket::readQuicStreamDataBlock()
 
     @section http1_29 HttpServer 1.29
     - a stop of a server or a listener no longer waits the whole drain timeout for a connection that was closed after
@@ -9831,6 +9840,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the trailer section of a chunked request body is larger than the limit of the socket (qore#6867)
             case "HTTP-HEADER-TOO-LARGE": err_code = 431; break;
             case "HTTP-BODY-ENCODING-ERROR": err_code = 400; break;
+            # the client or the connection ended the body before its end; no error of the client if the server stops
+            # reading it (qore#9817); a handler can raise this error itself, with any argument
+            case "HTTP-BODY-INCOMPLETE":
+                if (ex.arg.typeCode() == NT_HASH && ex.arg.ended_by.typeCode() == NT_STRING) {
+                    err_code = {"client": 400, "connection": 400, "server": 503}{ex.arg.ended_by} ?? 500;
+                } else {
+                    err_code = 500;
+                }
+                break;
             # a chunked request body that cannot be framed: an invalid chunk size or line end, or a trailer
             # section that is not valid; the connection is closed
             case "READ-HTTP-CHUNK-ERROR": err_code = 400; break;

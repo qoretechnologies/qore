@@ -670,7 +670,9 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkData(ExceptionSink* xsink)
     if (!ensureSession(xsink)) {
         return -1;
     }
-    if (session->isLocallyClosed()) {
+    // on a server, the data that arrived is read first whoever closed the session, and checkEnd() tells who did: the
+    // result does not depend on whether the read runs before or after the session is marked closed (qore#9817)
+    if (!session->isServer() && session->isLocallyClosed()) {
         done = true;
         raiseSessionClosed(xsink);
         return -1;
@@ -680,7 +682,9 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkData(ExceptionSink* xsink)
     // closes no stream (ngtcp2 calls no stream close callback for it), so a body that is not complete never will be;
     // tested before the data is taken, so that all data that arrived before the close is returned first.  The thread
     // that drives the session wakes the readers when it sees the close (QuicSession::reportCloseIfNew())
-    const bool closed = session->isClosed();
+    // a session that is only marked closed is tested as a safeguard: whatever marks a server's session closed ends its
+    // streams or makes isClosed() true as well (qore#9817)
+    const bool closed = session->isMarkedClosed() || session->isClosed();
     bool complete = false;
     bool credit_due;
     QoreValue chunk = session->takeStreamData(stream_id, complete, &credit_due);
@@ -720,9 +724,16 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkEnd(ExceptionSink* xsink) 
     }
     // a body that ended before the client's FIN ends with an error, so it can never be taken for a
     // complete body
-    if (const char* reason = session->getStreamBodyIncompleteReason(stream_id)) {
-        xsink->raiseException("HTTP-BODY-INCOMPLETE", "HTTP/3 request body on stream %lld ended before the "
-            "client sent FIN: %s", (long long)stream_id, reason);
+    const char* ended_by;
+    if (const char* reason = session->getStreamBodyIncompleteReason(stream_id, ended_by)) {
+        // the argument tells an error of the client from a server that stops
+        ReferenceHolder<QoreHashNode> arg(xsink);
+        if (ended_by) {
+            arg = new QoreHashNode(autoTypeInfo);
+            arg->setKeyValue("ended_by", new QoreStringNode(ended_by), xsink);
+        }
+        xsink->raiseExceptionArg("HTTP-BODY-INCOMPLETE", arg.release(), "HTTP/3 request body on stream %lld ended "
+            "before the client sent FIN: %s", (long long)stream_id, reason);
         return -1;
     }
     return 0;

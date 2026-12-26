@@ -1,0 +1,633 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 stream resets and closed QUIC connections while the server reads a request body
+
+/*  HttpServerH3BodyReaderEnd.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#9817: a read of an HTTP/3 request body ends as soon as the client has reset the stream or the connection has
+    closed.  It ended only when ngtcp2 closed the stream, which needs the client's acknowledgement of the server's
+    reset, so a read could wait until its own time limit.
+
+    What arrived before the end is returned first, and a body that had arrived completely ends as any other body.  The
+    argument of the error tells who ended the body, and with it the server's answer: 400 or, if it stops itself, 503.
+
+    The time limits are hang guards only: a read that reaches its limit reports QUIC-STREAM-TIMEOUT and fails the test.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires ../../TestCertificates.qm
+
+%exec-class HttpServerH3BodyReaderEndTest
+
+#! the bound of every wait for an event that a correct server always produces
+const HangGuard = 15s;
+
+#! the ways in which a request ends before the end of its body
+/** - \c "reset": the client resets only its sending side, so that the stream itself does not close
+    - \c "cancel": the client resets its sending side and stops reading the response
+    - \c "reset, close": as "reset", then the client closes the connection
+    - \c "cancel, close": as "cancel", then the client closes the connection at once
+    - \c "close": the client closes the connection
+    - \c "idle": the connection ends with its idle timeout
+*/
+const Ends = ("reset", "cancel", "reset, close", "cancel, close", "close", "idle");
+
+#! Reads the body in steps that the test starts, and reports the result of each
+class StepHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! gets the session and the stream of each request
+        Queue<hash<auto>> entered();
+        #! a request makes one read for each entry, and returns at an entry of @ref False
+        Queue<bool> steps();
+        #! gets the result of each read: the data, the end or the error
+        Queue<hash<auto>> results();
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        int session_id = cx."header-info".session_id;
+        int stream_id = cx."header-info".stream_id;
+        bool tunnel = hdr.method == "CONNECT";
+        if (tunnel) {
+            s.submitQuicResponseStreaming(session_id, stream_id, 200);
+        }
+        entered.push({"session": session_id, "stream": stream_id});
+        while (steps.get(HangGuard)) {
+            try {
+                *binary chunk = s.readQuicStreamDataBlock(session_id, stream_id, HangGuard);
+                results.push(exists chunk ? {"data": chunk.toString()} : {"end": True});
+            } catch (hash<ExceptionInfo> ex) {
+                results.push({"err": ex.err, "desc": ex.desc, "arg": ex.arg});
+            }
+        }
+        return tunnel ? <HttpResponseInfo>{"code": 200, "reply_sent": True} : makeResponse(200, "done");
+    }
+}
+
+#! Has its body read by the server
+class BufferedHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! gets the size of the body of each request that the handler got
+        Queue<int> calls();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        calls.push(body.size());
+        return makeResponse(200, "ok");
+    }
+}
+
+#! Reports the data and the end of its body, and its response
+class RecordingRequest inherits AbstractStreamRequest {
+    private {
+        Queue<string> events;
+    }
+
+    constructor(HttpListenerInterface listener, AbstractHttpRequestHandler handler, Socket s, hash<auto> cx,
+            hash<auto> hdr, auto body, Queue<string> events)
+            : AbstractStreamRequest(listener, handler, s, cx, hdr, body) {
+        self.events = events;
+    }
+
+    private nothing recvImpl(hash<auto> v) {
+        events.push(v.hasKey("data") ? "data" : "end");
+    }
+
+    private hash<auto> getResponseHeaderMessageImpl() {
+        events.push("response");
+        return {"code": 200, "body": "ok"};
+    }
+}
+
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue<string> events();
+    }
+
+    constructor() : AbstractHttpRequestHandler(NOTHING, True) {
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    private AbstractStreamRequest getStreamRequestImpl(HttpListenerInterface listener, Socket s, hash<auto> cx,
+            hash<auto> hdr, *data body) {
+        return new RecordingRequest(listener, self, s, cx, hdr, body, events);
+    }
+}
+
+#! Returns the argument of the error that a read of an incomplete body raises, for the header of a request
+auto sub get_incomplete_arg(hash<auto> hdr) {
+    switch (hdr."ended-by") {
+        case NOTHING: return NOTHING;
+        # arguments that only a handler of its own gives
+        case "a list": return {"ended_by": ("client", "server")};
+        case "no hash": return "client";
+        default: return {"ended_by": hdr."ended-by"};
+    }
+}
+
+#! Raises the error that a read of an incomplete body raises
+class IncompleteHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        throw "HTTP-BODY-INCOMPLETE", "test", get_incomplete_arg(hdr);
+    }
+}
+
+#! The same for a REST method
+class IncompleteClass inherits AbstractRestClass {
+    string name() {
+        return "incomplete";
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        throw "HTTP-BODY-INCOMPLETE", "test", get_incomplete_arg(cx.hdr);
+    }
+}
+
+#! Puts the errors that the server logs in a Queue
+class ErrorLog inherits LoggerAppenderWithLayout {
+    public {
+        Queue<string> errors();
+    }
+
+    constructor() : LoggerAppenderWithLayout("errors", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            errors.push(params.toString());
+        }
+    }
+}
+
+class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        StepHandler handler;
+        BufferedHandler buffered;
+        RecordingHandler recording;
+        ErrorLog log;
+        HttpClientConnectionManager mgr;
+        string url;
+    }
+
+    constructor() : QUnit::Test("HttpServerH3BodyReaderEnd", "1.0") {
+        foreach string how in (Ends) {
+            addTestCase("a read that waits: " + how, \run(), (\waitingReadTest(), how, False));
+            addTestCase("a read that waits after data: " + how, \run(), (\waitingReadTest(), how, True));
+            addTestCase("a read that starts after the end: " + how, \run(), (\lateReadTest(), how, False));
+            addTestCase("data that waits to be read: " + how, \run(), (\lateReadTest(), how, True));
+            addTestCase("a body that the server reads: " + how, \run(), (\bufferedTest(), how));
+            addTestCase("an AbstractStreamRequest: " + how, \run(), (\streamRequestTest(), how));
+        }
+        foreach string how in (("close", "idle")) {
+            addTestCase("a complete body that waits to be read: " + how, \run(), (\completeBodyTest(), how));
+        }
+        foreach string how in (("reset", "close")) {
+            addTestCase("a read of a CONNECT tunnel: " + how, \run(), (\tunnelTest(), how));
+        }
+        addTestCase("the other reads of the connection go on", \run(), \otherReadTest());
+        addTestCase("the server stops", \run(), \serverStopTest());
+        addTestCase("a connection closes while the listener sends a response on another one", \sendingTest());
+        addTestCase("the listener's operation fails", \run(), \failingTest());
+        addTestCase("the answer for a body that the client ends early", \answerTest());
+        set_return_value(main());
+    }
+
+    #! Runs a test case with a server and a connection of its own; the other arguments are those of the test case
+    private run(code test, ...) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to order the events");
+        }
+        handler = new StepHandler();
+        buffered = new BufferedHandler();
+        recording = new RecordingHandler();
+        log = new ErrorLog();
+        Logger logger("h3-body-reader-end", LoggerLevel::getLevelError());
+        logger.addAppender(log);
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "quic_headers_only": True,
+        });
+        on_exit {
+            # a test case that failed can have left requests in their handlers
+            map handler.steps.push(False), xrange(4);
+            delete mgr;
+            server.stop();
+            delete server;
+        }
+        server.setHandler("step", "/step", NOTHING, handler);
+        server.setHandler("buffered", "/buffered", NOTHING, buffered);
+        server.setHandler("recording", "/recording", NOTHING, recording);
+        int port = server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        url = sprintf("https://127.0.0.1:%d", port);
+        mgr = getManager();
+        call_function_args(test, argv);
+    }
+
+    private HttpClientStreamHandle startUpload(string path) {
+        return startUploadOn(mgr, url, path);
+    }
+
+    private static HttpClientStreamHandle startUploadOn(HttpClientConnectionManager mgr, string url, string path) {
+        HttpClientStreamHandle rv = mgr.acquireStream(url + path);
+        rv.startStreaming("POST", path, {"Content-Type": "application/octet-stream"}, True);
+        return rv;
+    }
+
+    private static HttpClientConnectionManager getManager() {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+            "max_connections_per_host": 1,
+        });
+    }
+
+    #! Waits until the server has everything that was sent on the connection before
+    private checkServed() {
+        assertEq(200, mgr.request(url, "POST", "/buffered", NOTHING, "x").status_code, "another request is served");
+        assertEq(1, buffered.calls.get(HangGuard), "the body of the other request");
+    }
+
+    #! Lets the handler make a read, and returns once the I/O thread has it waiting
+    private startWaitingRead(hash<auto> req) {
+        waitForRead(req.session, req.stream, sub () { handler.steps.push(True); });
+    }
+
+    #! Starts a read of a socket in a thread, and returns once the I/O thread has it waiting
+    private startSocketRead(Socket sock, hash<auto> req, Queue<hash<auto>> results) {
+        waitForRead(req.session_id, req.stream_id, sub () {
+            background sub () {
+                try {
+                    *binary chunk = sock.readQuicStreamDataBlock(req.session_id, req.stream_id, HangGuard);
+                    results.push({"data": chunk});
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push({"err": ex.err, "desc": ex.desc, "arg": ex.arg});
+                }
+            }();
+        });
+    }
+
+    #! Starts a read, and returns once the I/O thread has it waiting
+    private waitForRead(int session_id, int stream_id, code start) {
+        {
+            call_function("dbg_async_io_pause_wait_registration",
+                sprintf("readQuicStreamDataBlock:%d:%d", session_id, stream_id));
+            on_exit call_function("dbg_async_io_pause_wait_registration");
+            start();
+            assertTrue(call_function("dbg_async_io_wait_wait_registration_paused", HangGuard), "the read waits");
+        }
+        # the read's first step wakes its socket, for which the read runs once more; the I/O threads answer a request for
+        # information between their passes: the first answer comes after the wait is registered, and the second one after
+        # the pass for the wake-up, so that the read finds a later end only if it is woken again
+        AsyncIoController::getInfo();
+        AsyncIoController::getInfo();
+    }
+
+    private hash<auto> read() {
+        handler.steps.push(True);
+        return handler.results.get(HangGuard);
+    }
+
+    #! Ends the request in one of the ways of @ref Ends, and waits until the server knows it
+    private endRequest(HttpClientStreamHandle s, int session_id, string how) {
+        HttpClientConnection conn = s.getConnection();
+        if (how =~ /^reset/) {
+            call_function("dbg_quic_next_cancel_resets_send_only", True);
+        }
+        on_exit call_function("dbg_quic_next_cancel_resets_send_only", False);
+        if (how =~ /^(reset|cancel)/) {
+            s.cancel();
+        }
+        if (how =~ /close$/) {
+            conn.close();
+        } else if (how == "idle") {
+            call_function("dbg_quic_advance_clock", 3600000);
+        }
+        string state = how =~ /(close|idle)$/ ? "closed" : "reset";
+        assertTrue(call_function("dbg_quic_wait_session", session_id, state, HangGuard),
+            "the state of the session: " + state);
+    }
+
+    #! Checks the result of a read after the end of an incomplete body
+    private checkIncomplete(hash<auto> result, string how) {
+        assertEq("HTTP-BODY-INCOMPLETE", result.err, sprintf("the error of the read: %y", result));
+        # the client can reset its streams when it closes the connection
+        assertRegex(how == "idle" ? "the connection was closed"
+            : (how == "close" ? "the connection was closed|the client reset the stream"
+                : "the client reset the stream"),
+            result.desc, "the reason");
+        assertRegex(how == "idle" ? "^connection$" : (how == "close" ? "^(connection|client)$" : "^client$"),
+            result.arg.ended_by, "who ended the body");
+    }
+
+    private waitingReadTest(string how, bool with_data) {
+        HttpClientStreamHandle s = startUpload("/step");
+        hash<auto> req = handler.entered.get(HangGuard);
+        if (with_data) {
+            s.sendData(binary("part"));
+            assertEq({"data": "part"}, read(), "the data");
+        }
+        startWaitingRead(req);
+        endRequest(s, req.session, how);
+        checkIncomplete(handler.results.get(HangGuard), how);
+        # every read after the end has the same result
+        checkIncomplete(read(), how);
+    }
+
+    private lateReadTest(string how, bool with_data) {
+        HttpClientStreamHandle s = startUpload("/step");
+        hash<auto> req = handler.entered.get(HangGuard);
+        if (with_data) {
+            s.sendData(binary("part"));
+            checkServed();
+        }
+        endRequest(s, req.session, how);
+        if (with_data) {
+            assertEq({"data": "part"}, read(), "the data that arrived before the end");
+        }
+        checkIncomplete(read(), how);
+    }
+
+    private completeBodyTest(string how) {
+        HttpClientStreamHandle s = startUpload("/step");
+        hash<auto> req = handler.entered.get(HangGuard);
+        s.sendData(binary("all of it"), True);
+        checkServed();
+        endRequest(s, req.session, how);
+        assertEq({"data": "all of it"}, read(), "the body");
+        assertEq({"end": True}, read(), "a complete body ends without an error");
+    }
+
+    #! The handler of a request whose body the server reads is not called
+    private bufferedTest(string how) {
+        # gives the test the session; its request is open until the test case ends
+        HttpClientStreamHandle first = startUpload("/step");
+        hash<auto> req = handler.entered.get(HangGuard);
+        HttpClientStreamHandle s = startUpload("/buffered");
+        s.sendData(binary("part"));
+        checkServed();
+        endRequest(s, req.session, how);
+        string msg = log.errors.get(HangGuard);
+        assertRegex("HTTP-BODY-INCOMPLETE", msg, "the error that the server logs");
+        assertEq(0, buffered.calls.size(), "the handler is not called");
+    }
+
+    #! An AbstractStreamRequest does not take the end of the connection for the end of its body
+    private streamRequestTest(string how) {
+        # as in bufferedTest()
+        HttpClientStreamHandle first = startUpload("/step");
+        hash<auto> req = handler.entered.get(HangGuard);
+        HttpClientStreamHandle s = startUpload("/recording");
+        s.sendData(binary("part"));
+        assertEq("data", recording.events.get(HangGuard), "the data");
+        endRequest(s, req.session, how);
+        assertRegex("HTTP-BODY-INCOMPLETE", log.errors.get(HangGuard), "the error that the server logs");
+        assertEq(0, recording.events.size(), "neither an end of the body nor a response");
+    }
+
+    private otherReadTest() {
+        HttpClientStreamHandle other = startUpload("/step");
+        hash<auto> other_req = handler.entered.get(HangGuard);
+        startWaitingRead(other_req);
+        HttpClientStreamHandle s = startUpload("/recording");
+        s.sendData(binary("part"));
+        assertEq("data", recording.events.get(HangGuard), "the data");
+        endRequest(s, other_req.session, "reset");
+        assertRegex("HTTP-BODY-INCOMPLETE", log.errors.get(HangGuard), "the error that the server logs");
+        assertEq(0, handler.results.size(), "the other read still waits");
+        other.sendData(binary("the rest"), True);
+        assertEq({"data": "the rest"}, handler.results.get(HangGuard), "the other read gets its data");
+        assertEq({"end": True}, read(), "the other body is complete");
+    }
+
+    #! The data of a tunnel has no declared end: a read after the end of the stream or the connection is no error
+    private tunnelTest(string how) {
+        HttpClientStreamHandle s = mgr.acquireStream(url + "/step");
+        s.startStreaming("CONNECT", "/step", {
+            ":protocol": "websocket",
+            "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+            "Sec-WebSocket-Version": "13",
+        }, True);
+        hash<auto> req = handler.entered.get(HangGuard);
+        startWaitingRead(req);
+        endRequest(s, req.session, how);
+        assertEq({"end": True}, handler.results.get(HangGuard), "the read ends without an error");
+    }
+
+    private serverStopTest() {
+        HttpClientStreamHandle s = startUpload("/step");
+        hash<auto> req = handler.entered.get(HangGuard);
+        startWaitingRead(req);
+        Counter stopped(1);
+        background sub () {
+            on_exit stopped.dec();
+            server.stopImmediate();
+        }();
+        hash<auto> result = handler.results.get(HangGuard);
+        handler.steps.push(False);
+        assertEq("HTTP-BODY-INCOMPLETE", result.err, sprintf("the error of the read: %y", result));
+        assertEq("server", result.arg.ended_by, "who ended the body");
+        assertEq(0, stopped.waitForZero(HangGuard), "the server has stopped");
+    }
+
+    #! The operation that sends a response reads the packets of all the connections of the listener
+    /** While the listener sends a response that waits for its client, the operation that accepts requests does not run,
+        so the operation that sends has to end the reads of a connection that closes.
+    */
+    private sendingTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to order the events");
+        }
+        Socket udp = getListenerSocket();
+        string target = sprintf("https://127.0.0.1:%d", udp.getSocketInfo(False).port);
+        Http3ServerPollOperation op(udp, 1s, True);
+        on_exit op.abort();
+
+        # the connection that closes, and the one with a response
+        HttpClientConnectionManager closing = getManager();
+        on_exit delete closing;
+        HttpClientConnectionManager responding = getManager();
+        on_exit delete responding;
+        HttpClientStreamHandle upload = accept(op, closing, target);
+        hash<auto> req = op.getOutput();
+        # the first request gives the test the session of the second connection
+        HttpClientStreamHandle first = accept(op, responding, target);
+        int session_id = op.getOutput().session_id;
+        assertNeq(req.session_id, session_id, "two connections");
+        HttpClientStreamHandle second = accept(op, responding, target);
+
+        # the response waits for its client
+        call_function("dbg_quic_hold_stream_data", session_id, -1);
+        on_exit call_function("dbg_quic_release_stream_data");
+        on_exit call_function("dbg_http_hold_clear");
+        Counter full(1);
+        call_function("dbg_http_hold_at", "quic-streaming-response-full", full, new Counter(0));
+        op.startSendStreamingResponse(200, NOTHING, new BinaryInputStream(binary(strmul("x", 8 * 1024 * 1024))));
+        Queue<hash<auto>> done();
+        DelegatingPollOperation dop(op, sub (hash<SocketPollResultInfo> r) { done.push(r); });
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": udp,
+            "spop": dop,
+            "owner": "send",
+            "to": 4 * HangGuard,
+        });
+        assertEq(0, full.waitForZero(HangGuard), "the response waits for its client");
+
+        # a read on the other connection
+        Queue<hash<auto>> results();
+        startSocketRead(udp, req, results);
+        endRequest(upload, req.session_id, "close");
+        checkIncomplete(results.get(HangGuard), "close");
+        assertEq(0, done.size(), "the response still waits");
+        # the response ends with its connection
+        second.getConnection().close();
+        assertNothing(done.get(HangGuard).ex, "the end of the response");
+    }
+
+    #! The listener's operation ends with an error of its own: the server ended the body, not the connection
+    private failingTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to order the events");
+        }
+        Socket udp = getListenerSocket();
+        int port = udp.getSocketInfo(False).port;
+        string target = sprintf("https://127.0.0.1:%d", port);
+        Http3ServerPollOperation op(udp, HangGuard, True);
+        on_exit op.abort();
+
+        HttpClientConnectionManager reading = getManager();
+        on_exit delete reading;
+        HttpClientConnectionManager other = getManager();
+        on_exit delete other;
+        HttpClientStreamHandle upload = accept(op, reading, target);
+        hash<auto> req = op.getOutput();
+        HttpClientStreamHandle second = accept(op, other, target);
+        assertNeq(req.session_id, op.getOutput().session_id, "two connections");
+        Queue<hash<auto>> results();
+        startSocketRead(udp, req, results);
+
+        # while it drains, the operation cannot send any more, and has the other client's data to acknowledge; only an
+        # error of the socket itself ends the operation, any other one is an error of the connection
+        op.shutdown(req.session_id);
+        assertEq("draining", op.getState(), "the state of the operation");
+        call_function("dbg_quic_fail_sends", port, False, (map $1, xrange(1, 8)), Qore::Err::EBADF);
+        on_exit call_function("dbg_quic_fail_sends_end");
+        second.sendData(binary("x"));
+        runUntil(op, bool sub () { return op.hasError(); });
+        assertEq("QUIC-SEND-ERROR", op.getError().err, "the error of the operation");
+        hash<auto> result = results.get(HangGuard);
+        assertEq("HTTP-BODY-INCOMPLETE", result.err, sprintf("the error of the read: %y", result));
+        assertEq("server", result.arg.ended_by, "who ended the body");
+    }
+
+    private static Socket getListenerSocket() {
+        Socket udp();
+        udp.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        return udp;
+    }
+
+    #! Starts a request and runs the server's operation until it has it
+    private HttpClientStreamHandle accept(Http3ServerPollOperation op, HttpClientConnectionManager mgr, string url) {
+        Queue<hash<auto>> started();
+        background sub () {
+            try {
+                started.push({"stream": startUploadOn(mgr, url, "/")});
+            } catch (hash<ExceptionInfo> ex) {
+                started.push({"err": sprintf("%s: %s", ex.err, ex.desc)});
+            }
+        }();
+        runUntil(op, bool sub () { return op.goalReached(); });
+        hash<auto> h = started.get(HangGuard);
+        assertNothing(h.err, "the request is sent");
+        return h.stream;
+    }
+
+    #! Runs the server's operation until the condition is true
+    private runUntil(Http3ServerPollOperation op, code<bool()> done) {
+        # the operation runs again on its socket's events or its timer hint; the deadline is a hang guard
+        int deadline = clock_get_monotonic_us() + HangGuard.durationMicroseconds();
+        while (!done()) {
+            int left = (deadline - clock_get_monotonic_us()) / 1000;
+            if (left <= 0 || op.isClosed() || op.hasError()) {
+                throw "TEST-ERROR", sprintf("unexpected end in state %y: %y", op.getState(), op.getError());
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && !done()) {
+                Socket::poll((info,), left);
+            }
+        }
+    }
+
+    #! The answer tells an error of the client from one of the server, by the argument of the read's error
+    private answerTest() {
+        Logger logger("body-end-answer", LoggerLevel::getLevelFatal());
+        HttpServer h1_server(<HttpServerOptionInfo>{"logger": logger});
+        on_exit h1_server.stop();
+        RestHandler rest();
+        rest.addClass(new IncompleteClass());
+        h1_server.setHandler("incomplete", "/incomplete", NOTHING, new IncompleteHandler());
+        h1_server.setHandler("rest", "/rest", NOTHING, rest);
+        int port = h1_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        # the error that a handler gets when it reads the body
+        hash<string, int> codes = {
+            "client": 400, "connection": 400, "server": 503, "other": 500, "a list": 500, "no hash": 500, "": 500,
+        };
+        foreach string path in (("/incomplete", "/rest/incomplete")) {
+            foreach hash<auto> i in (codes.pairIterator()) {
+                Socket c();
+                c.connect("127.0.0.1:" + port, HangGuard);
+                c.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n%s\r\n", path,
+                    i.key ? sprintf("Ended-By: %s\r\n", i.key) : ""));
+                assertEq(i.value, c.readHTTPHeader(HangGuard).status_code, sprintf("%s: %y", path, i.key));
+            }
+        }
+    }
+}
