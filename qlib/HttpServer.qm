@@ -542,6 +542,10 @@ log("started listener on %s", lh.desc);
 /** @page http_relnotes HttpServer Module Release Notes
 
     @section http1_19 HttpServer 1.19
+    - for a response with both a \c body and a \c chunked_body, only the \c chunked_body is used, also with
+      an error status: the default \c Content-Type and the \c Content-Encoding no longer come from the \c body, and a
+      response without a message body (to a \c HEAD request, or with status \c 204 or \c 304) sends neither
+      (<a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
     - the body of a request is read after @ref HttpServer::AbstractHttpRequestHandler::preprocessRequest()
       "preprocessRequest()" and @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest()
       "authenticateRequest()"; a request that they refuse, or that has no handler, is answered without its body, and an
@@ -9889,6 +9893,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         # local is declared here: each costs every call of this method
         if (response_filter) {
             rv = applyResponseFilter(request_helper, listener, handler, rv, cx, hdr);
+        }
+        # a chunked_body takes precedence over a body: the body is dropped here, once, so that the message body, the
+        # Content-Type, the Content-Encoding, the log and a response without a message body all go by the same one
+        # (qore#10155)
+        if (rv.hasKeyValue("chunked_body")) {
+            remove rv.body;
         }
         # a stopping server, or a draining listener, takes no new long-lived connection (see refuseLongLived())
         # no local is declared and no reference is taken here: each costs every call of this method

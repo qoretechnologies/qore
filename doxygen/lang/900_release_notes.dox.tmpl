@@ -6092,6 +6092,9 @@
     - @ref datastreamclientintro "DataStreamClient" now includes the HTTP response status in \c ex.arg.status_code
       when rethrowing a server-defined error (issue #8114)
 
+    - @ref httpserverintro "HttpServer": a response with both a \c body and a \c chunked_body now always sends the
+      \c chunked_body alone, also with an error status, and neither of them in a response without a message body (see
+      @ref http1_19; <a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again

@@ -519,6 +519,9 @@ class MyHandler inherits AbstractHttpRequestHandler {
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
     @section httputil1_19 HttpServerUtil 1.19
+    - corrected the documentation of @ref HttpServer::HttpResponseInfo "HttpResponseInfo": if both \c body and
+      \c chunked_body are set, \c chunked_body is sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
     - added the listener options @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate
       "request_body_min_rate", @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate_window
       "request_body_min_rate_window" and @ref HttpServer::HttpListenerOptionInfo::request_body_timeout
@@ -1445,7 +1448,7 @@ public hashdecl HttpResponseInfo {
         streaming/chunked responses. When set to an @ref Qore::InputStream, the response is automatically sent using
         chunked transfer encoding.
 
-        @note if both \a body and \a chunked_body are set, then \a body takes precedence and \a chunked_body is
+        @note if both \a body and \a chunked_body are set, then \a chunked_body takes precedence and \a body is
         ignored
 
         @see chunked_body for an alternative that only accepts @ref Qore::InputStream and makes the chunked intent
@@ -1459,7 +1462,7 @@ public hashdecl HttpResponseInfo {
         Use this field when you want to stream response data from an @ref Qore::InputStream using chunked transfer
         encoding.
 
-        @note if both \a body and \a chunked_body are set, then \a body takes precedence and \a chunked_body is
+        @note if both \a body and \a chunked_body are set, then \a chunked_body takes precedence and \a body is
         ignored
 
         @see body for the primary response body field that also accepts string and binary data
