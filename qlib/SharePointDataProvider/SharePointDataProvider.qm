@@ -766,7 +766,9 @@ module SharePointDataProvider {
       \c createdDateTime, \c lastModifiedDateTime and \c webUrl) is not replaced by columns with the same names
     - @ref SharePointDataProvider::SharePointRecordTableDataProvider::getODataFilter()
       "SharePointRecordTableDataProvider::getODataFilter()" writes a floating-point number with all the digits that it
-      needs instead of nine; the numbers compared with number and currency columns had all their digits already
+      needs instead of nine
+    - a whole floating-point number above 2^53, such as \c 100000000000000016.0, is compared with number and currency
+      columns with the digits of its exact value; the last digits were rounded
 
     @subsection sharepointdataproviderv1_2 SharePointDataProvider v1.2
     - searches with a condition apply \c limit, \c offset and \c columns after the condition, read every page that is

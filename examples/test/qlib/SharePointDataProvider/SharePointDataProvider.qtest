@@ -885,7 +885,8 @@ public class SharePointDataProviderTest inherits QUnit::Test {
                 "Gone": NOTHING}));
 
         foreach hash<auto> i in ({"123456789.12": 123456789.12, "-123456789.13": -123456789.13, "0.1": 0.1,
-                "0.3333333333333333": 1.0 / 3, "1.2345678912e+300": 1.2345678912e300,
+                "0.3333333333333333": 1.0 / 3, sprintf("%.0f", 1.2345678912e300): 1.2345678912e300,
+                "1e+17": 100000000000000000.0, "100000000000000016": 100000000000000016.0,
                 "1.2345678912e-300": 1.2345678912e-300, "123456789.14": 123456789.14n}.pairIterator()) {
             assertEq("fields/Amount eq " + i.key,
                 SharePointRecordTableDataProvider::getODataFilter({"Amount": i.value}));
