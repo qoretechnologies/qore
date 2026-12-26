@@ -133,7 +133,10 @@ printf("Protocol: %s\n", detected);  # "connect" or "datastream"
 
     A request that a server without the Connect protocol rejects is made again with the DataStream v1 protocol, except for
     a request with a send callback that has been called: the data that the callback has given cannot be sent again.  The
-    caller gets the error then, and the following requests are made with the DataStream v1 protocol.
+    caller gets the error then, and the following requests are made with the DataStream v1 protocol.  A successful response
+    in a content type of another protocol is a rejection as well: a server without the Connect protocol can answer the
+    request without reading it as intended, so such a server can process a request twice.  Once the server has answered in
+    the Connect protocol, or a callback of the caller has got a part of the response, a request is never made again.
 
     @subsection datastreamclientexplicit Explicit Protocol Selection
 
@@ -181,7 +184,8 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     The size of a decompressed message of a response is limited while it is decompressed, to
     @ref DataStreamUtil::DataStreamDefaultMaxDecodedSize "DataStreamDefaultMaxDecodedSize" (128 MiB), or to the maximum
     message size if it is larger; there is no limit if the maximum message size is 0.  A larger message raises
-    \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.
+    \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.  The limit applies to each
+    message; the messages of a response together have no limit.
 
     @section datastreamclient_broken_response Responses That Break Off
 
@@ -443,6 +447,8 @@ DataStreamClient ds({"url": "http://localhost:8001/rest"});
     #! Returns the maximum size in bytes of a decompressed message; 0 means no limit
     /** The default maximum, or the maximum message size if it is larger; there is no limit if there is no maximum
         message size
+
+        @since DataStreamClient 1.11
     */
     private int getMaxDecodedSize() {
         return m_max_message_size > 0 ? max(m_max_message_size, DataStreamDefaultMaxDecodedSize) : 0;
@@ -562,19 +568,26 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
         preparePath(\path);
 
         # get receive callback with appropriate framing
+        # set if the response is in the Connect protocol, and when a callback of the caller gets a part of it
+        bool connect_response;
         code recv_cb = use_connect
-            ? connect_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
+            ? connect_get_recv(nothing sub (auto data) {
+                connect_response = True;
+                recv_callback(data);
+            }, nothing sub (*string err) {
+                connect_response = True;
+                eod_callback(err);
+            }, NOTHING, NOTHING,
                 CONNECT_DEFAULT_MAX_MESSAGE_SIZE, getMaxDecodedSize())
             : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
                 \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
-        # set if the response is in the Connect protocol
-        bool connect_response;
         try {
             sendWithRecvCallback(use_connect ? getConnectObserver(recv_cb, \connect_response) : recv_cb, body, method,
                 path, hdr, timeout_ms, False, \info);
         } catch (hash<ExceptionInfo> ex) {
-            if (use_connect && protocol_mode == DataStreamProtocol::Auto && isConnectRejection(ex, connect_response)) {
+            if (use_connect && protocol_mode == DataStreamProtocol::Auto
+                    && isConnectRejection(ex, connect_response)) {
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -808,7 +821,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
             sendWithCallbacks(send_cb, use_connect ? getConnectObserver(recv_callback, \connect_response)
                 : recv_callback, method, path, hdr, timeout_ms, False, \info);
         } catch (hash<ExceptionInfo> ex) {
-            if (use_connect && protocol_mode == DataStreamProtocol::Auto && isConnectRejection(ex, connect_response)) {
+            if (use_connect && protocol_mode == DataStreamProtocol::Auto
+                    && isConnectRejection(ex, connect_response)) {
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -1031,14 +1045,20 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
         code send_cb = use_connect
             ? connect_get_send(scb, seh.func)
             : ds_get_send(scb, seh.func);
+        # set if the response is in the Connect protocol, and when a callback of the caller gets a part of it
+        bool connect_response;
         code recv_cb = use_connect
-            ? connect_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
+            ? connect_get_recv(nothing sub (auto data) {
+                connect_response = True;
+                recv_callback(data);
+            }, nothing sub (*string err) {
+                connect_response = True;
+                eod_callback(err);
+            }, NOTHING, NOTHING,
                 CONNECT_DEFAULT_MAX_MESSAGE_SIZE, getMaxDecodedSize())
             : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
                 \RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
-        # set if the response is in the Connect protocol
-        bool connect_response;
         # the data that the source has given cannot be sent again
         bool source_used;
         if (use_connect) {
@@ -1052,7 +1072,8 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
             sendWithCallbacks(send_cb, use_connect ? getConnectObserver(recv_cb, \connect_response) : recv_cb, method,
                 path, hdr, timeout_ms, False, \info);
         } catch (hash<ExceptionInfo> ex) {
-            if (use_connect && protocol_mode == DataStreamProtocol::Auto && isConnectRejection(ex, connect_response)) {
+            if (use_connect && protocol_mode == DataStreamProtocol::Auto
+                    && isConnectRejection(ex, connect_response)) {
                 # Cache DS v1 so future requests don't attempt Connect
                 cached_protocol = DataStreamProtocol::DataStream;
                 # DataStream v1 requires HTTP/1.1 chunked TE; force HTTP/1.1 for retry
@@ -1383,7 +1404,7 @@ rest.setContentEncoding("gzip");
         if (ex.err == "CONNECT-MESSAGE-SIZE-ERROR") {
             return True;
         }
-        # NOTE: CONNECT-HTTP-ERROR is NOT a protocol rejection — it means the server returned a
+        # NOTE: CONNECT-HTTP-ERROR with another status is NOT a protocol rejection — it means the server returned a
         # non-Connect error response (e.g. 409 with text/yaml for an invalid datasource).  The
         # server supports Connect; the request simply failed.  Downgrading the protocol would
         # cause subsequent requests over the same HTTP/2 connection to send raw YAML where the

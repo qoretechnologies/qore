@@ -455,6 +455,8 @@ public namespace DataStreamUtil {
     #! The default maximum size of a decompressed message in bytes: 128 MiB
     /** The same as the default maximum size of a decompressed request body
         (@ref HttpServer::DefaultMaxDecodedBodySize "DefaultMaxDecodedBodySize")
+
+        @since DataStreamUtil 1.7
     */
     public const DataStreamDefaultMaxDecodedSize = 128 * 1024 * 1024;
 
@@ -592,6 +594,7 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
         throws \c DECOMPRESSION-LIMIT-EXCEEDED if the decoded data exceeds \a max_decoded_size
 
         @since DataStreamUtil 1.4 content coding names are matched case-insensitively
+        @since DataStreamUtil 1.7 the argument \a max_decoded_size
     */
     public *code sub ds_get_content_decode(*string ce, int max_decoded_size = DataStreamDefaultMaxDecodedSize) {
         code decode;
@@ -722,6 +725,7 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
         streams (rethrown from the underlying decoder)
 
         @since DataStreamUtil 1.4
+        @since DataStreamUtil 1.7 the argument \a max_decoded_size
     */
     public list<string> sub ds_decode_content_streams(code dce, binary data, string enc,
             int max_decoded_size = DataStreamDefaultMaxDecodedSize) {
@@ -952,6 +956,8 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
         @note the callback returned here can throw a \c "DESERIALIZATION-ERROR" if the header's \c "Content-Type" or
         "DataStream-Content-Type" is not \c "text/yaml" or the \c "Content-Encoding" or
         \c "DataStream-Content-Encoding" headers give unrecognized content encodings.
+
+        @since DataStreamUtil 1.7 the argument \a max_decoded_size
     */
     public code<nothing(hash<auto>)> sub ds_get_recv(code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
             *code<nothing(string, string)> body_callback, *bool extern_decode,
@@ -1447,6 +1453,8 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @return the decompressed payload
 
         @throw CONNECT-MESSAGE-SIZE-ERROR if the decompressed payload exceeds the maximum size that \a dce was made with
+
+        @since DataStreamUtil 1.7
     */
     public binary sub connect_decode_payload(code dce, binary payload) {
         try {
@@ -1687,8 +1695,11 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         appropriate callback
 
         @throw CONNECT-MESSAGE-SIZE-ERROR if a frame payload, a decompressed payload or the buffer exceeds its maximum
+        @throw CONNECT-HTTP-ERROR the server answered with an HTTP error status and a body in another content type; the
+        argument is a hash with the \c status_code and the \c content_type
 
         @since DataStreamUtil 1.3
+        @since DataStreamUtil 1.7 the argument \a max_decoded_size
     */
     public code<nothing(hash<auto>)> sub connect_get_recv(code<nothing(auto)> recv_cb, code<nothing(*string)> eod_cb, *code<nothing(string, string)> body_cb,
             *bool extern_decode, int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
@@ -1728,7 +1739,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 if (resp_status >= 400 && ct.val() && ct !~ /^application\/connect\+/i) {
                     throw "CONNECT-HTTP-ERROR",
                         sprintf("server returned HTTP %d with non-Connect content type %y",
-                            resp_status, ct);
+                            resp_status, ct), {"status_code": resp_status, "content_type": ct};
                 }
                 # Parse content encoding for compressed frames
                 # list fields: the values of several field lines are joined

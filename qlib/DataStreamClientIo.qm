@@ -109,7 +109,8 @@ ds.recvDataStream(
     response is limited while it is decompressed, to
     @ref DataStreamUtil::DataStreamDefaultMaxDecodedSize "DataStreamDefaultMaxDecodedSize" (128 MiB), or to the maximum
     message size if it is larger; there is no limit if the maximum message size is 0.  A larger message raises
-    \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.
+    \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.  The limit applies to each
+    message; the messages of a response together have no limit.
 
     @section datastreamclientio_failed_source Requests With a Failed Source
 
@@ -136,7 +137,10 @@ ds.recvDataStream(
     In the @ref DataStreamClient::Auto "Auto" mode, a streamed request that the server rejects as it does not support the
     Connect protocol is made again with the DataStream protocol only if its source has not been called yet, as the data
     that the source has given cannot be sent again.  Otherwise the caller gets the error of the server, and the following
-    requests of the client are made with the DataStream protocol.
+    requests of the client are made with the DataStream protocol.  A successful response in a content type of another
+    protocol is a rejection as well: a server without the Connect protocol can answer the request without reading it as
+    intended, so such a server can process a request twice.  Once the server has answered in the Connect protocol, or a
+    callback of the caller has got a part of the response, a request is never made again.
 
     @section datastreamclientio_broken_response Responses That Break Off
 
@@ -651,13 +655,24 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         *hash<auto> save_hdr = hdr;
         string save_path = path;
 
+        # what the server has answered to the request in the Connect protocol, see isConnectRejectionEx()
+        hash<auto> answer();
+        code<nothing(auto)> recv_cb = nothing sub (auto data) {
+            answer.given = True;
+            recv_callback(data);
+        };
+        code<nothing(*string)> eod_cb = nothing sub (*string err) {
+            answer.given = True;
+            eod_callback(err);
+        };
+
         try {
-            doRecvDataStream(use_connect, recv_callback, eod_callback, method, path, body,
-                timeout_ms, \info, hdr);
+            doRecvDataStream(use_connect, recv_cb, eod_cb, method, path, body,
+                timeout_ms, \info, hdr, \answer);
         } catch (hash<ExceptionInfo> ex) {
             if (use_connect && protocol_mode == DataStreamProtocol::Auto
-                    && isConnectRejectionEx(ex)) {
-                if (shouldCacheDataStreamFallback(ex)) {
+                    && isConnectRejectionEx(ex, answer)) {
+                if (shouldCacheDataStreamFallback(ex, answer)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
                 }
                 doRecvDataStream(False, recv_callback, eod_callback, method, save_path,
@@ -738,12 +753,16 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             return scb();
         };
 
+        # what the server has answered to the request in the Connect protocol, see isConnectRejectionEx()
+        hash<auto> answer();
+
         try {
-            return doSendDataStream(use_connect, source, method, path, timeout_ms, \info, hdr);
+            return doSendDataStream(use_connect, source, method, path, timeout_ms, \info, hdr, \answer);
         } catch (hash<ExceptionInfo> ex) {
             if (!source_failed && use_connect && protocol_mode == DataStreamProtocol::Auto
-                    && isConnectRejectionEx(ex)) {
-                if (shouldCacheDataStreamFallback(ex)) {
+                    && isConnectRejectionEx(ex, answer)) {
+                # a request that cannot be made again is refused in the same way the next time
+                if (source_used || shouldCacheDataStreamFallback(ex, answer)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
                 }
                 if (source_used) {
@@ -823,13 +842,25 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             return scb();
         };
 
+        # what the server has answered to the request in the Connect protocol, see isConnectRejectionEx()
+        hash<auto> answer();
+        code<nothing(auto)> recv_cb = nothing sub (auto data) {
+            answer.given = True;
+            recv_callback(data);
+        };
+        code<nothing(*string)> eod_cb = nothing sub (*string err) {
+            answer.given = True;
+            eod_callback(err);
+        };
+
         try {
-            doSendRecvDataStream(use_connect, source, recv_callback, eod_callback, method, path,
-                timeout_ms, \info, hdr);
+            doSendRecvDataStream(use_connect, source, recv_cb, eod_cb, method, path,
+                timeout_ms, \info, hdr, \answer);
         } catch (hash<ExceptionInfo> ex) {
             if (!source_failed && use_connect && protocol_mode == DataStreamProtocol::Auto
-                    && isConnectRejectionEx(ex)) {
-                if (shouldCacheDataStreamFallback(ex)) {
+                    && isConnectRejectionEx(ex, answer)) {
+                # a request that cannot be made again is refused in the same way the next time
+                if (source_used || shouldCacheDataStreamFallback(ex, answer)) {
                     setCachedProtocol(DataStreamProtocol::DataStream);
                 }
                 if (source_used) {
@@ -1289,6 +1320,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     #! Returns the maximum size in bytes of a decompressed message; 0 means no limit
     /** The default maximum, or the maximum message size if it is larger; there is no limit if there is no maximum
         message size
+
+        @since DataStreamClientIo 1.8
     */
     private int getMaxDecodedSize() {
         int max_message_size = getMaxMessageSizeIntern();
@@ -1369,11 +1402,21 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     }
 
     #! Check if an exception indicates Connect rejection
-    private static bool isConnectRejectionEx(hash<ExceptionInfo> ex) {
-        # HTTP 415/406/501 in exception arg
-        # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
-        hash<auto> arg = get_exception_arg_hash(ex.arg);
-        *int status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
+    /** A server that answers in the Connect protocol supports it: an error in its messages, or an exception of a callback
+        that gets them, is no rejection, and the request, which it has processed, must not be sent again
+
+        @param ex the exception
+        @param answer what the server has answered:
+        - \c status_code: the HTTP status, if the response header has been received
+        - \c connect: @ref True if the response is in the Connect protocol
+        - \c given: @ref True if a callback of the caller has been called for the response
+    */
+    private static bool isConnectRejectionEx(hash<ExceptionInfo> ex, *hash<auto> answer) {
+        if (answer.connect || answer.given || ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+            return False;
+        }
+        # HTTP 415/406/501
+        *int status = getAnswerStatus(ex, answer);
         if (status == 415 || status == 406 || status == 501) {
             return True;
         }
@@ -1388,17 +1431,31 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     }
 
     #! Returns True only when Connect is rejected globally by the peer
-    private static bool shouldCacheDataStreamFallback(hash<ExceptionInfo> ex) {
+    /** @param ex the exception
+        @param answer what the server has answered, see @ref isConnectRejectionEx()
+    */
+    private static bool shouldCacheDataStreamFallback(hash<ExceptionInfo> ex, *hash<auto> answer) {
+        *int status = getAnswerStatus(ex, answer);
+        return status == 415 || status == 406 || status == 501;
+    }
+
+    #! Returns the HTTP status of the answer, or that in the argument of the exception if there is no answer yet
+    /** The argument of an exception can also have the status of another request, for example if the server gives its own
+        exception in an error response
+    */
+    private:internal static *int getAnswerStatus(hash<ExceptionInfo> ex, *hash<auto> answer) {
+        if (exists answer.status_code) {
+            return answer.status_code;
+        }
         # a hashdecl instance or an object has no status_code, and another type is no status (qore#9047)
         hash<auto> arg = get_exception_arg_hash(ex.arg);
-        *int status = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
-        return status == 415 || status == 406 || status == 501;
+        return arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
     }
 
     #! Internal: receive streaming data
     private doRecvDataStream(bool use_connect, code<nothing(auto)> recv_callback,
             code<nothing(*string)> eod_callback, string method, string path, auto body,
-            timeout timeout_ms, *reference<hash<auto>> info, *hash<auto> hdr) {
+            timeout timeout_ms, *reference<hash<auto>> info, *hash<auto> hdr, *reference<hash<auto>> answer) {
         # Serialize body
         *data serialized_body;
         if (exists body) {
@@ -1455,7 +1512,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
                 stream.writesDone();
             }
 
-            readConnectStream(stream, recv_callback, eod_callback, effective_timeout);
+            readConnectStream(stream, recv_callback, eod_callback, effective_timeout, NOTHING, NOTHING, NOTHING,
+                \answer);
         } else {
             # DS v1: send body as-is, receive chunked response
             ds_set_non_chunked_headers(\merged_hdr, getSendEncoding(), True);
@@ -1467,7 +1525,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
 
     #! Internal: send streaming data and return response
     private hash<auto> doSendDataStream(bool use_connect, code<auto()> scb, string method,
-            string path, timeout timeout_ms, *reference<hash<auto>> info, *hash<auto> hdr) {
+            string path, timeout timeout_ms, *reference<hash<auto>> info, *hash<auto> hdr,
+            *reference<hash<auto>> answer) {
         # Prepare headers
         hash<auto> merged_hdr = getDefaultHeaders() + hdr;
         if (use_connect) {
@@ -1483,7 +1542,6 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         string effective_path = applyConnectionPath(path);
         string track_token = registerActiveStream(stream);
         on_exit deregisterActiveStream(track_token);
-        stream.startStreaming(method, effective_path, merged_hdr, True);
 
         hash<auto> rhdr;
         on_exit populateInfo(\info, method, effective_path, merged_hdr,
@@ -1497,6 +1555,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             set_masked_chain(safe.next);
             rethrow safe.err, safe.desc, safe.arg;
         }
+
+        stream.startStreaming(method, effective_path, merged_hdr, True);
 
         # Send phase
         *code enc_func = ds_get_content_encode(getSendEncoding());
@@ -1538,7 +1598,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         };
         if (use_connect) {
             # Read Connect-framed response
-            readConnectStream(stream, recv_data_callback, eod_callback, effective_timeout, NOTHING, send_ex, early);
+            readConnectStream(stream, recv_data_callback, eod_callback, effective_timeout, NOTHING, send_ex, early,
+                \answer);
         } else {
             # Read DS v1 response
             readDSv1Stream(stream, recv_data_callback, eod_callback, effective_timeout, send_ex, early);
@@ -1590,7 +1651,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     private doSendRecvDataStream(bool use_connect, code<auto()> scb,
             code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
             string method, string path, timeout timeout_ms, *reference<hash<auto>> info,
-            *hash<auto> hdr) {
+            *hash<auto> hdr, *reference<hash<auto>> answer) {
         # Prepare headers
         hash<auto> merged_hdr = getDefaultHeaders() + hdr;
         if (use_connect) {
@@ -1606,7 +1667,6 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         string effective_path = applyConnectionPath(path);
         string track_token = registerActiveStream(stream);
         on_exit deregisterActiveStream(track_token);
-        stream.startStreaming(method, effective_path, merged_hdr, True);
 
         on_exit populateInfo(\info, method, effective_path, merged_hdr,
             extractFinalHeaders(stream));
@@ -1619,6 +1679,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             set_masked_chain(safe.next);
             rethrow safe.err, safe.desc, safe.arg;
         }
+
+        stream.startStreaming(method, effective_path, merged_hdr, True);
 
         # Send phase
         *code enc_func = ds_get_content_encode(getSendEncoding());
@@ -1645,7 +1707,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         # Receive phase
         timeout effective_timeout = timeout_ms > 0 ? timeout_ms : 30s;
         bool error_given = use_connect
-            ? readConnectStream(stream, recv_callback, eod_callback, effective_timeout, NOTHING, send_ex, early)
+            ? readConnectStream(stream, recv_callback, eod_callback, effective_timeout, NOTHING, send_ex, early,
+                \answer)
             : readDSv1Stream(stream, recv_callback, eod_callback, effective_timeout, send_ex, early);
         # an error record in the answer has been given to the callback
         if ((send_ex || early.aborted) && !error_given) {
@@ -1680,7 +1743,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
     */
     private bool readConnectStream(HttpClientIo::HttpClientStreamHandle stream,
             code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
-            timeout timeout_ms, *binary initial_data, *hash<ExceptionInfo> send_ex, *hash<auto> early) {
+            timeout timeout_ms, *binary initial_data, *hash<ExceptionInfo> send_ex, *hash<auto> early,
+            *reference<hash<auto>> answer) {
         bool incomplete = send_ex || early.aborted;
         if (send_ex) {
             timeout_ms = 0;
@@ -1718,6 +1782,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             response_status = hdr.":status" ?? hdr.status_code;
             response_status_message = hdr.status_message;
             *string content_type = hdr."content-type";
+            answer.status_code = response_status;
+            answer.connect = content_type =~ /^application\/connect\+/i;
             # list fields: the values of several field lines are joined
             *string ce = http_get_list_field(hdr, ConnectContentEncodingHdr)
                 ?? http_get_list_field(hdr, "content-encoding");
