@@ -1,0 +1,181 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The callback of a watched HTTP/2 or HTTP/3 response runs on a worker thread of the I/O controller: a callback that
+# was created by code that may not control threads is refused before anything is registered, whichever code passes it
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerAsyncIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpResponseWatchCallbackTest
+
+#! an operation that records the watches instead of registering them with the HTTP/2 session
+class RecordingOperation inherits HttpServerAsyncIo::Http2PollOperation {
+    public {
+        list<int> watched();
+    }
+
+    constructor(Socket sock) : HttpServerAsyncIo::Http2PollOperation(sock) {
+    }
+
+    nothing registerResponseSendWatch(int stream_id) {
+        push watched, stream_id;
+    }
+}
+
+class HttpResponseWatchCallbackTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        const Refused = "PERMISSION-DENIED";
+
+        #! the bound of every wait: a hang guard only, never a timing assertion
+        const HangGuard = 60s;
+
+        const Source = "%modern
+code sub make(Queue<bool> results) {
+    return sub (bool sent) { results.push(sent); };
+}
+string sub watch(object op, softlist<int> ids, Queue<bool> results) {
+    try {
+        return call_object_method_args(op, 'watchResponseSend', ids + (make(results),)) ? 'watched' : 'closed';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : Test("HttpResponseWatchCallback", "1.0") {
+        addTestCase("HTTP/2: refused", \http2RefusedTest());
+        addTestCase("HTTP/2: allowed", \http2AllowedTest());
+        addTestCase("HTTP/2: session", \http2SessionTest());
+        addTestCase("HTTP/3", \http3Test());
+
+        set_return_value(main());
+    }
+
+    http2RefusedTest() {
+        hash<auto> s = getSockets();
+        on_exit closeSockets(s);
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            RecordingOperation op(s.server);
+            # a watch of the host is kept
+            Queue<bool> host();
+            assertTrue(op.watchResponseSend(1, sub (bool sent) { host.push(sent); }), i.key);
+            assertEq((1,), op.watched, i.key);
+
+            Program p = getProgram(i.value, True, i.key);
+            Queue<bool> results();
+            # the restricted code passes its own callback, and the host passes it
+            foreach int id in ((1, 3)) {
+                assertEq(Refused, p.callFunction("watch", op, id, results), i.key);
+                assertThrows(Refused, "Http2PollOperation::watchResponseSend\\(\\)", \op.watchResponseSend(),
+                    (id, p.callFunction("make", results)), i.key);
+            }
+            # nothing was registered or replaced
+            assertEq((1,), op.watched, i.key);
+            op.onStreamSendResult("3", True);
+            op.onStreamSendResult("1", True);
+            op.failResponseSendWatches();
+            assertTrue(results.empty(), i.key);
+            assertEq(1, host.size(), i.key);
+            assertTrue(host.get(HangGuard), i.key);
+        }
+    }
+
+    http2AllowedTest() {
+        hash<auto> s = getSockets();
+        on_exit closeSockets(s);
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            RecordingOperation op(s.server);
+            Program p = getProgram(i.value, False, i.key);
+            Queue<bool> results();
+            assertEq("watched", p.callFunction("watch", op, 1, results), i.key);
+            assertTrue(op.watchResponseSend(3, p.callFunction("make", results)), i.key);
+            assertEq((1, 3), op.watched, i.key);
+            op.onStreamSendResult("1", True);
+            assertTrue(results.get(HangGuard), i.key);
+            # the connection closes
+            op.failResponseSendWatches();
+            assertFalse(results.get(HangGuard), i.key);
+            assertEq("closed", p.callFunction("watch", op, 5, results), i.key);
+            assertTrue(results.empty(), i.key);
+        }
+    }
+
+    #! an operation of the module, whose watches the session of the socket records
+    http2SessionTest() {
+        hash<auto> s = getSockets();
+        on_exit closeSockets(s);
+        HttpServerAsyncIo::Http2PollOperation op(s.server);
+        Queue<bool> results();
+        Program restricted = getProgram(EM_IR, True, "restricted");
+        assertEq(Refused, restricted.callFunction("watch", op, 1, results));
+        op.onStreamSendResult("1", True);
+        assertTrue(results.empty());
+        # the Program must exist as long as its callback
+        Program allowed = getProgram(EM_IR, False, "allowed");
+        assertEq("watched", allowed.callFunction("watch", op, 1, results));
+        op.failResponseSendWatches();
+        assertFalse(results.get(HangGuard));
+        # refused also when the connection is closed
+        assertEq(Refused, restricted.callFunction("watch", op, 3, results));
+        assertTrue(results.empty());
+    }
+
+    http3Test() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        Socket udp();
+        on_exit udp.close();
+        udp.bindINET("127.0.0.1", 0, False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        Http3ServerPollOperation op(udp, 1s);
+        on_exit op.abort();
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            Queue<bool> results();
+            Program p = getProgram(i.value, True, i.key);
+            assertEq(Refused, p.callFunction("watch", op, (1, 0), results), i.key);
+            assertThrows(Refused, "Http3ServerPollOperation::watchResponseSend\\(\\)", \op.watchResponseSend(),
+                (1, 0, p.callFunction("make", results)), i.key);
+            # an allowed callback gets as far as the session, which does not exist
+            assertEq("QUIC-ERROR", getProgram(i.value, False, i.key).callFunction("watch", op, (1, 0), results), i.key);
+            op.onStreamSendResult("1:0", True);
+            assertTrue(results.empty(), i.key);
+        }
+    }
+
+    private static Program getProgram(ExecMode mode, bool restricted, string label) {
+        Program p(PO_NEW_STYLE | (restricted ? PO_NO_THREAD_CONTROL : 0));
+        p.setExecMode(mode);
+        p.parse(Source, label);
+        return p;
+    }
+
+    #! returns a connected pair of sockets
+    private static hash<auto> getSockets() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port, HangGuard);
+        *Socket server = listener.accept(HangGuard);
+        if (!server) {
+            throw "TEST-ERROR", "the connection was not accepted";
+        }
+        return {"listener": listener, "client": client, "server": server};
+    }
+
+    private static closeSockets(hash<auto> s) {
+        map $1.close(), s.iterator();
+    }
+}
