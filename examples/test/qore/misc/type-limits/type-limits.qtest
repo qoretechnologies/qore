@@ -119,6 +119,7 @@ class TypeLimitsTest inherits QUnit::Test {
         addTestCase("texts of types at run time", \testRuntimeTexts());
         addTestCase("malformed texts of types at run time", \testMalformedTexts());
         addTestCase("types of serialized values", \testSerialized());
+        addTestCase("levels of saved data", \testSavedDataLevels());
         addTestCase("types in threads with small stacks", \testSmallStacks());
         addTestCase("text of errors as a type", \testErrorText());
         addTestCase("generic hashdecls that name each other", \testHashDeclChain());
@@ -501,6 +502,33 @@ class T {
     }
 }
 '));
+    }
+
+    #! the type of nested data has as many levels as the data, often more than types in sources: it must be read back
+    testSavedDataLevels() {
+        string source = '%modern
+class Holder inherits Serializable { public { auto v; } constructor(auto x) { v = x; } }
+sub check(string what, auto v) {
+    auto r = Serializable::deserialize((new Holder(v)).serialize()).v;
+    printf("%s: %d %y %y\n", what, (v.fullType() =~ x/(<)/g).size(), r.fullType() == v.fullType(), r === v);
+}
+check("literal", {"a": {"a": {"a": {"a": {"a": {"a": {"a": {"a": {"a": {"a": 1}}}}}}}}}});
+auto h = 1;
+auto l = 1;
+for (int i = 1; i <= 12; ++i) {
+    h = {"a": h};
+    l = (l,);
+    if (i >= 9) {
+        check("hash", h);
+        check("list", l);
+    }
+}
+';
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq("literal: 10 True True\nhash: 9 True True\nlist: 9 True True\nhash: 10 True True\n"
+                "list: 10 True True\nhash: 11 True True\nlist: 11 True True\nhash: 12 True True\n"
+                "list: 12 True True\n", run(source, mode), mode);
+        }
     }
 
     #! a type at the limit is read, or refused with an ordinary error, in a thread with a small stack
