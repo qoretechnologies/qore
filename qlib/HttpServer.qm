@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.20";
+    version = "1.21";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -541,10 +541,7 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
-    @section http1_20 HttpServer 1.20
-    - the answer for a request that has no handler no longer repeats the query of the request
-
-    @section http1_19 HttpServer 1.19
+    @section http1_21 HttpServer 1.21
     - for a response with both a \c body and a \c chunked_body, only the \c chunked_body is used, also with
       an error status: the default \c Content-Type and the \c Content-Encoding no longer come from the \c body, and a
       response without a message body (to a \c HEAD request, or with status \c 204 or \c 304) sends neither
@@ -554,6 +551,11 @@ log("started listener on %s", lh.desc);
       path of a disabled dynamic handler that did not get the request; a request with an escaped NUL character in its
       path on the connection of a persistent session is answered with status \c 400 also if there are several handlers
       (<a href="https://github.com/qoretechnologies/qore/issues/9959">issue 9959</a>)
+
+    @section http1_20 HttpServer 1.20
+    - the answer for a request that has no handler no longer repeats the query of the request
+
+    @section http1_19 HttpServer 1.19
     - the body of a request is read after @ref HttpServer::AbstractHttpRequestHandler::preprocessRequest()
       "preprocessRequest()" and @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest()
       "authenticateRequest()"; a request that they refuse, or that has no handler, is answered without its body, and an

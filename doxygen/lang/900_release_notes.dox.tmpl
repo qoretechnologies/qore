@@ -6117,7 +6117,7 @@
 
     - @ref httpserverintro "HttpServer": a response with both a \c body and a \c chunked_body now always sends the
       \c chunked_body alone, also with an error status, and neither of them in a response without a message body (see
-      @ref http1_19; <a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
+      @ref http1_21; <a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
     - @ref httpserverintro "HttpServer": the context of a request now has \c root_path also for the handlers that were
       added to one listener only, and no longer the path of a disabled dynamic handler that did not get the request
       (<a href="https://github.com/qoretechnologies/qore/issues/9959">issue 9959</a>)
