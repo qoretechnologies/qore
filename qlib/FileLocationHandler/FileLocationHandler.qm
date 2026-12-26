@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.16";
+    version = "3.17";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -709,6 +709,12 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_17 FileLocationHandler v3.17
+    - a handler bound to an @ref Qore::HTTPClient "HTTPClient" (see
+      @ref FileLocationHandler::FileLocationHandler::getHttpHandlerForClient() "getHttpHandlerForClient()") verifies the
+      server against the CA certificates of the client (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store)
+      instead of the default ones of the system, also for code that borrowed the client and may not read the files
 
     @section filelocationhandler_v3_16 FileLocationHandler v3.16
     - a <tt>conn://</tt> location of a REST connection is read as a file: text and binary data are returned as the server

@@ -107,6 +107,7 @@ internal-shared lib/QC_FtpControlPollOperation.qpp FtpPortAcceptPollOperationPri
 internal lib/QC_FtpDataPollOperation.qpp FtpDataPollOperation::constructor 2 # the data Socket member of the new operation
 internal lib/QC_FtpDataPollOperation.qpp FtpDataPollOperationPriv::handleReceiving 1 # the output of an operation that it runs itself (a receive, send or upgrade), which creates no object
 helper lib/QC_FutureImpl.qpp qore_new_future_impl_object 1 # creates a Future object for the code that calls it
+no-receiver lib/QC_HTTPClient.qpp HTTPClient::getCaTrustStore 1
 helper lib/QC_HashIterator.qpp qore_new_hash_iterator_object 1 # creates a HashIterator for the pseudo-methods and the iterate operator
 helper lib/QC_HashIterator.qpp qore_new_hash_pair_iterator_object 1 # creates a HashPairIterator for the pseudo-methods and the iterate operator
 scoped lib/QC_HostAttestation.qpp HostAttestation::capture 1

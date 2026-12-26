@@ -15108,6 +15108,35 @@ QoreHashNode* qore_http_client_object_ops::getConfigImpl(const QoreHttpClientObj
     return b->http_priv->getConfig(*b->priv, receiver);
 }
 
+QoreSSLTrustStore* qore_http_client_object_ops::getCaTrustStore(ExceptionSink* xsink) const {
+    std::string ca_file, ca_path;
+    {
+        AutoLocker al(b->priv->m);
+        const qore_socket_private& sock = *qore_socket_private::get(*b->priv->socket);
+        if (QoreSSLTrustStore* ts = sock.getEffectiveTrustStore()) {
+            ts->ref();
+            return ts;
+        }
+        ca_file = sock.ssl_ca_file;
+        ca_path = sock.ssl_ca_path;
+    }
+    if (ca_file.empty() && ca_path.empty()) {
+        return nullptr;
+    }
+    // the files are read without the lock; the locations were checked for the code that gave them to the client
+    // (locations given under a sandbox policy were read then: the client has the trust store made from them)
+    ExceptionSink read_sink;
+    QoreSSLTrustStore* ts = QoreSSLTrustStore::fromCaLocations(ca_file.empty() ? nullptr : ca_file.c_str(),
+        ca_path.empty() ? nullptr : ca_path.c_str(), &read_sink, false);
+    if (!ts) {
+        read_sink.clear();
+        // the calling code may have borrowed the client: it is not told the locations
+        xsink->raiseException("SSLTRUSTSTORE-ERROR", "the CA certificates of the HTTP client (options \"ssl_ca_file\" "
+            "and \"ssl_ca_path\") cannot be read");
+    }
+    return ts;
+}
+
 QoreListNode* qore_http_client_object_ops::getSensitiveHeadersImpl(const QoreHttpClientObject* b) {
     ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), nullptr);
     http_sensitive_header_set_t sh_set = b->http_priv->copySensitiveHeaders();

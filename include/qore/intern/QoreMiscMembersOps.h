@@ -675,6 +675,8 @@ public:
 
 };
 
+class QoreSSLTrustStore;
+
 //! The library-internal operations of QoreHttpClientObject (qore#4380)
 class qore_http_client_object_ops {
 public:
@@ -702,6 +704,13 @@ public:
     DLLLOCAL QoreHashNode* getConfig(const QoreObject* receiver) const {
         return getConfigImpl(b, receiver);
     }
+
+    //! Returns the CA certificates of the client as a trust store, or nullptr if it has none or an exception was raised
+    /** Without a trust store of its own, the client has CA locations: they are read without the policy of the calling
+        code, as they are read for the client's own connections; an exception does not tell them.  The caller owns the
+        reference returned
+    */
+    DLLLOCAL QoreSSLTrustStore* getCaTrustStore(ExceptionSink* xsink) const;
 
     //! Returns the standard HTTP reason phrase for a status code.
     /** @since %Qore 3.0
