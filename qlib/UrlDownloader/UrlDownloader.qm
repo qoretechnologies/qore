@@ -33,7 +33,7 @@
 %requires FileLocationHandler
 
 module UrlDownloader {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for downloading URLs to files with progress reporting";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -127,6 +127,10 @@ try {
     @endcode
 
     @section urldownloader_relnotes Release Notes
+
+    @subsection urldownloader_v1_6 UrlDownloader v1.6
+    - the name of a directory connection with a path, such as <tt>reports/2026-08.csv</tt>, is read as the
+      corresponding <tt>conn://</tt> location; it was refused as a URL without a host
 
     @subsection urldownloader_v1_5 UrlDownloader v1.5
     - URLs in error messages and exception arguments are masked with @ref Util::mask_diagnostic_url()

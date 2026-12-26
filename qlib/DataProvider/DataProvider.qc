@@ -3002,8 +3002,9 @@ if (errors) {
         @return the data provider of the connection, or @ref nothing if getting the connection or its data provider
         raises \c CONNECTION-ERROR (ex: no connection of the name exists) and creating the data provider of a
         datasource connection of the name raises \c NO-FUNCTION, \c DATASOURCE-ERROR (ex: no datasource connection of
-        the name exists) or \c DATASOURCE-PARSE-ERROR, or if \c QORE_DATA_PROVIDERS is not set or none of its modules
-        can be loaded (the name is then not looked up)
+        the name exists) or \c DATASOURCE-PARSE-ERROR, or if none of the modules of \c QORE_DATA_PROVIDERS can be
+        loaded (the name is then not looked up).  If \c QORE_DATA_PROVIDERS is not set, the name is looked up once, as
+        the connections come from the modules of \c QORE_CONNECTION_PROVIDERS and \c QORE_DATASOURCE_PROVIDERS
 
         @throw any exception raised by getting the connection or its data provider (ex: an exception of the data
         provider of the connection) other than \c CONNECTION-ERROR, or by creating the data provider of a datasource
@@ -3031,11 +3032,15 @@ if (errors) {
             "subtype": subtype,
         };
         *object v;
+        bool env_modules = DataProvider::envModuleList(DataProvider::envModulesLive()).val();
         if (SandboxManager::isSandboxed()) {
             # sandboxed code loads no module of the environment (qore#9062)
-            if (DataProvider::envModuleList(DataProvider::envModulesLive())) {
+            if (env_modules) {
                 v = DataProvider::checkSymbol(info, logger);
             }
+        } else if (!env_modules) {
+            # connections do not come from data provider modules: no module has to be loaded to look the name up
+            v = DataProvider::checkSymbol(info, logger);
         } else {
             v = DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", info, logger);
         }

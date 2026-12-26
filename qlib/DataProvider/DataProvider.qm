@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.47";
+    version = "3.48";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2340,6 +2340,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_48 DataProvider v3.48
+    - @ref DataProvider::DataProvider::tryLoadProviderForConnectionFromEnv()
+      "DataProvider::tryLoadProviderForConnectionFromEnv()" looks the name up also if \c QORE_DATA_PROVIDERS is not set,
+      so that \c qdp takes the name of each connection that it lists
 
     @section dataprovider_v3_47 DataProvider v3.47
     - DPQL \c substr() returns no value for a missing or null source, start or explicit length, as in SQL.
