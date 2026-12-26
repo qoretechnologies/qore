@@ -9943,18 +9943,11 @@ bool QoreComplexCodeTypeInfo::acceptsCallable(const QoreValue& n) const {
         }
     }
     // a call reference to a function with more than one variant calls the variant that its arguments select: it is
-    // accepted if one of them has a compatible signature
-    QoreFunctionIterator i(*f);
-    bool has_variant = false;
-    while (i.next()) {
-        has_variant = true;
-        const AbstractFunctionSignature* sig = i.getVariant()->getSignature();
-        // the common case: the callable has this type
-        if (sig && (sig->getRuntimeCodeTypeInfo() == this || isSignatureCompatible(sig))) {
-            return true;
-        }
-    }
-    return !has_variant;
+    // accepted if a call can select a variant with a compatible signature; the variants of a method include those that
+    // it inherits, and have the type arguments of the object (qore#10210)
+    const auto* cri = dynamic_cast<const ResolvedCallReferenceNodeIntern*>(cr);
+    return f->callAcceptsCodeType(this, cri ? cri->getCallClassContext() : nullptr,
+        cri ? cri->getCallReceiverTypeInfo() : nullptr, cri ? cri->getExplicitTypeParamInstantiation() : nullptr);
 }
 
 const QoreTypeInfo* AbstractFunctionSignature::getRuntimeCodeTypeInfo() const {
@@ -10053,7 +10046,7 @@ static __attribute__((noinline)) bool qore_complex_code_super_set_of(const QoreT
 }
 
 bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignature* sig,
-        const QoreComplexCodeTypeInfo* bound) const {
+        const QoreComplexCodeTypeInfo* bound, bool extra_args) const {
     if (!sig) {
         return false;
     }
@@ -10097,7 +10090,7 @@ bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignat
     if (ourParamCount < sigMinParams) {
         return false;
     }
-    if (ourParamCount > sigNumParams && !sig->hasVarargs()) {
+    if (ourParamCount > sigNumParams && !extra_args && !sig->hasVarargs()) {
         return false;
     }
 
@@ -10711,10 +10704,18 @@ const QoreTypeInfo* getTypeInfoForValue(const AbstractQoreNode* n) {
                 dynamic_cast<const ResolvedCallReferenceNode*>(n);
             if (cr) {
                 QoreFunction* f = cr->getFunction();
-                if (f) {
+                if (f && f->hasSingleCallVariant()) {
                     AbstractFunctionSignature* sig = f->getUniqueSignature();
                     if (sig) {
-                        return qore_get_complex_code_type_from_signature(sig);
+                        const QoreTypeInfo* ti = sig->getRuntimeCodeTypeInfo();
+                        if (qore_type_contains_type_parameter(ti)) {
+                            if (const auto* cri = dynamic_cast<const ResolvedCallReferenceNodeIntern*>(cr)) {
+                                if (const QoreTypeInfo* receiver = cri->getCallReceiverTypeInfo()) {
+                                    return qore_substitute_type_params_if_needed(ti, receiver, nullptr);
+                                }
+                            }
+                        }
+                        return ti;
                     }
                 }
             }

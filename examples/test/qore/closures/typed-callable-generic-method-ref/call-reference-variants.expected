@@ -1,0 +1,23 @@
+two variants: "s" "s" 1 RUNTIME-TYPE-ERROR
+two variants, reversed: "s" "s" 1 RUNTIME-TYPE-ERROR
+any value: 1
+parent class: 3 3 RUNTIME-TYPE-ERROR "accepted" "derived"
+integer for a float: 3 "float"
+outside: 3 RUNTIME-TYPE-ERROR RUNTIME-TYPE-ERROR
+inside: 3 "private a" False
+made outside, assigned inside: RUNTIME-TYPE-ERROR
+child: "private a" RUNTIME-TYPE-ERROR
+private parent: RUNTIME-TYPE-ERROR 2 "hidden a"
+extra arguments: RUNTIME-TYPE-ERROR 2 2
+inferred: 5 RUNTIME-TYPE-ERROR "a" RUNTIME-TYPE-ERROR
+explicit: "a" RUNTIME-TYPE-ERROR
+both: 5 RUNTIME-TYPE-ERROR
+default type, any value: 5 5 5
+default type, explicit: 5 5 5 RUNTIME-TYPE-ERROR
+default type, no argument binds it: "s" RUNTIME-TYPE-ERROR "s" RUNTIME-TYPE-ERROR
+class type, certain: 5 5 "Child" "Child" "s"
+class type, refused: RUNTIME-TYPE-ERROR RUNTIME-TYPE-ERROR RUNTIME-TYPE-ERROR RUNTIME-TYPE-ERROR RUNTIME-TYPE-ERROR RUNTIME-TYPE-ERROR RUNTIME-TYPE-ERROR
+class type, more forms refused: RUNTIME-TYPE-ERROR RUNTIME-TYPE-ERROR RUNTIME-TYPE-ERROR
+class type in a union: RUNTIME-TYPE-ERROR 5
+bound: "Child" RUNTIME-TYPE-ERROR
+builtin: True RUNTIME-TYPE-ERROR

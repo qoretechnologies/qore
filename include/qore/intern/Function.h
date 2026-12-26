@@ -3810,6 +3810,21 @@ public:
     */
     DLLLOCAL bool hasInheritedVariants() const;
 
+    //! Returns true if a call can select a variant whose signature the typed callable type \a target accepts
+    /** The variants are those of the search of a call at run time (runtimeFindVariantImpl()), the nearest class first,
+        up to a class with a variant that takes every call through \a target (qore#10210)
+
+        @param target the typed callable type
+        @param cctx the class context given for the calls, as for the search: qore_no_class_ctx() for none, nullptr for
+        that of the code making the call
+        @param receiver the type of the object, or of the class of a static method, with its type arguments, or nullptr
+        @param explicit_inst the explicit type arguments of the reference (\f<T>()), or nullptr
+
+        @return also true if there is no variant that a call can select: the call raises the exception
+    */
+    DLLLOCAL bool callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, const qore_class_private* cctx,
+        const QoreTypeInfo* receiver, const QoreTypeParamInstantiation* explicit_inst) const;
+
     //! Returns true if the caller's class can affect which method variants are visible
     DLLLOCAL bool hasNonPublicMethodVariants() const;
 

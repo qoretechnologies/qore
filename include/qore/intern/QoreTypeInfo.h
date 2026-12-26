@@ -6494,15 +6494,16 @@ public:
         - Return type: covariant (assigned callable can return more specific type)
         - Parameter types: contravariant (assigned callable can accept more general type)
         @param sig the function signature to check, including its default arguments
-        @param bound the signature with the closure's captured type arguments, if any
+        @param bound the signature with the type arguments of the closure or of the object of a method reference, if any
+        @param extra_args true if the variant takes extra arguments also without "..." in the signature
         @return true if the signature is compatible, false otherwise
     */
     DLLLOCAL bool isSignatureCompatible(const class AbstractFunctionSignature* sig,
-        const QoreComplexCodeTypeInfo* bound = nullptr) const;
+        const QoreComplexCodeTypeInfo* bound = nullptr, bool extra_args = false) const;
 
     //! Returns true if \a n is a closure or call reference that this type accepts (qore#6660)
     /** A callable whose function is not known, or that has no variant, is accepted; a call reference to a function
-        with more than one variant is accepted if one of its variants has a compatible signature
+        with more than one variant is accepted if a call can select a variant with a compatible signature
     */
     DLLLOCAL bool acceptsCallable(const QoreValue& n) const;
 

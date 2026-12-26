@@ -1,0 +1,40 @@
+int=42 str=w self_cb=42
+bad int: RUNTIME-TYPE-ERROR
+bad str: RUNTIME-TYPE-ERROR
+me=42,w local=42
+bad me: RUNTIME-TYPE-ERROR
+sub=7,7,9,7
+bad sub: RUNTIME-TYPE-ERROR
+bad dyn sub: RUNTIME-TYPE-ERROR
+bad mref: RUNTIME-TYPE-ERROR
+member=42
+bad member: RUNTIME-TYPE-ERROR
+list=42,7
+bad list: RUNTIME-TYPE-ERROR
+echo=11
+bad param: RUNTIME-TYPE-ERROR
+missing param: RUNTIME-TYPE-ERROR
+inh=g:a,2,g:b,3,g:c,4
+bad inh: RUNTIME-TYPE-ERROR
+plain=5
+bad plain: RUNTIME-TYPE-ERROR
+pair=k,99
+bad pair: RUNTIME-TYPE-ERROR
+nested=42,42,42
+bad listT: RUNTIME-TYPE-ERROR
+bad hashT: RUNTIME-TYPE-ERROR
+bad codeT: RUNTIME-TYPE-ERROR
+static=13
+bad static: RUNTIME-TYPE-ERROR
+method_tp=17
+raw=21
+bad raw: RUNTIME-TYPE-ERROR
+deleted_ok="call reference"
+bad deleted: RUNTIME-TYPE-ERROR
+internal_ok=12
+bad internal: RUNTIME-TYPE-ERROR
+gen_parent=33,33
+bad gen_parent: RUNTIME-TYPE-ERROR
+over_type=call reference over_val=2
+bad over: RUNTIME-TYPE-ERROR
+optional=11,12,13,14
