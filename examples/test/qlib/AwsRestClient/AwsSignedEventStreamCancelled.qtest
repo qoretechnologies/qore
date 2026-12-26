@@ -7,6 +7,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires HttpClientIo
+%requires ../../LiveProviderTest.qm
 %requires AwsRestClient
 
 %exec-class AwsSignedEventStreamCancelledTest
