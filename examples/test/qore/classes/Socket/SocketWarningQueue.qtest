@@ -2831,8 +2831,10 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     hc.setTimeout(to_ms);
                     assertThrows("SOCKET-TIMEOUT", \hc.post(),
                         ("/cancel-post?id=partC-" + scale, payload, {"Content-Type": "application/octet-stream"}));
-                    # the upload did not end before the timeout of the request: repeat with longer times
-                    if (gate_c.drained.waitForZero(5s) && !last_scale) {
+                    # the upload did not end before the timeout of the request: repeat with longer times; the server's
+                    # read ends also when the client cancels the upload, so the bytes sent are checked as well
+                    if ((gate_c.drained.waitForZero(5s) || hc.getUsageInfo().bytes_sent < payload.size())
+                        && !last_scale) {
                         gate_c.release_reply.push("done");
                         continue;
                     }
@@ -2885,8 +2887,10 @@ class SocketWarningQueueTest inherits QUnit::Test {
                     hc.setTimeout(to_ms);
                     assertThrows("SOCKET-TIMEOUT", \hc.post(),
                         ("/cancel-post?id=partD-" + scale, payload, {"Content-Type": "application/octet-stream"}));
-                    # the upload did not end before the timeout of the request: repeat with longer times
-                    if (gate_d.drained.waitForZero(5s) && !last_scale) {
+                    # the upload did not end before the timeout of the request: repeat with longer times; the server's
+                    # read ends also when the client cancels the upload, so the bytes sent are checked as well
+                    if ((gate_d.drained.waitForZero(5s) || hc.getUsageInfo().bytes_sent < payload.size())
+                        && !last_scale) {
                         gate_d.release_reply.push("done");
                         continue;
                     }
