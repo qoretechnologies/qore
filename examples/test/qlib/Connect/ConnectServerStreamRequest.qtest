@@ -4,6 +4,8 @@
 
 /** The request of a server-streaming method has one message, which the record that ends the stream can follow.  The
     method does not run for a request with more data, with an incomplete record, or with a record over the maximum size.
+    A client-streaming or bidirectional method gets any number of messages; it does not run if anything follows the
+    record that ends the stream.
 */
 
 %modern
@@ -50,6 +52,8 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
         string url;
         #! the requests that the method got
         list<auto> requests();
+        #! if a client-streaming or bidirectional method ran
+        bool called;
     }
 
     constructor() : QUnit::Test("ConnectServerStreamRequest", "1.0", \ARGV) {
@@ -59,6 +63,21 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
                 push requests, request;
                 stream.write({"got": request});
             });
+        code read_all = nothing sub (ConnectServerStream stream) {
+            while (exists (auto msg = stream.read())) {
+                push requests, msg;
+            }
+        };
+        handler.registerClientStream("Test", "Upload", auto sub (ConnectServerStream stream, hash<auto> metadata) {
+            called = True;
+            read_all(stream);
+            return {"got": requests.size()};
+        });
+        handler.registerBidiStream("Test", "Chat", sub (ConnectServerStream stream, hash<auto> metadata) {
+            called = True;
+            read_all(stream);
+            stream.write({"got": requests.size()});
+        });
         server = new HttpServer(<HttpServerOptionInfo>{});
         server.setDefaultHandler("connect", handler);
         string dir = get_script_dir() + "/../ConnectionProvider/";
@@ -72,6 +91,10 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
         foreach string protocol in ("h2", "h3") {
             addTestCase("accepted requests, " + protocol, \acceptedTest(), protocol);
             addTestCase("refused requests, " + protocol, \refusedTest(), protocol);
+            foreach string method in ("Upload", "Chat") {
+                addTestCase(sprintf("requests with many messages, %s, %s", method, protocol), \messagesTest(),
+                    (protocol, method));
+            }
         }
         set_return_value(main());
     }
@@ -80,8 +103,9 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
         server.stop();
     }
 
-    private hash<auto> send(string protocol, *binary body, *string encoding) {
+    private hash<auto> send(string protocol, *binary body, *string encoding, string method = "Watch") {
         requests = ();
+        called = False;
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             "protocol": protocol,
             "accept_all_certs": True,
@@ -93,7 +117,7 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
         if (encoding) {
             hdr."Connect-Content-Encoding" = encoding;
         }
-        hash<auto> resp = mgr.request(url, "POST", "/Test/Watch", hdr, body);
+        hash<auto> resp = mgr.request(url, "POST", "/Test/" + method, hdr, body);
         assertEq(protocol, handler.protocol, "protocol of the request");
         return resp;
     }
@@ -160,6 +184,41 @@ class ConnectServerStreamRequestTest inherits QUnit::Test {
             if (i.text) {
                 assertRegex("method Test/Watch: .*" + i.text, error.message, i.name + ": error message");
             }
+        }
+    }
+
+    messagesTest(string protocol, string method) {
+        binary msg = message({"a": 1});
+        binary end = ConnectHelper::frameEndStream();
+        foreach hash<auto> i in ((
+            {"name": "two messages", "body": msg + msg, "messages": 2},
+            {"name": "two messages and the end record", "body": msg + msg + end, "messages": 2},
+            {"name": "only the end record", "body": end, "messages": 0},
+            {"name": "no body", "messages": 0},
+        )) {
+            hash<auto> resp = send(protocol, i."body", NOTHING, method);
+            assertEq(200, resp.status_code, i.name + ": status");
+            assertEq(i.messages, requests.size(), i.name + ": messages of the method");
+            list<hash<ConnectFrameInfo>> frames = ConnectHelper::unframeMessages(resp."body");
+            assertEq({"got": i.messages}, parse_json(frames[0].data.toString("utf-8")), i.name + ": answer");
+        }
+        # a compressed message that cannot be decompressed: the refusal comes before any message is decoded
+        binary broken = ConnectHelper::frameMessage(binary("x"), CONNECT_FLAG_COMPRESSED);
+        foreach hash<auto> i in ((
+            {"name": "a message after the end record", "body": msg + end + msg},
+            {"name": "a second end record", "body": msg + end + end},
+            {"name": "a message after an end record without a message", "body": end + msg},
+            {"name": "a broken message before the end record and a message after it", "body": broken + end + msg,
+                "encoding": "gzip"},
+        )) {
+            hash<auto> resp = send(protocol, i."body", i.encoding, method);
+            assertEq(400, resp.status_code, i.name + ": status");
+            assertFalse(called, i.name + ": the method does not run");
+            string text = resp."body".typeCode() == NT_BINARY ? resp."body".toString("utf-8") : resp."body";
+            hash<auto> error = parse_json(text);
+            assertEq(CONNECT_ERROR_INVALID_ARGUMENT, error.code, i.name + ": error code");
+            assertRegex(sprintf("method Test/%s: the request has more records after the end of its stream", method),
+                error.message, i.name + ": error message");
         }
     }
 }

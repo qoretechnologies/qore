@@ -180,6 +180,9 @@ stream.writesDone();
 hash<ConnectCallResult> result = stream.finish();
     @endcode
 
+    The end record is the last one of the request; anything after it is answered with HTTP 400
+    (\c invalid_argument), and the method does not run.  This is also so for bidirectional streaming.
+
     @section connectquickstart_bidi Bidirectional Streaming
 
     @code{.py}
