@@ -1,0 +1,75 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# FileTemplateCancelled.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires WebUtil
+
+%exec-class FileTemplateCancelledTest
+
+const HangGuard = 30s;
+
+#! waits, once, in the compilation of a changed template until the thread is cancelled
+class WaitingTemplate inherits FileTemplate {
+    public {
+        Queue waiting();
+        bool wait;
+    }
+
+    constructor(string path) : FileTemplate(path) {
+    }
+
+    private setupTemplateIntern(date new_mtime) {
+        if (wait) {
+            wait = False;
+            waiting.push(gettid());
+            Counter never(1);
+            never.waitForZero(HangGuard * 2);
+        }
+        FileTemplate::setupTemplateIntern(new_mtime);
+    }
+}
+
+#! A template can be rendered after the thread that compiled it again was cancelled
+class FileTemplateCancelledTest inherits QUnit::Test {
+    constructor() : Test("FileTemplateCancelled", "1.0") {
+        addTestCase("render", \renderTest());
+        set_return_value(main());
+    }
+
+    renderTest() {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string path = dir + DirSep + "test.qhtml";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY);
+        f.write("hello");
+        f.close();
+
+        WaitingTemplate t(path);
+        date now = now_us();
+        assertEq("hello", trim(t.render(now, {}).body));
+        t.wait = True;
+        Queue result();
+        int tid = background sub () {
+            list<string> errs = ();
+            try {
+                t.render(now + 1h, {});
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                for (*hash<ExceptionInfo> e = ex; e; e = e.next) {
+                    push errs, e.err;
+                }
+            }
+            result.push(errs);
+        }();
+        assertEq(tid, t.waiting.get(HangGuard));
+        cancel_thread(tid);
+        assertEq(("THREAD-CANCELLED",), result.get(HangGuard), "no other exception is raised");
+        assertEq("hello", trim(t.render(now + 2h, {}).body));
+    }
+}

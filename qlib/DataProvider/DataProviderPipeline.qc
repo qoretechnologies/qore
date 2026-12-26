@@ -893,7 +893,7 @@ class PipelineQueue {
             return;
         }
         lck.unlock();
-        on_exit lck.lock();
+        on_exit defer_thread_cancel(sub () { lck.lock(); });
 %ifdef QoreDebug
         if (*code hook = PipelineQueue::release_test_hook) {
             try {
@@ -921,7 +921,7 @@ class PipelineQueue {
                 hook(id, woke, woke
                     ? sub (code c) {
                         lck.unlock();
-                        on_exit lck.lock();
+                        on_exit defer_thread_cancel(sub () { lck.lock(); });
                         c();
                     }
                     : NOTHING);
@@ -1002,7 +1002,8 @@ class PipelineQueue {
             }
         }
 
-        lck.lock();
+        # also in a cancelled thread, which gets no lock: a thread that ends the run waits for this one
+        defer_thread_cancel(sub () { lck.lock(); });
         on_exit lck.unlock();
         # the thread ends its processing with the lock held (see waitThreadExit()), after it has released its
         # reference to the pipeline (the handlers run in the reverse order): the thread that ends the run and waits
@@ -1016,7 +1017,27 @@ class PipelineQueue {
         # the thread's reference to the pipeline is released when the thread ends, without the lock
         on_exit releasePipeline();
 
-        runIntern();
+        try {
+            runIntern();
+        } catch (hash<ExceptionInfo> ex) {
+            # the thread has been cancelled; the run fails, as with an error of a processor
+            defer_thread_cancel(\endThreadWithError(), ex);
+        }
+    }
+
+    #! Ends the queue's part of the run after its thread has been cancelled; called with the pipeline lock held
+    /** The queue has no thread for the data that is left: the pipeline is aborted with the error, and the threads that
+        wait for the queue return
+    */
+    private endThreadWithError(hash<ExceptionInfo> ex) {
+        reportErrorToPipeline(ex);
+        processing = False;
+        remove queue;
+        do_flush = False;
+        # reset when the run has ended (see DataProviderPipeline::stopThreadsIntern())
+        queue_stop = True;
+        cond.broadcast();
+        flush_cond.broadcast();
     }
 
     #! Wait for the queue to be empty and idle, then wait for all terminating pipelines to be empty
@@ -1255,7 +1276,7 @@ class PipelineQueue {
                             # the hook can release the lock while it runs code
                             hook(id, sub (code c) {
                                 lck.unlock();
-                                on_exit lck.lock();
+                                on_exit defer_thread_cancel(sub () { lck.lock(); });
                                 c();
                             });
                         } catch (hash<ExceptionInfo> ex) {
@@ -1337,7 +1358,7 @@ class PipelineQueue {
                     # queue's shared state is changed only with the lock held, and the record is still marked as being
                     # processed (processing), so that the end of the run waits for it
                     lck.unlock();
-                    on_exit lck.lock();
+                    on_exit defer_thread_cancel(sub () { lck.lock(); });
 
                     for (int elem_index = 0; elem_index < proc_count; ++elem_index) {
                         AbstractDataProcessor processor = cast<AbstractDataProcessor>(elems[elem_index]);
@@ -1417,6 +1438,10 @@ class PipelineQueue {
                     }
                 }
             } catch (hash<ExceptionInfo> ex) {
+                # a cancelled thread ends (see run())
+                if (thread_cancelled()) {
+                    rethrow;
+                }
                 # Flush pending metrics batch on error
                 if (batch_count > 0) {
                     flushMetricsBatch(\batch_count, \acc_in, \acc_out,
@@ -1542,7 +1567,8 @@ class PipelineQueue {
                         lck.unlock();
                     }
                     on_exit if (unlocked) {
-                        lck.lock();
+                        # also in a cancelled thread, which gets no lock
+                        defer_thread_cancel(sub () { lck.lock(); });
                     }
 
                     AbstractDataProcessor elem = cast<AbstractDataProcessor>(elems[elem_index]);
@@ -1654,6 +1680,10 @@ class PipelineQueue {
                 map $1.awaitFlush(), children;
             }
         } catch (hash<ExceptionInfo> ex) {
+            # a cancelled queue thread ends (see run())
+            if (unlocked && thread_cancelled()) {
+                rethrow;
+            }
             # Record error for flush operations
             if (mc) {
                 map mc.recordElementProcessing($1[0], $1[1], $1[2], $1[3], 0, $1[4], $1[5]), elem_metrics;
