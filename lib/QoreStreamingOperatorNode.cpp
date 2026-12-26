@@ -231,12 +231,18 @@ template <bool StrictBoolean>
 QORE_INTERN_ALWAYS_INLINE QoreValue QoreStreamingOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* xsink) const {
     if (!isTerminal()) {
         FunctionalOperator::FunctionalValueType value_type;
-        std::unique_ptr<FunctionalOperatorInterface> f(getFunctionalIterator(value_type, xsink));
-        if (*xsink || value_type == FunctionalOperator::nothing) {
+        int64 limit = 0;
+        FunctionalOperatorInterface* source = getStreamingSource(value_type, limit, xsink);
+        if (!source) {
             return QoreValue();
         }
 
-        ReferenceHolder<QoreListNode> rv(new QoreListNode(f->getValueType()), xsink);
+        // Materialization consumes the iterator here, so it can own the source on the stack.
+        QoreFunctionalStreamingOperator<StrictBoolean> f(this, source, limit);
+        const QoreTypeInfo* element_type = f.getValueType();
+        ReferenceHolder<QoreListNode> rv(new QoreListNode(element_type), xsink);
+        qore_list_private* result = qore_list_private::get(**rv);
+        const QoreTypeInfo* common = nullptr;
         size_t index = 0;
         while (true) {
             if (index && !(index % 100) && qore_check_cancel(xsink, getOperatorName())) {
@@ -244,20 +250,39 @@ QORE_INTERN_ALWAYS_INLINE QoreValue QoreStreamingOperatorNode::evalCommon(bool& 
             }
 
             ValueOptionalRefHolder iv(xsink);
-            if (f->getNext(iv, xsink)) {
+            if (f.getNext(iv, xsink)) {
                 break;
             }
             if (*xsink) {
                 return QoreValue();
             }
 
-            qore_list_private::pushCanonical(**rv, iv.takeReferencedValue(), xsink);
+            // Only auto sources need inference (qore#10135). Keep the list auto while filling
+            // it so a later element is never converted to an earlier element's type.
+            if (element_type == autoTypeInfo) {
+                ValueHolder value(iv.takeReferencedValue(), xsink);
+                if (!index) {
+                    common = value->getFullTypeInfo();
+                } else if (common) {
+                    const QoreTypeInfo* type = value->getFullTypeInfo();
+                    if (type != common && !QoreTypeInfo::matchCommonType(common, type)) {
+                        common = nullptr;
+                    }
+                }
+                // A new list<auto> accepts every value without conversion.
+                result->pushHeld(value, nullptr);
+            } else {
+                qore_list_private::pushCanonical(**rv, iv.takeReferencedValue(), xsink);
+            }
             if (*xsink) {
                 return QoreValue();
             }
             ++index;
         }
 
+        if (QoreTypeInfo::hasType(common)) {
+            result->complexTypeInfo = qore_get_complex_list_type(common);
+        }
         return rv.release();
     }
 
@@ -380,12 +405,23 @@ QORE_INTERN_ALWAYS_INLINE FunctionalOperatorInterface* QoreStreamingOperatorNode
             getOperatorName(), xsink);
     }
 
+    int64 limit = 0;
+    std::unique_ptr<FunctionalOperatorInterface> f(getStreamingSource(value_type, limit, xsink));
+    if (!f) {
+        return nullptr;
+    }
+    // the operator gives a list of elements, also if its source is a single value
+    value_type = list;
+    return new QoreFunctionalStreamingOperator<StrictBoolean>(this, f.release(), limit);
+}
+
+FunctionalOperatorInterface* QoreStreamingOperatorNode::getStreamingSource(FunctionalValueType& value_type,
+        int64& limit, ExceptionSink* xsink) const {
     std::unique_ptr<FunctionalOperatorInterface> f(getSourceElements(value_type, xsink));
     if (*xsink || value_type == nothing) {
         return nullptr;
     }
 
-    int64 limit = 0;
     if (kind == Take || kind == Drop) {
         ValueEvalOptimizedRefHolder limit_holder(left, xsink);
         if (*xsink) {
@@ -399,9 +435,7 @@ QORE_INTERN_ALWAYS_INLINE FunctionalOperatorInterface* QoreStreamingOperatorNode
         }
     }
 
-    // the operator gives a list of elements, also if its source is a single value
-    value_type = list;
-    return new QoreFunctionalStreamingOperator<StrictBoolean>(this, f.release(), limit);
+    return f.release();
 }
 
 template <bool StrictBoolean>

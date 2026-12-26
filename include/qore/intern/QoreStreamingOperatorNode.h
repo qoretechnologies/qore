@@ -161,6 +161,10 @@ protected:
     DLLLOCAL FunctionalOperatorInterface* getSourceElements(FunctionalValueType& value_type,
             ExceptionSink* xsink) const;
 
+    //! Evaluate the source and count in order for a non-terminal operator
+    DLLLOCAL FunctionalOperatorInterface* getStreamingSource(FunctionalValueType& value_type, int64& limit,
+            ExceptionSink* xsink) const;
+
     DLLLOCAL const char* getOperatorName() const;
     DLLLOCAL bool isTerminal() const;
     DLLLOCAL bool isPredicateOperator() const;
