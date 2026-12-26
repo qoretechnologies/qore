@@ -120,14 +120,18 @@ qclass SSLCertificate [
 ];
 
 //! Creates the SSLCertificate object from the PEM-encoded version of the X.509 certificate
-/** @param pem the PEM representation of the X.509 certificate
+/** @param pem the PEM representation of the X.509 certificate; the certificates of its chain can follow it
 
     @par Example:
     @code{.py}
 SSLCertificate cert(pem: pem_cert_string);
     @endcode
 
-    @throw SSLCERTIFICATE-CONSTRUCTOR-ERROR invalid X.509 certificate data
+    Text and complete PEM blocks of other types, such as a private key, are skipped.  A block of any type that has no
+    end or that is damaged is an error.
+
+    @throw SSLCERTIFICATE-CONSTRUCTOR-ERROR invalid X.509 certificate data; since %Qore 3.0, also for a certificate
+    after the first one
 
     @since 0.8.4: the deprecated functionality where the if the string passed was less than 200 bytes long, it was assumed to be a file name has been removed; the string is assumed to be the PEM-encoded X.509 Certificate itself
  */
