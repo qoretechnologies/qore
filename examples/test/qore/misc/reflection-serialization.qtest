@@ -10,6 +10,7 @@
 class ReflectionSerializationTest inherits QUnit::Test {
     constructor() : QUnit::Test("ReflectionSerializationTest", "1.0", \ARGV) {
         addTestCase("Class round trip", \classTest());
+        addTestCase("Class with an inline name", \shortNameTest());
         addTestCase("Type and TypedHash round trip", \typeTest());
         set_return_value(main());
     }
@@ -18,6 +19,21 @@ class ReflectionSerializationTest inherits QUnit::Test {
         Class cls("Mutex");
         Class restored = Serializable::deserialize(cls.serialize());
         assertEq(cls.getName(), restored.getName());
+        assertEq(cls.getPathName(), restored.getPathName());
+
+        hash<SerializationInfo> info = Serializable::serializeToData(cls);
+        info._index."0"._class_data."Qore::Reflection::Class".cls = cls.getPathName() + chr(0) + "suffix";
+        assertThrows("DESERIALIZATION-ERROR", sub () { Serializable::deserialize(info); });
+    }
+
+    shortNameTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_make_short_string() exists only in a debug build");
+        }
+        Class cls("Mutex");
+        hash<SerializationInfo> info = Serializable::serializeToData(cls);
+        info._index."0"._class_data."Qore::Reflection::Class".cls = call_function("dbg_make_short_string", "Mutex");
+        Class restored = Serializable::deserialize(info);
         assertEq(cls.getPathName(), restored.getPathName());
     }
 
