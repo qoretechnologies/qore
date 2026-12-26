@@ -1961,12 +1961,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         # one parent (i.e. any shared subtype in a type DAG) therefore has its example value rebuilt at every
         # occurrence, which is exponential in the depth of the graph.  Memoize per traversal instead: values are
         # shared by reference, so this bounds the time and the memory by the number of distinct (type, field) pairs
-        bool toplevel = !exists emap;
-        on_exit if (toplevel) {
-            remove exmap;
-            remove extrunc;
-        }
-        # the outermost call sets the limit for the whole example; removed on every way out
+        # the outermost call sets the limit for the whole example and removes what is kept for it on every way out, also
+        # if the caller gives \a emap
         bool first_example = Priv::open_examples();
         on_exit if (first_example) {
             Priv::close_examples();
@@ -1977,6 +1973,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
         on_exit if (outermost) {
             remove exlimit;
+            remove exmap;
+            remove extrunc;
         }
         # scalar examples depend on the field name (see NT_STRING below), so it forms part of the key
         string ck = u + "-" + (fname ?? "");

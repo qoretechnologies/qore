@@ -85,6 +85,7 @@ public class ExampleValueLimitsTest inherits QUnit::Test {
         addTestCase("one example", \exampleTest());
         addTestCase("all examples of a description", \descriptionTest());
         addTestCase("the count ends with the example", \endTest());
+        addTestCase("examples are kept for one call only", \keptTest());
         set_return_value(main());
     }
 
@@ -186,6 +187,29 @@ public class ExampleValueLimitsTest inherits QUnit::Test {
         CountingType no();
         no.fail = True;
         assertNothing(no.getExampleValue());
+    }
+
+    private keptTest() {
+        AbstractDataProviderType t = nested(2);
+        hash<auto> example = {"a": {"a": 100, "b": 100}, "b": {"a": 100, "b": 100}};
+        CountingType::made = 0;
+        assertEq(example, t.getExampleValue());
+        int made = CountingType::made;
+        assertGt(0, made);
+        # code of a restricted Program asks for the example and gives the hash that is meant for calls in the call
+        Program p(PO_NEW_STYLE);
+        p.loadModule("DataProvider");
+        p.parse("%modern\nauto sub f(object t) { return t.getExampleValue({}); }", "restricted");
+        p.setSandboxManager(new SandboxManager());
+        for (int i = 0; i < 2; ++i) {
+            CountingType::made = 0;
+            assertEq(example, p.callFunction("f", t));
+            assertEq(made, CountingType::made);
+            # the next call makes its example itself
+            CountingType::made = 0;
+            assertEq(example, t.getExampleValue());
+            assertEq(made, CountingType::made);
+        }
     }
 
     private static HashDataType field(AbstractDataProviderType type) {
