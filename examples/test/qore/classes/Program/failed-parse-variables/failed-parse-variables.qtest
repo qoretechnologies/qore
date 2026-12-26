@@ -14,7 +14,7 @@
 %exec-class FailedParseVariablesTest
 
 #! What a failed parse adds to a Program is removed, and what the Program had before stays
-/** The global variables that a failed parse declares at the top level are removed with the other declarations of the
+/** The global variables that a failed parse declares, also implicitly by their first use, are removed with the other declarations of the
     parse, so that the next parse in the same Program can declare the names again. The variables of earlier parses, of the
     parent Program and imported ones stay with their values.
 
@@ -29,6 +29,7 @@ class FailedParseVariablesTest inherits QUnit::Test {
         const Programs = {
             "rows-failed.q": "class, again: ok",
             "rows-kept.q": "imported 3, row: ok",
+            "rows-implicit.q": "function, reparse: ok",
         };
     }
 

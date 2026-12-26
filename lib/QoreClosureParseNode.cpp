@@ -246,6 +246,7 @@ int QoreClosureParseNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
     if (parse_context.pflag & PF_CONST_EXPRESSION) {
         qore_program_private::get(*parse_context.pgm)->deferCodeInitialization(this);
         deferred_pgm = parse_context.pgm;
+        deferred_serial = qore_program_private::get(*deferred_pgm)->getDeferralSerial();
         is_deferred = true;
 
         parse_qc = parse_get_class_priv();
@@ -338,11 +339,11 @@ int QoreClosureParseNode::parseInitDeferred() {
         return 0;
     }
     assert(uf);
+    assert(deferred_pgm);
+    qore_program_private* pp = qore_program_private::get(*deferred_pgm);
     // the closure is no longer initialized by the commit: it can be freed before it, which must not find it
     // (qore#9207)
-    if (deferred_pgm) {
-        qore_program_private::get(*deferred_pgm)->removeDeferredCode(this);
-    }
+    pp->removeDeferredCode(this);
     deferred_init_running = true;
     // the closure is initialized once, also if its initialization fails
     struct DeferredInitDone {
@@ -352,6 +353,8 @@ int QoreClosureParseNode::parseInitDeferred() {
             n.is_deferred.store(false, std::memory_order_release);
         }
     } done{*this};
+    // what a committed closure declares stays with it, also if a parse that the commit runs initializes it
+    QoreDeferredCodeInitHelper code_init(pp, deferred_serial != pp->commit_serial);
     int rc;
     {
         const qore_class_private* old_qc;

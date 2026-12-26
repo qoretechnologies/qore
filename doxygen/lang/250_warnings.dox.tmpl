@@ -109,7 +109,7 @@ AMBIGUOUS-CALL-RESOLUTION: call to function 'f()' is ambiguous; matches: 'A::f()
 
     <hr>
     @section duplicate-global-vars duplicate-global-vars
-    Raised when a program declares a global variable more than once
+    Accepted for compatibility and never raised: the declaration of a global or thread-local variable that has been declared already is a parse error (\c PARSE-EXCEPTION); see @ref our "our"
     @since %Qore 0.5.2
 
     <hr>
