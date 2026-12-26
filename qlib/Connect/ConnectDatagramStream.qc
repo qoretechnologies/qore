@@ -169,10 +169,8 @@ public class ConnectDatagramStream {
         if (frame.flags & CONNECT_FLAG_COMPRESSED) {
             # Use gzip as default decompression if no encoding specified
             payload = ConnectCompression::decompress(payload,
-                m_send_encoding ?? "gzip");
-        }
-
-        if (m_max_message_size > 0 && payload.size() > m_max_message_size) {
+                m_send_encoding ?? "gzip", m_max_message_size, "CONNECT-DATAGRAM-SIZE-ERROR");
+        } else if (m_max_message_size > 0 && payload.size() > m_max_message_size) {
             throw "CONNECT-DATAGRAM-SIZE-ERROR",
                 sprintf("datagram payload size %d exceeds maximum %d bytes",
                     payload.size(), m_max_message_size);

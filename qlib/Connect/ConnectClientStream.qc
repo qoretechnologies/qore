@@ -73,6 +73,9 @@ ConnectClientStream stream = client.clientStream("Upload", "Send");
 }
 hash<ConnectCallResult> result = stream.finish();
     @endcode
+
+    @note the position of the unread data in the read buffer is not available to subclasses: a subclass reads messages
+    with @ref read(), not from the buffer
 */
 public class ConnectClientStream {
     private {
@@ -80,7 +83,7 @@ public class ConnectClientStream {
         HttpClientIo::HttpClientStreamHandle m_stream;
         #! The codec for serialization/deserialization
         AbstractConnectCodec m_codec;
-        #! Read buffer for accumulating partial frames
+        #! Read buffer: the data received that is not read yet, after the first \c m_read_pos bytes
         binary m_read_buf = binary();
         #! Whether reads are done (END_STREAM received or end-stream frame parsed)
         bool m_reads_done = False;
@@ -100,10 +103,25 @@ public class ConnectClientStream {
         *auto m_last_body;
         #! Maximum message size in bytes (0 = no limit)
         int m_max_message_size;
+
         #! Compression encoding for outgoing messages (client→server)
         *string m_send_encoding;
         #! Compression encoding for incoming messages (server→client)
         *string m_recv_encoding;
+    }
+
+    private:internal {
+        #! The position of the next frame in the read buffer; 0 if the buffer is empty
+        int m_read_pos = 0;
+
+        #! Maximum cumulative decompressed bytes of compressed frames in this stream (0 = no limit)
+        int m_max_decompressed_body_size;
+
+        #! Cumulative decompressed bytes of compressed frames read on this stream
+        int m_decompressed_total = 0;
+
+        #! The error of a message that was refused: the messages after it are not read
+        *hash<ExceptionInfo> m_message_error;
     }
 
     #! Create a client stream
@@ -116,17 +134,23 @@ public class ConnectClientStream {
         (client→server); when set, all written messages are compressed
         @param recv_encoding optional compression encoding for incoming messages
         (server→client); when set, compressed frames from the server are decompressed
+        @param max_decompressed_body_size maximum cumulative decompressed bytes of compressed frames on this stream
+        (0 = no limit, the default for client streams)
+
+        @since Connect 1.14 the argument \a max_decompressed_body_size
     */
     constructor(HttpClientIo::HttpClientStreamHandle stream,
             AbstractConnectCodec codec, bool writes_done = False,
             int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
-            *string send_encoding, *string recv_encoding) {
+            *string send_encoding, *string recv_encoding,
+            int max_decompressed_body_size = 0) {
         m_stream = stream;
         m_codec = codec;
         m_writes_done = writes_done;
         m_max_message_size = max_message_size;
         m_send_encoding = send_encoding;
         m_recv_encoding = recv_encoding;
+        m_max_decompressed_body_size = max_decompressed_body_size;
     }
 
     #! Read the next message from the stream
@@ -136,9 +160,14 @@ public class ConnectClientStream {
         @throw CONNECT-STREAM-ERROR if a stream error occurs
         @throw CONNECT-ERROR the server answered the request with an HTTP error status (\c arg is the
         @ref ConnectErrorInfo)
+        @throw CONNECT-MESSAGE-SIZE-ERROR a message exceeds a size limit
 
-        @note an empty message (a message without a value, such as \c null) is not returned: the next message is read
-        instead
+        @note
+        - a message that cannot be read, for example if it exceeds a size limit, ends the messages: each later call of
+          this method raises the same error until @ref finish() is called, which returns the error and cancels the
+          stream; without this call, @ref cancel() ends the stream
+        - an empty message (a message without a value, such as \c null) is not returned: the next message is read
+          instead
     */
     *auto read(*timeout timeout_ms) {
         return readIntern(timeout_ms ? timeout_ms : 30s);
@@ -150,6 +179,9 @@ public class ConnectClientStream {
     private *auto readIntern(timeout timeout_ms) {
         if (m_reads_done) {
             return NOTHING;
+        }
+        if (m_message_error) {
+            throw m_message_error.err, m_message_error.desc, m_message_error.arg;
         }
 
         while (True) {
@@ -215,17 +247,16 @@ public class ConnectClientStream {
                 }
             }
 
-            # Append data to buffer
+            # Append data to buffer, which has at most the start of one message here; the size of each message is
+            # checked when its header is complete (see parseFrame()), however many messages arrive together
+            if (m_read_pos) {
+                m_read_buf = m_read_buf.substr(m_read_pos);
+                m_read_pos = 0;
+            }
             if (data.typeCode() == NT_BINARY) {
                 m_read_buf += data;
             } else {
                 m_read_buf += binary(data);
-            }
-            # Validate buffer size to prevent unbounded accumulation
-            if (m_max_message_size > 0 && m_read_buf.size() > 5 + m_max_message_size) {
-                throw "CONNECT-MESSAGE-SIZE-ERROR",
-                    sprintf("read buffer size %d exceeds maximum message size %d bytes",
-                        m_read_buf.size(), m_max_message_size);
             }
         }
     }
@@ -289,9 +320,9 @@ public class ConnectClientStream {
 
         The server takes the messages sent until then as the complete request: call @ref cancel() instead of or before
         this method if not all messages were sent.  If a @ref write() failed although the stream had not ended, this
-        method cancels the call and returns the error of that write, unless a later message was sent or
-        @ref writesDone() was called after it.  If the server had finished the call already, its answer is returned
-        instead.
+        method cancels the call and returns the error of that write, also if the stream has ended with an error of its
+        own after that, unless a later message was sent or @ref writesDone() was called after it.  If the server had
+        finished the call already, its answer is returned instead.
 
         @return a ConnectCallResult with response body, metadata, and error info; the error is
         @ref CONNECT_ERROR_CANCELED for a call cancelled with @ref cancel() before it finished
@@ -317,6 +348,10 @@ public class ConnectClientStream {
 
         # Drain remaining messages
         readAll();
+        if (m_message_error) {
+            # nothing more is read of the answer
+            m_stream.cancel();
+        }
 
         if (m_cancelled && !m_error) {
             m_error = <ConnectErrorInfo>{
@@ -333,7 +368,8 @@ public class ConnectClientStream {
     }
 
     #! Reads the remaining messages of the server; an error is reported by finish()
-    /** @param arrived read only what has arrived already
+    /** @param arrived read only what has arrived already; a stream that has ended with an error is no answer of the
+        server, so that error is not reported then
     */
     private readAll(bool arrived = False) {
         try {
@@ -345,6 +381,10 @@ public class ConnectClientStream {
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
+            }
+            if (arrived && !m_reads_done
+                    && (ex.err == "CONNECT-STREAM-ERROR" || ex.err == "HTTPCLIENT-STREAM-CLOSED")) {
+                return;
             }
             m_reads_done = True;
             if (!m_error) {
@@ -441,27 +481,41 @@ public class ConnectClientStream {
     */
     private bool tryParseFrame(reference<auto> msg) {
         remove msg;
-        if (m_read_buf.size() < 5) {
+        try {
+            return parseFrame(\msg);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "THREAD-CANCELLED" && ex.err != "PROGRAM-INTERRUPTED") {
+                m_message_error = ex;
+            }
+            rethrow;
+        }
+    }
+
+    #! Parses a complete Connect frame from the read buffer; see @ref tryParseFrame()
+    private:internal bool parseFrame(reference<auto> msg) {
+        int available = m_read_buf.size() - m_read_pos - 5;
+        if (available < 0) {
             return False;
         }
-        int flags = m_read_buf[0];
-        int len = (m_read_buf[1] << 24) | (m_read_buf[2] << 16)
-            | (m_read_buf[3] << 8) | m_read_buf[4];
+        int flags = m_read_buf[m_read_pos];
+        int len = (m_read_buf[m_read_pos + 1] << 24) | (m_read_buf[m_read_pos + 2] << 16)
+            | (m_read_buf[m_read_pos + 3] << 8) | m_read_buf[m_read_pos + 4];
         if (m_max_message_size > 0 && len > m_max_message_size) {
             throw "CONNECT-MESSAGE-SIZE-ERROR",
                 sprintf("Connect frame payload size %d exceeds maximum %d bytes",
                     len, m_max_message_size);
         }
-        if (m_read_buf.size() < 5 + len) {
+        if (available < len) {
             return False;
         }
         # Extract the frame payload
-        binary payload = m_read_buf.substr(5, len);
-        # Remove consumed bytes from buffer
-        if (m_read_buf.size() > 5 + len) {
-            m_read_buf = m_read_buf.substr(5 + len);
+        binary payload = m_read_buf.substr(m_read_pos + 5, len);
+        # Skip the frame; the rest of the buffer is not copied for each frame
+        if (available > len) {
+            m_read_pos += 5 + len;
         } else {
             m_read_buf = binary();
+            m_read_pos = 0;
         }
 
         # Check for end-of-stream flag
@@ -476,12 +530,20 @@ public class ConnectClientStream {
 
         # Decompress if needed
         if ((flags & CONNECT_FLAG_COMPRESSED) && m_recv_encoding) {
-            payload = ConnectCompression::decompress(payload, m_recv_encoding);
-            if (m_max_message_size > 0 && payload.size() > m_max_message_size) {
-                throw "CONNECT-MESSAGE-SIZE-ERROR",
-                    sprintf("decompressed payload size %d exceeds maximum %d bytes",
-                        payload.size(), m_max_message_size);
+            int frame_limit = m_max_message_size;
+            if (m_max_decompressed_body_size > 0) {
+                int remaining = m_max_decompressed_body_size - m_decompressed_total;
+                if (remaining <= 0) {
+                    throw "CONNECT-MESSAGE-SIZE-ERROR",
+                        sprintf("cumulative decompressed body size exceeds maximum %d bytes",
+                            m_max_decompressed_body_size);
+                }
+                if (frame_limit <= 0 || remaining < frame_limit) {
+                    frame_limit = remaining;
+                }
             }
+            payload = ConnectCompression::decompress(payload, m_recv_encoding, frame_limit);
+            m_decompressed_total += payload.size();
         }
 
         # Regular data frame — deserialize with codec

@@ -8,6 +8,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
 %requires HttpServer
+%requires HttpClientIo
 %requires Logger
 %requires yaml
 %requires Connect
@@ -49,6 +50,13 @@ class GrpcRawClient inherits RawHttp2TestClient::RawHttp2Client {
 
 #! a handler that answers every request as a unary gRPC call that echoes its request
 class GrpcEchoHandler inherits Connect::ConnectHandler {
+    public {
+        #! the number of calls of the method
+        int calls = 0;
+        #! if the adapter gets this handler
+        bool give_handler = True;
+    }
+
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
         return Connect::GrpcProtocolAdapter::handleGrpcRequest(s, cx, hdr, body,
@@ -56,9 +64,15 @@ class GrpcEchoHandler inherits Connect::ConnectHandler {
                 "service": "Test",
                 "method": "Echo",
                 "path": "/Test/Echo",
-                "handler": auto sub (auto request, hash<auto> metadata) { return request; },
+                "handler": auto sub (auto request, hash<auto> metadata) {
+                    ++calls;
+                    if (request.fail) {
+                        throw "CONNECT-MESSAGE-SIZE-ERROR", "raised by the method";
+                    }
+                    return request;
+                },
                 "rpc_type": Connect::CONNECT_RPC_UNARY,
-            }, new Connect::JsonConnectCodec(), NOTHING, self);
+            }, new Connect::JsonConnectCodec(), NOTHING, give_handler ? self : NOTHING);
     }
 }
 %endif
@@ -73,15 +87,15 @@ class ConnectGrpcTest inherits QUnit::Test {
         addTestCase("grpc error code mapping", \testGrpcErrorCodeMapping());
         addTestCase("grpc content types", \testGrpcContentTypes());
 
-        # grpc-dependent tests
-%ifndef NoGrpc
+        # tests that need the grpc module; they are skipped without it, so that the number of cases is always the same
         addTestCase("protobuf codec", \testProtobufCodec());
         addTestCase("grpc-web status message", \testGrpcWebStatusMessage());
         addTestCase("grpc-web platform credential header fields (qore#8946)", \testGrpcWebPlatformHeaders());
         addTestCase("grpc-web request that cannot be decoded", \testGrpcWebBadRequest());
+        addTestCase("grpc-web request message size", \testGrpcWebMessageSize());
+        addTestCase("grpc request message size", \testGrpcMessageSize());
         addTestCase("a gRPC response that the client does not take is bounded by the minimum send rate (qore#7280)",
             \testGrpcSendMinRate());
-%endif
         set_return_value(main());
     }
 
@@ -365,6 +379,143 @@ class ConnectGrpcTest inherits QUnit::Test {
         assertEq("grpc-status: 13", trailers[0]);
         assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
         assertEq(0, calls);
+
+        # a body that is too short for the header of a message; the string "0" is false as a boolean value
+        foreach data body in (<00>, <00000000>, "0") {
+            resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+                {"content-type": "application/grpc-web+json"}, body, mi, new JsonConnectCodec());
+            trailers = ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+            assertEq("grpc-status: 13", trailers[0], sprintf("a body of %d bytes", body.size()));
+            assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
+        }
+        assertEq(0, calls);
+        # an empty body is a request without a message
+        resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+            {"content-type": "application/grpc-web+json"}, binary(), mi, new JsonConnectCodec());
+        assertEq("grpc-status: 0", ConnectGrpcTest::getGrpcWebTrailers(resp.body)[0], "an empty body");
+        assertEq(1, calls);
+    }
+
+    #! returns the framed message {"a": "x..."} with a payload of the given size
+    static binary getSizedMessage(int size) {
+        AbstractConnectCodec codec = new JsonConnectCodec();
+        binary rv = codec.serialize({"a": strmul("x", size - codec.serialize({"a": ""}).size())});
+        return Connect::ConnectHelper::frameMessage(rv);
+    }
+
+    #! a gRPC-Web request message is limited to the maximum message size of the handler
+    testGrpcWebMessageSize() {
+        int calls = 0;
+        hash<ConnectServerMethodInfo> mi = ConnectGrpcTest::getMethodInfo(auto sub (auto request, hash<auto> md) {
+            ++calls;
+            return {"size": request.a.size()};
+        });
+        GrpcEchoHandler handler();
+        handler.setMaxMessageSize(100);
+        code call = list<string> sub (binary body, hash<ConnectServerMethodInfo> info, *Connect::ConnectHandler h) {
+            hash<HttpResponseInfo> resp = Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {},
+                {"content-type": "application/grpc-web+json"}, body, info, new JsonConnectCodec(), NOTHING, h);
+            assertEq(200, resp.code);
+            return ConnectGrpcTest::getGrpcWebTrailers(resp.body);
+        };
+
+        assertEq(105, ConnectGrpcTest::getSizedMessage(100).size(), "the size of the framed message");
+        assertEq("grpc-status: 0", call(ConnectGrpcTest::getSizedMessage(100), mi, handler)[0], "at the limit");
+        assertEq(1, calls);
+        list<string> trailers = call(ConnectGrpcTest::getSizedMessage(101), mi, handler);
+        assertEq("grpc-status: 8", trailers[0], "one byte above the limit");
+        assertRegex("^grpc-message: CONNECT-MESSAGE-SIZE-ERROR: ", trailers[1]);
+        assertEq(1, calls, "the method is not called");
+
+        # a length field larger than the data: below the limit, and above it
+        trailers = call(<000000006401>, mi, handler);
+        assertEq("grpc-status: 13", trailers[0], "more bytes declared than given");
+        assertRegex("^grpc-message: CONNECT-FRAMING-ERROR: ", trailers[1]);
+        assertEq("grpc-status: 8", call(<00ffffffff01>, mi, handler)[0], "the declared size is above the limit");
+        assertEq(1, calls, "the method is not called");
+
+        # no limit: a handler without one, and no handler
+        assertEq("grpc-status: 0", call(ConnectGrpcTest::getSizedMessage(101), mi, NOTHING)[0], "no handler");
+        handler.setMaxMessageSize(0);
+        assertEq("grpc-status: 0", call(ConnectGrpcTest::getSizedMessage(101), mi, handler)[0], "no limit");
+        assertEq(3, calls);
+
+        # the same error raised by the method itself is an error of the method
+        handler.setMaxMessageSize(100);
+        mi.handler = auto sub (auto request, hash<auto> md) {
+            throw "CONNECT-MESSAGE-SIZE-ERROR", "raised by the method";
+        };
+        assertEq("grpc-status: 13", call(ConnectGrpcTest::getSizedMessage(100), mi, handler)[0],
+            "raised by the method");
+    }
+
+    #! a gRPC request message is limited to the maximum message size of the handler
+    testGrpcMessageSize() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelError())});
+        on_exit server.stop();
+        GrpcEchoHandler handler();
+        handler.setMaxMessageSize(100);
+        server.setDefaultHandler("grpc", handler);
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        code call = hash<auto> sub (binary body) {
+            hash<auto> resp = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port)).request("POST", "/Test/Echo",
+                {"content-type": "application/grpc+json", "te": "trailers"}, body);
+            assertEq(200, resp.status_code);
+            return resp;
+        };
+
+        binary msg = ConnectGrpcTest::getSizedMessage(100);
+        hash<auto> resp = call(msg);
+        assertEq("0", resp.trailers."grpc-status", "at the limit");
+        assertEq(msg, resp.body, "the message is echoed");
+        resp = call(ConnectGrpcTest::getSizedMessage(101));
+        assertEq("8", resp.trailers."grpc-status", "one byte above the limit");
+        assertRegex("^CONNECT-MESSAGE-SIZE-ERROR: ", resp.trailers."grpc-message");
+        assertEq(0, resp.body.size(), "no message");
+        # a length field larger than the data: below the limit, and above it
+        resp = call(<000000006401>);
+        assertEq("13", resp.trailers."grpc-status", "more bytes declared than given");
+        assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+        assertEq("8", call(<00ffffffff01>).trailers."grpc-status", "the declared size is above the limit");
+        assertEq(1, handler.calls, "the method is called only for the message at the limit");
+
+        # a body that is too short for the header of a message, and an empty one, which is a request without a message
+        foreach binary body in (<00>, <00000000>) {
+            resp = call(body);
+            assertEq("13", resp.trailers."grpc-status", sprintf("a body of %d bytes", body.size()));
+            assertRegex("^CONNECT-FRAMING-ERROR: ", resp.trailers."grpc-message");
+        }
+        assertEq(1, handler.calls, "the method is not called for them");
+        assertEq("0", call(binary()).trailers."grpc-status", "an empty body");
+        assertEq(2, handler.calls);
+
+        # the same error raised by the method itself is an error of the method
+        resp = call(Connect::ConnectHelper::frameMessage(new JsonConnectCodec().serialize({"fail": True})));
+        assertEq("13", resp.trailers."grpc-status", "raised by the method");
+        assertEq("CONNECT-MESSAGE-SIZE-ERROR: raised by the method", resp.trailers."grpc-message");
+        assertEq(3, handler.calls);
+
+        # no limit: a handler without one, and no handler
+        msg = ConnectGrpcTest::getSizedMessage(101);
+        handler.setMaxMessageSize(0);
+        assertEq("0", call(msg).trailers."grpc-status", "no limit");
+        handler.setMaxMessageSize(100);
+        handler.give_handler = False;
+        assertEq("0", call(msg).trailers."grpc-status", "no handler");
+        assertEq(5, handler.calls);
     }
 
     #! the data of a gRPC response on HTTP/2 is charged to a client that takes none of it, by the minimum send rate of
@@ -414,6 +565,39 @@ class ConnectGrpcTest inherits QUnit::Test {
         # and that its name is "proto"
         # (enhanced when grpc module becomes available)
         assertTrue(True, "grpc module loaded successfully");
+    }
+%else
+    #! Skips a case that needs the grpc module
+    private skipWithoutGrpc() {
+        testSkip("the grpc module is not available");
+    }
+
+    testProtobufCodec() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebStatusMessage() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebPlatformHeaders() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebBadRequest() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcWebMessageSize() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcMessageSize() {
+        skipWithoutGrpc();
+    }
+
+    testGrpcSendMinRate() {
+        skipWithoutGrpc();
     }
 %endif
 }

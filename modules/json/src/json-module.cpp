@@ -77,6 +77,7 @@ void json_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
    hashdeclJsonSchemaValidationError = init_hashdecl_JsonSchemaValidationError(JNS);
    hashdeclJsonSchemaValidationResult = init_hashdecl_JsonSchemaValidationResult(JNS);
    hashdeclCborParseOptions = init_hashdecl_CborParseOptions(JNS);
+   hashdeclCborParseStats = init_hashdecl_CborParseStats(JNS);
    JNS.addSystemClass(initJsonRpcClientClass(JNS));
    JNS.addSystemClass(initJsonSaxParserClass(JNS));
    JNS.addSystemClass(initJsonSchemaClass(JNS));

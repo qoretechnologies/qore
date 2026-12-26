@@ -120,13 +120,18 @@ public class GrpcProtocolAdapter {
         the minimum send rate of its listener (see @ref connect_send_min_rate) and the server's logger are read with
         @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess", as the context of a handler of restricted code
         has none of the server's code and objects, and the handler's code can change its values (qore#9161); without
-        it, from \a cx
+        it, from \a cx.  A request message is limited to the handler's maximum message size (see
+        @ref ConnectHandler::getMaxMessageSize()), which is @ref CONNECT_DEFAULT_MAX_MESSAGE_SIZE unless the handler
+        sets another one; without a handler a message has no limit of its own
 
         @return an HttpResponseInfo hash
 
         @note an error in the handler, and a request body that cannot be unframed or decoded, are answered with
-        \c grpc-status 13 (\c INTERNAL), as the gRPC protocol does for an error parsing a request; the
-        \c grpc-message trailer holds the error, percent-encoded (see @ref encodeGrpcMessage())
+        \c grpc-status 13 (\c INTERNAL), as the gRPC protocol does for an error parsing a request, and a message
+        larger than the handler's maximum with \c grpc-status 8 (\c RESOURCE_EXHAUSTED); the \c grpc-message
+        trailer holds the error, percent-encoded (see @ref encodeGrpcMessage())
+
+        @since Connect 1.14 a request message is limited to the maximum message size of the handler
     */
     static hash<HttpResponseInfo> handleGrpcRequest(Socket s, hash<auto> cx,
             hash<auto> hdr, *data body, hash<ConnectServerMethodInfo> method_info,
@@ -167,14 +172,17 @@ public class GrpcProtocolAdapter {
         auto response;
         int grpc_status = 0;
         string grpc_message = "OK";
+        bool decoded = False;
         try {
-            auto request = GrpcProtocolAdapter::decodeRequest(body, codec);
+            auto request = GrpcProtocolAdapter::decodeRequest(body, codec, handler ? handler.getMaxMessageSize() : 0);
+            decoded = True;
             response = method_info.handler(request, metadata);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
             }
-            grpc_status = 13;  # INTERNAL
+            # RESOURCE_EXHAUSTED for a request message above the maximum size, otherwise INTERNAL
+            grpc_status = !decoded && ex.err == "CONNECT-MESSAGE-SIZE-ERROR" ? 8 : 13;
             grpc_message = sprintf("%s: %s", ex.err, ex.desc);
         }
 
@@ -244,16 +252,22 @@ public class GrpcProtocolAdapter {
         @param filter_options the options of the request filter of the handler that dispatches the request, such as
         its \c platform_headers (see @ref HttpServer::AbstractStreamRequest::filterRequest()): the metadata of a
         method of restricted code is filtered with them; none by default (qore#8946)
+        @param handler the handler that serves the request: a request message is limited to its maximum message size
+        (see @ref ConnectHandler::getMaxMessageSize()), which is @ref CONNECT_DEFAULT_MAX_MESSAGE_SIZE unless the
+        handler sets another one; without it, a message has no limit of its own
 
         @return an HttpResponseInfo hash
 
         @note an error in the handler, and a request body that cannot be unframed or decoded, are answered with
-        \c grpc-status 13 (\c INTERNAL) in the trailer frame; the \c grpc-message trailer holds the error,
-        percent-encoded (see @ref encodeGrpcMessage())
+        \c grpc-status 13 (\c INTERNAL) in the trailer frame, and a message larger than the handler's maximum with
+        \c grpc-status 8 (\c RESOURCE_EXHAUSTED); the \c grpc-message trailer holds the error, percent-encoded
+        (see @ref encodeGrpcMessage())
+
+        @since Connect 1.14 the argument \a handler
     */
     static hash<HttpResponseInfo> handleGrpcWebRequest(Socket s, hash<auto> cx,
             hash<auto> hdr, *data body, hash<ConnectServerMethodInfo> method_info,
-            AbstractConnectCodec codec, *hash<HttpRequestFilterOptions> filter_options) {
+            AbstractConnectCodec codec, *hash<HttpRequestFilterOptions> filter_options, *ConnectHandler handler) {
         # Extract metadata: restricted code gets it without the credentials of the request (qore#7303)
         hash<auto> metadata();
         map metadata{$1.key} = $1.value,
@@ -267,14 +281,17 @@ public class GrpcProtocolAdapter {
         auto response;
         int grpc_status = 0;
         string grpc_message = "OK";
+        bool decoded = False;
         try {
-            auto request = GrpcProtocolAdapter::decodeRequest(body, codec);
+            auto request = GrpcProtocolAdapter::decodeRequest(body, codec, handler ? handler.getMaxMessageSize() : 0);
+            decoded = True;
             response = method_info.handler(request, metadata);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
             }
-            grpc_status = 13;  # INTERNAL
+            # RESOURCE_EXHAUSTED for a request message above the maximum size, otherwise INTERNAL
+            grpc_status = !decoded && ex.err == "CONNECT-MESSAGE-SIZE-ERROR" ? 8 : 13;
             grpc_message = sprintf("%s: %s", ex.err, ex.desc);
         }
 
@@ -346,20 +363,20 @@ string value = GrpcProtocolAdapter::encodeGrpcMessage("deadline exceeded\nafter 
     #! Returns the request message decoded from a gRPC request body
     /** @param body the request body: one envelope-framed message, or no body for an empty request
         @param codec the codec of the request
+        @param max_message_size the maximum size of the message in bytes; 0 means no limit
 
         @return the decoded request, or no value for a request without a message
 
         @throw CONNECT-FRAMING-ERROR the body is not a framed message
+        @throw CONNECT-MESSAGE-SIZE-ERROR the message is larger than \a max_message_size
     */
-    private static auto decodeRequest(*data body, AbstractConnectCodec codec) {
-        if (!body) {
+    private static auto decodeRequest(*data body, AbstractConnectCodec codec, int max_message_size = 0) {
+        if (!body.size()) {
             return;
         }
+        # a body that is too short for the header of a message is refused with CONNECT-FRAMING-ERROR
         binary body_bin = body.typeCode() == NT_BINARY ? body : binary(body);
-        if (body_bin.size() < 5) {
-            return;
-        }
-        hash<ConnectFrameInfo> frame = ConnectHelper::unframeMessage(body_bin);
+        hash<ConnectFrameInfo> frame = ConnectHelper::unframeMessage(body_bin, max_message_size);
         return codec.deserialize(frame.data);
     }
 }

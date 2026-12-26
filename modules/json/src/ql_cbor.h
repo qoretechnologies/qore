@@ -30,7 +30,9 @@
 DLLLOCAL void init_cbor_functions(QoreNamespace& ns);
 DLLLOCAL void init_cbor_constants(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_CborParseOptions(QoreNamespace& ns);
+DLLLOCAL TypedHashDecl* init_hashdecl_CborParseStats(QoreNamespace& ns);
 DLLLOCAL extern const TypedHashDecl* hashdeclCborParseOptions;
+DLLLOCAL extern const TypedHashDecl* hashdeclCborParseStats;
 
 #ifdef DEBUG
 DLLLOCAL void qore_cbor_dbg_set_skip_precheck(bool skip);
