@@ -361,7 +361,7 @@ public class QoreDataType inherits AbstractDataProviderType {
             }
         }
         try {
-            value = type.acceptsValue(value);
+            value = Priv::assign_type_value(type, value);
         } catch (hash<ExceptionInfo> ex) {
             # the only thing checked here is the value given by the caller, so this is a refused value and not a type
             # error in the code; see AbstractDataProviderType::getValueErrorCode()
@@ -594,6 +594,77 @@ public class QoreDataType inherits AbstractDataProviderType {
 
 # Private namespace
 namespace Priv {
+#! Returns the value as the Qore type converts it
+/** For code that a sandbox governs, the value is given to the type in a variable with a type of its own, so that the
+    call is resolved when this code is parsed.  A call that is resolved at run time, as with a value of any type or
+    for a type that may be missing, is checked with the restrictions of the calling code as well, so it is refused if
+    that code is sandboxed and cannot use reflection (qore#9939).
+
+    @param type the type
+    @param value the value to assign to the type
+
+    @return the value to be assigned; can be converted by the type
+
+    @throw RUNTIME-TYPE-ERROR value cannot be assigned to type
+*/
+auto sub assign_type_value(Type type, auto value) {
+    if (!SandboxManager::isSandboxed()) {
+        return type.acceptsValue(value);
+    }
+    # first, and with a function: the class of an object can have methods with the names of those used below
+    if (Qore::type(value) == Type::Object) {
+        object v = value;
+        return type.acceptsValue(v);
+    }
+    # an enum value would lose its type in a variable of its base type
+    switch (value.isEnum() ? NT_ALL : value.typeCode()) {
+        case NT_STRING: {
+            string v = value;
+            return type.acceptsValue(v);
+        }
+        case NT_INT: {
+            int v = value;
+            return type.acceptsValue(v);
+        }
+        case NT_BOOLEAN: {
+            bool v = value;
+            return type.acceptsValue(v);
+        }
+        case NT_FLOAT: {
+            float v = value;
+            return type.acceptsValue(v);
+        }
+        case NT_NUMBER: {
+            number v = value;
+            return type.acceptsValue(v);
+        }
+        case NT_DATE: {
+            date v = value;
+            return type.acceptsValue(v);
+        }
+        case NT_BINARY: {
+            binary v = value;
+            return type.acceptsValue(v);
+        }
+        case NT_HASH: {
+            hash<auto> v = value;
+            return type.acceptsValue(v);
+        }
+        case NT_LIST: {
+            list<auto> v = value;
+            return type.acceptsValue(v);
+        }
+        case NT_NOTHING: {
+            nothing v = value;
+            return type.acceptsValue(v);
+        }
+        case NT_NULL:
+            return type.acceptsValue(NULL);
+    }
+    # enum values and code have no single type that a variable can declare
+    return type.acceptsValue(value);
+}
+
 # checks the text that a soft numeric or date type converts, so that text that is no number or date is refused
 # instead of becoming a zero value
 class DataProviderSoftText {

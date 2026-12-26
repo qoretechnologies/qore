@@ -34,7 +34,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.22";
+    version = "1.23";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -334,6 +334,13 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_23 Version 1.23
+    - the listener of an HTTP/2 or HTTP/3 stream (see
+      @ref HttpClientIo::HttpClientConnectionView::registerStreamListener()
+      "HttpClientConnectionView::registerStreamListener()") can register a listener when it is called; it is called
+      for one notification at a time, and again if more data arrived during the call; the listener is released when its
+      stream handle is destroyed
 
     @subsection httpclientio_v1_22 Version 1.22
     - @ref HttpClientIo::HttpClientStreamHandle::getTrailers() "HttpClientStreamHandle::getTrailers()" also returns the

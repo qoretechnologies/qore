@@ -214,7 +214,9 @@ entry data-only qlib/AzureAuth.qm clearTokenCache
 entry data-only qlib/AzureAuth.qm invalidateClientCredentialsToken
 entry data-only qlib/AzureAuth.qm invalidateManagedIdentityToken
 entry never-handed-out+code qlib/BgeM3FastApiDataProvider/BgeM3FastApiDataProvider.qc BgeM3FastApiDataProvider::registerChild
+entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/CdsRestDataProvider/BcRestDataProvider.qc BcRestDataProvider::registerChild
+entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/CdsRestDataProvider/CdsRestDataProvider.qc CdsRestDataProvider::registerChild
 entry never-handed-out+code qlib/CohereDataProvider/CohereDataProvider.qc CohereDataProvider::registerChild
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
@@ -567,12 +569,15 @@ entry frozen-on-publish qlib/DataProvider/QoreDataField.qc QoreDataField::update
 entry frozen-on-publish qlib/DataProvider/QoreUnionDataType.qc QoreUnionDataType::setUnionTypes data-provider-types  # stores no object itself: changes a type that the registry holds, which refuses the change once it is published (frozen), and freezes what is added to a shared type (freezeHeld(); qore#6947)
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::add  # records no rollback closure for restricted or sandboxed code: the closures of its thread, not a registry (qore#9062)
 gate - qlib/DataProvider/ImplicitModuleTransaction.qc ImplicitModuleTransaction::checkCaller  # refuses sandboxed callers savepoint(), commit() and rollback(): the closures of their thread, not a registry (qore#9062)
+gate - qlib/DataProvider/QoreDataType.qc assign_type_value  # decides only how the call of the type is resolved
 entry never-handed-out+code qlib/DataProvider/WebhookSupport.qc DataProviderWebhook::registerWebhookApis
 gate - qlib/DataProviderML/QoreOnnxModelProcessor.qc QoreOnnxModelProcessor::bindIoOutputsUnlocked
-gate - qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::checkRawSqlAllowed
+gate - qlib/DbDataProvider/DbDataProvider.qc DbDataProvider::getRecordTypeFromDescribeHash
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setDatasourceLookup
 entry never-handed-out+code qlib/DbDataProvider/DbDataProviderBase.qc DbDataProviderBase::setTableLookup
+gate - qlib/DbDataProvider/DbViewDataProvider.qc DbMaterializedViewDataProvider::getRequestTypeImpl
 entry never-handed-out+code qlib/DeepSeekDataProvider/DeepSeekDataProvider.qc DeepSeekDataProvider::registerChild
+entry never-handed-out+code qlib/DiscordDataProvider/DiscordDataProvider.qc DiscordDataProvider::deregisterChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordDataProvider.qc DiscordDataProvider::registerChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordGuildDataProvider.qc DiscordGuildDataProvider::deregisterChild
 entry never-handed-out+code qlib/DiscordDataProvider/DiscordGuildDataProvider.qc DiscordGuildDataProvider::registerChild
@@ -825,6 +830,7 @@ getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTran
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
+gate - qlib/RestClient.qm RestClient::checkNewCopy  # accepts only a new copy from a class of a sandboxed Program
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::copy  # the code that makes the copy is its owner (qore#9899)
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::getOwner  # whether what an object makes for a caller is its creator's (qore#9899)
@@ -859,6 +865,7 @@ getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator
 getter frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::getTypeForReference rest-schema-types
 entry frozen-on-publish qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runLockedTypeBuild rest-schema-types
 entry never-handed-out+code qlib/SGLangDataProvider/SGLangDataProvider.qc SGLangDataProvider::registerChild
+entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::deregisterChild
 entry never-handed-out+code qlib/SalesforceRestDataProvider/SalesforceRestDataProvider.qc SalesforceRestDataProvider::registerChild
 gate - qlib/SandboxPublication.qm SandboxPublication::explainRefusal
 gate - qlib/Schema/SchemaAccessCheck.qc SchemaAccessCheck::effectiveAccessLevel  # the access level of a schema operation for restricted callers (qore#9216)

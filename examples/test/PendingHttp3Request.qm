@@ -87,6 +87,11 @@ public class PendingRequest {
         mgrs[0].closeAll();
     }
 
+    #! closes the server's socket: the next step of the operation fails
+    closeSocket() {
+        udp.close();
+    }
+
     #! runs the steps of the operation until \a stop returns True
     run(code<bool()> stop) {
         int deadline = clock_get_monotonic_us() + 60000000;

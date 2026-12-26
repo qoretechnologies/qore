@@ -595,9 +595,15 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     /** Calendar and Gmail use the versioned documents shipped with this module. Other APIs use live discovery
         only outside static metadata collection; unversioned runtime cache entries cannot qualify an index.
 
+        Live discovery uses HTTPS only, as a document decides which requests are made with the login of a connection:
+        an HTTP address of a document, and an answer that came through a redirect to an HTTP address, are refused, also
+        if a later redirect leads to an HTTPS address again.
+
         @param api Google API name
         @return the complete Discovery document
         @throw GOOGLE-SCHEMA-UNAVAILABLE no pinned document exists during static metadata collection
+        @throw GOOGLE-SCHEMA-INSECURE the document, or the list of APIs with its address, did not come over HTTPS all the
+        way; the error does not give the address
         @par Example
         @code{.py}
 hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
@@ -617,22 +623,27 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         }
 
         string disc_url = GoogleDataProviderBase::getUrlForApi(api);
+        GoogleDataProviderBase::checkHttps(api, disc_url);
         hash<UrlInfo> url_info = parse_url(disc_url);
-        # the Discovery service's TLS certificate and host name are verified with the system's CA certificates
+        # the Discovery service's TLS certificate and host name are verified with the system's CA certificates in every
+        # process-wide TLS verification mode, as the answer is kept for the process
         # tls-options: none - the Discovery service, verified with the system's CAs
         RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-            "url": sprintf("%s://%s", url_info.protocol, format_url_host(url_info.host)),
+            "url": sprintf("%s://%s%s", url_info.protocol, format_url_host(url_info.host),
+                exists url_info.port ? sprintf(":%d", url_info.port) : ""),
             "timeout": InitTimeout,
             "connect_timeout": InitTimeout,
-        }));
+        }, NOTHING, True));
 
         # otherwise load it
-        hash<auto> api_info;
+        hash<auto> response;
         {
             on_error rethrow $1.err, sprintf("%s (url: %y)", $1.desc, disc_url);
-            api_info = rest.restGet(url_info.path).body;
+            response = rest.restGet(url_info.path);
         }
+        GoogleDataProviderBase::checkHttps(api, response.effective_url, response.redirects);
+        hash<auto> api_info = response.body;
 
         # Another caller may have completed discovery while this request was in flight. Keep the first
         # published document, so its already-resolved types and request paths retain the same revision.
@@ -814,7 +825,6 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         return rv;
     }
 
-    #! Returns the URL for the given API
     #! Marks the data types in a value of the caches as shared by every Program (qore#6843, qore#6863)
     /** The types are built in the call of the caller that needs them first, which can be sandboxed; see
         DataProvider::AbstractDataProviderType::freeze()
@@ -837,6 +847,29 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         }
     }
 
+    #! Refuses an answer of the Discovery service that did not come over HTTPS all the way
+    /** @param api the Google API name
+        @param url the last address of the answer, or the address of a request
+        @param redirects the redirects followed
+
+        @throw GOOGLE-SCHEMA-INSECURE an address on the way is not an HTTPS URL
+    */
+    private:internal static checkHttps(string api, *string url, *list<auto> redirects) {
+        if (!FileLocationHandler::isHttpsOnly(url, redirects)) {
+            # the error does not give the address: a server on the way chose it, and it can have a login or a token
+            throw "GOOGLE-SCHEMA-INSECURE", sprintf("the Discovery document of Google API %y is refused: an address on "
+                "the way to it is not an HTTPS URL", api);
+        }
+    }
+
+    #! Returns the URL for the given API
+    /** @param api the Google API name
+
+        @return the URL of the Discovery document
+
+        @throw GOOGLE-SCHEMA-UNAVAILABLE live discovery is disabled during static metadata collection
+        @throw GOOGLE-SCHEMA-INSECURE the list of APIs did not come over HTTPS all the way
+    */
     static string getUrlForApi(string api) {
         if (DataProviderStaticMetadataHelper::get()) {
             throw "GOOGLE-SCHEMA-UNAVAILABLE", sprintf("live Discovery URL lookup for Google API %y is disabled "
@@ -848,17 +881,20 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         }
 
         hash<UrlInfo> url_info = parse_url(DiscoveryUrlBase);
-        # the Discovery service's TLS certificate and host name are verified with the system's CA certificates
+        # the Discovery service's TLS certificate and host name are verified with the system's CA certificates in every
+        # process-wide TLS verification mode, as the answer is kept for the process
         # tls-options: none - the Discovery service, verified with the system's CAs
         RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-            "url": sprintf("%s://%s", url_info.protocol, format_url_host(url_info.host)),
+            "url": sprintf("%s://%s%s", url_info.protocol, format_url_host(url_info.host),
+                exists url_info.port ? sprintf(":%d", url_info.port) : ""),
             "timeout": InitTimeout,
             "connect_timeout": InitTimeout,
-        }));
+        }, NOTHING, True));
         # the API name is a query parameter value (qore#6863)
-        string discovered_url = rest.restGet(url_info.path + sprintf("?name=%s", encode_url(api, True)))
-            .body.items[0].discoveryRestUrl;
+        hash<auto> response = rest.restGet(url_info.path + sprintf("?name=%s", encode_url(api, True)));
+        GoogleDataProviderBase::checkHttps(api, response.effective_url, response.redirects);
+        string discovered_url = response.body.items[0].discoveryRestUrl;
         AutoLock al(m);
         return api_map{api} ?? (api_map{api} = discovered_url);
     }

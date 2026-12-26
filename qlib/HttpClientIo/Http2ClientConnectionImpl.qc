@@ -284,7 +284,7 @@ public class Http2ClientConnection inherits HttpClientConnection {
         }
     }
 
-    #! Releases the records that the session of the connection keeps for a stream that the caller is done with
+    #! Releases the listener of a stream that the caller is done with, and the records that the session keeps for it
     /** Called by the stream handle when it is destroyed; see
         @ref Qore::Http2ClientPollOperationBase::releaseStream() "Http2ClientPollOperationBase::releaseStream()"
 
@@ -293,6 +293,8 @@ public class Http2ClientConnection inherits HttpClientConnection {
         @since HttpClientIo 1.0
     */
     releaseStream(int stream_id) {
+        # also if the release raises an exception
+        on_exit poll_op.removeStreamListener(stream_id);
         poll_op.releaseStream(stream_id);
     }
 
@@ -360,7 +362,8 @@ public class Http2ClientConnection inherits HttpClientConnection {
 
     #! Registers a listener to be notified when stream data arrives
     /** @param stream_id the HTTP/2 stream ID
-        @param listener an object with a notifyIo() method
+        @param listener an object with a notifyIo() method; see
+        @ref HttpClientConnectionView::registerStreamListener()
     */
     registerStreamListener(int stream_id, object listener) {
         poll_op.registerStreamListener(stream_id, listener);

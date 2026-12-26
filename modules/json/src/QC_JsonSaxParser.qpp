@@ -119,7 +119,7 @@ private:
 };
 
 /** @cond INTERNAL */
-JsonSaxParser::JsonSaxParser(ExceptionSink* xsink) {
+JsonSaxParser::JsonSaxParser(int max_depth) : max_depth(max_depth) {
 }
 
 JsonSaxParser::~JsonSaxParser() {
@@ -142,17 +142,12 @@ void JsonSaxParser::raiseParseError(ParseState& state, const char* fmt, ...) {
     state.xsink->raiseException("JSON-SAX-PARSE-ERROR", desc.release());
 }
 
-bool JsonSaxParser::checkSandboxLimits(ParseState& state) {
-    // Fast path: no sandbox = no restrictions
-    if (!state.smh) {
-        return true;
-    }
-
-    // Check depth limit (allow up to JSON_MAX_NESTING_DEPTH, reject anything above)
-    if (state.depth > JSON_MAX_NESTING_DEPTH) {
-        raiseParseError(state,
-            "maximum nesting depth (%d) exceeded at line %d, column %d",
-            JSON_MAX_NESTING_DEPTH, state.line_number, state.column);
+bool JsonSaxParser::checkDepth(ParseState& state) {
+    const QoreSandboxManager* sm = state.smh.get();
+    int limit = json_get_nesting_limit(max_depth, sm);
+    if (state.depth > limit) {
+        raiseParseError(state, "maximum nesting depth (%d) exceeded at line %d, column %d; %s", limit,
+            state.line_number, state.column, json_get_nesting_hint(limit, sm));
         return false;
     }
     return true;
@@ -545,8 +540,7 @@ bool JsonSaxParser::parseObject(ParseState& state) {
     get(state);
     state.depth++;
 
-    // Check sandbox depth limit
-    if (!checkSandboxLimits(state)) {
+    if (!checkDepth(state)) {
         return false;
     }
 
@@ -639,8 +633,7 @@ bool JsonSaxParser::parseArray(ParseState& state) {
     get(state);
     state.depth++;
 
-    // Check sandbox depth limit
-    if (!checkSandboxLimits(state)) {
+    if (!checkDepth(state)) {
         return false;
     }
 
@@ -961,10 +954,32 @@ const JsonSaxNull = JSON_SAX_NULL;
 qclass JsonSaxParser [arg=JsonSaxParser* parser; ns=Qore::Json];
 
 //! Creates a new JsonSaxParser object
-/**
+/** Objects and arrays may be nested up to 256 levels deep.
  */
 JsonSaxParser::constructor() {
-    self->setPrivate(CID_JSONSAXPARSER, new JsonSaxParser(xsink));
+    self->setPrivate(CID_JSONSAXPARSER, new JsonSaxParser);
+}
+
+//! Creates a new JsonSaxParser object with the given options
+/** @par Example:
+    @code{.py}
+    JsonSaxParser parser({"max_depth": 400});
+    @endcode
+
+    @param options a hash of options:
+    - \c max_depth: (int, default 256) how many levels deep objects and arrays may be nested; in a sandbox, at most
+      256 levels are allowed, and a greater value has the same effect as 256
+
+    @throw JSON-SAX-PARSE-ERROR an unknown option, or a value of an option that is not valid
+
+    @since json 3.0
+ */
+JsonSaxParser::constructor(hash<auto> options) {
+    int max_depth = JSON_MAX_NESTING_DEPTH;
+    if (json_get_parse_options(options, "JSON-SAX-PARSE-ERROR", max_depth, xsink)) {
+        return;
+    }
+    self->setPrivate(CID_JSONSAXPARSER, new JsonSaxParser(max_depth));
 }
 
 //! Parses a JSON string with SAX-style event callbacks

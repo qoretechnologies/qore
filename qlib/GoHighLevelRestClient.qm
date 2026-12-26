@@ -36,7 +36,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module GoHighLevelRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling GoHighLevel REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -87,6 +87,11 @@ printf("Calendars: %y\n", result.body.calendars);
 
     @section gohighlevelrestclientrelnotes Release Notes
 
+    @subsection gohighlevelrestclientv1_2 GoHighLevelRestClient v1.2
+    - the \c "locationId" value of an OAuth2 login response is validated in every code path; a value with any
+      character other than an ASCII letter, digit, \c "_" or \c "-" is refused with a \c GOHIGHLEVEL-LOCATION-ERROR
+      exception (see @ref GoHighLevelRestClient::GoHighLevelRestClientBase::checkLocationId() "checkLocationId()")
+
     @subsection gohighlevelrestclientv1_1 GoHighLevelRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
       callback; requires RestClient 2.12 (see @ref sandbox_lent_ownership)
@@ -100,6 +105,22 @@ public namespace GoHighLevelRestClient {
 
 #! Common base class for GoHighLevelRestClient functionality
 public class GoHighLevelRestClientBase {
+    #! Checks the \c locationId value of an OAuth2 login response
+    /** @param h the response
+
+        @throw GOHIGHLEVEL-LOCATION-ERROR the value has a character that is not an ASCII letter or digit, \c "_" or
+        \c "-"
+
+        @since %GoHighLevelRestClient 1.2
+    */
+    static checkLocationId(hash<auto> h) {
+        # \z: "$" would also match before a final newline
+        if (h.locationId.val() && (h.locationId.typeCode() != NT_STRING || h.locationId !~ /^[A-Za-z0-9_-]+\z/)) {
+            throw "GOHIGHLEVEL-LOCATION-ERROR", "the \"locationId\" value of the login response is invalid: a location "
+                "ID has only ASCII letters, digits, \"_\" and \"-\"";
+        }
+    }
+
     public {
         #! Default GoHighLevel API URL
         const DefaultUrl = "https://services.leadconnectorhq.com";
@@ -323,6 +344,7 @@ GoHighLevelRestClient ghl({
         The token response includes: locationId, companyId, userType, userId.
     */
     private setOAuth2LoginInfo(hash<auto> h) {
+        GoHighLevelRestClientBase::checkLocationId(h);
         RestClient::setOAuth2LoginInfo(h);
         if (h.locationId && h.locationId != location_id) {
             location_id = h.locationId;
@@ -334,6 +356,7 @@ GoHighLevelRestClient ghl({
     /** Persists the locationId back to the connection options so it survives restarts.
     */
     private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h, *bool refresh) {
+        GoHighLevelRestClientBase::checkLocationId(h);
         *hash<auto> new_opts = RestClient::getUpdateOptionsAfterLogin(h, refresh);
         if (h.locationId) {
             if (h.locationId != location_id) {
@@ -544,6 +567,7 @@ public class GoHighLevelRestConnection inherits RestClient::RestConnection {
         as the \c location_id connection option.
     */
     private *hash<auto> processOAuth2TokenResponseImpl(hash<auto> resp) {
+        GoHighLevelRestClientBase::checkLocationId(resp);
         *hash<auto> new_opts = RestConnection::processOAuth2TokenResponseImpl(resp);
         if (resp.locationId && resp.locationId != real_opts.location_id) {
             new_opts.location_id = resp.locationId;
@@ -650,6 +674,7 @@ public class GoHighLevelRestClientIo inherits RestClientIo::RestClientIo, GoHigh
     /** Extracts \c locationId from the GoHighLevel OAuth2 token response.
     */
     private setOAuth2LoginInfo(hash<auto> h) {
+        GoHighLevelRestClientBase::checkLocationId(h);
         RestClientIo::setOAuth2LoginInfo(h);
         if (h.locationId && h.locationId != location_id) {
             location_id = h.locationId;
@@ -662,6 +687,7 @@ public class GoHighLevelRestClientIo inherits RestClientIo::RestClientIo, GoHigh
     /** Persists the \c locationId back to the connection options so it survives restarts.
     */
     private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
+        GoHighLevelRestClientBase::checkLocationId(h);
         *hash<auto> new_opts = RestClientIo::getUpdateOptionsAfterLogin(h);
         if (h.locationId && h.locationId != location_id) {
             new_opts.location_id = h.locationId;

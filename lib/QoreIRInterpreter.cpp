@@ -14037,15 +14037,18 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
         return -1;
     } else {
         size_t offset = static_cast<size_t>(offset_val.getAsBigInt());
+        // a length or substitution without a value is not one that is not given (qore#9944)
+        const bool has_length = path_inst->hasTernaryLength(length_val);
+        const bool has_substitution = path_inst->hasTernarySubstitution(replacement_val);
         if (path_inst->ternary_op == LVTernaryOp::Splice) {
             if (vt == NT_LIST) {
                 QoreListNode* vl = lvh.getValue().get<QoreListNode>();
                 try {
-                    if (length_val.isNothing() && replacement_val.isNothing()) {
+                    if (!has_length && !has_substitution) {
                         removed_list = vl->splice(offset);
                     } else {
                         size_t length = static_cast<size_t>(length_val.getAsBigInt());
-                        if (replacement_val.isNothing()) {
+                        if (!has_substitution) {
                             removed_list = vl->splice(offset, length);
                         } else {
                             QoreListNode* removed;
@@ -14067,11 +14070,11 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
             } else if (vt == NT_STRING) {
                 // note: safe; lvh.ensureUnique() above materializes any inline short string
                 QoreStringNode* vs = lvh.getValue().get<QoreStringNode>();
-                if (length_val.isNothing() && replacement_val.isNothing()) {
+                if (!has_length && !has_substitution) {
                     vs->splice(offset, xsink);
                 } else {
                     size_t length = static_cast<size_t>(length_val.getAsBigInt());
-                    if (replacement_val.isNothing()) {
+                    if (!has_substitution) {
                         vs->splice(offset, length, xsink);
                     } else {
                         vs->splice(offset, length, replacement_val, xsink);
@@ -14079,11 +14082,11 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
                 }
             } else { // NT_BINARY
                 BinaryNode* b = lvh.getValue().get<BinaryNode>();
-                if (length_val.isNothing() && replacement_val.isNothing()) {
+                if (!has_length && !has_substitution) {
                     b->splice(offset, b->size());
                 } else {
                     size_t length = static_cast<size_t>(length_val.getAsBigInt());
-                    if (replacement_val.isNothing()) {
+                    if (!has_substitution) {
                         b->splice(offset, length);
                     } else {
                         if (replacement_val.getType() == NT_BINARY) {
@@ -14107,11 +14110,11 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
             if (vt == NT_LIST) {
                 QoreListNode* vl = lvh.getValue().get<QoreListNode>();
                 try {
-                    if (length_val.isNothing() && replacement_val.isNothing()) {
+                    if (!has_length && !has_substitution) {
                         res = vl->extract(offset);
                     } else {
                         size_t length = static_cast<size_t>(length_val.getAsBigInt());
-                        if (replacement_val.isNothing()) {
+                        if (!has_substitution) {
                             res = vl->extract(offset, length);
                         } else {
                             QoreListNode* extracted;
@@ -14132,11 +14135,11 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
                 // note: safe; lvh.ensureUnique() above materializes any inline
                 // short string
                 QoreStringNode* vs = lvh.getValue().get<QoreStringNode>();
-                if (length_val.isNothing() && replacement_val.isNothing()) {
+                if (!has_length && !has_substitution) {
                     res = vs->extract(offset, xsink);
                 } else {
                     size_t length = static_cast<size_t>(length_val.getAsBigInt());
-                    if (replacement_val.isNothing()) {
+                    if (!has_substitution) {
                         res = vs->extract(offset, length, xsink);
                     } else {
                         res = vs->extract(offset, length, replacement_val, xsink);
@@ -14145,11 +14148,11 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
             } else { // NT_BINARY
                 BinaryNode* b = lvh.getValue().get<BinaryNode>();
                 BinaryNode* bout = new BinaryNode;
-                if (length_val.isNothing() && replacement_val.isNothing()) {
+                if (!has_length && !has_substitution) {
                     b->splice(offset, b->size(), bout);
                 } else {
                     size_t length = static_cast<size_t>(length_val.getAsBigInt());
-                    if (replacement_val.isNothing()) {
+                    if (!has_substitution) {
                         b->splice(offset, length, bout);
                     } else {
                         if (replacement_val.getType() == NT_BINARY) {

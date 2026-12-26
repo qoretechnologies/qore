@@ -106,7 +106,7 @@ class QueryArraysTest inherits QUnit::Test {
         p.doRequest({"query": {"ids": ("one,id",)}});
         assertEq("/items?ids=one%2Cid", client.request_path);
         p.doRequest({"query": {"ids": ()}});
-        assertEq("/items?", client.request_path);
+        assertEq("/items", client.request_path);
         p = provider(client, False, {}, False, "integer");
         p.doRequest({"query": {"ids": (1, 2)}});
         assertEq("/items?ids=1&ids=2", client.request_path);

@@ -41,7 +41,7 @@
 %requires Util >= 3.10
 
 module BigCommerceRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "User module for calling BigCommerce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -100,6 +100,11 @@ printf("Product count: %d\n", result.body.data.product_count);
     @endcode
 
     @section bigcommercerestclientrelnotes Release Notes
+
+    @subsection bigcommercerestclientv1_3 BigCommerceRestClient v1.3
+    - the store hash of the \c "context" value of an OAuth2 token response is accepted only in the form
+      \c "stores/" followed by ASCII letters, digits, \c "_" and \c "-"; any other value changes no store (see
+      @ref BigCommerceRestClient::BigCommerceRestClientBase::getStoreHashFromContext() "getStoreHashFromContext()")
 
     @subsection bigcommercerestclientv1_2 BigCommerceRestClient v1.2
     - the store URL is made from the authority and the path of one reading of the URL (see
@@ -217,14 +222,16 @@ public class BigCommerceRestClientBase {
     #! Returns the store hash from the \c context value of a BigCommerce OAuth2 token response, if any
     /** @param ctx the \c context value from the OAuth2 token response (ex: \c "stores/g5cd38")
 
-        @return the store hash, if any
+        @return the store hash, if any; a value of another form than \c "stores/" and ASCII letters, digits, \c "_" and
+        \c "-" has none
     */
     static *string getStoreHashFromContext(auto ctx) {
         # Use .val() to handle empty strings (a proxy may return context: "")
         if (ctx.typeCode() != NT_STRING || !ctx.val()) {
             return;
         }
-        return (ctx =~ x/stores\/([^\/]+)/)[0];
+        # \z: "$" would also match before a final newline
+        return (ctx =~ x/^\/?stores\/([A-Za-z0-9_-]+)\/?\z/)[0];
     }
 
     #! Returns the store API path for the given store hash
@@ -604,15 +611,13 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
         # NOTE: BigCommerce requires `context` in the token exchange request body,
         # but the generic OAuth2 proxy may not forward it; in that case BigCommerce
         # returns context: "" and store_hash must be provided as a connection option
-        if (resp.context.val()) {
-            *string store_hash = (resp.context =~ x/stores\/(.+)/)[0];
-            if (store_hash && store_hash != real_opts.store_hash) {
-                new_opts.store_hash = store_hash;
-                # Update the connection URL with the discovered store_hash
-                new_opts.url = RestConnection::selectEndpointUrl(url,
-                    sprintf("bigcommerceres://api.bigcommerce.com/stores/%s",
-                    store_hash), (DefaultConnectionUrl,), getName());
-            }
+        *string store_hash = BigCommerceRestClientBase::getStoreHashFromContext(resp.context);
+        if (store_hash && store_hash != real_opts.store_hash) {
+            new_opts.store_hash = store_hash;
+            # Update the connection URL with the discovered store_hash
+            new_opts.url = RestConnection::selectEndpointUrl(url,
+                sprintf("bigcommerceres://api.bigcommerce.com/stores/%s",
+                store_hash), (DefaultConnectionUrl,), getName());
         }
         return new_opts;
     }

@@ -1,0 +1,341 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTPClient C++ per-request pre_encoded overloads and socket I/O
+
+/*  HTTPClientPreEncodedOverloads.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires Logger
+%requires Util
+
+%exec-class HTTPClientPreEncodedOverloadsTest
+
+class CaptureRawPathHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<string> raw_paths = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            push raw_paths, cx.raw_path;
+        }
+        return makeResponse(200, cx.raw_path, {"Content-Type": "text/plain"});
+    }
+
+    string popLast() {
+        AutoLock al(m);
+        return shift raw_paths;
+    }
+
+    int count() {
+        AutoLock al(m);
+        return raw_paths.size();
+    }
+}
+
+class HTTPClientPreEncodedOverloadsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        CaptureRawPathHandler handler;
+        int port;
+        string base_url;
+    }
+
+    constructor() : Test("HTTPClient per-request pre_encoded overloads", "1.0", \ARGV) {
+        addTestCase("send string/binary pre_encoded overload", \sendOverloadTest());
+        addTestCase("sendWithRecvCallback string/binary pre_encoded overload", \sendWithRecvCallbackOverloadTest());
+        addTestCase("send OutputStream pre_encoded overload", \sendOutputStreamOverloadTest());
+        addTestCase("startPollSendRecv pre_encoded overload", \startPollOverloadTest());
+        addTestCase("strict URL-ENCODING-ERROR across all four forms", \strictValidationTest());
+        addTestCase("concurrent pre_encoded and default requests on one client", \concurrentClientTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        handler = new CaptureRawPathHandler();
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelFatal()),
+        });
+        server.setDefaultHandler("all", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        base_url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    private hash<auto> runPollOp(AbstractPollOperation op) {
+        while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+            Socket::poll((pi,), 5s);
+        }
+        return op.getOutput();
+    }
+
+    private sendOverloadTest() {
+        HTTPClient hc({"url": base_url});
+        assertFalse(hc.getPreEncodedUrls());
+
+        # Legacy send() still percent-encodes '%'
+        hash<auto> info;
+        hash<auto> r0 = hc.send(NOTHING, "GET", "/legacy?q=a%3Ab", NOTHING, False, \info);
+        assertEq("/legacy?q=a%253Ab", r0.body);
+        assertEq("/legacy?q=a%253Ab", handler.popLast());
+
+        # New overload with pre_encoded=True (*binary / NOTHING body) preserves escapes without mutating client
+        hash<auto> r1 = hc.send(NOTHING, "GET", "/items/a%3Ab?q=c%3Ad&lit=e%253Af", NOTHING, False, \info, True);
+        assertEq("/items/a%3Ab?q=c%3Ad&lit=e%253Af", r1.body);
+        assertEq("/items/a%3Ab?q=c%3Ad&lit=e%253Af", handler.popLast());
+        assertFalse(hc.getPreEncodedUrls());
+
+        # New overload with pre_encoded=True (string body)
+        hash<auto> r2 = hc.send("hello", "POST", "/items/a%20b?k%2B1=v%262", {"Content-Type": "text/plain"},
+            False, \info, True);
+        assertEq("/items/a%20b?k%2B1=v%262", r2.body);
+        assertEq("/items/a%20b?k%2B1=v%262", handler.popLast());
+        assertFalse(hc.getPreEncodedUrls());
+
+        # New overload with pre_encoded=False on a pre_encoded_urls=True client encodes without mutating client
+        HTTPClient hc_pre({"url": base_url, "pre_encoded_urls": True});
+        assertTrue(hc_pre.getPreEncodedUrls());
+        hash<auto> r3 = hc_pre.send(NOTHING, "GET", "/raw space?q=a%3Ab", NOTHING, False, \info, False);
+        assertEq("/raw%20space?q=a%253Ab", r3.body);
+        assertEq("/raw%20space?q=a%253Ab", handler.popLast());
+        assertTrue(hc_pre.getPreEncodedUrls());
+    }
+
+    private sendWithRecvCallbackOverloadTest() {
+        HTTPClient hc({"url": base_url});
+        assertFalse(hc.getPreEncodedUrls());
+
+        # Legacy 8-arg sendWithRecvCallback() still percent-encodes '%'
+        string body0 = "";
+        code cb0 = sub (hash<auto> h) { if (exists h.data) { body0 += h.data; } };
+        hash<auto> info0;
+        hc.sendWithRecvCallback(cb0, NOTHING, "GET", "/recvcb/a%3Ab?q=c%20d", NOTHING, 0, False, \info0);
+        assertEq("/recvcb/a%253Ab?q=c%2520d", body0);
+        assertEq("/recvcb/a%253Ab?q=c%2520d", handler.popLast());
+
+        # New overload with pre_encoded=True (*binary / NOTHING body) preserves escapes without mutating client
+        string body1 = "";
+        code cb1 = sub (hash<auto> h) { if (exists h.data) { body1 += h.data; } };
+        hash<auto> info1;
+        hc.sendWithRecvCallback(cb1, NOTHING, "GET", "/recvcb/a%3Ab?q=c%20d&lit=e%253Af", NOTHING, 0, False,
+            \info1, True);
+        assertEq("/recvcb/a%3Ab?q=c%20d&lit=e%253Af", body1);
+        assertEq("/recvcb/a%3Ab?q=c%20d&lit=e%253Af", handler.popLast());
+        assertFalse(hc.getPreEncodedUrls());
+
+        # New overload with pre_encoded=True (string body)
+        string body2 = "";
+        code cb2 = sub (hash<auto> h) { if (exists h.data) { body2 += h.data; } };
+        hash<auto> info2;
+        hc.sendWithRecvCallback(cb2, "hello", "POST", "/recvcb/a%20b?k%2B1=v%262", {"Content-Type": "text/plain"},
+            0, False, \info2, True);
+        assertEq("/recvcb/a%20b?k%2B1=v%262", body2);
+        assertEq("/recvcb/a%20b?k%2B1=v%262", handler.popLast());
+        assertFalse(hc.getPreEncodedUrls());
+
+        # New overload with pre_encoded=False on a pre_encoded_urls=True client encodes without mutating client
+        HTTPClient hc_pre({"url": base_url, "pre_encoded_urls": True});
+        string body3 = "";
+        code cb3 = sub (hash<auto> h) { if (exists h.data) { body3 += h.data; } };
+        hash<auto> info3;
+        hc_pre.sendWithRecvCallback(cb3, NOTHING, "GET", "/recvcb space?q=a%3Ab", NOTHING, 0, False, \info3, False);
+        assertEq("/recvcb%20space?q=a%253Ab", body3);
+        assertEq("/recvcb%20space?q=a%253Ab", handler.popLast());
+        assertTrue(hc_pre.getPreEncodedUrls());
+    }
+
+    private sendOutputStreamOverloadTest() {
+        HTTPClient hc({"url": base_url});
+        assertFalse(hc.getPreEncodedUrls());
+
+        # String body -> OutputStream with pre_encoded=True
+        StringOutputStream sos1();
+        hash<auto> info1;
+        hc.send(sos1, "body", "POST", "/stream/a%3Ab?q=c%20d", {"Content-Type": "text/plain"}, 0, False, \info1,
+            NOTHING, True);
+        assertEq("/stream/a%3Ab?q=c%20d", sos1.getData());
+        assertEq("/stream/a%3Ab?q=c%20d", handler.popLast());
+        assertFalse(hc.getPreEncodedUrls());
+
+        # NOTHING/binary body -> OutputStream with pre_encoded=True
+        StringOutputStream sos2();
+        hash<auto> info2;
+        hc.send(sos2, NOTHING, "GET", "/stream/a%2Fb?q=x%253Ay", NOTHING, 0, False, \info2, NOTHING, True);
+        assertEq("/stream/a%2Fb?q=x%253Ay", sos2.getData());
+        assertEq("/stream/a%2Fb?q=x%253Ay", handler.popLast());
+        assertFalse(hc.getPreEncodedUrls());
+
+        # pre_encoded=False on pre_encoded_urls=True client
+        HTTPClient hc_pre({"url": base_url, "pre_encoded_urls": True});
+        StringOutputStream sos3();
+        hash<auto> info3;
+        hc_pre.send(sos3, NOTHING, "GET", "/stream space?q=a%3Ab", NOTHING, 0, False, \info3, NOTHING, False);
+        assertEq("/stream%20space?q=a%253Ab", sos3.getData());
+        assertEq("/stream%20space?q=a%253Ab", handler.popLast());
+        assertTrue(hc_pre.getPreEncodedUrls());
+    }
+
+    private startPollOverloadTest() {
+        HTTPClient hc({"url": base_url});
+        assertFalse(hc.getPreEncodedUrls());
+
+        # *binary / NOTHING body poll with pre_encoded=True
+        hash<auto> out1 = runPollOp(hc.startPollSendRecv("GET", "/poll/a%3Ab?q=c%3Ad", NOTHING, NOTHING, True));
+        assertEq(200, out1.code);
+        assertEq("/poll/a%3Ab?q=c%3Ad", out1."response-body".toString());
+        assertEq("/poll/a%3Ab?q=c%3Ad", handler.popLast());
+        assertFalse(hc.getPreEncodedUrls());
+
+        # string body poll with pre_encoded=True
+        hash<auto> out2 = runPollOp(hc.startPollSendRecv("POST", "/poll/a%20b?lit=x%253Ay", "payload",
+            {"Content-Type": "text/plain"}, True));
+        assertEq(200, out2.code);
+        assertEq("/poll/a%20b?lit=x%253Ay", out2."response-body".toString());
+        assertEq("/poll/a%20b?lit=x%253Ay", handler.popLast());
+        assertFalse(hc.getPreEncodedUrls());
+
+        # Legacy 4-arg startPollSendRecv still double-encodes '%'
+        hash<auto> out3 = runPollOp(hc.startPollSendRecv("GET", "/poll/a%3Ab", NOTHING, NOTHING));
+        assertEq(200, out3.code);
+        assertEq("/poll/a%253Ab", out3."response-body".toString());
+        assertEq("/poll/a%253Ab", handler.popLast());
+    }
+
+    private strictValidationTest() {
+        HTTPClient hc({"url": base_url});
+        list<hash<string, string>> bad_targets = (
+            {"name": "space", "path": "/bad path"},
+            {"name": "line end", "path": "/bad\r\npath"},
+            {"name": "control char", "path": "/bad\x01path"},
+            {"name": "non-ASCII", "path": "/bad/\u00fcber"},
+            {"name": "bare percent", "path": "/bad%zz"},
+            {"name": "trailing percent", "path": "/bad%"},
+            {"name": "truncated percent", "path": "/bad%2"},
+            {"name": "bracket", "path": "/bad[0]"},
+        );
+
+        int before = handler.count();
+        foreach hash<string, string> tc in (bad_targets) {
+            hash<auto> info;
+            # 1. send(*binary, ..., pre_encoded: True)
+            assertThrows("URL-ENCODING-ERROR", sub () {
+                hc.send(NOTHING, "GET", tc.path, NOTHING, False, \info, True);
+            }, NOTHING, "send(*binary) rejects " + tc.name);
+
+            # 1b. send(string, ..., pre_encoded: True)
+            assertThrows("URL-ENCODING-ERROR", sub () {
+                hc.send("body", "POST", tc.path, NOTHING, False, \info, True);
+            }, NOTHING, "send(string) rejects " + tc.name);
+
+            # 2. sendWithRecvCallback(..., pre_encoded: True)
+            code noop_cb = sub (hash<auto> h) {};
+            assertThrows("URL-ENCODING-ERROR", sub () {
+                hc.sendWithRecvCallback(noop_cb, NOTHING, "GET", tc.path, NOTHING, 0, False, \info, True);
+            }, NOTHING, "sendWithRecvCallback(*binary) rejects " + tc.name);
+
+            assertThrows("URL-ENCODING-ERROR", sub () {
+                hc.sendWithRecvCallback(noop_cb, "body", "POST", tc.path, NOTHING, 0, False, \info, True);
+            }, NOTHING, "sendWithRecvCallback(string) rejects " + tc.name);
+
+            # 3. send(OutputStream, ..., pre_encoded: True)
+            StringOutputStream sos();
+            assertThrows("URL-ENCODING-ERROR", sub () {
+                hc.send(sos, NOTHING, "GET", tc.path, NOTHING, 0, False, \info, NOTHING, True);
+            }, NOTHING, "send(OutputStream) rejects " + tc.name);
+
+            # 4. startPollSendRecv(..., pre_encoded: True)
+            assertThrows("URL-ENCODING-ERROR", sub () {
+                hc.startPollSendRecv("GET", tc.path, NOTHING, NOTHING, True);
+            }, NOTHING, "startPollSendRecv(*binary) rejects " + tc.name);
+
+            assertThrows("URL-ENCODING-ERROR", sub () {
+                hc.startPollSendRecv("POST", tc.path, "body", NOTHING, True);
+            }, NOTHING, "startPollSendRecv(string) rejects " + tc.name);
+        }
+        # Nothing was sent to the server for any invalid target
+        assertEq(before, handler.count());
+        assertFalse(hc.getPreEncodedUrls());
+    }
+
+    private concurrentClientTest() {
+        HTTPClient hc({"url": base_url});
+        Counter done(2);
+        list<string> pre_res = ();
+        list<string> def_res = ();
+        *hash<ExceptionInfo> err;
+        Mutex em();
+
+        background sub () {
+            on_exit done.dec();
+            try {
+                for (int i = 0; i < 15; ++i) {
+                    hash<auto> info;
+                    hash<auto> r = hc.send(NOTHING, "GET", sprintf("/t1/%d?q=a%%3Ab", i), NOTHING, False, \info, True);
+                    push pre_res, r.body;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(em);
+                err = ex;
+            }
+        }();
+
+        background sub () {
+            on_exit done.dec();
+            try {
+                for (int i = 0; i < 15; ++i) {
+                    hash<auto> info;
+                    hash<auto> r = hc.send(NOTHING, "GET", sprintf("/t2/%d?q=a%%3Ab", i), NOTHING, False, \info);
+                    push def_res, r.body;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(em);
+                err = ex;
+            }
+        }();
+
+        done.waitForZero();
+        assertFalse(exists err, err ? sprintf("%s: %s", err.err, err.desc) : "no thread error");
+        assertEq(15, pre_res.size());
+        assertEq(15, def_res.size());
+        for (int i = 0; i < 15; ++i) {
+            assertEq(sprintf("/t1/%d?q=a%%3Ab", i), pre_res[i]);
+            assertEq(sprintf("/t2/%d?q=a%%253Ab", i), def_res[i]);
+        }
+        assertFalse(hc.getPreEncodedUrls());
+        # drain captured paths
+        while (handler.count() > 0) {
+            handler.popLast();
+        }
+    }
+}

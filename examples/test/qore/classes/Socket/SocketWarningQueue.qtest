@@ -450,7 +450,7 @@ class ExtendedConnectWarnHandler inherits AbstractHttpSocketHandler {
         Queue q = cx."header-info".stream_data_queue;
         code send = cx."header-info".send_stream_data;
         while (True) {
-            auto chunk = q.get(2s);
+            auto chunk = q.get(10s);
             if (!exists chunk) {
                 break;
             }
@@ -1161,15 +1161,16 @@ class SocketWarningQueueTest inherits QUnit::Test {
         int port = listener.getSocketInfo().port;
         listener.listen();
 
+        bool stop_srv = False;
         Counter done(1);
         background sub () {
             on_exit done.dec();
             list<Counter> workers = ();
             try {
-                for (int i = 0; i < 2; ++i) {
-                    *Socket peer = TestConnectionCount::acceptOwn(listener, 5s);
+                while (!stop_srv) {
+                    *Socket peer = TestConnectionCount::acceptOwn(listener, 500ms);
                     if (!peer) {
-                        break;
+                        continue;
                     }
                     Counter wc(1);
                     workers += wc;
@@ -1195,14 +1196,15 @@ class SocketWarningQueueTest inherits QUnit::Test {
             }
         }();
         on_exit {
+            stop_srv = True;
             listener.close();
             done.waitForZero(10s);
         }
 
         Queue q1();
         Queue q2();
-        HTTPClient hc1({"url": sprintf("http://127.0.0.1:%d", port)});
-        HTTPClient hc2({"url": sprintf("http://127.0.0.1:%d", port)});
+        HTTPClient hc1({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 20s});
+        HTTPClient hc2({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 20s});
         hc1.setWarningQueue(100, 20480, q1, "client-1", 100ms);
         hc2.setWarningQueue(5000, 1, q2, "client-2", 5000ms);
 
@@ -1238,6 +1240,8 @@ class SocketWarningQueueTest inherits QUnit::Test {
             $1.operation == "recv";
         assertEq(1, recv_w1.size(), sprintf("expected 1 recv warning on q1: %y", w1));
         assertEq("client-1", recv_w1[0].arg);
+        list<hash<auto>> leaked_c1 = select w2, $1.arg == "client-1";
+        assertEq(0, leaked_c1.size(), sprintf("q2 must never receive client-1 warnings even on a slow pass: %y", w2));
         if (dt2_us >= 4900000) {
             # retry hc2 with a higher warning limit if host load stalled /c2 near 5s
             hc2.setWarningQueue(15000, 1, q2, "client-2", 15000ms);
@@ -1373,6 +1377,8 @@ class SocketWarningQueueTest inherits QUnit::Test {
         assertGe(1280, tp1[0].bytes);
         assertLe(20480.0, tp1[0].bytes_sec);
         assertEq("h2-c1", tp1[0].arg);
+        list<hash<auto>> leaked_h2 = select w2, $1.arg == "h2-c1";
+        assertEq(0, leaked_h2.size(), sprintf("H2 client 2 must never receive h2-c1 warnings even on a slow pass: %y", w2));
         if (dt2_us >= 4900000) {
             hc2.setWarningQueue(15000, 1, q2, "h2-c2", 15000ms);
             drainQueue(q2);
@@ -1536,6 +1542,8 @@ class SocketWarningQueueTest inherits QUnit::Test {
         assertGe(1280, tp1[0].bytes);
         assertLe(20480.0, tp1[0].bytes_sec);
         assertEq("h3-c1", tp1[0].arg);
+        list<hash<auto>> leaked_h3 = select w2, $1.arg == "h3-c1";
+        assertEq(0, leaked_h3.size(), sprintf("H3 client 2 must never receive h3-c1 warnings even on a slow pass: %y", w2));
         if (dt2_us >= 4900000) {
             hc2.setWarningQueue(15000, 1, q2, "h3-c2", 15000ms);
             drainQueue(q2);

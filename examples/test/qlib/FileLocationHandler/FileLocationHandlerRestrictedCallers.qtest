@@ -41,6 +41,10 @@ class FileLocationHandlerRestrictedCallersTest inherits QUnit::Test {
         #! the uses refused to a caller restricted from the file system (given the directory "d" with the file "f")
         const FilesystemUses = {
             "getTextFileFromLocation": "FileLocationHandler::getTextFileFromLocation(\"file://\" + d + \"/f\")",
+            "getTextResourceFromLocation":
+                "FileLocationHandler::getTextResourceFromLocation(\"file://\" + d + \"/f\")",
+            "getTextResource": "FileLocationHandler::AbstractFileLocationHandler h = "
+                "FileLocationHandler::getHandler(\"file\"); h.getTextResource(\"file\", d + \"/f\")",
             "no scheme": "FileLocationHandler::getBinaryFileFromLocation(d + \"/f\")",
             "getFileFromLocation": "FileLocationHandler::getFileFromLocation(True, \"file://\" + d + \"/f\")",
             "getResourceFromLocation": "FileLocationHandler::getResourceFromLocation(\"file://\" + d + \"/f\")",
@@ -65,6 +69,10 @@ class FileLocationHandlerRestrictedCallersTest inherits QUnit::Test {
         #! the uses refused to a caller restricted from the network (given the closed port "port")
         const NetworkUses = {
             "http": "FileLocationHandler::getTextFileFromLocation(sprintf(\"http://127.0.0.1:%d/\", port))",
+            "http text resource":
+                "FileLocationHandler::getTextResourceFromLocation(sprintf(\"http://127.0.0.1:%d/\", port))",
+            "rests text resource":
+                "FileLocationHandler::getTextResourceFromLocation(sprintf(\"rests://127.0.0.1:%d/x\", port))",
             "https": "FileLocationHandler::getBinaryFileFromLocation(sprintf(\"https://127.0.0.1:%d/\", port))",
             "ftp": "FileLocationHandler::getTextFileFromLocation(sprintf(\"ftp://127.0.0.1:%d/x\", port))",
             "sftp": "FileLocationHandler::getTextFileFromLocation(sprintf(\"sftp://127.0.0.1:%d/x\", port))",
@@ -92,6 +100,8 @@ class FileLocationHandlerRestrictedCallersTest inherits QUnit::Test {
         #! the options that name local files, which a caller restricted from the file system cannot give even where it
         #! may use the network (given the directory "d" with the file "f" and the closed port "port")
         const PathOptionUses = {
+            "https text resource ssl_cert_path": "FileLocationHandler::getTextResourceFromLocation(sprintf("
+                "\"https://127.0.0.1:%d/x{ssl_cert_path=%s}\", port, d + \"/f\"))",
             "https ssl_cert_path": "FileLocationHandler::getTextFileFromLocation(sprintf(\"https://127.0.0.1:%d/x"
                 "{ssl_cert_path=%s}\", port, d + \"/f\"))",
             "https ssl_key_path": "FileLocationHandler::getTextFileFromLocation(sprintf(\"https://127.0.0.1:%d/x"

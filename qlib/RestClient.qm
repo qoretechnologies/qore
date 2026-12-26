@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.28";
+    version = "2.31";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -353,6 +353,28 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_31 RestClient v2.31
+    - a \c "url" value in an OAuth2 token response no longer changes the URL of a connection or of a client (see
+      @ref RestClient::AbstractRestConnection::processOAuth2TokenResponseImpl() "processOAuth2TokenResponseImpl()")
+
+    @section restclientv2_30 RestClient v2.30
+    - added @ref RestClient::RestClient::copyWithSettings() "RestClient::copyWithSettings()", which returns a new copy of
+      a client with the schema validator and the logger that the client has when the copy is made
+
+    @section restclientv2_29 RestClient v2.29
+    - fixed @ref RestClient::RestClient::restDoRequestTarget() "RestClient::restDoRequestTarget()",
+      @ref RestClient::RestClient::restDoRawRequestTarget() "RestClient::restDoRawRequestTarget()",
+      @ref RestClient::RestClient::startPollRequestTarget() "RestClient::startPollRequestTarget()", and
+      @ref RestClient::RestClient::prepareToSendTarget() "RestClient::prepareToSendTarget()" to normalize each target
+      once with @ref HttpClientIo::encode_http_request_target() "encode_http_request_target()" and dispatch via the
+      per-request \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overloads when the client's default encoding would
+      alter the target, preserving valid percent-encoded octets without mutating \c pre_encoded_urls, changing legacy
+      string-path methods, or breaking existing subclass overrides of \c restDoRawRequest() / \c doValidatedRequest();
+      subclasses overriding \c sendAndDecodeResponse() receive the unencoded target as before unless they opt in via
+      @ref RestClient::RestClient::getActivePreEncodedTarget() "getActivePreEncodedTarget()" and
+      @ref RestClient::RestClient::needsPreEncodedTargetSend() "needsPreEncodedTargetSend()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>)
 
     @section restclientv2_28 RestClient v2.28
     - @ref RestClient::RestConnection::selectEndpointUrl() "RestConnection::selectEndpointUrl()" now validates that
@@ -1092,6 +1114,29 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     copy for another origin; \c copy: that copy, which copyForOtherOrigin() must return (qore#9124)
 */
 thread_local *hash<auto> rest_other_origin_copy;
+
+# Per-thread stack of active explicit targets normalized for pre-encoded dispatch without mutating client state (#10013)
+thread_local *list<hash<auto>> rest_client_pre_encoded_target_stack;
+
+#! Returns True when HTTPClient's default encoding would alter a target already normalized by encode_http_request_target()
+bool sub rest_target_needs_pre_encoded_send(RestClient::RestClient rc, string path) {
+    return !rc.getPreEncodedUrls() && (path.find("%") >= 0 || path.find("~") >= 0);
+}
+
+#! The copy with the settings of its client that copyWithSettings() is making on the thread
+/** The copy is made through the virtual copyWithUrl().
+
+    \c src: the client that is copied; \c done: set when the first copy of \c src gets the settings; \c copy: that copy,
+    which copyWithSettings() must return
+*/
+thread_local *hash<auto> rest_settings_copy;
+
+#! The copy that copyWithSettings(False) is making on the thread, through the virtual copyWithUrl()
+/** \c src: the client that is copied; \c min_copy_seq: the number before those of the clients constructed during the
+    call; \c made: the last object that the copySelf() or copySelfWithTlsCredentials() of
+    RestClient itself constructed for \c src
+*/
+thread_local *hash<auto> rest_setup_copy;
 
 #! the RestClient namespace contains all the objects in the RestClient module
 public namespace RestClient {
@@ -6534,13 +6579,27 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         log_mask_lock.lock();
         on_exit log_mask_lock.unlock();
         LoggerWrapper::setLogger(logger);
+        replaceLogMasker(logger);
+        # the validator logs into the client's logger in the client's view of it (runInValidatorView(); qore#6947)
+    }
+
+    #! Sets the logger of a new copy that copyWithSettings() makes without the check of the caller
+    /** Nobody else has the copy yet
+    */
+    private:internal setLoggerOfCopy(*LoggerInterface logger) {
+        AutoLock al(log_mask_lock);
+        self.logger = logger;
+        replaceLogMasker(logger);
+    }
+
+    #! Replaces the masking logger, if any, with one that logs into the given logger; called with the lock held
+    private:internal replaceLogMasker(*LoggerInterface logger) {
         # the masking logger, if any, is replaced by one that logs into the new logger; a new object, so that this
         # does not depend on the owner of the old one (its owner is the owner of the client, whose logger only its
-        # owner changes: checked above)
+        # owner changes, or the copy code of the client for a new copy)
         if (log_masker) {
             log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
         }
-        # the validator logs into the client's logger in the client's view of it (runInValidatorView(); qore#6947)
     }
 
     #! Removes the logger of this client and of its masking logger without any check (see
@@ -7554,7 +7613,20 @@ hash<auto> ans = rest.del("/orders/1");
     }
 
     #! Sends a request with an explicit target; see AbstractRestClient::restDoRequestTarget()
-    /** @copydoc AbstractRestClient::restDoRequestTarget() */
+    /** @copydoc AbstractRestClient::restDoRequestTarget()
+
+        @note The resolved target is normalized once with
+        @ref HttpClientIo::encode_http_request_target() "encode_http_request_target()" so valid percent-encoded octets
+        are preserved (or rejected with \c URL-ENCODING-ERROR when \c pre_encoded_urls is set).
+        @ref sendAndDecodeResponse() still receives the unencoded target so subclasses that override
+        \c sendAndDecodeResponse() and send directly without opting in continue to work unchanged; subclasses that
+        want single-encoded dispatch opt in via @ref getActivePreEncodedTarget() and
+        @ref needsPreEncodedTargetSend(). When @ref RestClient::sendAndDecodeResponse() sends a normalized target that
+        @ref Qore::HTTPClient "HTTPClient"'s default encoding would alter (i.e. \c pre_encoded_urls is @ref False and
+        the target contains \c "%" or \c "~"), it dispatches through the per-request \c pre_encoded
+        @ref Qore::HTTPClient::send() "HTTPClient::send()" overload; plain targets and \c pre_encoded_urls = @ref True
+        continue to use the 6-argument \c send() / 9-argument \c send(OutputStream, ...) overloads.
+    */
     hash<RestResponseInfo> restDoRequestTarget(string method, hash<RestRequestTarget> target,
             auto body, *hash<auto> hdr) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
@@ -7570,13 +7642,25 @@ hash<auto> ans = rest.del("/orders/1");
         }
         hash<auto> info;
         checkLogin(\info);
-        string path = getRequestTargetPath(target);
-        prepareResolvedMsg(method, path, \body, \hdr);
-        return makeRestResponse(sendAndDecodeResponse(body, method, path, hdr, \info, True));
+        string raw_path = getRequestTargetPath(target);
+        string encoded_path = encodeRequestTargetPath(raw_path);
+        prepareResolvedMsg(method, raw_path, \body, \hdr);
+        push rest_client_pre_encoded_target_stack, {
+            "obj": get_object_unique_hash(self),
+            "raw_path": raw_path,
+            "encoded_path": encoded_path,
+        };
+        on_exit pop rest_client_pre_encoded_target_stack;
+        return makeRestResponse(sendAndDecodeResponse(body, method, raw_path, hdr, \info, True));
     }
 
     #! Sends a serialized body with an explicit target; see AbstractRestClient::restDoRawRequestTarget()
-    /** @copydoc AbstractRestClient::restDoRawRequestTarget() */
+    /** @copydoc AbstractRestClient::restDoRawRequestTarget()
+
+        @note Normalizes the resolved target once and dispatches through @ref restDoRawRequest() with per-request
+        opt-in pre-encoded target state; see @ref restDoRequestTarget() and @ref getActivePreEncodedTarget() for
+        subclass override notes.
+    */
     hash<RestResponseInfo> restDoRawRequestTarget(string method, hash<RestRequestTarget> target,
             *data body, *hash<auto> hdr) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
@@ -7590,7 +7674,15 @@ hash<auto> ans = rest.del("/orders/1");
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        return restDoRawRequest(method, getRequestTargetPath(target), body, hdr);
+        string raw_path = getRequestTargetPath(target);
+        string encoded_path = encodeRequestTargetPath(raw_path);
+        push rest_client_pre_encoded_target_stack, {
+            "obj": get_object_unique_hash(self),
+            "raw_path": raw_path,
+            "encoded_path": encoded_path,
+        };
+        on_exit pop rest_client_pre_encoded_target_stack;
+        return restDoRawRequest(method, raw_path, body, hdr);
     }
 
     #! Resolves a target using the current API or schema root without changing client configuration
@@ -7654,19 +7746,28 @@ hash<auto> ans = rest.del("/orders/1");
         }
         hash<auto> info = {};
         checkLogin(\info);
-        string path = getRequestTargetPath(target);
+        string raw_path = getRequestTargetPath(target);
+        string encoded_path = encodeRequestTargetPath(raw_path);
         if (raw) {
             hdr = {} + headers + hdr;
         } else {
-            prepareResolvedMsg(method, path, \body, \hdr);
+            prepareResolvedMsg(method, raw_path, \body, \hdr);
         }
         if (exists body) {
             info += {"request-body": body, "request-serialization": ds};
         }
         *auto negotiate_context;
         addPollPreemptiveNegotiateHeader(\hdr, \negotiate_context);
-        prepareAsyncSend(method, path, body, \hdr);
-        return new RestRequestPollOperation(self, method, path, body, hdr, True, info, negotiate_context);
+        {
+            push rest_client_pre_encoded_target_stack, {
+                "obj": get_object_unique_hash(self),
+                "raw_path": raw_path,
+                "encoded_path": encoded_path,
+            };
+            on_exit pop rest_client_pre_encoded_target_stack;
+            prepareAsyncSend(method, encoded_path, body, \hdr);
+        }
+        return new RestRequestPollOperation(self, method, encoded_path, body, hdr, True, info, negotiate_context, True);
     }
 
     #! Sets the URL of the client
@@ -7768,8 +7869,17 @@ hash<auto> ans = rest.del("/orders/1");
 
         @return a new @ref AbstractRestClient instance with the updated URL
 
-        @note If the current client holds an OAuth2 access token, it is copied to the new
-            client via the \c token / \c token_type options so the child does not re-login.
+        @note
+        - If the current client holds an OAuth2 access token, it is copied to the new client via the \c token /
+          \c token_type options so the child does not re-login.
+        - An override in a subclass should call this method, return the object that this method returned for it, and
+          make the object of its own class in @ref copySelf(), which this method calls, or in
+          @ref copySelfWithTlsCredentials() for a client that has the TLS credentials of a connection.  If the override
+          returns another object, @ref copyWithSettings() (with its default argument) and, for a URL on another origin,
+          @ref copyForOtherOrigin() raise \c REST-COPY-ERROR.  The generic API call provider makes its copy with
+          @ref copyWithSettings(): with the default argument for a client that the sandbox of the calling code did not
+          create, and otherwise in a way that accepts such an object, except from a class of a sandboxed %Program that
+          does not return a new copy.
     */
     AbstractRestClient copyWithUrl(string new_url) {
         # the first call for copyForOtherOrigin() of this client, through the copyWithUrl() of a subclass, makes the
@@ -7822,6 +7932,113 @@ hash<auto> ans = rest.del("/orders/1");
         return rv;
     }
 
+    #! Returns copyWithUrl() for code that sets the settings of the copy itself: copyWithSettings(False)
+    private:internal RestClient copyForSetup() {
+        if (!SandboxManager::isFromSandboxedProgram(self)) {
+            return cast<RestClient>(copyWithUrl(getUrl()));
+        }
+        *hash<auto> old = rest_setup_copy;
+        rest_setup_copy = {"src": self, "min_copy_seq": copy_seq.next(), "made": NOTHING};
+        on_exit rest_setup_copy = old;
+        RestClient rv = cast<RestClient>(copyWithUrl(getUrl()));
+        checkNewCopy(rv, rest_setup_copy.min_copy_seq, rest_setup_copy.made);
+        return rv;
+    }
+
+    #! Raises an exception if the object that code of a sandboxed %Program returned is not a new copy of this client
+    /** The rule for an object that an override in such a class returns; it only depends on the arguments and the owner
+
+        @param copy the object returned
+        @param min_copy_seq the number of clients taken before the call: a new object has a higher one
+        @param made the object that RestClient itself constructed for this client during the call, if any; see
+        noteCopy()
+    */
+    private:internal checkNewCopy(RestClient copy, int min_copy_seq, *AbstractRestClient made) {
+        # the checks of the caller are made in a method of this client, and so for the sandbox of its class; that is not
+        # so if trusted code declares the class and only a base class is sandboxed code
+        if (copy.instance_seq <= min_copy_seq
+                || !((made && made == copy)
+                    || (SandboxManager::isSandboxed() && SandboxManager::isObjectOwnedByCaller(copy)))) {
+            throw "REST-COPY-ERROR", sprintf("the class %s of a sandboxed Program did not return a new copy of the "
+                "client", self.className());
+        }
+    }
+
+    #! Notes an object that RestClient itself constructed as a copy of this client; see copyForSetup()
+    private:internal AbstractRestClient noteCopy(AbstractRestClient copy) {
+        if (rest_setup_copy.src && rest_setup_copy.src == self) {
+            rest_setup_copy.made = copy;
+        }
+        return copy;
+    }
+
+    #! Returns a new RestClient for the URL of this client with the settings that this client has now
+    /** The copy is made with copyWithUrl(), so that the override of a subclass gives it its state as for any other
+        copy; then it gets, before it is returned, the settings of this client that its options do not give it:
+        - the schema validator, which it uses as this client does (as setValidatorOf() gives it)
+        - the logger, in a @ref Qore::Logger::RestrictedLogger "RestrictedLogger" if the calling code may not receive
+          the logger itself, or if a sandboxed %Program declares the class of the copy or a base class of it, or a
+          sandbox governed its creation (as @ref Logger::LoggerWrapper::setLoggerOf() "LoggerWrapper::setLoggerOf()"
+          gives it)
+
+        As the copy is new and nobody else has it yet, it gets them also when sandboxed code, or code that acts for
+        it, makes the copy of a client that its sandbox did not create, whose setValidatorOf() and setLogger() would
+        refuse the caller; the copy is owned by the owner of this client, as with copyWithUrl().  Sandboxed code
+        cannot change this client or another existing client with it.  setValidatorOf() and setLogger() of the copy are
+        not called, so an override of them in a subclass does not see the settings; code that owns the client can use
+        copyWithUrl() and these methods instead.
+
+        The copy uses the validator that this client loaded for its \c swagger or \c openapi3 option and does not load
+        the schema again.
+
+        The constructor of the copy runs with the rights of the caller, so sandboxed code cannot copy every client that
+        it can use; the copy fails:
+        - with \c FILESYSTEM-ACCESS-DENIED or \c ILLEGAL-FILESYSTEM-ACCESS for a client with \c ssl_ca_file,
+          \c ssl_ca_path, \c ssl_cert_path or \c ssl_key_path if the caller may not read the files; a client with
+          \c ssl_trust_store has no such limit
+        - with \c REFLECTION-ACCESS-ERROR for a client of a class that another %Program than the caller's declares (and
+          no module) and that has no override of copySelf()
+
+        Other settings are set on the copy by the caller with the methods of the copy (setErrorPassthru(),
+        replaceDefaultHeaders(), setConnectionPath(), ...).
+
+        @return a new client of the class of this client
+
+        @param give_settings if @ref False "False", the copy does not get the settings: the caller sets them, with its
+        own rights and the methods of the copy, as code that owns this client can.  This is
+        copyWithUrl() with the URL of this client, with one more check: if a sandboxed %Program declares the class of
+        this client or one of its base classes, an override of copyWithUrl() or copySelf() is the code of that
+        %Program, so the returned object is accepted only if it was constructed during this call, and
+        - RestClient::copySelf() or RestClient::copySelfWithTlsCredentials() constructed it for this client, or
+        - it belongs to the sandbox of the class of this client, whose code can change it itself
+        .
+        A copy that such a class constructs in copyWithUrl() or copySelf() is therefore refused if trusted code declares
+        the class of this client and only inherits it, or if an override of copySelf() in a module constructs the copy
+        and trusted code created this client; an override of copySelf() in the class of this client that returns
+        RestClient::copySelf() avoids that.  A copy of this client that other code makes while copyWithUrl() runs, and
+        that copyWithUrl() returns, is accepted.
+
+        @throw REST-COPY-ERROR an override of copyWithUrl() did not return the copy that the first call of the
+        copyWithUrl() of this class in it made, or, with \a give_settings @ref False "False", returned an object that
+        is not accepted; the object returned has not been changed
+
+        @since %RestClient 2.30
+    */
+    final RestClient copyWithSettings(bool give_settings = True) {
+        if (!give_settings) {
+            return copyForSetup();
+        }
+        *hash<auto> old = rest_settings_copy;
+        rest_settings_copy = {"src": self, "done": False, "copy": NOTHING};
+        on_exit rest_settings_copy = old;
+        AbstractRestClient rv = copyWithUrl(getUrl());
+        if (!rest_settings_copy.copy || rest_settings_copy.copy != rv) {
+            throw "REST-COPY-ERROR", sprintf("%s::copyWithUrl() did not return the copy with the settings of the "
+                "client that RestClient::copyWithUrl() made", self.className());
+        }
+        return cast<RestClient>(rv);
+    }
+
     #! Returns a new RestClient pointed at a different URL; see copyWithUrl() and copyForOtherOrigin()
     private:internal AbstractRestClient copyWithUrlIntern(string new_url, bool other_origin) {
         # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
@@ -7861,6 +8078,14 @@ hash<auto> ans = rest.del("/orders/1");
             opts.logger = current_logger;
         } else {
             remove opts.logger;
+        }
+        # the copy with the settings of this client takes the validator that this client has over: without the validator
+        # option, its constructor would load the schema again with the rights of the caller, which may not be able to
+        # read its file
+        if (rest_settings_copy.src && rest_settings_copy.src == self && !rest_settings_copy.done
+                && (opts.swagger.val() || opts.openapi3.val())) {
+            AutoLock al(validator_state_lock);
+            opts.validator = token_validator ?? validator;
         }
         # Inherit the parent's current token if one is set
         if (token.val()) {
@@ -7921,6 +8146,9 @@ hash<auto> ans = rest.del("/orders/1");
             RestClient rc = cast<RestClient>(copy);
             # Verify copySelf() / copySelfWithTlsCredentials() returned a newly constructed copy before mutating
             # owner_pgm_id or the URL path mask (qore#8630)
+            if (rest_setup_copy.src && rest_setup_copy.src == self) {
+                checkNewCopy(rc, rest_setup_copy.min_copy_seq, rest_setup_copy.made);
+            }
             rc.claimFreshCopy(min_copy_seq, self);
             rc.owner_pgm_id = owner_pgm_id;
             # the copy's validator is restricted as this client's is (see setValidator())
@@ -7943,6 +8171,15 @@ hash<auto> ans = rest.del("/orders/1");
             }
             # the token requests of the copy are signed as those of this client; the signer is no option (qore#9686)
             copyTokenSigner(rc);
+            # the first copy of this client for copyWithSettings() gets the settings of this client: it was made in
+            # this call (claimFreshCopy()), so nobody else has it yet
+            if (rest_settings_copy.src && rest_settings_copy.src == self && !rest_settings_copy.done) {
+                rest_settings_copy.done = True;
+                rc.setValidatorOfIntern(self);
+                # the logger that the options of the copy have, also if copySelf() made the copy without it
+                rc.setLoggerOfCopy(LoggerWrapper::getLoggerForObject(LoggerWrapper::getLoggerForCaller(logger), rc));
+                rest_settings_copy.copy = rc;
+            }
         }
         return copy;
     }
@@ -7979,7 +8216,7 @@ hash<auto> ans = rest.del("/orders/1");
         @since %RestClient 2.7
     */
     private AbstractRestClient copySelf(hash<auto> opts) {
-        return cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True));
+        return noteCopy(cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True)));
     }
 
     #! Constructs a sibling instance of this client's own class with bound TLS credentials
@@ -7997,7 +8234,7 @@ hash<auto> ans = rest.del("/orders/1");
     */
     private AbstractRestClient copySelfWithTlsCredentials(hash<auto> opts,
             hash<RestConnectionTlsCredentials> credentials) {
-        return cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True, credentials));
+        return noteCopy(cast<AbstractRestClient>(Class::getClass(self).newObject(opts, True, credentials)));
     }
 
     #! Closes the client by disconnecting the underlying HTTP connection
@@ -8227,6 +8464,13 @@ hash<auto> ans = rest.del("/orders/1");
     */
     setValidatorOf(RestClient client) {
         SandboxManager::checkObjectOwnedByCaller(self, "change the validator of");
+        setValidatorOfIntern(client);
+    }
+
+    #! Sets the schema validator of another client as setValidatorOf() does, without the check of the caller
+    /** For setValidatorOf(), and for a copy that copyWithSettings() makes, which nobody else has yet
+    */
+    private:internal setValidatorOfIntern(RestClient client) {
         RestSchemaValidator::AbstractRestSchemaValidator v;
         bool restricted;
         *string base_path;
@@ -8915,16 +9159,76 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @param target the endpoint and path mode
         @param body body to serialize, updated in place
         @param hdr additional headers, updated in place
-        @return the effective request target
+        @return the effective request target, normalized once with
+        @ref HttpClientIo::encode_http_request_target() "encode_http_request_target()"
         @throw REST-REQUEST-TARGET-ERROR the target or API root is invalid
+        @throw URL-ENCODING-ERROR \c pre_encoded_urls is @ref True and the target contains an unencoded disallowed
+        character or bare \c "%"
         @see RestRequestTarget for examples
     */
     string prepareToSendTarget(string method, hash<RestRequestTarget> target, reference<auto> body,
             reference<hash<auto>> hdr) {
-        string path = getRequestTargetPath(target);
+        string path = encodeRequestTargetPath(getRequestTargetPath(target));
         prepareResolvedMsg(method, path, \body, \hdr);
         signRequest(method, path, body, \hdr);
         return path;
+    }
+
+    #! Normalizes an explicit request target once with HttpClientIo::encode_http_request_target()
+    private:internal string encodeRequestTargetPath(string path) {
+        bool pre_enc = getPreEncodedUrls();
+        # include any client encode_chars plus "[" and "]", which HTTPClient::check_pre_encoded_request_target() rejects
+        string extra = (saved_opts.encode_chars.typeCode() == NT_STRING ? saved_opts.encode_chars : "") + "[]";
+        return HttpClientIo::encode_http_request_target(path, pre_enc, extra);
+    }
+
+    #! Returns the once-normalized wire target if an explicit target matching \a path is active on this client
+    /** Explicit-target methods (@ref restDoRequestTarget() and @ref restDoRawRequestTarget()) pass the unencoded
+        resolved path to @ref sendAndDecodeResponse(), @ref restDoRawRequest(), and @ref doValidatedRequest() so
+        subclasses that do not opt in receive the exact target as before and avoid double-encoding when calling
+        @ref Qore::HTTPClient::send() "HTTPClient::send()" or
+        @ref Qore::HTTPClient::sendWithRecvCallback() "HTTPClient::sendWithRecvCallback()".
+
+        A subclass overriding @ref sendAndDecodeResponse() that sends directly via @ref Qore::HTTPClient "HTTPClient"
+        or signs the wire target opts in by calling this method: when it returns a string, that string has been
+        normalized once with @ref HttpClientIo::encode_http_request_target() "encode_http_request_target()" and should
+        be sent through the matching per-request \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overload when
+        @ref needsPreEncodedTargetSend() returns @ref True.
+
+        @note A legacy string-path request with the exact same path sent from inside @ref signRequest() on the same
+        client instance while an explicit-target request is in flight matches that active frame and is treated as the
+        explicit target.
+
+        @param path the path argument passed to @ref sendAndDecodeResponse() or a signing hook
+        @return the once-normalized wire target when an explicit target matching \a path is active on this client in
+        the current thread, or @ref NOTHING otherwise
+
+        @since %RestClient 2.29
+    */
+    final private *string getActivePreEncodedTarget(string path) {
+        if (!rest_client_pre_encoded_target_stack) {
+            return NOTHING;
+        }
+        hash<auto> top = rest_client_pre_encoded_target_stack.last();
+        if (top.obj == get_object_unique_hash(self) && (path == top.raw_path || path == top.encoded_path)) {
+            return top.encoded_path;
+        }
+        return NOTHING;
+    }
+
+    #! Returns True when sending \a path via a default @ref Qore::HTTPClient "HTTPClient" send overload would alter it
+    /** Paired with @ref getActivePreEncodedTarget() by subclasses that opt in to explicit-target single-encoding
+        dispatch: when @ref getActivePreEncodedTarget() returns a target and this method returns @ref True, pass that
+        target to the per-request \c pre_encoded overload of @ref Qore::HTTPClient::send() "HTTPClient::send()" or
+        @ref Qore::HTTPClient::sendWithRecvCallback() "HTTPClient::sendWithRecvCallback()".
+
+        @param path the normalized target returned by @ref getActivePreEncodedTarget()
+        @return @ref True if \c pre_encoded_urls is @ref False and \a path contains \c "%" or \c "~"
+
+        @since %RestClient 2.29
+    */
+    final private bool needsPreEncodedTargetSend(string path) {
+        return rest_target_needs_pre_encoded_send(self, path);
     }
 
     #! The same as doRequest() except no schema validation is performed on the request
@@ -9277,9 +9581,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             new_opts.oauth2_token_expiry = now_us() + seconds(expires_in);
         } else if (oauth2_token_expiry_hint) {
             new_opts.oauth2_token_expiry = now_us() + minutes(oauth2_token_expiry_hint);
-        }
-        if (h.url && h.url != getURL()) {
-            new_opts.url = h.url;
         }
         return new_opts;
     }
@@ -11145,6 +11446,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     #! Sends an HTTP request and incrementally receives a bounded response body
     private hash<auto> sendWithResponseLimit(*data body, string m, string path, hash<auto> hdr,
             reference<hash<auto>> info, int max_response_bytes) {
+        return sendWithResponseLimitIntern(body, m, path, hdr, \info, max_response_bytes, False);
+    }
+
+    #! Internal helper for sendWithResponseLimit() supporting per-request pre-encoded targets
+    private:internal hash<auto> sendWithResponseLimitIntern(*data body, string m, string path, hash<auto> hdr,
+            reference<hash<auto>> info, int max_response_bytes, bool pre_encoded_target) {
         RestClientResponseOutputStream response_stream(max_response_bytes);
         hash<auto> response;
         code<nothing(hash<auto>)> receive_callback = sub (hash<auto> callback_info) {
@@ -11173,8 +11480,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         };
 
         try {
-            send(output_stream: response_stream, body: body, method: m, path: path, headers: hdr,
-                read_response_body: False, info: \info, receive_callback: receive_callback);
+            if (pre_encoded_target) {
+                send(response_stream, body, m, path, hdr, 0, False, \info, receive_callback, True);
+            } else {
+                send(output_stream: response_stream, body: body, method: m, path: path, headers: hdr,
+                    read_response_body: False, info: \info, receive_callback: receive_callback);
+            }
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "REST-RESPONSE-BODY-TOO-LARGE") {
                 # The body was deliberately not drained. Drop the transport so no unread bytes can be mistaken for a
@@ -11263,6 +11574,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         bool negotiate_retry = !no_auth_retry;
         *auto negotiate_context;
         hash<auto> rv;
+        *string pre_encoded_path = getActivePreEncodedTarget(path);
+        string send_path = pre_encoded_path ?? path;
+        bool use_pre_encoded = exists pre_encoded_path && needsPreEncodedTargetSend(pre_encoded_path);
         while (True) {
             # if we are in the token expiry window; get a new token first
             if (retry && requiresRefresh()) {
@@ -11280,7 +11594,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     # the signature authenticates the request to its origin
                     HTTPClient::addSensitiveHeaders(shdr);
                     *string signature = signer({
-                        "path": path ?* getConnectionPath() ?* getDefaultPath() ?* "/",
+                        "path": send_path ?* getConnectionPath() ?* getDefaultPath() ?* "/",
                         "body": body,
                         "hdr": hdr - shdr,
                     });
@@ -11291,19 +11605,21 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                         remove hdr{shdr};
                     }
                     if (isDebugEnabled()) {
-                        debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path),
+                        debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(send_path),
                             body.size(), RestDiagnostics::headers(hdr, diag));
                     }
                 }
                 # in case of any "signer" and "shdr" args, the request could be signed twice
-                signRequest(m, path, body, \hdr);
+                signRequest(m, send_path, body, \hdr);
                 if (isDebugEnabled()) {
-                    debug("sending %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path), body.size(),
+                    debug("sending %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(send_path), body.size(),
                         RestDiagnostics::headers(hdr, diag));
                 }
                 h = max_response_bytes
-                    ? sendWithResponseLimit(body, m, path, hdr, \info, max_response_bytes)
-                    : send(body, m, path, hdr, False, \info);
+                    ? sendWithResponseLimitIntern(body, m, send_path, hdr, \info, max_response_bytes, use_pre_encoded)
+                    : (use_pre_encoded
+                        ? send(body, m, send_path, hdr, False, \info, True)
+                        : send(body, m, send_path, hdr, False, \info));
                 info."response-code" = h.status_code;
                 # a response body is a string only when its media type carries text; any other type is binary
                 # and has no character encoding
@@ -11388,7 +11704,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             }
 
             processFinalNegotiateResponse(info."response-headers", negotiate_context);
-            rv = processRestResponse(h, m, path, \info);
+            rv = processRestResponse(h, m, send_path, \info);
             if (rest_body_auth_error_check && retry && needsRefresh(NOTHING, info, True, rv.body)) {
                 on_error rethrow;
                 detail("RestClient: authorization error; trying to acquire a new token");
@@ -12609,8 +12925,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     }
 
     #! Processes the OAuth2 token response
-    /** The token, refresh token, expiry and URL of the response become options of the connection, which are passed to
-        the \c update_options callback that its creator gave, if any, and which the host's later clients use
+    /** The token, refresh token and expiry of the response become options of the connection, which are passed to the
+        \c update_options callback that its creator gave, if any, and which the host's later clients use; a \c url
+        value in the response does not change the URL of the connection
 
         @param resp the token response
 
@@ -13678,9 +13995,6 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
         if (resp.refresh_token && resp.refresh_token != real_opts.oauth2_refresh_token) {
             new_opts.oauth2_refresh_token = resp.refresh_token;
-        }
-        if (resp.url && resp.url != url) {
-            new_opts.url = resp.url;
         }
         return new_opts;
     }
@@ -14889,7 +15203,9 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
             rc.getSafeHeaders(headers));
         state = SPS_REST_PING;
         try {
-            poller = prc.startPollSendRecv(method, path, request_body, headers);
+            poller = rest_target_needs_pre_encoded_send(prc, path)
+                ? prc.startPollSendRecv(method, path, request_body, headers, True)
+                : prc.startPollSendRecv(method, path, request_body, headers);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
                 rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "
@@ -14977,6 +15293,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         bool negotiate_retried = False;
         #! GSS context for the Negotiate exchange
         *auto negotiate_context;
+        #! True when created for an explicit target normalized by encode_http_request_target()
+        bool pre_encoded_target = False;
     }
 
     #! Creates a new RestRequestPollOperation
@@ -14988,9 +15306,10 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         @param decode_errors whether to decode error responses
         @param info the info hash from the prepare phase
         @param negotiate_context optional SPNEGO context from request preparation
+        @param pre_encoded_target @ref True when \a path was normalized for explicit-target dispatch
     */
     constructor(RestClient rc, string method, string path, *data body, hash<auto> hdr,
-            bool decode_errors, hash<auto> info, *auto negotiate_context) {
+            bool decode_errors, hash<auto> info, *auto negotiate_context, bool pre_encoded_target = False) {
         self.rc = rc;
         self.method = method;
         self.path = path;
@@ -14999,6 +15318,7 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         self.decode_errors = decode_errors;
         self.info = info;
         self.negotiate_context = negotiate_context;
+        self.pre_encoded_target = pre_encoded_target;
 
         # check if OAuth2 token refresh is needed before sending
         if (rc.requiresRefresh()) {
@@ -15209,7 +15529,9 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
         state = auth_refreshed ? SPS_AUTH_RETRY : SPS_SEND_REQUEST;
         rc.debug("RestRequestPollOperation: sending %s %s", method, rc.maskDiagnosticPath(path));
         try {
-            poller = rc.startPollSendRecv(method, path, body, hdr);
+            poller = pre_encoded_target && rest_target_needs_pre_encoded_send(rc, path)
+                ? rc.startPollSendRecv(method, path, body, hdr, True)
+                : rc.startPollSendRecv(method, path, body, hdr);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR") {
                 rethrow ex.err, sprintf("%s; RestClient poll operations cannot start a follow-up request or token "

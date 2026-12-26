@@ -1,0 +1,245 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+%requires FileLocationHandler
+
+%exec-class FileLocationHandlerOptionsTest
+
+#! Serves one text
+class OptionsHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse({"Content-Type": "text/plain"}, 200, "remote text");
+    }
+}
+
+#! Keeps the options that it gets
+class OptionsProbeHandler inherits AbstractFileLocationHandler {
+    public {
+        static *hash<auto> last;
+        const ReadOptions = map {$1: <FileHandlerOptionInfo>{"type": "auto", "desc": $1}}, ("a", "b", "c", "d", "e", "name");
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return ReadOptions;
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        last = opts;
+        return location;
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        throw "NOT-USED";
+    }
+
+    private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location, *hash<auto> opts) {
+        throw "NOT-USED";
+    }
+
+    private Qore::StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        throw "NOT-USED";
+    }
+
+    private Qore::InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "NOT-USED";
+    }
+
+    private writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "NOT-USED";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "NOT-USED";
+    }
+}
+
+#! The options of a location are literal values, and get_location_options() gives those that are used
+class FileLocationHandlerOptionsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        string url;
+
+        #! the text of the options and their value
+        const Valid = {
+            "a=1": {"a": 1},
+            "a=(1,\"b c\",2.5),d=2026-01-02,e={b=True}": {"a": (1, "b c", 2.5), "d": 2026-01-02, "e": {"b": True}},
+            "a=\"%EVAL=1+2\",b=\"50%\"": {"a": "%EVAL=1+2", "b": "50%"},
+            "a=(%STR=a b),c=100%": {"a": "a b", "c": "100%"},
+            "a=$hexdata<0a0b>,b=$base64data<Cgs=>": {"a": <0a0b>, "b": <0a0b>},
+        };
+
+        #! other forms, in each depth; "xyz" is in no error
+        const Refused = ("(%EVAL=1+2)", "(%EVAL=\"xyz\")", "(1,(%EVAL=1+2))", "{b=(%EVAL=1+2)}", "$<xyz>", "$json<xyz>",
+            "$yaml<xyz>", "$bin<xyz>", "$base64<xyz>", "$xyz<a>", "(1,{b=($<xyz>)})");
+
+        #! text that cannot be read; the error has no reason, as that could have the text
+        const Unreadable = ("%STR=xyz", "\"xyz", "$hexdata<xyz>", "$base64data<xyz!>", "\"xyz\"xyz");
+
+        #! each way to read a location; the result is the text or the error code
+        const Code = "%requires FileLocationHandler\n"
+            "string sub read(string way, string location) {\n"
+            "    try {\n"
+            "        switch (way) {\n"
+            "            case 'text': return FileLocationHandler::getTextFileFromLocation(location);\n"
+            "            case 'binary': return FileLocationHandler::getBinaryFileFromLocation(location).toString();\n"
+            "            case 'reader': return FileLocationHandler::getStreamReaderFromLocation(location).readString(-1);\n"
+            "            case 'options': get_location_options(location); return 'remote text';\n"
+            "        }\n"
+            "        throw 'UNKNOWN-WAY', way;\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err;\n"
+            "    }\n"
+            "}\n";
+        const Ways = ("text", "binary", "reader", "options");
+    }
+
+    constructor() : QUnit::Test("FileLocationHandlerOptions", "1.0", \ARGV) {
+        addTestCase("literal values", \validTest());
+        addTestCase("other forms", \refusedTest());
+        addTestCase("no options, one word and other values", \wordTest());
+        addTestCase("main program", \mainTest());
+        addTestCase("for a restricted program", \governedTest());
+        addTestCase("in a restricted program", \restrictedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        FileLocationHandler::registerHandler("xoptions", new OptionsProbeHandler());
+        server = new HttpServer(sub (string msg) {}, sub (string msg) {});
+        server.setHandler("text", "/", NOTHING, new OptionsHandler());
+        server.setDefaultHandler("text", new OptionsHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = "http://127.0.0.1:" + port + "/a.txt";
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    validTest() {
+        foreach hash<auto> i in (Valid.pairIterator()) {
+            string location = "xoptions://x{" + i.key + "}";
+            assertEq(i.value, get_location_options(location), i.key);
+            assertEq("x", FileLocationHandler::getTextFileFromLocation(location), i.key);
+            assertEq(i.value, OptionsProbeHandler::last, i.key + ": the options that the handler gets");
+        }
+    }
+
+    refusedTest() {
+        # alone, and between other values
+        foreach string text in (Refused) {
+            foreach string opts in ("a=" + text, "a=1,b=" + text + ",c=\"d\"") {
+                checkRefused(opts, ": .* is not accepted: the text is read as literal values only");
+            }
+        }
+        foreach string text in (Unreadable) {
+            checkRefused("a=" + text, "$");
+        }
+    }
+
+    private checkRefused(string opts, string reason) {
+        OptionsProbeHandler::last = {"none": True};
+        string location = "xoptions://x{" + opts + "}";
+        hash<string, code> ways = {
+            "the option string of file location \"xoptions://x\"": sub () {
+                FileLocationHandler::getTextFileFromLocation(location);
+            },
+            "the options of the location": sub () { get_location_options(location); },
+        };
+        foreach hash<auto> i in (ways.pairIterator()) {
+            try {
+                i.value();
+                fail(opts + ": " + i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-ERROR", ex.err, opts);
+                assertRegex("^" + i.key + " cannot be parsed" + reason, ex.desc, opts);
+                assertFalse(ex.desc =~ /xyz/, opts + ": " + ex.desc);
+                assertNothing(ex.arg, opts);
+            }
+        }
+        assertEq({"none": True}, OptionsProbeHandler::last, opts + ": the handler is not called");
+    }
+
+    wordTest() {
+        assertNothing(get_location_options("xoptions://x"));
+        assertNothing(get_location_options("xoptions://{a=1}/x"));
+        assertEq({"name": True}, get_location_options("xoptions://x{name}"));
+        assertEq({"name": True}, get_location_options("{\"name\"}"));
+        assertEq("x", FileLocationHandler::getTextFileFromLocation("xoptions://x{name}"));
+        assertEq({"name": True}, OptionsProbeHandler::last);
+        # a number is a word as well
+        assertEq({"1": True}, get_location_options("xoptions://x{1}"));
+        # neither options nor a word
+        foreach string opts in ("{(1,2)}", "{$hexdata<0a>}") {
+            assertThrows("LOCATION-ERROR", "^the options of the location cannot be parsed$", \get_location_options(),
+                "xoptions://x" + opts);
+            assertThrows("LOCATION-ERROR", "^the option string of file location \"xoptions://x\" cannot be parsed$",
+                \FileLocationHandler::getTextFileFromLocation(), "xoptions://x" + opts);
+        }
+    }
+
+    #! returns a program that may use the network
+    private Program getProgram(bool restricted) {
+        if (!restricted) {
+            Program p(PO_NEW_STYLE);
+            p.parse(Code, "location-options");
+            return p;
+        }
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(Code, "location-options");
+        return p;
+    }
+
+    private check(string who, code<string(string, string)> read) {
+        foreach string way in (Ways) {
+            string label = who + ": " + way;
+            assertEq("remote text", read(way, url), label);
+            assertEq("remote text", read(way, url + "{timeout=30000}"), label + ", options");
+            assertEq("PARSE-ERROR", read(way, url + "{timeout=(%EVAL=1+2)}"), label + ", not a literal value");
+        }
+    }
+
+    mainTest() {
+        Program p = getProgram(False);
+        check("main", string sub (string way, string location) {
+            return p.callFunction("read", way, location);
+        });
+    }
+
+    governedTest() {
+        Program p = getProgram(False);
+        Program tenant = getProgram(True);
+        check("governed", string sub (string way, string location) {
+            return SandboxManager::callGoverned(string sub () {
+                return p.callFunction("read", way, location);
+            }, tenant);
+        });
+    }
+
+    restrictedTest() {
+        Program p = getProgram(True);
+        check("restricted", string sub (string way, string location) {
+            return p.callFunction("read", way, location);
+        });
+    }
+}

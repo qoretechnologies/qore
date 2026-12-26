@@ -41,8 +41,8 @@ class SpecHttpHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! Tests that OpenApi3 and Swagger check external-reference file access before environment-variable substitution
-#! and base-path resolution, and never echo substituted environment values or def_path in refusals (qore#9580)
+#! Tests that OpenApi3 and Swagger check external-reference file access before base-path resolution, and name
+#! references in errors as they are written, without values of environment variables or def_path (qore#9580)
 class OpenApiSwaggerExtRefEnvSubstitutionTest inherits QUnit::Test {
     private {
         const CanaryVar = "Q9580_CANARY_SECRET";
@@ -56,6 +56,7 @@ class OpenApiSwaggerExtRefEnvSubstitutionTest inherits QUnit::Test {
         TmpDir tmp;
         string canary_dir;
         string def_path_dir;
+        string literal_dir;
         *HttpServer http;
         string http_base;
         string qore_bin;
@@ -80,16 +81,22 @@ class OpenApiSwaggerExtRefEnvSubstitutionTest inherits QUnit::Test {
             makeOpenApi3Spec("$" + CanaryVar + "/ext.json#/Thing"));
         writeText(canary_dir + DirSep + "spec-swagger.json",
             makeSwaggerSpec("$" + CanaryVar + "/ext.json#/Thing"));
-        writeText(tmp.path + DirSep + "spec-openapi3-ok.json",
-            makeOpenApi3Spec("$" + OkDirVar + "/ext.json#/Thing"));
-        writeText(tmp.path + DirSep + "spec-swagger-ok.json",
-            makeSwaggerSpec("$" + OkDirVar + "/ext.json#/Thing"));
+        # a reference is taken as written, so the documents that must load name the file without a variable
+        string ok_ref = tmp.path + "/ext.json#/Thing";
+        writeText(tmp.path + DirSep + "spec-openapi3-ok.json", makeOpenApi3Spec(ok_ref));
+        writeText(tmp.path + DirSep + "spec-swagger-ok.json", makeSwaggerSpec(ok_ref));
+        # a file in a directory whose name is the text of a reference with a variable
+        literal_dir = tmp.path + DirSep + "literal";
+        mkdir(literal_dir);
+        mkdir(literal_dir + DirSep + "$" + OkDirVar);
+        writeText(literal_dir + DirSep + "$" + OkDirVar + DirSep + "ext.json",
+            make_json({"Thing": {"type": "string"}}));
 
         hash<string, string> specs = {
             "/openapi3-canary.json": makeOpenApi3Spec("$" + CanaryVar + "/ext.json#/Thing"),
             "/swagger-canary.json": makeSwaggerSpec("$" + CanaryVar + "/ext.json#/Thing"),
-            "/openapi3-ok.json": makeOpenApi3Spec("$" + OkDirVar + "/ext.json#/Thing"),
-            "/swagger-ok.json": makeSwaggerSpec("$" + OkDirVar + "/ext.json#/Thing"),
+            "/openapi3-ok.json": makeOpenApi3Spec(ok_ref),
+            "/swagger-ok.json": makeSwaggerSpec(ok_ref),
         };
         http = new HttpServer(<HttpServerOptionInfo>{
             "logger": new Logger("test-9580", LoggerLevel::getLevelError()),
@@ -106,11 +113,11 @@ class OpenApiSwaggerExtRefEnvSubstitutionTest inherits QUnit::Test {
 
         addTestCase("unrestricted canary env var and def_path are not echoed in refusal",
             \unrestrictedCanaryNotEchoedTest());
-        addTestCase("restricted caller refused before substitution on file:// and fromFile",
+        addTestCase("restricted caller refused on file:// and fromFile",
             \restrictedFileRouteTest());
-        addTestCase("restricted caller refused before substitution on http:// route", \restrictedHttpRouteTest());
-        addTestCase("positive control: unrestricted caller resolves env and def_path references",
-            \positiveControlTest());
+        addTestCase("restricted caller refused on http:// route", \restrictedHttpRouteTest());
+        addTestCase("positive control: unrestricted caller loads referenced files", \positiveControlTest());
+        addTestCase("a reference with a variable is taken as written", \asWrittenTest());
 
         set_return_value(main());
     }
@@ -179,11 +186,13 @@ class OpenApiSwaggerExtRefEnvSubstitutionTest inherits QUnit::Test {
             return mode_results{mode};
         }
         string cmd = sprintf(
-            "%s=%s %s=%s %s=%s Q9580_DEF_PATH_DIR=%s Q9580_HTTP_BASE=%s %s -b --enable-debug --exec-mode=%s %s",
+            "%s=%s %s=%s %s=%s Q9580_DEF_PATH_DIR=%s Q9580_LITERAL_DIR=%s Q9580_HTTP_BASE=%s "
+                "%s -b --enable-debug --exec-mode=%s %s",
             CanaryVar, shellQuote(CanaryVal),
             FileCanaryVar, shellQuote(canary_dir),
             OkDirVar, shellQuote(tmp.path),
             shellQuote(def_path_dir),
+            shellQuote(literal_dir),
             shellQuote(http_base),
             shellQuote(qore_bin),
             mode,
@@ -206,7 +215,7 @@ class OpenApiSwaggerExtRefEnvSubstitutionTest inherits QUnit::Test {
         assertEq("PERMISSION-DENIED", res.err, label + ": exact error code");
         string desc = string(res.desc);
         assertTrue(desc.find(expected_raw_ref) >= 0,
-            sprintf("%s: refusal must name unsubstituted reference %y; got: %y", label, expected_raw_ref, desc));
+            sprintf("%s: refusal must name the reference as written %y; got: %y", label, expected_raw_ref, desc));
         assertEq(-1, desc.find(forbidden_secret),
             sprintf("%s: refusal must not echo substituted value %y; got: %y", label, forbidden_secret, desc));
     }
@@ -290,9 +299,27 @@ class OpenApiSwaggerExtRefEnvSubstitutionTest inherits QUnit::Test {
         assertTrue(is_file(tmp.path + DirSep + "ext.json"), "precondition: ext.json exists");
         foreach string mode in (ExecModes) {
             hash<auto> r = getModeResults(mode);
-            foreach string key in (("pos_env_openapi3", "pos_env_swagger", "pos_defpath_openapi3",
+            foreach string key in (("pos_literal_openapi3", "pos_literal_swagger", "pos_defpath_openapi3",
                     "pos_defpath_swagger", "pos_fileurl_openapi3", "pos_fileurl_swagger")) {
                 assertTrue(r{key}.ok, sprintf("%s positive control %s: %y", mode, key, r{key}));
+            }
+        }
+    }
+
+    #! The file that the value of the variable would name exists, but the reference does not name it
+    private asWrittenTest() {
+        assertTrue(is_file(tmp.path + DirSep + "ext.json"), "precondition: ext.json exists");
+        foreach string mode in (ExecModes) {
+            hash<auto> r = getModeResults(mode);
+            foreach string kind in (("openapi3", "swagger")) {
+                hash<auto> res = r{"env_as_written_" + kind};
+                string label = sprintf("%s %s", mode, kind);
+                assertEq("FILE-OPEN2-ERROR", res.err, label + ": exact error code");
+                string desc = string(res.desc);
+                assertTrue(desc.find("$" + OkDirVar + "/ext.json") >= 0,
+                    sprintf("%s: the error names the reference as written; got: %y", label, desc));
+                assertEq(-1, desc.find(tmp.path),
+                    sprintf("%s: the error does not have the value; got: %y", label, desc));
             }
         }
     }

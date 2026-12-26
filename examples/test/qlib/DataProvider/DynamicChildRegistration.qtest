@@ -1,0 +1,490 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires CdsRestClient
+%requires CdsRestDataProvider
+%requires DiscordDataProvider
+%requires DiscordRestClient
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+%requires reflection
+
+%exec-class DynamicChildRegistrationTest
+
+const ClientOpts = {
+    "oauth2_client_id": "x",
+    "oauth2_client_secret": "x",
+    "oauth2_auto_refresh": False,
+};
+
+#! A child provider that an application adds
+class AddedChild inherits DataProvider::AbstractDataProvider {
+    public {
+        string name;
+        string text;
+    }
+
+    constructor(string name, string text) {
+        self.name = name;
+        self.text = text;
+    }
+
+    string getName() {
+        return name;
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "name": name,
+            "desc": text,
+            "type": "AddedChild",
+        };
+    }
+}
+
+#! No request is made: the service has nothing
+class TestCdsRestClientIo inherits CdsRestClientIo {
+    constructor(hash<auto> opts) : CdsRestClientIo(opts) {
+    }
+
+    hash<RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        return <RestResponseInfo>{"body": {"value": ()}};
+    }
+}
+
+#! No request is made: the service has nothing
+class TestBusinessCentralRestClientIo inherits BusinessCentralRestClientIo {
+    constructor(hash<auto> opts) : BusinessCentralRestClientIo(opts) {
+    }
+
+    hash<RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        return <RestResponseInfo>{"body": {"value": ()}};
+    }
+}
+
+#! No request is made: the service has nothing
+class TestDiscordRestClientIo inherits DiscordRestClientIo {
+    constructor(hash<auto> opts) : DiscordRestClientIo(opts) {
+    }
+
+    hash<RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        return <RestResponseInfo>{"body": {"value": ()}};
+    }
+}
+
+#! No request is made: the service has one API version
+class TestSalesforceRestClientIo inherits SalesforceRestClientIo {
+    constructor(hash<auto> opts, *HttpClientIo::HttpClientConnectionManager shared_mgr)
+            : SalesforceRestClientIo(opts, shared_mgr) {
+    }
+
+    hash<RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        return <RestResponseInfo>{"body": ({"version": "60.0", "label": "x", "url": "/services/data/v60.0"},)};
+    }
+}
+
+#! The connections give clients that are never connected: no request is made
+class TestCdsConnection inherits CdsRestClient::CdsRestConnection {
+    constructor(hash<auto> config) : CdsRestConnection(config) {
+    }
+
+    object getAsync(bool connect = True, *hash<auto> rtopts) {
+        return new TestCdsRestClientIo({"url": "https://127.0.0.1:1", "token": "x"} + ClientOpts);
+    }
+}
+
+class TestBcConnection inherits CdsRestClient::BusinessCentralRestConnection {
+    constructor(hash<auto> config) : BusinessCentralRestConnection(config) {
+    }
+
+    object getAsync(bool connect = True, *hash<auto> rtopts) {
+        return new TestBusinessCentralRestClientIo({"url": "https://127.0.0.1:1", "token": "x",
+            "instance_type": "sandbox"} + ClientOpts);
+    }
+}
+
+class TestDiscordConnection inherits DiscordRestClient::DiscordRestConnection {
+    constructor(hash<auto> config) : DiscordRestConnection(config) {
+    }
+
+    object getAsync(bool connect = True, *hash<auto> rtopts) {
+        return new TestDiscordRestClientIo({"url": "https://127.0.0.1:1", "token": "x"} + ClientOpts);
+    }
+}
+
+class TestSalesforceConnection inherits SalesforceRestClient::SalesforceRestConnection {
+    constructor(hash<auto> config) : SalesforceRestConnection(config) {
+    }
+
+    object getAsync(bool connect = True, *hash<auto> rtopts) {
+        return new TestSalesforceRestClientIo({"url": "https://127.0.0.1:1", "token": "x",
+            "instance_url": "https://127.0.0.1:1"} + ClientOpts);
+    }
+}
+
+#! An owner of a child provider that removes its other registrations when it is destroyed
+class ChildOwner {
+    private {
+        code on_end;
+    }
+
+    constructor(code on_end) {
+        self.on_end = on_end;
+    }
+
+    destructor() {
+        on_end();
+    }
+}
+
+#! The child providers that applications add to the extensible providers, and remove again
+class DynamicChildRegistrationTest inherits QUnit::Test {
+    public {
+        const Providers = {
+            "BcRestDataProvider": Class::forName("CdsRestDataProvider::BcRestDataProvider"),
+            "CdsRestDataProvider": Class::forName("CdsRestDataProvider::CdsRestDataProvider"),
+            "DiscordDataProvider": Class::forName("DiscordDataProvider::DiscordDataProvider"),
+            "SalesforceRestDataProvider": Class::forName("SalesforceRestDataProvider::SalesforceRestDataProvider"),
+        };
+
+        #! Only a guard against a deadlock
+        const Guard = 2m;
+
+        const Rounds = 200;
+
+        #! The lookups while another thread replaces the child all the time
+        const Lookups = 5000;
+    }
+
+    constructor() : Test("DynamicChildRegistrationTest", "1.0", \ARGV) {
+        foreach hash<auto> i in (Providers.pairIterator()) {
+            string name = i.key;
+            Class cls = i.value;
+            addTestCase(name + ": remove a child", \removeTest(), (name, cls));
+            addTestCase(name + ": two owners of one name", \twoOwnersTest(), (name, cls));
+            addTestCase(name + ": no owner", \noOwnerTest(), (name, cls));
+            addTestCase(name + ": a child in use", \inUseTest(), (name, cls));
+            addTestCase(name + ": the owner is destroyed", \destroyedOwnerTest(), (name, cls));
+            addTestCase(name + ": other threads", \threadsTest(), (name, cls));
+            addTestCase(name + ": the order of the children", \orderTest(), (name, cls));
+            addTestCase(name + ": a child is replaced while others look it up", \replaceTest(), (name, cls));
+            addTestCase(name + ": the owner changes while the former owner removes", \ownerChangeTest(), (name, cls));
+        }
+        addTestCase("providers that are not extensible", \unsupportedTest());
+        set_return_value(main());
+    }
+
+    #! A removed child is neither listed nor found, and the others are not affected
+    removeTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        *list<string> names = prov.getChildProviderNames();
+        add(cls, "added", getGenerator("a"), "app-a");
+        on_exit drop(cls, "added", "app-a");
+        add(cls, "other", getGenerator("b"), "app-b");
+        on_exit drop(cls, "other", "app-b");
+        assertTrue(inlist("added", prov.getChildProviderNames()), "listed when registered");
+        assertTrue(inlist("added", getSummaries(prov)), "a summary when registered");
+        assertEq("a", prov.getChildProviderEx("added").getInfo().desc);
+
+        assertTrue(drop(cls, "added", "app-a"), "removed");
+        assertFalse(inlist("added", prov.getChildProviderNames()), "listed when removed");
+        assertFalse(inlist("added", getSummaries(prov)), "a summary when removed");
+        assertTrue(inlist("other", getSummaries(prov)), "the summary of the other child");
+        assertThrows("INVALID-CHILD-PROVIDER", \prov.getChildProviderEx(), "added");
+        assertEq("b", prov.getChildProviderEx("other").getInfo().desc, "the other child");
+        assertFalse(drop(cls, "added", "app-a"), "removed a second time");
+
+        assertTrue(drop(cls, "other", "app-b"));
+        assertEq(names, prov.getChildProviderNames(), "the provider's own children");
+
+        # registered again
+        add(cls, "added", getGenerator("again"), "app-a");
+        assertEq("again", prov.getChildProviderEx("added").getInfo().desc);
+    }
+
+    #! The last registration has the name, and only its owner can remove it
+    twoOwnersTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        add(cls, "added", getGenerator("a"), "app-a");
+        add(cls, "added", getGenerator("b"), "app-b");
+        on_exit drop(cls, "added", "app-b");
+        assertFalse(drop(cls, "added", "app-a"), "the first owner");
+        assertEq("b", prov.getChildProviderEx("added").getInfo().desc, "the child of the second owner");
+        assertFalse(drop(cls, "added", ""), "an empty owner");
+        assertTrue(drop(cls, "added", "app-b"), "the second owner");
+        assertFalse(inlist("added", prov.getChildProviderNames()));
+    }
+
+    #! A child registered without an owner stays; it also takes the name from an owner
+    noOwnerTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        add(cls, "added", getGenerator("a"), "app-a");
+        add(cls, "added", getGenerator("none"));
+        assertFalse(drop(cls, "added", "app-a"), "the former owner");
+        assertFalse(drop(cls, "added", ""), "an empty owner");
+        assertEq("none", prov.getChildProviderEx("added").getInfo().desc);
+        # taken over by an owner, which can remove it
+        add(cls, "added", getGenerator("a"), "app-a");
+        assertTrue(drop(cls, "added", "app-a"));
+        assertFalse(inlist("added", prov.getChildProviderNames()));
+    }
+
+    #! A child provider that exists is not affected, nor is one whose generator runs during the removal
+    inUseTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        add(cls, "added", getGenerator("a"), "app-a");
+        on_exit drop(cls, "added", "app-a");
+        AbstractDataProvider held = prov.getChildProviderEx("added");
+        assertTrue(drop(cls, "added", "app-a"));
+        assertEq("a", held.getInfo().desc, "the child that exists");
+
+        # the generator removes its own registration: no lock is held while it runs
+        add(cls, "added", AbstractDataProvider sub (string child, auto conn) {
+            drop(cls, "added", "app-a");
+            return new AddedChild(child, "last");
+        }, "app-a");
+        assertEq("last", prov.getChildProviderEx("added").getInfo().desc, "the child made during the removal");
+        assertFalse(inlist("added", prov.getChildProviderNames()));
+    }
+
+    #! An object that only a generator holds is destroyed when the generator is replaced or removed, and its destructor
+    #! removes another child
+    destroyedOwnerTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        list<string> errors = ();
+        code make = code sub () {
+            ChildOwner owner(sub () {
+                try {
+                    drop(cls, "other", "app-b");
+                } catch (hash<ExceptionInfo> ex) {
+                    errors += sprintf("%s: %s", ex.err, ex.desc);
+                }
+            });
+            return AbstractDataProvider sub (string child, auto conn) {
+                return new AddedChild(child, owner.className());
+            };
+        };
+        foreach bool replaced in (True, False) {
+            add(cls, "other", getGenerator("b"), "app-b");
+            add(cls, "added", make(), "app-a");
+            assertTrue(inlist("other", prov.getChildProviderNames()), "before");
+            if (replaced) {
+                add(cls, "added", getGenerator("a"), "app-a");
+            } else {
+                assertTrue(drop(cls, "added", "app-a"));
+            }
+            assertFalse(inlist("other", prov.getChildProviderNames()), "removed by the destructor");
+            assertEq((), errors, "errors in the destructor");
+        }
+    }
+
+    #! One thread registers and removes a child while others list the children and look the child up
+    threadsTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        add(cls, "other", getGenerator("b"), "app-b");
+        on_exit drop(cls, "other", "app-b");
+        Queue errors();
+        Counter done();
+        code start = sub (code c) {
+            done.inc();
+            on_error done.dec();
+            background sub () {
+                on_exit done.dec();
+                try {
+                    for (int i = 0; i < Rounds; ++i) {
+                        c();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+        };
+        start(sub () {
+            add(cls, "added", getGenerator("a"), "app-a");
+            if (!drop(cls, "added", "app-a")) {
+                throw "TEST-ERROR", "the child of this thread was not registered";
+            }
+        });
+        start(sub () {
+            if (!inlist("other", prov.getChildProviderNames()) || !inlist("other", getSummaries(prov))) {
+                throw "TEST-ERROR", "the other child is not listed";
+            }
+        });
+        start(sub () {
+            try {
+                prov.getChildProviderEx("added");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "INVALID-CHILD-PROVIDER") {
+                    rethrow;
+                }
+            }
+        });
+        assertEq(0, done.waitForZero(Guard), "all threads end");
+        assertEq(NOTHING, errors.empty() ? NOTHING : errors.get(), "errors in the threads");
+    }
+
+    #! A replaced child keeps its place in the list
+    orderTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        list<string> added = ("c1", "c2", "c3");
+        map add(cls, $1, getGenerator($1), "app-a"), added;
+        on_exit map drop(cls, $1, "app-a"), added;
+        assertEq(added, getNames(prov, added), "registered");
+        add(cls, "c1", getGenerator("again"), "app-a");
+        assertEq(added, getNames(prov, added), "the first one replaced");
+        add(cls, "c2", getGenerator("again"));
+        assertEq(added, getNames(prov, added), "the second one replaced, without an owner");
+        assertEq("again", prov.getChildProviderEx("c2").getInfo().desc);
+        # c2 has no owner now: taken over again, so that it can be removed
+        add(cls, "c2", getGenerator("again"), "app-a");
+        assertEq(added, getNames(prov, added), "the second one taken over");
+    }
+
+    #! A child that is replaced is there at any time for the readers, which take no lock
+    replaceTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        add(cls, "added", getGenerator("a"), "app-a");
+        on_exit drop(cls, "added", "app-a");
+        Queue errors();
+        Counter done();
+        bool stop = False;
+        {
+            # the thread has ended when the block is left, also after an error
+            on_exit {
+                stop = True;
+                done.waitForZero(Guard);
+            }
+            startThread(done, errors, sub () {
+                while (!stop) {
+                    add(cls, "added", getGenerator("a"), "app-a");
+                }
+            });
+            int not_listed = 0;
+            int not_found = 0;
+            for (int i = 0; i < Lookups; ++i) {
+                if (!inlist("added", prov.getChildProviderNames())) {
+                    ++not_listed;
+                }
+                try {
+                    prov.getChildProviderEx("added");
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "INVALID-CHILD-PROVIDER") {
+                        rethrow;
+                    }
+                    ++not_found;
+                }
+            }
+            assertEq({"not listed": 0, "not found": 0}, {"not listed": not_listed, "not found": not_found});
+        }
+        assertEq(0, done.getCount(), "the thread has ended");
+        assertEq(NOTHING, errors.empty() ? NOTHING : errors.get(), "errors in the thread");
+    }
+
+    #! The owner and the child change together for deregisterChild(): the former owner never removes the new child
+    ownerChangeTest(string name, Class cls) {
+        AbstractDataProvider prov = getProvider(name);
+        Queue errors();
+        Counter done();
+        bool stop = False;
+        {
+            on_exit {
+                stop = True;
+                done.waitForZero(Guard);
+            }
+            startThread(done, errors, sub () {
+                while (!stop) {
+                    drop(cls, "added", "app-a");
+                }
+            });
+            hash<string, int> wrong = {"not listed": 0, "other child": 0, "not removed": 0};
+            for (int i = 0; i < Rounds * 5; ++i) {
+                add(cls, "added", getGenerator("a"), "app-a");
+                add(cls, "added", getGenerator("b"), "app-b");
+                if (!inlist("added", prov.getChildProviderNames())) {
+                    ++wrong."not listed";
+                } else if (prov.getChildProviderEx("added").getInfo().desc != "b") {
+                    ++wrong."other child";
+                }
+                if (!drop(cls, "added", "app-b")) {
+                    ++wrong."not removed";
+                }
+            }
+            assertEq({"not listed": 0, "other child": 0, "not removed": 0}, wrong);
+        }
+        assertEq(0, done.getCount(), "the thread has ended");
+        assertEq(NOTHING, errors.empty() ? NOTHING : errors.get(), "errors in the thread");
+    }
+
+    #! Runs code in a thread; an error goes to the queue, and the counter is zero again when the thread has ended
+    private static startThread(Counter done, Queue errors, code c) {
+        done.inc();
+        on_error done.dec();
+        background sub () {
+            on_exit done.dec();
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+    }
+
+    #! Returns the provider's names that are in the given list, in the provider's order
+    private static list<string> getNames(AbstractDataProvider prov, list<string> names) {
+        return (map $1, prov.getChildProviderNames(), inlist($1, names)) ?? ();
+    }
+
+    unsupportedTest() {
+        assertThrows("UNSUPPORTED-ERROR", sub () { AbstractDataProvider::registerChild("a", getGenerator("a"), "o"); });
+        assertThrows("UNSUPPORTED-ERROR", sub () { AbstractDataProvider::deregisterChild("a", "o"); });
+    }
+
+    private static list<string> getSummaries(AbstractDataProvider prov) {
+        return (map $1.name, prov.getChildProviderSummaryInfo()) ?? ();
+    }
+
+    private static add(Class cls, string name, code generator, *string owner) {
+        cls.getStaticMethod("registerChild").call(name, generator, owner);
+    }
+
+    private static bool drop(Class cls, string name, string owner) {
+        return cls.getStaticMethod("deregisterChild").call(name, owner);
+    }
+
+    private static code getGenerator(string text) {
+        return AbstractDataProvider sub (string name, auto conn) {
+            return new AddedChild(name, text);
+        };
+    }
+
+    private static AbstractDataProvider getProvider(string name) {
+        hash<auto> opts = {
+            "token": "x",
+            "oauth2_client_id": "x",
+            "oauth2_client_secret": "x",
+            "oauth2_auto_refresh": False,
+        };
+        switch (name) {
+            case "BcRestDataProvider":
+                return new BcRestDataProvider(new TestBcConnection({"name": "c", "url": "bcrests://127.0.0.1:1",
+                    "opts": opts + {"instance_type": "sandbox"}}));
+            case "CdsRestDataProvider":
+                return new CdsRestDataProvider(new TestCdsConnection({"name": "c", "url": "cdsrests://127.0.0.1:1",
+                    "opts": opts}));
+            case "DiscordDataProvider":
+                return new DiscordDataProvider(new TestDiscordConnection({"name": "c",
+                    "url": "discordrests://127.0.0.1:1", "opts": opts}));
+            case "SalesforceRestDataProvider":
+                return new SalesforceRestDataProvider(new TestSalesforceConnection({"name": "c",
+                    "url": "sfrests://127.0.0.1:1", "opts": opts + {"instance_url": "https://127.0.0.1:1"}}));
+        }
+        throw "TEST-ERROR", sprintf("unknown provider %y", name);
+    }
+}

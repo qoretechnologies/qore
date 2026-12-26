@@ -216,6 +216,32 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
         @note This method can throw any exception related to making a REST call as well
     */
     private string getTextFileImpl(string scheme, string location, *hash<auto> opts0) {
+        return getResponseText(scheme, location, opts0, requestText(scheme, location, opts0));
+    }
+
+    #! Retrieves a text file and the way that it came from the given location
+    /** The text is that of @ref getTextFileImpl(); the redirects are those that the client followed
+
+        @param scheme the scheme being used
+        @param location the location string without the scheme
+        @param opts read options
+
+        @return the text and the way that it came
+
+        @throw REST-DATA-ERROR The REST call returned a data type that cannot be converted to a string
+
+        @note This method can throw any exception related to making a REST call
+
+        @since FileLocationHandler 3.11
+    */
+    private hash<FileTextResult> getTextResourceImpl(string scheme, string location, *hash<auto> opts) {
+        hash<auto> resp = requestText(scheme, location, opts);
+        return FileLocationHandlerHttp::getIoTextResult(getResponseText(scheme, location, opts, resp),
+            getResourceRequestedLocation(scheme, location), resp);
+    }
+
+    #! Makes the request for a text file
+    private hash<auto> requestText(string scheme, string location, *hash<auto> opts0) {
         # a caller's literal may be narrowed (e.g. hash<string, string>), and adding the headers would throw
         *hash<auto!> opts = opts0;
         # make sure we can accept any Content-Type; a headers option that is not a hash is refused by startRequest()
@@ -225,7 +251,12 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             headers.Accept = "*/*";
             opts.headers = headers;
         }
-        auto val = request(scheme, location, opts, "GET").body;
+        return request(scheme, location, opts, "GET");
+    }
+
+    #! Returns the text of a response
+    private string getResponseText(string scheme, string location, *hash<auto> opts, hash<auto> resp) {
+        auto val = resp.body;
         if (!exists val) {
             return "";
         }

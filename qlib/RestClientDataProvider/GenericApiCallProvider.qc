@@ -120,11 +120,19 @@ public class GenericApiCallProvider inherits DataProvider::AbstractDataProvider 
         @c AbstractRestClient subclass (e.g. @c RestClient or @c RestClientIo)
 
         @note Configure the client before creating the provider. Synchronous clients are copied
-        with @c copyWithUrl() to isolate encoding and error policies; their @c copySelf() overrides
+        with @c copyWithUrl(), or with @c RestClient::copyWithSettings() if sandboxed code creates the provider for a
+        client that its sandbox did not create, to isolate encoding and error policies; their @c copySelf() overrides
         must preserve subclass authentication. The private copy retains refreshed tokens and
         connections across calls, which are serialized with a mutex. Async clients are used directly.
 
         @throw RESTCLIENT-ERROR the synchronous client's configuration cannot be copied
+        @throw REST-COPY-ERROR the client's class did not return the copy that is expected of it: for a client that the
+        sandbox of the caller did not create, also one of a class of trusted code, an override of @c copyWithUrl() must
+        return the copy that @c RestClient::copyWithUrl() made and not construct the copy itself (it can do so in
+        @c copySelf()); host code that sandboxed code calls, or that runs in
+        @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()", is such a caller, too; for a client
+        of a class that a sandboxed %Program declares, or that inherits such a class, the class must return a new copy
+        of the client; see @c RestClient::copyWithSettings() for the copies that are accepted
     */
     constructor(RestClient::AbstractRestClient rest) {
         self.rest = rest;
@@ -133,16 +141,26 @@ public class GenericApiCallProvider inherits DataProvider::AbstractDataProvider 
             # Own a same-class client so connection settings remain unchanged. Reusing this copy
             # retains refreshed/rotated OAuth tokens and the HTTP connection across generic calls.
             RestClient::RestClient sync = cast<RestClient::RestClient>(rest);
-            sync_client = cast<RestClient::RestClient>(sync.copyWithUrl(sync.getUrl()));
+            # code that owns the client (trusted code always does) sets the validator and the logger of the copy with
+            # its setters, which a subclass can override; a sandboxed caller that was lent the client may not call
+            # them, so the client gives its copy these settings
+            bool owned = SandboxManager::isObjectOwnedByCaller(sync);
+            sync_client = owned
+                ? sync.copyWithSettings(False)
+                : sync.copyWithSettings();
             sync_client.setPreEncodedUrls(True);
             sync_client.setErrorPassthru(sync.getErrorPassthru());
             sync_client.setSerialization(sync.getSerialization());
             sync_client.setSendEncoding(sync.getSendEncoding() ?? "identity");
             sync_client.setAllowAnyResponse(sync.getAllowAnyResponse());
-            sync_client.setValidatorOf(sync);
+            if (owned) {
+                sync_client.setValidatorOf(sync);
+            }
             sync_client.setConnectionPath(sync.getConnectionPath());
             sync_client.replaceDefaultHeaders(sync.getDefaultHeaders());
-            Logger::LoggerWrapper::setLoggerOf(sync_client, sync.getLogger(), self);
+            if (owned) {
+                Logger::LoggerWrapper::setLoggerOf(sync_client, sync.getLogger(), self);
+            }
         }
     }
 

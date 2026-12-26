@@ -717,26 +717,6 @@ string makeFormattedJSONString(auto data, *string encoding) [flags=RET_VALUE_ONL
     return make_json(data, JGF_ADD_FORMATTING, qe, xsink);
 }
 
-//! Makes a check of the string escape of the following serializations request an interrupt of the sandbox (debug builds only)
-/** The escape of control characters moves the text of a long string up from its end; it checks for cancellation once
-    per 100 bytes of that pass.  This makes the \a check -th such check of the current
-    thread's next serialization in a sandbox request an interrupt of the sandbox, so that a test can end the pass at a
-    chosen point and find what the string is then; it is for the module's tests
-
-    @param check the number of the check, counted from 1; 0 turns it off
-
-    @throw JSON-DEBUG-ERROR the module is not a debug build (see @ref Qore::Option::HAVE_LIBRARY_DEBUGGING)
-
-    @internal
-*/
-nothing json_dbg_interrupt_reverse_pass(int check) {
-#ifdef DEBUG
-    json_dbg_interrupt_reverse_pass(check);
-#else
-    xsink->raiseException("JSON-DEBUG-ERROR", "json_dbg_interrupt_reverse_pass() is only available in debug builds");
-#endif
-}
-
 //! Parses a JSON string and returns the corresponding %Qore data structure
 /** @param json_str the JSON string to parse
 
@@ -751,6 +731,9 @@ nothing json_dbg_interrupt_reverse_pass(int check) {
 
     @par Example:
     @code auto data = parse_json(json); @endcode
+
+    @note Objects and arrays may be nested up to 256 levels deep; a document that is nested more deeply raises
+    \c JSON-PARSE-ERROR; use the variant with options for such documents
 
     @note An integer outside the range of an \c int is returned as a \c number, which keeps its value; see
     @ref jsonserializationguide
@@ -769,9 +752,44 @@ nothing json_dbg_interrupt_reverse_pass(int check) {
       is returned as a \c number
     - json 3.0 the JSON string must be valid in its encoding, and a JSON string in a multi-byte encoding other than
       UTF-8, in an encoding not compatible with ASCII or in a stateful encoding is converted to UTF-8 to be parsed
+    - json 3.0 the nesting depth is limited to 256 levels in every Program; it was limited in a sandbox only
  */
 auto parse_json(string json_str) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     return parse_json(json_str, xsink);
+}
+
+//! Parses a JSON string with the given options and returns the corresponding %Qore data structure
+/** This variant is identical to the variant without options, except for the options.
+
+    @param json_str the JSON string to parse
+    @param options a hash of parsing options:
+    - \c max_depth: (int, default 256) how many levels deep objects and arrays may be nested; in a sandbox, at most
+      256 levels are allowed, and a greater value has the same effect as 256
+
+    @return the %Qore data structure corresponding to the input string
+
+    @throw JSON-PARSE-ERROR syntax error parsing JSON string, objects and arrays are nested more deeply than allowed,
+    an unknown option, or a value of an option that is not valid
+    @throw INVALID-ENCODING the JSON string is not valid in its encoding
+    @throw STACK-LIMIT-EXCEEDED the data is nested too deeply for the thread's stack
+
+    @par Example:
+    @code
+# an export of a parts list with many levels
+auto data = parse_json(json, {"max_depth": 400});
+    @endcode
+
+    @note Code that processes the data by recursion, one call for each level, needs a stack for as many levels; raise
+    the limit only for documents from a trusted source
+
+    @since json 3.0
+ */
+auto parse_json(string json_str, hash<auto> options) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
+    int max_depth = JSON_MAX_NESTING_DEPTH;
+    if (json_get_parse_options(options, "JSON-PARSE-ERROR", max_depth, xsink)) {
+        return QoreValue();
+    }
+    return parse_json(json_str, xsink, "parse_json()", "JSON text", max_depth);
 }
 
 //! This is a variant that is basically a noop, included for backwards-compatibility for functions that ignored type errors in the calling parameters

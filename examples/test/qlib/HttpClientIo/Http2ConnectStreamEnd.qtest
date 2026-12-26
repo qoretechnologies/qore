@@ -65,6 +65,8 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
                 \endTest(), (mode, "end-rst-no-error"));
             addTestCase("h2 CONNECT (" + mode + "): a GOAWAY that excludes the tunnel ends it with an error",
                 \endTest(), (mode, "goaway"));
+            addTestCase("h2 CONNECT (" + mode + "): the end of the connection ends the tunnel with an error",
+                \connectionEndTest(), mode);
             foreach string ending in (("end", "end-rst-no-error", "cancel", "rst-no-error", "goaway")) {
                 addTestCase(sprintf("h2 CONNECT (%s): the response header, data and %s in one read", mode, ending),
                     \oneReadTest(), (mode, ending));
@@ -312,6 +314,45 @@ public class Http2ConnectStreamEndTest inherits QUnit::Test {
             syncRequest(mgr, srv, s.conn);
         }
         assertEq(0, q.size(), "the Queue ends once");
+    }
+
+    #! A tunnel that receives data and then the end of the connection; see endTest() for \a mode
+    connectionEndTest(string mode) {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        hash<auto> s = acquire(mgr, srv);
+        on_exit s.conn.close();
+        HttpClientStreamHandle stream = s.stream;
+        stream.startStreaming("CONNECT", "/ws", {":protocol": "websocket"}, True);
+        int sid = Http2ConnectStreamEndTest::readRequestHeaders(s.conn);
+        s.conn.respondHeaders(sid, "application/octet-stream");
+        assertEq(200, stream.readData(HangGuard).status_code, "the tunnel is accepted");
+        *Queue q;
+        if (mode == "frame") {
+            q = new Queue();
+            stream.getConnectionView().registerStreamQueue(stream.getStreamId(), q);
+            stream.installFrameState(q);
+        }
+        s.conn.sendFrame(FrameData, 0, sid, mode == "read" ? binary("x") : WsTextFrame);
+        s.conn.close();
+        list<auto> l = ();
+        while (l.size() < 10) {
+            auto v = q ? q.get(HangGuard) : stream.readData(HangGuard);
+            l += (v,);
+            if (q ? !exists v : (v.error || v.end_stream)) {
+                break;
+            }
+        }
+        if (q) {
+            assertEq("x", l[0].data.toString(), "the message precedes the end of the tunnel");
+            assertTrue(l[1].error || l[1].err, sprintf("an error follows: %y", l));
+            assertNothing(l.last(), "the Queue ends");
+        } else {
+            assertEq("x", l[0].toString(), "the data precedes the end of the tunnel");
+            assertRegex("^HTTP2-", l.last().error.err);
+        }
     }
 
     #! A tunnel whose response header, data and end arrive in one read, before the tunnel was dispatched

@@ -1,0 +1,156 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs in child processes that set their own --exec-mode or load compiled modules
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires json
+%requires ../../TestInterpreter.qm
+
+%exec-class ApiDocumentLocationsTest
+
+#! The locations that an API document names are taken as written
+/** The OpenApi3 and Swagger modules replace no environment variable in a reference of a document, whoever loads or uses
+    it: the document can come from anybody.  A location of the document itself is the caller's and works as before.
+*/
+class ApiDocumentLocationsTest inherits QUnit::Test {
+    private {
+        TmpDir tmp("api-document-locations-");
+
+        #! a value that no result has
+        const Name = "planted-name-value";
+
+        #! the modules under test
+        const TestModules = ("OpenApi3", "Swagger");
+
+        #! a directory with the sources of these modules only, as a compiled module beside a source is loaded first
+        string source_dir = tmp.path + DirSep + "source";
+    }
+
+    constructor() : Test("ApiDocumentLocations", "1.0", \ARGV) {
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            addTestCase(mode + ": locations in API documents", \sourceTest(), (mode,));
+        }
+        addTestCase("compiled modules: locations in API documents", \compiledTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        writeFile("ext.json", make_json({"S": {"type": "string"}}));
+        writeFile("nested.json", make_json(map {$1.key: {"type": "object", "properties": {"a": {"$ref": $1.value}}}}, {
+            "Relative": "ext.json#/S",
+            "Name": "$QDOC_DIR/ext.json#/S",
+            "Error": "/zz/$QDOC_NAME/x.json#/S",
+        }.pairIterator()));
+        # a file whose name is the text of a reference, and the one that the value of the variable names, which does not
+        # have what the reference names
+        writeFile("$QDOC_NAME.json", make_json({"S": {"type": "string"}}));
+        writeFile(Name + ".json", make_json({"Other": {"type": "string"}}));
+        writeFile("OpenApi3.json", make_json({"openapi": "3.0.0", "info": {"title": "t", "version": "1"},
+            "paths": {}}));
+        mkdir(source_dir);
+        foreach string name in (TestModules) {
+            writeFile("source" + DirSep + name + ".qm", File::readTextFile(qlib() + DirSep + name + ".qm"));
+        }
+        writeFile("Swagger.json", make_json({"swagger": "2.0", "info": {"title": "t", "version": "1"}, "paths": {}}));
+    }
+
+    private writeFile(string name, string data) {
+        File f();
+        f.open2(tmp.path + DirSep + name, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(data);
+        f.close();
+    }
+
+    #! the environment of a child process, which loads the modules of the given directory first
+    private string env(string module_dir) {
+        return sprintf("cd '%s' && QDOC_DIR='%s' QDOC_NAME='%s' QORE_MODULE_DIR='%s' ", tmp.path, tmp.path, Name,
+            (module_dir, qlib(), ENV.QORE_MODULE_DIR).join(PathSep));
+    }
+
+    private string qlib() {
+        return normalize_dir(get_script_dir() + "/../../../../qlib");
+    }
+
+    private string child() {
+        return normalize_dir(get_script_dir()) + DirSep + "ambient-host" + DirSep + "ApiDocumentLocationsChild.q";
+    }
+
+    sourceTest(string mode) {
+        hash<auto> output = parse_json(backquote(sprintf("%s'%s' --exec-mode=%s '%s' 2>/dev/null", env(source_dir),
+            TestInterpreter::qore_interpreter(), mode, child())));
+        check(output);
+        assertEq((map {$1: source_dir + DirSep + $1 + ".qm"}, TestModules), output.files);
+    }
+
+    #! a program that loads a compiled module runs the code that the module was compiled from
+    compiledTest() {
+        string dir = tmp.path + DirSep + "compiled";
+        mkdir(dir);
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string name in (TestModules) {
+            string file = dir + DirSep + name + ".qmod";
+            string out = backquote(sprintf("%s'%s' -O0 --module -o '%s' '%s' 2>&1", env(qlib()), qcc, file,
+                qlib() + DirSep + name + ".qm"));
+            assertTrue(is_file(file), name + " is compiled: " + out);
+        }
+        hash<auto> output = parse_json(backquote(sprintf("%s'%s' '%s' 2>/dev/null", env(dir),
+            TestInterpreter::qore_interpreter(), child())));
+        check(output);
+        assertEq({"OpenApi3": dir + DirSep + "OpenApi3.qmod", "Swagger": dir + DirSep + "Swagger.qmod"}, output.files);
+    }
+
+    private check(hash<auto> output) {
+        foreach hash<auto> m in (output.results.pairIterator()) {
+            foreach hash<auto> c in (m.value.pairIterator()) {
+                string label = m.key + ", " + c.key + ": ";
+                # no text has the value of a variable
+                foreach hash<auto> r in (c.value.pairIterator()) {
+                    assertEq(-1, r.value.find(Name), label + r.key + ": " + r.value);
+                }
+                if (c.key == "restricted") {
+                    assertRegex("a\\$QDOC_NAME\\.json", c.value."text: name in an error", label);
+                    continue;
+                }
+                checkCaller(label, c.key, c.value);
+            }
+        }
+        assertEq(("OpenApi3", "Swagger"), keys output.results);
+    }
+
+    private checkCaller(string label, string caller, hash<auto> r) {
+        bool files = caller != "governed without files";
+        foreach string source in ("text", "data", "http") {
+            hash<string, auto> s = map {$1.key.substr(source.length() + 2): $1.value}, r.pairIterator(),
+                $1.key.equalPartial(source + ": ");
+            string l = label + source + ": ";
+            # a location without a variable works, and so does a file whose name is the text of the reference
+            foreach string key in (("relative", "nested", "relative name")) {
+                assertEq(files, s{key} == "OK", l + key + ": " + s{key});
+            }
+            foreach string key in (("name", "name in braces", "name alone", "braces in an error", "second number sign",
+                "nested name")) {
+                assertNeq("OK", s{key}, l + key);
+            }
+            # an error shows what the document has
+            assertRegex("/zz/\\$QDOC_NAME/x\\.json", s."name in an error", l);
+            assertRegex("/zz/\\$\\{QDOC_NAME\\}/x\\.json", s."braces in an error", l);
+            assertRegex("/zz/\\$QDOC_UNSET/x\\.json", s."unset name", l);
+            if (files) {
+                assertRegex("/zz/\\$QDOC_NAME/x\\.json", s."nested name in an error", l);
+            }
+        }
+        assertRegex(files ? "^OK$" : "^[A-Z0-9-]+: ", r."location of the caller", label);
+        foreach string key in (("resolved by the host", "resolved for a document of the host", "resolved in a copy",
+            "resolved in a restored document")) {
+            assertRegex("/zz/\\$QDOC_NAME/x\\.json", r{key}, label + key);
+        }
+        assertEq("$QDOC_DIR/ext.json", r.imported, label);
+    }
+}

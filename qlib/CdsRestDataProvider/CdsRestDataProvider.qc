@@ -53,6 +53,14 @@ public class CdsRestDataProvider inherits CdsRestDataProviderBase {
         #! the process-wide registry of child data providers; private:internal, so that only this class
         #! changes it (qore#6744)
         static hash<string, code> dynamic_children = {};
+
+        #! The owners given for the children in @ref dynamic_children; changed together with it
+        static hash<string, string> dynamic_child_owners = {};
+
+        #! Held when @ref dynamic_children and @ref dynamic_child_owners are changed, never when a generator runs
+        /** Readers take the hash once and work on that value
+        */
+        static Mutex dynamic_child_lock();
     }
 
     private {
@@ -110,16 +118,55 @@ public class CdsRestDataProvider inherits CdsRestDataProviderBase {
     #! Registers a child data provider
     /** @param name the child's name
         @param generator code to generate the child; prototype: sub (string name, AbstractConnection conn) {}
+        @param owner a name for the owner of the registration, which deregisterChild() needs to remove the child
+
+        A child that is already registered under the same name is replaced, also if it has another owner.
 
         @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot register a child
         generator: the registry is process-wide (see @ref sandbox_process_wide_registries); code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
         Qore::SandboxManager::callDetached())
     */
-    static registerChild(string name, code generator) [dom=PROCESS_CONTROL] {
+    static registerChild(string name, code generator, *string owner) [dom=PROCESS_CONTROL] {
         # the generator runs for every caller that browses the provider, with its connection
         SandboxManager::checkProcessWideRegistrationOf("register a child data provider generator", generator);
+        # destroyed after the lock is released: the destructor of an object that it holds can use the registry
+        *code previous;
+        AutoLock al(dynamic_child_lock);
+        # one assignment: readers take no lock, so they must find the old generator or the new one; it also keeps the
+        # child's place in the list
+        previous = dynamic_children{name};
         dynamic_children{name} = generator;
+        if (exists owner) {
+            dynamic_child_owners{name} = owner;
+        } else {
+            remove dynamic_child_owners{name};
+        }
+    }
+
+    #! Removes a child data provider registered with registerChild()
+    /** The child is no longer listed or found; a provider that has already been created for it is not affected.
+
+        @param name the child's name
+        @param owner the owner given to registerChild()
+
+        @return @ref True if the child was removed, @ref False if no child is registered under this name for this
+        owner: nothing is changed then
+
+        @throw SANDBOX-REGISTRATION-ERROR code that is restricted or acts for restricted code cannot change the
+        registry, which is process-wide (see @ref sandbox_process_wide_registries)
+    */
+    static bool deregisterChild(string name, string owner) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("deregister a child data provider generator", NOTHING);
+        # destroyed after the lock is released, as in registerChild()
+        *code previous;
+        AutoLock al(dynamic_child_lock);
+        if (!exists dynamic_child_owners{name} || dynamic_child_owners{name} != owner) {
+            return False;
+        }
+        previous = remove dynamic_children{name};
+        remove dynamic_child_owners{name};
+        return True;
     }
 
     #! Return data provider summary info

@@ -1,0 +1,182 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires i18n
+
+%exec-class I18nNestingDepthTest
+
+#! Tests the limit of the nesting depth of native catalog JSON
+public class I18nNestingDepthTest inherits QUnit::Test {
+    public {
+        #! how many levels are allowed
+        const Limit = 256;
+    }
+
+    private {
+        TmpDir tmp();
+    }
+
+    constructor() : Test("i18n nesting depth", "1.0", \ARGV) {
+        addTestCase("text", \textTest());
+        addTestCase("siblings do not count", \siblingTest());
+        addTestCase("text in a sandbox", \sandboxTest());
+        addTestCase("files", \fileTest());
+        addTestCase("a thread with little stack left", \stackTest());
+        set_return_value(main());
+    }
+
+    #! Returns documents with the given number of levels; the first level is always an object
+    static hash<string, string> documents(int levels) {
+        string mixed_open;
+        string mixed_close;
+        for (int i = 1; i < levels; ++i) {
+            mixed_open += (i % 2) ? "[" : "{\"a\":";
+            mixed_close = ((i % 2) ? "]" : "}") + mixed_close;
+        }
+        return {
+            "objects": strmul("{\"a\":", levels) + "1" + strmul("}", levels),
+            "arrays": "{\"a\":" + strmul("[", levels - 1) + "1" + strmul("]", levels - 1) + "}",
+            "mixed": "{\"a\":" + mixed_open + "1" + mixed_close + "}",
+            "empty object": strmul("{\"a\":", levels - 1) + "{}" + strmul("}", levels - 1),
+            "empty array": "{\"a\":" + strmul("[", levels - 1) + strmul("]", levels - 1) + "}",
+        };
+    }
+
+    #! Returns the number of levels of a value
+    static int depthOf(auto v) {
+        int rv = 0;
+        while (v.typeCode() == NT_LIST || v.typeCode() == NT_HASH) {
+            v = v.typeCode() == NT_LIST ? v[0] : v.a;
+            ++rv;
+        }
+        return rv;
+    }
+
+    #! Checks a reader with documents around the limit
+    private check(string what, code<auto(string)> reader) {
+        foreach int levels in ((1, 2, Limit - 1, Limit)) {
+            foreach hash<auto> i in (documents(levels).pairIterator()) {
+                if (levels == 1 && i.key == "empty array") {
+                    continue;
+                }
+                assertEq(levels, depthOf(reader(i.value)), sprintf("%s: %s, %d levels", what, i.key, levels));
+            }
+        }
+        foreach int levels in ((Limit + 1, Limit + 2, 300)) {
+            foreach hash<auto> i in (documents(levels).pairIterator()) {
+                string label = sprintf("%s: %s, %d levels", what, i.key, levels);
+                try {
+                    reader(i.value);
+                    fail(label + ": accepted");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("I18N-CATALOG-JSON-ERROR", ex.err, label);
+                    assertNothing(ex.next, label + ": one exception");
+                    # the text has a limit and a position only
+                    assertRegex("^maximum nesting depth \\(256\\) exceeded at byte offset [0-9]+$", ex.desc, label);
+                }
+            }
+        }
+        # the reader is as before after an error
+        assertEq({"a": 1}, reader("{\"a\": 1}"), what + ": after the errors");
+    }
+
+    textTest() {
+        check("text", auto sub (string doc) { return I18n::parse_native_catalog_json(doc); });
+    }
+
+    siblingTest() {
+        # the depth is counted down at the end of each object and array
+        string deep = documents(Limit - 1).mixed;
+        string doc = "{\"a\":" + deep + ",\"b\":[" + strmul("[],{},", 1000) + "1],\"c\":" + deep + "}";
+        hash<auto> h = I18n::parse_native_catalog_json(doc);
+        assertEq(Limit - 1, depthOf(h.a));
+        assertEq(h.a, h.c);
+        assertEq(2001, h.b.size());
+        # brackets in strings
+        assertEq({"a": strmul("[{", 300)}, I18n::parse_native_catalog_json("{\"a\":\"" + strmul("[{", 300) + "\"}"));
+    }
+
+    sandboxTest() {
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        p.loadModule("i18n");
+        p.setSandboxManager(new SandboxManager());
+        p.parse("auto sub read(string doc) { return I18n::parse_native_catalog_json(doc); }", "sandbox");
+        check("sandbox", auto sub (string doc) { return p.callFunction("read", doc); });
+    }
+
+    fileTest() {
+        string path = tmp.path + "/catalog.json";
+        code write = sub (string doc) {
+            File f();
+            f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+            f.write(doc);
+            f.close();
+        };
+        check("file", auto sub (string doc) {
+            write(doc);
+            return I18n::load_native_catalog(path);
+        });
+        check("file with a size limit", auto sub (string doc) {
+            write(doc);
+            return I18n::load_native_catalog(path, 100000);
+        });
+        # a catalog object reads its files with the same limit
+        write(documents(Limit + 1).mixed);
+        assertThrows("I18N-CATALOG-JSON-ERROR", "maximum nesting depth \\(256\\) exceeded", sub () {
+            I18n::MessageCatalog c(path);
+        });
+        # a value that takes no part in the lookup of messages
+        write("{\"schema_version\":1,\"locales\":{},\"x\":" + documents(Limit - 1).objects + "}");
+        I18n::MessageCatalog c(path);
+        assertEq("text", c.t("text", "en"));
+    }
+
+    #! Reads the document in deeper and deeper calls and returns the first error
+    /** @return the error, and if a document with one level could still be read in the same call
+    */
+    static hash<auto> readDeeper(string doc) {
+        try {
+            if (!I18n::parse_native_catalog_json(doc)) {
+                throw "TEST-ERROR", "no value was returned";
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            bool room;
+            try {
+                room = I18n::parse_native_catalog_json('{"a": 1}') == {"a": 1};
+            } catch () {
+                # the call itself had no room
+            }
+            return {"err": ex.err, "next": exists ex.next, "room": room};
+        }
+        return I18nNestingDepthTest::readDeeper(doc);
+    }
+
+    stackTest() {
+        # the reader checks the stack for each level: it refuses an allowed document in a call that has room for the
+        # reader itself and for a document with one level
+        string doc = documents(Limit).mixed;
+        Queue q();
+        background sub () {
+            hash<auto> h;
+            try {
+                h = I18nNestingDepthTest::readDeeper(doc);
+                h.after = I18n::parse_native_catalog_json(doc);
+            } catch (hash<ExceptionInfo> ex) {
+                h = {"err": ex.err, "desc": ex.desc, "next": False, "room": False};
+            }
+            q.push(h);
+        }();
+        hash<auto> h = q.get();
+        assertTrue(h.room, sprintf("the call has room: %y", h - "after"));
+        assertEq("STACK-LIMIT-EXCEEDED", h.err);
+        assertFalse(h.next);
+        assertEq(Limit, depthOf(h.after));
+    }
+}

@@ -141,7 +141,7 @@ class RestSchemaDateParamsTest inherits QUnit::Test {
             # SwaggerRequestDataProvider (standalone Swagger 2.0 data provider)
             SwaggerRequestDataProvider sdp(sw, rest, "/items", sp, sp.getOperation("get", "/items"));
             sdp.doRequest(req);
-            assertEq("items?date=2026-03-04&date-time=2026-03-04T05:06:07+00:00", handler.paths.get());
+            assertEq("items?date=2026-03-04&date-time=2026-03-04T05%3A06%3A07%2B00%3A00", handler.paths.get());
             assertEq("2026-03-04T05:06:07+00:00", sdp.getUriValue(2026-03-04T05:06:07Z));
 
             OpenApi3Schema oa = OpenApi3Loader::fromString(oa_str);
@@ -153,7 +153,7 @@ class RestSchemaDateParamsTest inherits QUnit::Test {
             # OpenApi3RequestDataProvider
             OpenApi3RequestDataProvider oap(oa, rest, "/items", op, op.getOperation("get", "/items"));
             oap.doRequest(req);
-            assertEq("items?date=2026-03-04&date-time=2026-03-04T05:06:07+00:00", handler.paths.get());
+            assertEq("items?date=2026-03-04&date-time=2026-03-04T05%3A06%3A07%2B00%3A00", handler.paths.get());
             assertEq("2026-03-04T05:06:07+00:00", oap.getUriValue(2026-03-04T05:06:07Z));
         }
 
@@ -172,7 +172,7 @@ class RestSchemaDateParamsTest inherits QUnit::Test {
             Swagger::PathItemObject sp_z = sw_z.paths.match("/items");
             new SwaggerRequestDataProvider(sw_z, rest, "/items", sp_z, sp_z.getOperation("get", "/items"))
                 .doRequest(req);
-            assertEq("items?date=2026-03-04&date-time=2026-03-04T05:06:07+00:00", handler.paths.get());
+            assertEq("items?date=2026-03-04&date-time=2026-03-04T05%3A06%3A07%2B00%3A00", handler.paths.get());
 
             OpenApi3Schema oa = OpenApi3Loader::fromString(oa_str, NOTHING, opts);
             OpenApi3::PathItemObject op = oa.paths.match("/items");
@@ -184,7 +184,7 @@ class RestSchemaDateParamsTest inherits QUnit::Test {
             OpenApi3Schema oa_z = OpenApi3Loader::fromString(oa_str, NOTHING, opts_z);
             OpenApi3::PathItemObject op_z = oa_z.paths.match("/items");
             new OpenApi3RequestDataProvider(oa_z, rest, "/items", op_z, op_z.getOperation("get", "/items")).doRequest(req);
-            assertEq("items?date=2026-03-04&date-time=2026-03-04T05:06:07+00:00", handler.paths.get());
+            assertEq("items?date=2026-03-04&date-time=2026-03-04T05%3A06%3A07%2B00%3A00", handler.paths.get());
         }
     }
 

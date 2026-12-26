@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.8";
+    version = "1.9";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -380,6 +380,12 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_9 OpenApi3 v1.9
+    - the locations in the references of a document are taken as written, also in a reference that is given to a method
+      such as @ref OpenApi3::OpenApi3Schema::resolveSchemaObject() "resolveSchemaObject()":
+      environment variables are no longer replaced in them, whoever loads the document; the \c def_path option gives the
+      directory of relative locations
 
     @section openapi3_1_8 OpenApi3 v1.8
     - a schema composed with \c allOf of a schema that refers back to it, directly or through other schemas, has all
@@ -1788,7 +1794,9 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     }
 
     #! resolves a reference to a schema object
-    /** @throw INVALID-REFERENCE invalid reference
+    /** The location in an external reference is taken as written: no environment variable is replaced in it.
+
+        @throw INVALID-REFERENCE invalid reference
     */
     SchemaObject resolveSchemaObject(string name, string refstr, hash<auto> oh) {
         # resolve external reference
@@ -2273,17 +2281,14 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             # the code that created the schema decides (qore#6980): its content may come from the calling code
             # through other library code, and a schema that the host created and lent reads its own references;
             # serialized data restores the references and the permission only if it is trusted (qore#9182).
-            # check permission before environment-variable substitution and base-path resolution so a refusal
-            # carries only the unsubstituted reference (qore#9580)
+            # check permission before base-path resolution so a refusal carries only the reference as written
+            # (qore#9580)
             if (!ext_refs.filesAllowed()) {
                 throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: %s",
                     ext_ref, ext_refs.getFileRefusalReason());
             }
-            # do environment variable substitution
-            # the environment of the host only for a caller that could read it itself (qore#6844)
-            # (an empty value for each variable, as in the caller's own environment)
-            bool env_allowed = SandboxManager::callerMayReadExternalInfo();
-            map ext_ref = replace(ext_ref, "\$" + $1, env_allowed ? (ENV.$1 ?? "") : ""), (ext_ref =~ x/\$(\w+)/g);
+            # the location is taken as the document has it: no environment variable is replaced in it, whoever loads
+            # the document, as its content can come from anybody
             # the directory of the document's references, which serialized data restores only with them (qore#9182)
             ext_ref = ext_refs.getFilePath(ext_ref);
             content = ReadOnlyFile::readTextFile(ext_ref);

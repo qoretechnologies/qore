@@ -265,7 +265,47 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
     private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
         # the text is decoded without a check, which the encoding_errors option makes below; the rule of the HTTP
         # clients for a response body would give text that is not valid in its encoding in ISO-8859-1 (qore#6604)
+        return getResponseText(scheme, location, opts, request(scheme, location, opts, "GET", NOTHING, False));
+    }
+
+    #! Retrieves a text file and the way that it came from the given location
+    /** The text is that of @ref getTextFileImpl(); the result includes the effective URL and the redirects followed
+
+        @param scheme the scheme being used
+        @param location the location string without the scheme
+        @param opts read options
+
+        @return the text and the way that it came
+
+        @note This method can throw any exception related to making an HTTP call
+
+        @since FileLocationHandler 3.11
+    */
+    private hash<FileTextResult> getTextResourceImpl(string scheme, string location, *hash<auto> opts) {
         hash<auto> resp = request(scheme, location, opts, "GET", NOTHING, False);
+        return FileLocationHandlerHttp::getIoTextResult(getResponseText(scheme, location, opts, resp),
+            getResourceRequestedLocation(scheme, location), resp);
+    }
+
+    #! Returns the result of a read of text
+    /** @param text the text
+        @param requested_location the location requested, or @ref nothing for the URL of the first request made
+        @param resp the response that the text came with
+
+        @since FileLocationHandler 3.11
+    */
+    static hash<FileTextResult> getIoTextResult(string text, *string requested_location, hash<auto> resp) {
+        return <FileTextResult>{
+            "text": text,
+            # the request URLs never have user information
+            "requested_location": requested_location ?? resp.redirects[0].request_url ?? resp.effective_url,
+            "effective_location": resp.effective_url,
+            "redirects": FileLocationHandlerHttp::getRedirects(resp.redirects),
+        };
+    }
+
+    #! Returns the text of a response whose body was not decoded to a string
+    private string getResponseText(string scheme, string location, *hash<auto> opts, hash<auto> resp) {
         # the request's assumed encoding: the encoding option, or the one of a bound client
         hash<HttpIoRequestInfo> info = getRequestInfo(scheme, location, opts, "GET", NOTHING);
         string assumed = info.assume_encoding;

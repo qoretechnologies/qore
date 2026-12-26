@@ -27,7 +27,7 @@
 
 %requires Util >= 3.0
 %requires(reexport) DataStreamUtil >= 1.4
-%requires RestClient >= 2.22
+%requires RestClient >= 2.29
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.10";
+    version = "1.11";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -188,6 +188,13 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_11 DataStreamClient v1.11
+    - opted @ref DataStreamClient::DataStreamClient::sendAndDecodeResponse() "DataStreamClient::sendAndDecodeResponse()"
+      into @ref RestClient::RestClient::getActivePreEncodedTarget() "RestClient::getActivePreEncodedTarget()" and
+      the per-request \c pre_encoded @ref Qore::HTTPClient::sendWithRecvCallback() "HTTPClient::sendWithRecvCallback()"
+      overload so explicit target requests are encoded once without double-encoding
+      (<a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>)
 
     @subsection datastreamclient_v1_10 DataStreamClient v1.10
     - @ref DataStreamClient::DataStreamClient::sendDataStream() "sendDataStream()" and the usual REST methods raise
@@ -1388,12 +1395,16 @@ rest.setContentEncoding("gzip");
             info."response-code" = rhdr.status_code;
         }
 
+        *string pre_encoded_path = getActivePreEncodedTarget(path);
+        string send_path = pre_encoded_path ?? path;
+        bool use_pre_encoded = exists pre_encoded_path && needsPreEncodedTargetSend(pre_encoded_path);
+
         if (signer && shdr.val()) {
             # the signature is added in an "auto!" local: a caller's literal may be narrowed (e.g.
             # hash<string, int> for {"X-Count": 1}), and adding the signature string would throw
             hash<auto!> signed_hdr = hdr;
             signed_hdr{shdr} = signer({
-                "path": path,
+                "path": send_path,
                 "body": body,
                 "hdr": hdr - shdr,
             });
@@ -1415,7 +1426,11 @@ rest.setContentEncoding("gzip");
             rethrow safe.err, safe.desc, safe.arg;
         }
 
-        sendWithRecvCallback(recv_callback, body, m, path, hdr, getTimeout(), False, \info);
+        if (use_pre_encoded) {
+            sendWithRecvCallback(recv_callback, body, m, send_path, hdr, getTimeout(), False, \info, True);
+        } else {
+            sendWithRecvCallback(recv_callback, body, m, send_path, hdr, getTimeout(), False, \info);
+        }
 
         # an incomplete response is never returned as a complete one (qore#10016)
         if (exists send_error) {
@@ -1459,7 +1474,7 @@ rest.setContentEncoding("gzip");
         # Skip processRestResponse() if data was already deserialized by DataStream or Connect
         bool datastream = use_connect_recv || (chunked && fields.hasKey(DataStreamContentType.lwr()));
         if (!datastream) {
-            rv = processRestResponse(rv, m, path, \info);
+            rv = processRestResponse(rv, m, send_path, \info);
         }
 
         # rethrow exceptions returned from the sender

@@ -1,0 +1,286 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires reflection
+%requires DataProvider
+%requires RestSchemaValidator
+%requires OpenApi3
+
+%exec-class DataTypesWithoutReflectionTest
+
+#! Tests that a sandboxed Program that cannot use reflection can use data types (qore#9939)
+/** The module describes its types with the Type class of the reflection module.  Its own calls of this class must not
+    be refused to it for the restriction of the Program that it works for.  Each result is compared with the one that
+    a Program without restrictions gets.
+*/
+class DataTypesWithoutReflectionTest inherits QUnit::Test {
+    private {
+        const Restrictions = {
+            # a sandbox alone: the values are given to the types in the same way as with the restrictions below
+            "sandbox only": 0,
+            "no reflection": PO_NO_REFLECTION,
+            "locked down": (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_NETWORK | PO_NO_DATABASE))
+                | PO_NO_UNCONTROLLED_APIS,
+        };
+
+        const Schema = '{"openapi": "3.0.0", "info": {"title": "Things", "version": "1"}, "paths": {},
+            "components": {"schemas": {"Thing": {"type": "object", "required": ["a"], "properties": {
+                "a": {"type": "string"}, "n": {"type": "integer"}, "k": {"type": "string", "enum": ["x", "y"]},
+                "l": {"type": "array", "items": {"type": "number"}}}}}}}';
+
+        # each function is called on its own, so that a refused call hides no other
+        const Code = '%modern
+AbstractDataProviderType sub str() { return AbstractDataProviderType::get(StringType); }
+AbstractDataProviderType sub num() { return AbstractDataProviderType::get(IntType); }
+HashDataType sub rec() {
+    HashDataType h();
+    h.addField(new QoreDataField("a", "a string", str()));
+    h.addField(new QoreDataField("n", "an integer", AbstractDataProviderType::get(IntOrNothingType)));
+    return h;
+}
+
+hashdecl Base { int b; }
+hashdecl Rec inherits Base { string a; *list<int> l; }
+# classes with methods that have the names of the ones that every value has
+class OwnTypeCode { int typeCode() { return NT_INT; } string type() { return "int"; } }
+class PrivateIsEnum { private bool isEnum() { return True; } }
+
+auto sub q_type_queries() {
+    return map ($1.isMandatory(), $1.isOrNothingType(), $1.hasType(), $1.isList(), $1.getBaseTypeName(),
+        $1.getBaseTypeCode(), $1.getDirectTypeHash(), $1.getName()),
+        (str(), num(), AbstractDataProviderType::get(StringOrNothingType), AbstractDataProviderType::get(AutoType),
+        AbstractDataProviderType::get(AutoListType), new UnixTimestampType(), rec());
+}
+auto sub q_default_name() {
+    return (new HashDataType().getName(), new HashDataType(NOTHING, {"n": new QoreDataField("n", "n", num())}).getName());
+}
+auto sub q_hashdecl(object t) {
+    return (t.getName(), (map {$1.key: ($1.value.isMandatory(), $1.value.getType().getName())},
+        t.getFields().pairIterator()), t.getField("a").getType().getName(), exists t.getField("x"),
+        t.getBaseTypeName());
+}
+auto sub q_soft_list() {
+    SoftListDataType t(str());
+    SoftListDataType named("names", str(), True);
+    return (t.getName(), t.getAcceptTypeHash(), t.acceptsValue("a"), named.getName(), named.getAcceptTypeHash());
+}
+# types restored from their descriptions, also by an alias and with converters
+auto sub q_restored() {
+    return map AbstractDataProviderType::get($1.getInfo()).getName(), (str(), num(), rec(), new ListDataType(str()),
+        AbstractDataProviderType::get(AutoType), new UnixTimestampType(), AbstractDataProviderType::get("softint"));
+}
+auto sub q_restored_any() {
+    hash<DataTypeInfo> info = AbstractDataProviderType::get(AutoType).getInfo();
+    info.name = "any";
+    return AbstractDataProviderType::get(info).getName();
+}
+# types with a name of their own are restored from the types of the values that they return and accept
+auto sub q_restored_named() {
+    return map restore_as($1, "count"), ("int", "softint", "*int", "string");
+}
+auto sub restore_as(string type, string name) {
+    hash<DataTypeInfo> info = AbstractDataProviderType::get(type).getInfo();
+    info.name = name;
+    AbstractDataProviderType t = AbstractDataProviderType::get(info);
+    # each type has a random key
+    return (t.getName(), t.getAcceptTypeHash(), t.getInfo() - "unique_key");
+}
+auto sub q_assignable() {
+    return (str().isAssignableFrom(str()), str().isAssignableFrom(num()), rec().isAssignableFrom(rec()),
+        new ListDataType(str()).isAssignableFrom(new ListDataType(str())));
+}
+auto sub q_union() {
+    QoreUnionDataType u(("string", "*int"));
+    return (u.isOrNothingType(), u.isMandatory(), u.acceptsValue(1), u.acceptsValue("a"));
+}
+auto sub q_field() {
+    QoreDataField f("n", "an integer", num(), 5);
+    return (f.isMandatory(), f.getDefaultValue(), f.getInfo().default_value);
+}
+# choices given before the type is known are converted when it is set
+auto sub q_field_type() {
+    QoreDataField f("n", "an integer", AbstractDataProviderType::get(AutoType), NOTHING,
+        (<AllowedValueInfo>{"value": "1", "desc": "one"},));
+    f.updateFieldType(AbstractDataProviderType::get(SoftIntType));
+    return map $1.value, f.getAllowedValues();
+}
+auto sub q_fields() {
+    return map {$1.key: ($1.value.isMandatory(), $1.value.getType().getName())}, rec().getFields().pairIterator();
+}
+
+auto sub v_string() { return str().acceptsValue("a"); }
+auto sub v_int() { return num().acceptsValue(1); }
+auto sub v_softint() { return AbstractDataProviderType::get(SoftIntType).acceptsValue("12"); }
+auto sub v_float() { return AbstractDataProviderType::get(FloatType).acceptsValue(1.5); }
+auto sub v_number() { return AbstractDataProviderType::get(NumberType).acceptsValue(1.5n); }
+auto sub v_bool() { return AbstractDataProviderType::get(BoolType).acceptsValue(True); }
+auto sub v_date() { return AbstractDataProviderType::get(DateType).acceptsValue(2026-12-24Z); }
+auto sub v_binary() { return AbstractDataProviderType::get(BinaryType).acceptsValue(<abcd>); }
+auto sub v_hash() { return AbstractDataProviderType::get(AutoHashType).acceptsValue({"a": 1}); }
+auto sub v_list() { return AbstractDataProviderType::get(AutoListType).acceptsValue((1, "a")); }
+auto sub v_typed_list() { return new ListDataType(num()).acceptsValue((1, 2)); }
+auto sub v_nothing() { return AbstractDataProviderType::get(IntOrNothingType).acceptsValue(NOTHING); }
+auto sub v_null() { return AbstractDataProviderType::get(IntOrNothingType).acceptsValue(NULL); }
+auto sub v_object() { return AbstractDataProviderType::get(ObjectType).acceptsValue(new Mutex()).className(); }
+auto sub v_own_type_code() {
+    return AbstractDataProviderType::get(ObjectType).acceptsValue(new OwnTypeCode()).className();
+}
+auto sub v_private_is_enum() {
+    return AbstractDataProviderType::get(AutoType).acceptsValue(new PrivateIsEnum()).className();
+}
+# a member of the hashdecl, one that it inherits and a list
+auto sub v_hashdecl(object t) { return t.acceptsValue({"a": "x", "b": 2, "l": (1, 2)}); }
+auto sub v_record() { return rec().acceptsValue({"a": "x", "n": 1}); }
+auto sub v_records() { return new ListDataType(rec()).acceptsValue(({"a": "x"}, {"a": "y", "n": 2})); }
+
+auto sub e_int() { return num().acceptsValue("a"); }
+auto sub e_hash() { return AbstractDataProviderType::get(AutoHashType).acceptsValue(1); }
+auto sub e_own_type_code() { return num().acceptsValue(new OwnTypeCode()); }
+auto sub e_hashdecl(object t) { return t.acceptsValue({"a": 1}); }
+auto sub e_hashdecl_inherited(object t) { return t.acceptsValue({"b": "x"}); }
+auto sub e_record() { return rec().acceptsValue({"a": "x", "n": "y"}); }
+auto sub e_list() { return new ListDataType(num()).acceptsValue((1, "a")); }
+
+# the parsed document is kept while its schema is used
+auto sub withSchema(string doc, code<auto(object)> use) {
+    object o = RestSchemaLoader::fromString(doc);
+    return use(o.components.schemas.Thing.getDataType());
+}
+auto sub s_name(string doc) { return withSchema(doc, auto sub (object t) { return t.getName(); }); }
+auto sub s_fields(string doc) {
+    return withSchema(doc, auto sub (object t) {
+        return map {$1.key: ($1.value.getType().getBaseTypeName(), $1.value.isMandatory(),
+            (map $1.value, $1.value.getAllowedValues()))}, t.getFields().pairIterator();
+    });
+}
+auto sub s_value(string doc) {
+    return withSchema(doc, auto sub (object t) {
+        return t.acceptsValue({"a": "s", "n": 3, "k": "x", "l": (1, 2.5)});
+    });
+}
+
+# the calls of the Program itself stay refused
+auto sub own_name() { return str().getValueType().getName(); }
+auto sub own_convert() { return str().getValueType().acceptsValue("a"); }
+';
+    }
+
+    private {
+        const OwnTypeCode = '%modern
+%requires reflection
+enum Color { Red = 1 }
+class OwnType inherits Type {
+    constructor(string name) : Type(name) {
+    }
+
+    auto acceptsValue(auto value) {
+        return "own " + value.fullType();
+    }
+}
+hash<auto> sub own_types() {
+    QoreDataType t(new OwnType("auto"));
+    hash<string, int> h = {"a": 1};
+    list<auto> values = (1, "a", True, 1.5, 1.5n, 2026-12-24Z, <abcd>, h, (1, 2), NOTHING, NULL, Color::Red);
+    # an enum value keeps its type
+    return {"given": (map "own " + $1.fullType(), values), "got": (map t.acceptsValue($1), values),
+        "color": AbstractDataProviderType::get(AutoType).acceptsValue(Color::Red).fullType()};
+}
+';
+    }
+
+    constructor() : Test("DataTypesWithoutReflection", "1.0", \ARGV) {
+        addTestCase("questions about types", sub () { compare("q_", 12); });
+        addTestCase("values of every kind", sub () { compare("v_", 19); });
+        addTestCase("a value that a type refuses", sub () { compare("e_", 7, "TYPE-VALUE-ERROR"); });
+        addTestCase("the types of a REST schema", sub () { compare("s_", 3); });
+        addTestCase("the Program's own reflection stays refused", \ownReflectionTest());
+        addTestCase("a type of the user's own converts the value", \ownTypeTest());
+
+        set_return_value(main());
+    }
+
+    #! Returns a Program with the code
+    /** @param po the restrictions of the Program, which then also has a sandbox; if not given, it has none of both
+    */
+    private Program makeProgram(*int po, string code_str = Code) {
+        Program p(PO_NEW_STYLE);
+        map p.loadModule($1), ("DataProvider", "RestSchemaValidator", "OpenApi3");
+        if (po) {
+            p.setParseOptions(po);
+        }
+        p.parse(code_str, "types");
+        if (exists po) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        return p;
+    }
+
+    #! Returns the result with its type, or the exception
+    private static hash<auto> outcome(Program p, string func) {
+        try {
+            auto v;
+            if (func =~ /^s_/) {
+                v = p.callFunction(func, Schema);
+            } else if (func =~ /hashdecl/) {
+                # a restricted Program gets the type of its hashdecl from other code
+                v = p.callFunction(func, new HashDeclDataType(TypedHash::forName(p, "Rec")));
+            } else {
+                v = p.callFunction(func);
+            }
+            return {"type": v.fullType(), "value": v};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    #! Compares each function of the group in every restricted Program with the unrestricted one
+    /** @param group the prefix of the functions' names
+        @param count the number of functions in the group
+        @param err the error code that every function must raise; if not given, every function must return a value
+    */
+    private compare(string group, int count, *string err) {
+        list<string> funcs = map $1.substr(9, $1.find("(") - 9), Code.split("\n"),
+            $1.find("auto sub " + group) == 0;
+        assertEq(count, funcs.size());
+        Program free = makeProgram();
+        foreach hash<auto> i in (Restrictions.pairIterator()) {
+            Program p = makeProgram(i.value);
+            foreach string func in (funcs) {
+                hash<auto> expected = outcome(free, func);
+                assertEq(err, expected.err, sprintf("%s: %y", func, expected.desc));
+                assertEq(expected, outcome(p, func), sprintf("%s: %s", i.key, func));
+            }
+        }
+    }
+
+    private ownReflectionTest() {
+        Program free = makeProgram();
+        assertEq("string", free.callFunction("own_name"));
+        assertEq("a", free.callFunction("own_convert"));
+        foreach hash<auto> i in ((Restrictions - "sandbox only").pairIterator()) {
+            Program p = makeProgram(i.value);
+            assertThrows("INVALID-FUNCTION-ACCESS", "REFLECTION", \p.callFunction(), "own_name", i.key);
+            assertThrows("INVALID-FUNCTION-ACCESS", "REFLECTION", \p.callFunction(), "own_convert", i.key);
+            Program parser(PO_NEW_STYLE | i.value);
+            assertThrows("ILLEGAL-CLASS-INSTANTIATION", "REFLECTION", \parser.parse(),
+                ("%modern\n%requires reflection\nauto sub own_type() { return new Type(\"string\"); }", "own"), i.key);
+        }
+    }
+
+    private ownTypeTest() {
+        # a method that overrides the one of the Type class is called with each value as it was given, also for a
+        # sandboxed Program
+        foreach *int po in ((NOTHING, 0)) {
+            hash<auto> h = makeProgram(po, OwnTypeCode).callFunction("own_types");
+            assertEq(h.given, h.got, sprintf("sandbox: %y", exists po));
+            assertEq("enum<Color>", h.color);
+        }
+    }
+}

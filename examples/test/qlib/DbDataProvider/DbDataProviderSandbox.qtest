@@ -2,8 +2,10 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
-# Code that a sandbox governs cannot give a database data provider SQL text: the exec-sql child, the "sql" search
-# option and index columns that are not fields are refused; trusted code can use them (qore#6578).
+# Code that a sandbox governs can give a database data provider SQL text on connections it holds (created in the
+# sandbox or lent by the host), unless its sandbox refuses SQL text (SandboxManager::setRawSqlAllowed(False)) or it
+# has no usable connection (1-arg checkRawSqlAllowed(string)); naming a foreign connection string is refused by the
+# datasource/filesystem policy (qore#6578, qore#9135).
 
 %modern
 
@@ -14,6 +16,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires FsUtil
 %requires DataProvider
 %requires SqlUtil
 %requires DbDataProvider
@@ -22,6 +25,8 @@
 
 class DbDataProviderSandboxTest inherits QUnit::Test {
     private {
+        *TmpDir host_dir;
+        *TmpDir sbx_dir;
         *Datasource ds;
         *string db_file;
         *DbDataProvider dp;
@@ -29,13 +34,17 @@ class DbDataProviderSandboxTest inherits QUnit::Test {
 
     constructor() : Test("DbDataProvider in a sandbox", "1.0") {
         addTestCase("trusted code can give SQL text", \trustedTest());
-        addTestCase("sandboxed code cannot give SQL text", \sandboxedTest());
+        addTestCase("sandboxed code can give SQL text on own and lent connections", \sandboxAllowedTest());
+        addTestCase("sandbox with setRawSqlAllowed(False) refuses all SQL text paths", \sandboxRefusedTest());
+        addTestCase("sandbox naming a foreign datasource or checking without connection is refused", \foreignAndNoConnTest());
         set_return_value(main());
     }
 
     globalSetUp() {
 %ifndef NoSqlite
-        db_file = tmp_location() + DirSep + sprintf("dbdp-sandbox-%d-%s.db", getpid(), get_random_string(8));
+        host_dir = new TmpDir("dbdp-sandbox-host-");
+        sbx_dir = new TmpDir("dbdp-sandbox-own-");
+        db_file = host_dir.path + DirSep + "host.db";
         ds = new Datasource(sprintf("sqlite3:x/x@%s", db_file));
         ds.exec("create table sbx_t (id integer, name varchar(20))");
         ds.exec("insert into sbx_t values (1, 'a')");
@@ -49,9 +58,8 @@ class DbDataProviderSandboxTest inherits QUnit::Test {
         if (ds) {
             ds.close();
         }
-        if (db_file && is_file(db_file)) {
-            unlink(db_file);
-        }
+        delete host_dir;
+        delete sbx_dir;
     }
 
     private skipNoDb() {
@@ -80,44 +88,156 @@ class DbDataProviderSandboxTest inherits QUnit::Test {
         ds.commit();
     }
 
-    sandboxedTest() {
+    sandboxAllowedTest() {
         skipNoDb();
-        Program tenant = DbDataProviderSandboxTest::tenant();
-        assertThrows("DB-SANDBOX-ERROR", "an SQL statement to execute", \tenant.callFunction(), ("exec_sql", dp));
-        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \tenant.callFunction(), ("search_sql", dp));
-        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \tenant.callFunction(), ("record_type_sql", dp));
-        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \tenant.callFunction(), ("search_bulk_sql", dp));
+        # Plain restricted sandbox (no isolation domain, raw_sql=True default): works on both (a) own and (b) lent
+        Program sbx = DbDataProviderSandboxTest::sandboxProgram(True, sbx_dir.path);
+
+        # (b) host-lent DbDataProvider and datasource
+        assertEq(1, sbx.callFunction("exec_sql_count", dp));
+        assertEq(("a",), sbx.callFunction("search_sql", dp));
+        assertEq(("a",), sbx.callFunction("search_bulk_sql", dp));
+        assertTrue(sbx.callFunction("record_type_sql", dp).hasKey("name"));
+        assertEq(("a",), sbx.callFunction("select_iter_sql", ds));
+        assertEq(("a",), sbx.callFunction("select_bulk_sql", ds));
+        assertEq("ok", sbx.callFunction("check_2arg", ds));
+        assertEq("sbx_t_expr", sbx.callFunction("create_with_expression", dp, DbDataProviderSandboxTest::fields()));
+        ds.exec("drop table sbx_t_expr");
+        ds.commit();
+
+        # (a) datasource created inside the sandbox
+        string own_cs = sprintf("sqlite3:x/x@%s", sbx_dir.path + DirSep + "own_allowed.db");
+        Datasource own = sbx.callFunction("open_own", own_cs);
+        on_exit {
+            own.rollback();
+            own.close();
+        }
+        DbDataProvider own_dp(own);
+        assertEq(1, sbx.callFunction("exec_sql_count", own_dp));
+        assertEq(("a",), sbx.callFunction("search_sql", own_dp));
+        assertEq(("a",), sbx.callFunction("search_bulk_sql", own_dp));
+        assertTrue(sbx.callFunction("record_type_sql", own_dp).hasKey("name"));
+        assertEq(("a",), sbx.callFunction("select_iter_sql", own));
+        assertEq(("a",), sbx.callFunction("select_bulk_sql", own));
+        assertEq("ok", sbx.callFunction("check_2arg", own));
+    }
+
+    sandboxRefusedTest() {
+        skipNoDb();
+        # Plain restricted sandbox with setRawSqlAllowed(False): refuses all SQL text paths on both (b) lent and (a) own
+        Program sbx = DbDataProviderSandboxTest::sandboxProgram(False, sbx_dir.path);
+
+        # (b) host-lent provider and datasource
+        assertThrows("DB-SANDBOX-ERROR", "an SQL statement to execute", \sbx.callFunction(), ("exec_sql", dp));
+        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \sbx.callFunction(), ("search_sql", dp));
+        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \sbx.callFunction(), ("record_type_sql", dp));
+        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \sbx.callFunction(), ("search_bulk_sql", dp));
+        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \sbx.callFunction(), ("select_iter_sql", ds));
+        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \sbx.callFunction(), ("select_bulk_sql", ds));
+        assertThrows("DB-SANDBOX-ERROR", "raw sql", \sbx.callFunction(), ("check_2arg", ds));
         # createChildProvider() gives the error as CREATE-CHILD-PROVIDER-ERROR
-        assertThrows("CREATE-CHILD-PROVIDER-ERROR", "DB-SANDBOX-ERROR.*index expression", \tenant.callFunction(),
+        assertThrows("CREATE-CHILD-PROVIDER-ERROR", "DB-SANDBOX-ERROR.*index expression", \sbx.callFunction(),
             ("create_with_expression", dp, DbDataProviderSandboxTest::fields()));
         # nothing was created
-        assertNothing(ds.selectRow("select name from sqlite_master where name = 'sbx_t3'"));
+        assertNothing(ds.selectRow("select name from sqlite_master where name = 'sbx_t_expr'"));
         # data-driven requests are served, through the provider of a table
-        assertEq(("a",), tenant.callFunction("search", dp));
-        string name = tenant.callFunction("create_with_columns", dp, DbDataProviderSandboxTest::fields());
+        assertEq(("a",), sbx.callFunction("search", dp));
+        string name = sbx.callFunction("create_with_columns", dp, DbDataProviderSandboxTest::fields());
         assertEq("sbx_t4", name);
         ds.exec("drop table sbx_t4");
         ds.commit();
+
+        # (a) datasource created by the sandbox (prepared by host inside sbx_dir so sandbox opens it without raw DDL)
+        string own_cs = sprintf("sqlite3:x/x@%s", sbx_dir.path + DirSep + "own_refused.db");
+        {
+            Datasource prep(own_cs);
+            prep.exec("create table sbx_t (id integer, name varchar(20))");
+            prep.exec("insert into sbx_t values (1, 'a')");
+            prep.commit();
+            prep.close();
+        }
+        Datasource own = sbx.callFunction("open_existing", own_cs);
+        on_exit {
+            own.rollback();
+            own.close();
+        }
+        DbDataProvider own_dp(own);
+        assertThrows("DB-SANDBOX-ERROR", "an SQL statement to execute", \sbx.callFunction(), ("exec_sql", own_dp));
+        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \sbx.callFunction(), ("search_sql", own_dp));
+        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \sbx.callFunction(), ("record_type_sql", own_dp));
+        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \sbx.callFunction(), ("search_bulk_sql", own_dp));
+        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \sbx.callFunction(), ("select_iter_sql", own));
+        assertThrows("DB-SANDBOX-ERROR", "\"sql\" search option", \sbx.callFunction(), ("select_bulk_sql", own));
+        assertThrows("DB-SANDBOX-ERROR", "raw sql", \sbx.callFunction(), ("check_2arg", own));
+    }
+
+    foreignAndNoConnTest() {
+        skipNoDb();
+        string host_cs = sprintf("sqlite3:x/x@%s", db_file);
+        # (c1) raw_datasource_policy=False (default): naming a foreign connstr fails with DATASOURCE-ACCESS-DENIED
+        Program sbx_no_raw_ds = DbDataProviderSandboxTest::sandboxProgram(True, sbx_dir.path, False);
+        assertThrows("DATASOURCE-ACCESS-DENIED", \sbx_no_raw_ds.callFunction(), ("open_dp_connstr", host_cs));
+        assertThrows("DATASOURCE-ACCESS-DENIED", \sbx_no_raw_ds.callFunction(), ("open_exec_connstr", host_cs));
+        assertThrows("DATASOURCE-ACCESS-DENIED", \sbx_no_raw_ds.callFunction(), ("get_ds_connstr", host_cs));
+
+        # (c2) raw_datasource_policy=True, target outside filesystem root: refused by filesystem policy
+        Program sbx_raw_ds = DbDataProviderSandboxTest::sandboxProgram(True, sbx_dir.path, True);
+        assertThrows("DATABASE-DRIVER-ERROR", "FILESYSTEM-ACCESS-DENIED", \sbx_raw_ds.callFunction(),
+            ("open_dp_connstr", host_cs));
+        assertThrows("DATABASE-DRIVER-ERROR", "FILESYSTEM-ACCESS-DENIED", \sbx_raw_ds.callFunction(),
+            ("open_exec_connstr", host_cs));
+
+        # 1-arg checkRawSqlAllowed(string) without a known connection fails closed with DB-SANDBOX-ERROR
+        assertThrows("DB-SANDBOX-ERROR", \sbx_raw_ds.callFunction(), ("check_1arg",));
     }
 
     #! Returns a sandboxed Program with a function for each call
-    private static Program tenant() {
+    private static Program sandboxProgram(bool raw_sql_allowed, string root, bool raw_ds_allowed = True) {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.loadModule("sqlite3");
+        p.loadModule("Sqlite3SqlUtil");
+        p.loadModule("DbDataProvider");
         p.parse("%requires DataProvider\n"
+            "%requires DbDataProvider\n"
+            "Datasource sub open_own(string cs) {\n"
+            "    Datasource d(cs);\n"
+            "    d.exec(\"create table sbx_t (id integer, name varchar(20))\");\n"
+            "    d.exec(\"insert into sbx_t values (1, 'a')\");\n"
+            "    d.commit();\n"
+            "    return d;\n"
+            "}\n"
+            "Datasource sub open_existing(string cs) { return new Datasource(cs); }\n"
             "auto sub exec_sql(object dp) { return dp.getChildProviderEx(\"exec-sql\").doRequest("
                 "{\"sql\": \"delete from sbx_t\"}); }\n"
-            "auto sub search_sql(object dp) { return dp.searchRecords(NOTHING, "
-                "{\"sql\": \"select name from sbx_t\"}).getValue(); }\n"
+            "int sub exec_sql_count(object dp) { return dp.getChildProviderEx(\"exec-sql\").doRequest("
+                "{\"sql\": \"select count(1) as c from sbx_t\"}).result.c[0].toInt(); }\n"
+            "auto sub search_sql(object dp) { return map $1.name, dp.searchRecords(NOTHING, "
+                "{\"sql\": \"select name from sbx_t\"}); }\n"
             "auto sub search_bulk_sql(object dp) { return dp.searchRecordsBulk(1000, NOTHING, "
-                "{\"sql\": \"select name from sbx_t\"}).getValue(); }\n"
+                "{\"sql\": \"select name from sbx_t\"}).getValue().name; }\n"
             "auto sub record_type_sql(object dp) { return dp.getRecordType({\"sql\": \"select name from sbx_t\"}); }\n"
-            "auto sub create_with_expression(object dp, hash<auto> fields) { return dp.createChildProvider(\"sbx_t3\", "
-                "fields, {\"indexes\": {\"sbx_t3_ix\": {\"columns\": (\"lower(name)\",)}}}).getName(); }\n"
+            "auto sub select_iter_sql(AbstractDatasource d) { return map $1.name, new DbSelectRecordIterator(d, "
+                "NOTHING, {\"sql\": \"select name from sbx_t\"}); }\n"
+            "auto sub select_bulk_sql(AbstractDatasource d) { return (new DbSelectBulkRecordInterface(1000, d, "
+                "NOTHING, {\"sql\": \"select name from sbx_t\"})).getValue().name; }\n"
+            "string sub check_1arg() { DbDataProviderBase::checkRawSqlAllowed(\"raw sql\"); return \"ok\"; }\n"
+            "string sub check_2arg(AbstractDatasource d) { DbDataProviderBase::checkRawSqlAllowed(\"raw sql\", d); "
+                "return \"ok\"; }\n"
+            "auto sub open_dp_connstr(string cs) { return new DbDataProvider({\"datasource\": cs}); }\n"
+            "auto sub open_exec_connstr(string cs) { return new DbExecSqlDataProvider({\"datasource\": cs}); }\n"
+            "auto sub get_ds_connstr(string cs) { return DbDataProviderBase::getDatasource(cs); }\n"
+            "auto sub create_with_expression(object dp, hash<auto> fields) { return dp.createChildProvider("
+                "\"sbx_t_expr\", fields, {\"indexes\": {\"sbx_t_expr_ix\": {\"columns\": (\"lower(name)\",)}}})."
+                "getName(); }\n"
             "auto sub create_with_columns(object dp, hash<auto> fields) { return dp.createChildProvider(\"sbx_t4\", "
                 "fields, {\"indexes\": {\"sbx_t4_ix\": {\"columns\": (\"name\",)}}}).getName(); }\n"
             "auto sub search(object dp) { return map $1.name, dp.getChildProviderEx(\"sbx_t\").searchRecords("
-                "{\"id\": 1}); }\n", "tenant");
-        p.setSandboxManager(new SandboxManager());
+                "{\"id\": 1}); }\n", "sandbox");
+        SandboxManager sm();
+        sm.setFilesystemSandboxRoot(root);
+        sm.setRawDatasourcePolicy(raw_ds_allowed);
+        sm.setRawSqlAllowed(raw_sql_allowed);
+        p.setSandboxManager(sm);
         return p;
     }
 }

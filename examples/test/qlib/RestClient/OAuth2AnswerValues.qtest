@@ -1,0 +1,282 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The values of an OAuth2 answer that change options of a connection beside its tokens: the URL of the connection is
+# not among them, and the ones of the providers' clients have a checked form.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires SalesforceRestClient
+%requires BigCommerceRestClient
+%requires GoHighLevelRestClient
+%requires NetSuiteRestClient
+%exec-class OAuth2AnswerValuesTest
+
+# clients that give the test their processing of an answer
+class TestRestClient inherits RestClient {
+    constructor(hash<auto> opts, bool do_not_connect) : RestClient(opts, do_not_connect) {
+    }
+
+    *hash<auto> update(hash<auto> h) {
+        return getUpdateOptionsAfterLogin(h);
+    }
+}
+
+class TestSalesforceRestClient inherits SalesforceRestClient {
+    constructor(hash<auto> opts, bool do_not_connect) : SalesforceRestClient(opts, do_not_connect) {
+    }
+
+    got(hash<auto> h) {
+        gotOAuth2LoginInfo(h);
+    }
+}
+
+class TestSalesforceRestClientIo inherits SalesforceRestClientIo {
+    constructor(hash<auto> opts) : SalesforceRestClientIo(opts) {
+    }
+
+    got(hash<auto> h) {
+        gotOAuth2LoginInfo(h);
+    }
+}
+
+class TestGoHighLevelRestClient inherits GoHighLevelRestClient {
+    constructor(hash<auto> opts, bool do_not_connect) : GoHighLevelRestClient(opts, do_not_connect) {
+    }
+
+    got(hash<auto> h) {
+        gotOAuth2LoginInfo(h);
+    }
+}
+
+class TestGoHighLevelRestClientIo inherits GoHighLevelRestClientIo {
+    constructor(hash<auto> opts) : GoHighLevelRestClientIo(opts) {
+    }
+
+    got(hash<auto> h) {
+        gotOAuth2LoginInfo(h);
+    }
+}
+
+class TestNetSuiteRestClient inherits NetSuiteRestClient {
+    constructor(hash<auto> opts, bool do_not_connect) : NetSuiteRestClient(opts, do_not_connect) {
+    }
+
+    got(hash<auto> h) {
+        gotOAuth2LoginInfo(h);
+    }
+}
+
+class OAuth2AnswerValuesTest inherits QUnit::Test {
+    private {
+        const Tokens = {"access_token": "token-1", "refresh_token": "refresh-1", "token_type": "Bearer",
+            "expires_in": 3600};
+        const OAuth = {"oauth2_client_id": "client", "oauth2_client_secret": "secret"};
+        const Instance = "https://acme.my.salesforce.com";
+        const Id = "https://login.salesforce.com/id/00Dxx0000001gPLEAY/005xx000001SvogAAC";
+    }
+
+    constructor() : Test("values of an OAuth2 answer", "1.0") {
+        addTestCase("the URL of a connection", \urlTest());
+        addTestCase("the URL of a client", \clientUrlTest());
+        addTestCase("Salesforce", \salesforceTest());
+        addTestCase("Salesforce: an XML answer", \salesforceXmlTest());
+        addTestCase("Salesforce clients", \salesforceClientTest());
+        addTestCase("BigCommerce", \bigCommerceTest());
+        addTestCase("GoHighLevel", \goHighLevelTest());
+        addTestCase("GoHighLevel clients", \goHighLevelClientTest());
+        addTestCase("NetSuite account IDs", \netSuiteTest());
+        addTestCase("NetSuite client", \netSuiteClientTest());
+        set_return_value(main());
+    }
+
+    #! Processes the answer with a new connection and returns the options to store, without the tokens
+    private hash<auto> process(string cls, string url, hash<auto> opts, hash<auto> values) {
+        RestConnection conn = create_object(cls, {"name": "test", "desc": "test", "url": url, "opts": opts});
+        hash<auto> stored;
+        conn.setUpdateOptionsCode(sub (hash<auto> new_opts) { stored += new_opts; });
+        stored = {};
+        hash<auto> rv = conn.processOAuth2TokenResponse(values + Tokens);
+        assertEq("token-1", rv.token);
+        assertEq("token-1", stored.token);
+        return stored - ("token", "oauth2_refresh_token", "oauth2_token_expiry", "token_type");
+    }
+
+    #! Checks that the connection refuses the answer and stores nothing
+    private refused(string err, string cls, string url, hash<auto> opts, hash<auto> values) {
+        RestConnection conn = create_object(cls, {"name": "test", "desc": "test", "url": url, "opts": opts});
+        hash<auto> stored;
+        conn.setUpdateOptionsCode(sub (hash<auto> new_opts) { stored += new_opts; });
+        stored = {};
+        assertThrows(err, \conn.processOAuth2TokenResponse(), (values + Tokens,), sprintf("%y", values));
+        assertEq({}, stored, sprintf("%y", values));
+    }
+
+    urlTest() {
+        assertEq({}, process("RestConnection", "rests://api.example.com/v1", OAuth + {
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_auth_url": "https://login.example.com/a",
+            "oauth2_token_url": "https://login.example.com/t",
+            "oauth2_redirect_url": "auto",
+        }, {"url": "https://other.example.com/x"}));
+        assertEq({}, process("SalesforceRestConnection", "sfrests://login.salesforce.com", OAuth,
+            {"url": "https://other.example.com/x"}));
+    }
+
+    clientUrlTest() {
+        TestRestClient client({"url": "http://127.0.0.1:1/"}, True);
+        hash<auto> rv = client.update(Tokens + {"url": "https://other.example.com/x"});
+        assertEq("token-1", rv.token);
+        assertNothing(rv.url);
+    }
+
+    private list<string> badUrls() {
+        return (
+            "http://acme.my.salesforce.com",
+            "https://user@acme.my.salesforce.com",
+            "https://acme.my.salesforce.com:x@other.example.com",
+            "https://acme.my.salesforce.com\\@other.example.com",
+            "https://other.example.com?.my.salesforce.com",
+            "https://other.example.com#.my.salesforce.com",
+            "https://acme.my.salesforce.com\n",
+            "https:///x",
+            "https://",
+            "https://acme%2emy.salesforce.com",
+            "socket=%2Ftmp%2Fx",
+            "https://socket=%2ftmp%2fx/",
+            "file:///x",
+            "acme.my.salesforce.com",
+        );
+    }
+
+    salesforceTest() {
+        string cls = "SalesforceRestConnection";
+        string url = "sfrests://login.salesforce.com";
+        assertEq({"instance_url": Instance, "id_service_url": Id},
+            process(cls, url, OAuth, {"instance_url": Instance, "id": Id}){"instance_url", "id_service_url"});
+        foreach string bad in (badUrls()) {
+            refused("SALESFORCE-INSTANCE-ERROR", cls, url, OAuth, {"instance_url": bad, "id": Id});
+            refused("SALESFORCE-INSTANCE-ERROR", cls, url, OAuth, {"instance_url": Instance, "id": bad});
+        }
+        refused("SALESFORCE-INSTANCE-ERROR", cls, url, OAuth, {"instance_url": (Instance,), "id": Id});
+    }
+
+    salesforceXmlTest() {
+        string cls = "SalesforceRestConnection";
+        string url = "sfrests://login.salesforce.com";
+        SalesforceRestConnection conn({"name": "test", "desc": "test", "url": url, "opts": OAuth});
+        # an XML answer has its values in "OAuth"
+        hash<auto> rv = conn.processOAuth2TokenResponse({"OAuth": Tokens + {"instance_url": Instance, "id": Id}});
+        assertEq(("token-1", Instance), (rv.token, rv.instance_url));
+        # an answer with a token of its own is not replaced
+        assertEq({}, process(cls, url, OAuth, {"OAuth": {"access_token": "token-2", "instance_url": Instance}}));
+        assertEq({}, process(cls, url, OAuth, {"OAuth": "text"}));
+    }
+
+    salesforceClientTest() {
+        hash<auto> opts = OAuth + {"url": "https://login.salesforce.com", "token": "token-0",
+            "oauth2_token_url": "https://login.salesforce.com/t", "instance_url": Instance};
+        TestSalesforceRestClient client(opts, True);
+        TestSalesforceRestClientIo client_io(opts);
+        code got = sub (object o, hash<auto> h) {
+            o.got(h);
+        };
+        foreach object o in (client, client_io) {
+            foreach string bad in (badUrls()) {
+                assertThrows("SALESFORCE-INSTANCE-ERROR", got, (o, Tokens + {"instance_url": bad, "id": Id}), bad);
+                assertThrows("SALESFORCE-INSTANCE-ERROR", got, (o, Tokens + {"instance_url": Instance, "id": bad}),
+                    bad);
+            }
+            assertEq("token-0", o.getToken());
+            assertEq(Instance, o.getInstanceUrl());
+        }
+    }
+
+    bigCommerceTest() {
+        string cls = "BigCommerceRestConnection";
+        string url = "bigcommerceres://api.bigcommerce.com/stores/abc";
+        hash<auto> opts = OAuth + {"store_hash": "abc"};
+        assertEq({"store_hash": "g5cd38", "url": "bigcommerceres://api.bigcommerce.com/stores/g5cd38"},
+            process(cls, url, opts, {"context": "stores/g5cd38"}));
+        foreach auto bad in ("", "stores/", "stores/../../x?a=b#", "stores/a/b", "stores/a?b", "stores/a\n",
+            "x/stores/a", "stores/a%2f", {"a": 1}, 1) {
+            assertEq({}, process(cls, url, opts, {"context": bad}), sprintf("%y", bad));
+        }
+    }
+
+    private list<auto> badIds() {
+        return ("a&b=c", "a#b", "a b", "a/b", "a\n", "a%26b", "..", "\xc3\xa4", ("a",), {"a": 1});
+    }
+
+    goHighLevelTest() {
+        string cls = "GoHighLevelRestConnection";
+        string url = "gohighlevelres://services.leadconnectorhq.com";
+        hash<auto> stored = process(cls, url, OAuth, {"locationId": "ve9EPM428h8vShlRW1KT"});
+        assertEq("ve9EPM428h8vShlRW1KT", stored.location_id);
+        assertEq("calendars/?locationId=ve9EPM428h8vShlRW1KT", stored.ping_path);
+        foreach auto bad in (badIds()) {
+            refused("GOHIGHLEVEL-LOCATION-ERROR", cls, url, OAuth, {"locationId": bad});
+        }
+        # a value of another type is not an ID, also when its text would be one
+        refused("GOHIGHLEVEL-LOCATION-ERROR", cls, url, OAuth, {"locationId": 12345});
+    }
+
+    goHighLevelClientTest() {
+        hash<auto> opts = OAuth + {"token": "token-0", "location_id": "abc"};
+        code got = sub (object o, hash<auto> h) {
+            o.got(h);
+        };
+        foreach object o in (new TestGoHighLevelRestClient(opts, True), new TestGoHighLevelRestClientIo(opts)) {
+            foreach auto bad in (badIds()) {
+                assertThrows("GOHIGHLEVEL-LOCATION-ERROR", got, (o, Tokens + {"locationId": bad}), sprintf("%y", bad));
+            }
+            assertEq("token-0", o.getToken());
+            got(o, Tokens + {"locationId": "def"});
+            assertEq("token-1", o.getToken());
+        }
+    }
+
+    netSuiteTest() {
+        assertEq("1234567-sb1", NetSuiteRestClientBase::checkAccountId("1234567-sb1"));
+        assertEq("1234567", NetSuiteRestClientBase::checkAccountId(1234567));
+        foreach auto bad in (badIds() + ("other.example.com/x?", "", NOTHING)) {
+            assertThrows("NETSUITE-ACCOUNT-ID-ERROR", \NetSuiteRestClientBase::checkAccountId(), (bad,),
+                sprintf("%y", bad));
+        }
+        assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () {
+            new NetSuiteRestClient(OAuth + {"token": "token-0", "account_id": "other.example.com/x?"}, True);
+        });
+        assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () {
+            NetSuiteRestConnection conn({"name": "test", "desc": "test", "url": "netsuite://1.example.com",
+                "opts": OAuth + {"account_id": "other.example.com/x?"}});
+            conn.getTokenUrl();
+        });
+        # without an account ID, a connection can still be created
+        NetSuiteRestConnection conn({"name": "test", "desc": "test", "url": "netsuite://1.example.com",
+            "opts": OAuth + {"account_id": ""}});
+        assertRegex("^https://system\\.", conn.getAuthUrl());
+    }
+
+    netSuiteClientTest() {
+        TestNetSuiteRestClient client(OAuth + {"token": "token-0", "account_id": "1234567"}, True);
+        string url = client.getURL();
+        code got = sub (hash<auto> h) {
+            client.got(h);
+        };
+        foreach auto bad in (badIds() + "other.example.com/x?") {
+            assertThrows("NETSUITE-ACCOUNT-ID-ERROR", got, Tokens + {"company": bad}, sprintf("%y", bad));
+        }
+        assertEq(("token-0", url), (client.getToken(), client.getURL()));
+        # the answer to a refresh can be without the account
+        got(Tokens);
+        assertEq(("token-1", url), (client.getToken(), client.getURL()));
+        got(Tokens + {"company": ""});
+        assertEq(url, client.getURL());
+        got(Tokens + {"company": "7654321"});
+        assertRegex("^https://7654321\\.suitetalk\\.", client.getURL());
+    }
+}

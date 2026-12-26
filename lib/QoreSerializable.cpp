@@ -1230,6 +1230,29 @@ private:
     }
 };
 
+//! Replaces the entries of a copy of the index of the serialized data by copies of them
+/** @param index the copy of the index, which only the deserialization has
+    @param xsink for exceptions
+
+    @return 0 = OK, -1 = an entry is not a hash; an exception was raised
+*/
+static int qore_copy_index_entries(QoreHashNode& index, ExceptionSink* xsink) {
+    HashIterator i(index);
+    while (i.next()) {
+        QoreCheckedValueHolder holder(xsink);
+        const QoreHashNode* entry = holder.resolve<const QoreHashNode>(i.get(), "DESERIALIZATION-ERROR",
+            "the entry '%s' of '_index'", i.getKey());
+        if (!entry) {
+            return -1;
+        }
+        // the copy has the type of the entry
+        ReferenceHolder<QoreHashNode> copy(entry->copy(), xsink);
+        hash_assignment_priv ha(*qore_hash_private::get(index), i.getKey(), true);
+        ValueHolder old(ha.swap(copy.release()), xsink);
+    }
+    return 0;
+}
+
 QoreValue QoreSerializable::deserialize(ExceptionSink* xsink, const QoreHashNode& h, int64 flags, bool program_data) {
     QoreInternalDeserializationContext context(xsink, flags);
     context.program_data = program_data;
@@ -1519,6 +1542,11 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
             return QoreValue();
         }
         DeserializeDataHelper<QoreHashNode> index(val.get<const QoreHashNode>(), context, xsink);
+        // the entries are read in more than one pass over the index: they are copied with it, so that every pass
+        // reads the same values
+        if (context.program_data && qore_copy_index_entries(const_cast<QoreHashNode&>(**index), xsink)) {
+            return QoreValue();
+        }
         // an entry can be a weak reference to its hash
         QoreCheckedValueHolder oh_holder(xsink);
         // first create the objects and their indices
@@ -1709,6 +1737,11 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 "'_class_data' of the entry '%s' of '_index'", key);
             if (*xsink) {
                 return QoreValue();
+            }
+            // each class of the hierarchy reads its data from the same copy
+            ReferenceHolder<QoreHashNode> mh_copy(mh && context.program_data ? mh->copy() : nullptr, xsink);
+            if (mh_copy) {
+                mh = *mh_copy;
             }
             // make sure we use all the keys in the hash
             size_t found = 0;

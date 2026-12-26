@@ -151,6 +151,27 @@ public hashdecl FileResourceResult {
     hash<FileResourceInfo> info;
 }
 
+#! The text of a file and the way that it came
+/** @note An address can hold a login or a token, for example in its query: do not put one into an error or a log
+
+    @since FileLocationHandler 3.11
+*/
+public hashdecl FileTextResult {
+    #! The text, as @ref FileLocationHandler::FileLocationHandler::getTextFileFromLocation() "getTextFileFromLocation()"
+    #! returns it
+    string text = "";
+
+    #! The location as requested; see @ref FileResourceInfo::requested_location
+    string requested_location;
+
+    #! The absolute URI that produced the text, or @ref nothing if not known; see
+    #! @ref FileResourceInfo::effective_location
+    *string effective_location;
+
+    #! The redirects followed, from the first one to the last one; empty for a location that has none, such as a file
+    list<hash<HttpFileRedirectInfo>> redirects = ();
+}
+
 #! The connection policy's exemption of the location that a conn location resolves to (qore#6959)
 /** Not exported: only this module's code can create one.  The \c conn handler creates one for the handler and scheme
     that the connection resolves a location to, just before it gives the location to that handler; the handler's
@@ -465,6 +486,23 @@ public class AbstractFileLocationHandler {
     hash<FileResourceResult> getResource(string scheme, string location, *hash<auto> opts) {
         checkCaller(scheme, opts);
         return getResourceImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
+    }
+
+    #! Retrieves a text file and the way that it came from the given location
+    /** @param scheme the scheme being used
+        @param location the location string without the scheme or options
+        @param opts read options
+
+        @return the text, as @ref getTextFile() returns it, and its metadata; see @ref filelocationhandler_resources
+
+        @throw LOCATION-ERROR a read option of the handler has a value that is not valid or is missing, as with
+        @ref getTextFile()
+
+        @since FileLocationHandler 3.11
+    */
+    hash<FileTextResult> getTextResource(string scheme, string location, *hash<auto> opts) {
+        checkCaller(scheme, opts);
+        return getTextResourceImpl(scheme, location, normalizeOptions(scheme, location, opts, True));
     }
 
     #! Returns an I/O poller to retrieve a resource and its metadata from the given location
@@ -860,6 +898,25 @@ public class AbstractFileLocationHandler {
             "info": <FileResourceInfo>{
                 "requested_location": AbstractFileLocationHandler::getRequestedLocation(scheme, location),
             },
+        };
+    }
+
+    #! Retrieves a text file and the way that it came from the given location
+    /** The default implementation reads the text with @ref getTextFileImpl() and reports only the requested
+        location; handlers that can observe more override this method
+
+        @param scheme the scheme being used
+        @param location the location string without the scheme or options
+        @param opts read options
+
+        @return the text and the way that it came
+
+        @since FileLocationHandler 3.11
+    */
+    private hash<FileTextResult> getTextResourceImpl(string scheme, string location, *hash<auto> opts) {
+        return <FileTextResult>{
+            "text": getTextFileImpl(scheme, location, opts),
+            "requested_location": AbstractFileLocationHandler::getRequestedLocation(scheme, location),
         };
     }
 
@@ -1809,6 +1866,71 @@ string base = res.info.effective_location ?? res.info.requested_location;
         return rv;
     }
 
+    #! Returns string data and the way that it came from the given location
+    /** The text is that of @ref getTextFileFromLocation() for the same location, read with one request
+
+        @par Example:
+        @code{.py}
+hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation("https://example.com/schema.yaml");
+# the last URL after any redirects
+*string url = res.effective_location;
+        @endcode
+
+        @param location the location of the text; options can be given in the location string as for the other
+        methods in this class
+        @param read_options read options for the location's handler; these are validated like options given in the
+        location string and take precedence over them
+
+        @return the text and the way that it came; an address can hold a login or a token, for example in its query,
+        so do not put one into an error or a log
+
+        @throw LOCATION-ERROR the location string cannot be parsed; unknown location scheme; invalid location option
+
+        @note This method can throw any exception raised by the location's handler when retrieving the data
+
+        @note Library code that uses a location that its caller gives calls checkCallerLocation() first, with the
+        read options that the caller gives, as this method does not refuse the code that a lent object was lent to
+
+        @since FileLocationHandler 3.11
+    */
+    static hash<FileTextResult> getTextResourceFromLocation(string location, *hash<auto> read_options) {
+        hash<InternalLocationInfo> info = FileLocationHandler::getInfo(location, True, read_options);
+        hash<FileTextResult> rv = info.handler.getTextResource(info.scheme, info.location, info.opts);
+        # a location given without a scheme is reported as given
+        if (!info.scheme_given) {
+            rv.requested_location = info.location;
+        }
+        return rv;
+    }
+
+    #! Returns @ref True if an answer came over HTTPS all the way: from the first address through each redirect
+    /** Code that keeps what it read for other callers uses this to keep only an answer whose way TLS protected: with
+        one HTTP address on the way, also if it is the first one, or if the last address is an HTTPS address again,
+        anybody in the network can have given the answer.  Whether the servers were verified is decided by the options
+        of the request, which apply to each server on the way.
+
+        @par Example:
+        @code{.py}
+hash<FileTextResult> res = FileLocationHandler::getTextResourceFromLocation(location);
+if (FileLocationHandler::isHttpsOnly(res.effective_location, res.redirects)) {
+    cache{location} = res.text;
+}
+        @endcode
+
+        @param effective_url the last address, such as FileTextResult::effective_location or the \c effective_url of a
+        response of \c RestClientIo or \c HttpClientIo
+        @param redirects the redirects followed, each a hash with the keys \c request_url and \c target_url, such as
+        FileTextResult::redirects or the \c redirects of a response of \c RestClientIo or \c HttpClientIo
+
+        @return @ref True if every address is an HTTPS URL; @ref False if not, or if the last address is not known
+
+        @since FileLocationHandler 3.11
+    */
+    static bool isHttpsOnly(*string effective_url, *list<auto> redirects) {
+        return effective_url =~ /^https:/i
+            && !(map True, redirects, $1.request_url !~ /^https:/i || $1.target_url !~ /^https:/i);
+    }
+
     #! Returns a non-blocking I/O poller to retrieve a resource and its metadata from the given location
     /** No I/O is performed until the poller is driven; see @ref filelocationhandler_nonblocking.  The poller's
         output is the same as the return value of @ref getResourceFromLocation(), and it raises the same errors.
@@ -2142,8 +2264,8 @@ hash<FileResourceResult> res = op.getOutput();
         type but not the value
 
         Unlike a \c bool connection option of the ConnectionProvider module, which refuses an \c int, a \c bool
-        location option accepts an \c int, as the options of a location string are parsed with
-        @ref Util::parse_to_qore_value() "parse_to_qore_value()", which gives \c 1 and \c 0 as integers;
+        location option accepts an \c int, as \c 1 and \c 0 are integers in the options of a location string (see
+        @ref filelocationhandler_options);
         @ref NULL is a value of another type and raises, while an option that is left out takes its default value
 
         The error for unsupported options names an option given as a key of a hash of options if it has the form of
@@ -2151,11 +2273,7 @@ hash<FileResourceResult> res = op.getOutput();
         for any other; an option string of a location that is not a hash (a single word, bare or quoted) is taken
         as the name of a flag, which is set to @ref True if the handler supports it and is otherwise given as
         \c "<masked>", as it can be text that holds credentials; no error gives an option value or an option string
-        that cannot be parsed; a \c PERMISSION-DENIED error raised while an option string is parsed (as for an
-        expression with \c %EVAL= when the calling code is restricted from the \c EMBEDDED_LOGIC functional domain,
-        or for a location given in a placeholder that it may not use) is given without its message, which can give
-        text of the option string, but with the names of the functional domains that the calling code is restricted
-        from
+        that cannot be parsed
 
         @throw LOCATION-ERROR unsupported option (only if \a validate_unknown is @ref True); missing required option;
         a \c bool option given a string that is not a boolean value or a value that is neither a \c bool, an \c int
@@ -2393,37 +2511,22 @@ hash<FileResourceResult> res = op.getOutput();
         }
         # the option string is given in no error, as it can hold credentials; the location is given without it
         # (qore#8827)
-        auto v;
+        hash<auto> v;
         try {
-            v = parse_to_qore_value(opt_str);
+            v = read_location_options(opt_str);
         } catch (hash<ExceptionInfo> ex) {
-            # no message of the error is given: a parse error and an evaluation error give the text of the option
-            # string, and so can a PERMISSION-DENIED error, which can be the error of a location given in a placeholder
-            # in the option string (ex: $string<location>), whose error gives that location (qore#8827); a
-            # PERMISSION-DENIED error is given with the functional domains that the calling code is restricted from,
-            # which this method names itself, as the caller needs to know which domain is refused (qore#6954)
-            string desc = sprintf("the option string of file location %y cannot be parsed",
-                get_masked_url(location.substr(0, location.length() - opt_str.length())));
-            if (ex.err == "PERMISSION-DENIED") {
-                desc += FileLocationHandler::getRestrictedDomainText();
-            }
-            throw ex.err, desc;
+            throw ex.err, sprintf("the option string of file location %y cannot be parsed%s",
+                get_masked_url(location.substr(0, location.length() - opt_str.length())), ex.desc);
         }
-        if (v.typeCode() != NT_HASH) {
-            if (!v.strp()) {
-                throw "LOCATION-ERROR", sprintf("the option string of file location %y cannot be parsed",
-                    get_masked_url(location.substr(0, location.length() - opt_str.length())));
-            }
-            # the text is taken as the name of a flag, which is named in no error (qore#8827)
-            v = {v: <FileLocationWordOption>{}};
-        }
-        # strip types before returning
-        return {} + v;
+        # a single word is taken as the name of a flag, which is named in no error (qore#8827)
+        return exists v.word ? {v.word: <FileLocationWordOption>{}} : v.opts;
     }
 
     #! Returns the text that names the functional domains of the module that the calling code is restricted from
     /** @return \c ": the calling code is restricted from the <names> functional domain(s)", or an empty string if
         the calling code is restricted from none of them; the text is built from the names of the domains only
+
+        @note this module no longer calls it; it stays as the members of a public class are part of its signature
     */
     private static string getRestrictedDomainText() {
         list<string> denied = get_denied_domain_names(0, True);
@@ -2582,6 +2685,69 @@ list<string> sub get_denied_domain_names(int dom, bool lent) {
     return map $1.key, AbstractFileLocationHandler::DomainNames.pairIterator(),
         (!dom || (dom & $1.value))
         && (lent ? SandboxManager::isLentToRestricted($1.value) : SandboxManager::isCallerRestricted($1.value));
+}
+
+#! Reads the options of a location, without the location
+/** The options are read as literal values only, in any depth, for every caller
+
+    @param text the options with their braces
+
+    @return a hash with \c opts: the options, and \c word: the text, if the options are a single word, which is the name
+    of an option that is on; \c opts has it with the value @ref True
+
+    @throw PARSE-ERROR the text cannot be read or has a form that is not a literal value; the description is empty or
+    has \c ": " and the reason, which gives no part of the text
+    @throw LOCATION-ERROR the text is neither a hash nor a single word; the description is empty
+*/
+hash<auto> sub read_location_options(string text) {
+    auto v;
+    try {
+        v = parse_to_qore_literal_value(text);
+    } catch (hash<ExceptionInfo> ex) {
+        # the description of a LITERAL-VALUE-ERROR is fixed text; any other error of the parser can quote the options
+        throw "PARSE-ERROR", ex.err == "LITERAL-VALUE-ERROR" ? ": " + ex.desc : "";
+    }
+    if (v.typeCode() == NT_HASH) {
+        # strip types before returning
+        return {"opts": {} + v};
+    }
+    if (!v.strp()) {
+        throw "LOCATION-ERROR", "";
+    }
+    return {"opts": {v: True}, "word": v};
+}
+
+#! Returns the options at the end of a location as the read and write methods of FileLocationHandler take them
+/** Code that checks the options of a location before it uses the location reads them with this function, so that it
+    checks the options that are used.
+
+    @par Example:
+    @code{.py}
+*hash<auto> opts = get_location_options("https://example.com/data.csv{timeout=30000}");
+    @endcode
+
+    @param location the location with any options; it is not read and its scheme is not checked
+
+    @return the options; if there is a single word between the braces, it is an option with the value @ref True;
+    @ref nothing is returned if the location has no options
+
+    @throw PARSE-ERROR the options cannot be read or have a value that is not a literal; no part of the options is given
+    @throw LOCATION-ERROR the options are neither key-value pairs nor a single word
+
+    @see @ref filelocationhandler_options
+
+    @since %FileLocationHandler 3.12
+*/
+public *hash<auto> sub get_location_options(string location) {
+    *string text = (location =~ x/((?:{).*(?:}))$/)[0];
+    if (!text) {
+        return;
+    }
+    try {
+        return read_location_options(text).opts;
+    } catch (hash<ExceptionInfo> ex) {
+        throw ex.err, "the options of the location cannot be parsed" + ex.desc;
+    }
 }
 }
 

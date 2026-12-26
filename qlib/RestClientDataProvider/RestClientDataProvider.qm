@@ -32,7 +32,7 @@
 
 %requires(reexport) DataProvider >= 3.5
 %requires Logger >= 1.7
-%requires(reexport) RestClient >= 2.24
+%requires(reexport) RestClient >= 2.30
 %requires(reexport) RestClientIo >= 1.15
 %requires FileLocationHandler
 
@@ -47,7 +47,7 @@
 module RestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.10";
+    version = "2.11";
     desc = "user module providing a data provider API for REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -314,6 +314,12 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     See @ref dataprovider_debugging "Debugging Data Providers" in the DataProvider module for more information.
 
     @section restclientdataprovider_relnotes Release Notes
+
+    @subsection restclientdataprovider_v2_11 RestClientDataProvider v2.11
+    - a sandboxed %Program, and host code that it calls, can use the generic API call provider also with a REST client
+      that its sandbox did not create; for such a client, a class that overrides
+      @ref RestClient::RestClient::copyWithUrl() "RestClient::copyWithUrl()" must return the object that the method of
+      its base class returned, otherwise \c REST-COPY-ERROR is raised
 
     @subsection restclientdataprovider_v2_10 RestClientDataProvider v2.10
     - omit empty-list values in \c query_args instead of raising \c RUNTIME-TYPE-ERROR in

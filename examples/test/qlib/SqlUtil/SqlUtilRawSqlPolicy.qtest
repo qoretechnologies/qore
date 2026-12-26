@@ -36,6 +36,27 @@
 
 %exec-class SqlUtilRawSqlPolicyTest
 
+#! A host service object that keeps its DbDataProvider private and forwards caller search options (confused deputy,
+#! qore#9135)
+class HostPrivateDbService {
+    private {
+        DbDataProvider p;
+    }
+
+    constructor(DbDataProvider p) {
+        self.p = p;
+    }
+
+    list<auto> search(*hash<auto> opts) {
+        list<auto> l = ();
+        AbstractDataProviderRecordIterator i = p.searchRecords(NOTHING, opts);
+        while (i.next()) {
+            l += i.getValue();
+        }
+        return l;
+    }
+}
+
 class SqlUtilRawSqlPolicyTest inherits QUnit::Test {
     public {
         #! the code of every Program
@@ -101,9 +122,13 @@ class OwnFunction inherits AbstractFunction {
     }
 }
 
-# the one-argument check of SQL text of DbDataProviderBase, which a caller makes before it gives SQL text itself
+# the one-argument and two-argument checks of SQL text of DbDataProviderBase
 string sub dpb_check() {
     return e(sub () { DbDataProviderBase::checkRawSqlAllowed(\"SQL text\"); });
+}
+
+string sub dpb_check_ds(AbstractDatasource ds) {
+    return e(sub () { DbDataProviderBase::checkRawSqlAllowed(\"SQL text\", ds); });
 }
 
 # migrations whose second step gives SQL text: the result of the call, and whether their first step, a structured
@@ -466,13 +491,86 @@ hash<string, string> sub lent(hash<auto> o) {
     on_exit o.table.rollback();
     return {
         \"tryExecRaw\": r(auto sub () { return o.table.tryExecRaw(Sql).id; }),
+        \"tryExecArgs\": r(auto sub () { return o.table.tryExecArgs(Sql, ()).id; }),
+        \"db tryExecRaw\": r(auto sub () { return o.db.tryExecRaw(Sql).id; }),
         \"getDatasource() then select()\": r(auto sub () { return o.table.getDatasource().select(Sql).id; }),
         \"DbExecSqlDataProvider\": r(auto sub () { return o.exec.doRequest({\"sql\": Sql}).result.id; }),
         \"sql search option\": r(auto sub () { return map $1.id, o.prov.searchRecords(NOTHING, {\"sql\": Sql}); }),
+        \"bulk sql search option\": r(auto sub () {
+            return o.prov.searchRecordsBulk(10, NOTHING, {\"sql\": Sql}).getValue().id; }),
+        \"sql record type\": e(auto sub () { o.prov.getRecordType({\"sql\": Sql}); }),
+        \"DbSelectRecordIterator\": r(auto sub () {
+            DbSelectRecordIterator i(o.ds, NOTHING, {\"sql\": Sql});
+            list<auto> l = ();
+            while (i.next()) { l += i.getValue().id; }
+            return l;
+        }),
+        \"DbSelectBulkRecordInterface\": r(auto sub () {
+            return (new DbSelectBulkRecordInterface(10, o.ds, NOTHING, {\"sql\": Sql})).getValue().id; }),
+        \"checkRawSqlAllowed(what, ds)\": e(sub () { DbDataProviderBase::checkRawSqlAllowed(\"SQL text\", o.ds); }),
         \"select\": r(auto sub () { return o.table.select({\"columns\": \"id\", \"where\": {\"id\": 1}}).id; }),
         \"mapper insert\": e(auto sub () {
             o.inbound.insertRow({\"id\": 20});
             o.inbound.flush();
+        }),
+    };
+}
+
+# confused-deputy probes: call a host object or host closure that forwards caller search options (qore#9135)
+string sub via_svc(object svc) {
+    return e(auto sub () { svc.search({\"sql\": Sql}); });
+}
+string sub via_closure(code c) {
+    return e(auto sub () { c({\"sql\": Sql}); });
+}
+";
+
+        #! Source for method-reference x host-runner tests (parses also under PO_NO_DATABASE: no Datasource subclass)
+        const MethodRefSource = "
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+const Sql = \"select id from t_data where id = 1\";
+
+string sub err(hash<ExceptionInfo> ex) {
+    if (ex.err == \"DB-SANDBOX-ERROR\" || ex.desc =~ /DB-SANDBOX-ERROR/) {
+        return \"DB-SANDBOX-ERROR\";
+    }
+    return ex.err;
+}
+
+string sub e(code c) {
+    try {
+        c();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return err(ex);
+    }
+}
+
+# method-reference x host-runner probes: sandboxed code constructs references to lent providers / functions and passes
+# them with its own SQL text to a host function that simply calls what it is given (qore#9135)
+hash<string, string> sub method_ref_via_host(code run, code run_iter, code run_bulk, DbExecSqlDataProvider exec,
+        DbDataProvider dp, AbstractDatasource ds, string tbl_name) {
+    on_exit try { ds.rollback(); } catch () {}
+    return {
+        \"exec-sql read\": e(auto sub () { run(\\exec.doRequest(), ({\"sql\": Sql},)); }),
+        \"exec-sql write\": e(auto sub () {
+            run(\\exec.doRequest(), ({\"sql\": \"update t_data set id = 99 where id = 1\"},));
+        }),
+        \"sql search\": e(auto sub () { run(\\dp.searchRecords(), (NOTHING, {\"sql\": Sql})).next(); }),
+        \"bulk search\": e(auto sub () { run(\\dp.searchRecordsBulk(), (10, NOTHING, {\"sql\": Sql})).getValue(); }),
+        \"iterator\": e(auto sub () { run_iter(ds, {\"sql\": Sql}); }),
+        \"bulk iface\": e(auto sub () { run_bulk(ds, {\"sql\": Sql}); }),
+        \"sql record type\": e(auto sub () { run(\\dp.getRecordType(), ({\"sql\": Sql},)); }),
+        \"index expr\": e(auto sub () {
+            run(\\dp.createChildProvider(), (tbl_name,
+                {\"id\": new QoreDataField(\"id\", NOTHING, AbstractDataProviderType::get(IntType))},
+                {\"indexes\": {\"ix_ref\": {\"columns\": (\"(id + 1)\",)}}},));
+        }),
+        \"checkRawSqlAllowed(what, ds)\": e(auto sub () {
+            run(\\DbDataProviderBase::checkRawSqlAllowed(), (\"SQL text\", ds));
         }),
     };
 }
@@ -526,6 +624,9 @@ hash<string, string> sub lent(hash<auto> o) {
             addTestCase(db_name + ": SQL text on an owned datasource", \ownerSqlTextTest(), name);
             addTestCase(db_name + ": structured operations on an owned datasource", \ownerStructuredTest(), name);
             addTestCase(db_name + ": objects that the host lent", \nonOwnerTest(), name);
+            addTestCase(db_name + ": plain sandbox without isolation domain", \nonDomainSandboxTest(), name);
+            addTestCase(db_name + ": confused deputy host object and closure", \confusedDeputyTest(), name);
+            addTestCase(db_name + ": method references invoked by a host runner", \methodRefHostRunnerTest(), name);
             addTestCase(db_name + ": the host and host code that the tenant calls", \hostTest(), name);
         }
         set_return_value(main());
@@ -678,11 +779,11 @@ hash<string, string> sub lent(hash<auto> o) {
             on_exit own.rollback();
             checkSqlText(p.callFunction("sql_text", own, cs, sprintf("o%d", ++seq)), k.raw_sql,
                 k.label + ": own datasource");
-            # the one-argument check of DbDataProviderBase, for a tenant that its sandbox does not restrict otherwise
-            if (!k.strict) {
-                assertEq(k.raw_sql ? "ok" : "DB-SANDBOX-ERROR", p.callFunction("dpb_check"),
-                    k.label + ": DbDataProviderBase::checkRawSqlAllowed()");
-            }
+            # 1-arg checkRawSqlAllowed() fails closed without a connection for tenants; 2-arg follows raw_sql
+            assertEq("DB-SANDBOX-ERROR", p.callFunction("dpb_check"),
+                k.label + ": DbDataProviderBase::checkRawSqlAllowed(what)");
+            assertEq(k.raw_sql ? "ok" : "DB-SANDBOX-ERROR", p.callFunction("dpb_check_ds", own),
+                k.label + ": DbDataProviderBase::checkRawSqlAllowed(what, ds)");
             # migrations and an alignment in the caller's transaction are refused before any of their steps runs
             if (!k.raw_sql) {
                 assertEq("DB-SANDBOX-ERROR:none", p.callFunction("migrations_atomic", tds, 100000 + ++seq),
@@ -729,6 +830,8 @@ hash<string, string> sub lent(hash<auto> o) {
         AbstractDatabase db = AbstractDatabase::getDatabase(ds);
         AbstractTable t = db.getTable("t_data");
         hash<auto> o = {
+            "ds": ds,
+            "db": db,
             "table": t,
             "exec": new DbExecSqlDataProvider(db),
             "prov": new DbDataProvider(db),
@@ -739,11 +842,252 @@ hash<string, string> sub lent(hash<auto> o) {
             hash<string, string> h = p.callFunction("lent", o);
             string expect = k.raw_sql ? "ok" : "DB-SANDBOX-ERROR";
             assertEq(expect, h.tryExecRaw, k.label + ": tryExecRaw");
+            assertEq(expect, h.tryExecArgs, k.label + ": tryExecArgs");
+            assertEq(expect, h."db tryExecRaw", k.label + ": db tryExecRaw");
             assertEq(expect, h."getDatasource() then select()", k.label + ": getDatasource");
             assertEq(expect, h.DbExecSqlDataProvider, k.label + ": DbExecSqlDataProvider");
             assertEq(expect, h."sql search option", k.label + ": sql search option");
+            assertEq(expect, h."bulk sql search option", k.label + ": bulk sql search option");
+            assertEq(expect, h.DbSelectRecordIterator, k.label + ": DbSelectRecordIterator");
+            assertEq(expect, h.DbSelectBulkRecordInterface, k.label + ": DbSelectBulkRecordInterface");
+            assertEq(expect, h."checkRawSqlAllowed(what, ds)", k.label + ": checkRawSqlAllowed(what, ds)");
+            assertEq(expect, h."sql record type", k.label + ": sql record type");
             assertEq("ok", h.select, k.label + ": select");
             assertEq("ok", h."mapper insert", k.label + ": mapper insert");
+        }
+    }
+
+    #! a plain restricted sandbox without an isolation domain follows setRawSqlAllowed() on all SQL text paths for
+    #! both (a) its own datasource and (b) host-lent objects (qore#9135)
+    nonDomainSandboxTest(string name) {
+        checkDb(name);
+        Datasource ds(connstr(name));
+        on_exit ds.rollback();
+        AbstractDatabase db = AbstractDatabase::getDatabase(ds);
+        AbstractTable t = db.getTable("t_data");
+        hash<auto> o = {
+            "ds": ds,
+            "db": db,
+            "table": t,
+            "exec": new DbExecSqlDataProvider(db),
+            "prov": new DbDataProvider(db),
+            "inbound": new InboundTableMapper(t, {"id": "id"}),
+        };
+        foreach bool raw_sql in ((False, True)) {
+            string label = sprintf("plain sandbox (no domain), SQL text %s", raw_sql ? "allowed" : "refused");
+            SandboxManager sm();
+            sm.setRawDatasourcePolicy(True);
+            if (name == "sqlite") {
+                sm.setFilesystemSandboxRoot(dir);
+            } else {
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+            }
+            sm.setRawSqlAllowed(raw_sql);
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
+                "TableMapper", "BulkSqlUtil", "Schema");
+            p.parse(Source, "plain-sbx");
+            p.setSandboxManager(sm);
+
+            # (a) own datasource
+            string cs = connstr(name);
+            Datasource own = p.callFunction("open", cs);
+            on_exit own.rollback();
+            checkSqlText(p.callFunction("sql_text", own, cs, sprintf("nd%d", ++seq)), raw_sql,
+                label + ": own datasource");
+            assertEq("DB-SANDBOX-ERROR", p.callFunction("dpb_check"), label + ": 1-arg checkRawSqlAllowed");
+            assertEq(raw_sql ? "ok" : "DB-SANDBOX-ERROR", p.callFunction("dpb_check_ds", own),
+                label + ": 2-arg checkRawSqlAllowed");
+
+            # (b) host-lent objects
+            hash<string, string> h = p.callFunction("lent", o);
+            string expect = raw_sql ? "ok" : "DB-SANDBOX-ERROR";
+            assertEq(expect, h.tryExecRaw, label + ": lent tryExecRaw");
+            assertEq(expect, h.tryExecArgs, label + ": lent tryExecArgs");
+            assertEq(expect, h."db tryExecRaw", label + ": lent db tryExecRaw");
+            assertEq(expect, h."getDatasource() then select()", label + ": lent getDatasource");
+            assertEq(expect, h.DbExecSqlDataProvider, label + ": lent DbExecSqlDataProvider");
+            assertEq(expect, h."sql search option", label + ": lent sql search option");
+            assertEq(expect, h."bulk sql search option", label + ": lent bulk sql search option");
+            assertEq(expect, h."sql record type", label + ": lent sql record type");
+            assertEq(expect, h.DbSelectRecordIterator, label + ": lent DbSelectRecordIterator");
+            assertEq(expect, h.DbSelectBulkRecordInterface, label + ": lent DbSelectBulkRecordInterface");
+            assertEq(expect, h."checkRawSqlAllowed(what, ds)", label + ": lent checkRawSqlAllowed(what, ds)");
+            assertEq("ok", h.select, label + ": lent select");
+            assertEq("ok", h."mapper insert", label + ": lent mapper insert");
+        }
+    }
+
+    #! confused-deputy test (qore#9135 B1): host object with private DbDataProvider or host closure forwarding caller
+    #! search options must be refused (DB-SANDBOX-ERROR) for strict tenants and plain sandboxes (both raw_sql=False and
+    #! raw_sql=True), while the sandbox's own SQL text on own/lent connections works when raw_sql=True and host fixed
+    #! SQL behind a closure matches the base rule
+    confusedDeputyTest(string name) {
+        checkDb(name);
+        Datasource ds(connstr(name));
+        on_exit ds.rollback();
+        AbstractDatabase db = AbstractDatabase::getDatabase(ds);
+        DbDataProvider priv_dp(db);
+        DbExecSqlDataProvider host_exec(db);
+        HostPrivateDbService svc(priv_dp);
+        code fwd_closure = list<auto> sub (*hash<auto> opts) {
+            on_exit ds.rollback();
+            return svc.search(opts);
+        };
+        code host_fixed_ds_sql = int sub () {
+            on_exit ds.rollback();
+            return ds.selectRow("select id from t_data where id = 1").id;
+        };
+        code host_fixed_dp_sql = auto sub () {
+            on_exit ds.rollback();
+            return host_exec.doRequest({"sql": "select id from t_data where id = 1"}).result;
+        };
+
+        code run_iter = auto sub (AbstractDatasource d, *hash<auto> opts) {
+            DbSelectRecordIterator i(d, NOTHING, opts);
+            return i.next();
+        };
+        code run_bulk = auto sub (AbstractDatasource d, *hash<auto> opts) {
+            return (new DbSelectBulkRecordInterface(10, d, NOTHING, opts)).getValue();
+        };
+        foreach hash<auto> cfg in ((
+            {"label": "strict tenant, SQL text refused", "domain": "dep-st-off-" + name, "strict": True, "raw": False},
+            {"label": "strict tenant, SQL text allowed", "domain": "dep-st-on-" + name, "strict": True, "raw": True},
+            {"label": "plain sandbox, SQL text refused", "strict": True, "raw": False},
+            {"label": "plain sandbox, SQL text allowed", "strict": True, "raw": True},
+            {"label": "non-strict tenant, SQL text refused", "domain": "dep-ns-off-" + name, "strict": False,
+                "raw": False},
+            {"label": "non-strict tenant, SQL text allowed", "domain": "dep-ns-on-" + name, "strict": False,
+                "raw": True},
+        )) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(!cfg.strict);
+            sm.setRawDatasourcePolicy(True);
+            if (name == "sqlite") {
+                sm.setFilesystemSandboxRoot(dir);
+            } else {
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+            }
+            if (cfg.domain) {
+                sm.setIsolationDomain(cfg.domain);
+            }
+            sm.setRawSqlAllowed(cfg.raw);
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+            map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider",
+                "TableMapper", "BulkSqlUtil", "Schema");
+            p.parse(Source, "deputy");
+            p.setSandboxManager(sm);
+
+            if (cfg.strict) {
+                # confused deputy: forwarded SQL text refused on private host DbDataProvider and host closure
+                assertEq("DB-SANDBOX-ERROR", p.callFunction("via_svc", svc),
+                    cfg.label + ": host object forwarding caller sql option");
+                assertEq("DB-SANDBOX-ERROR", p.callFunction("via_closure", fwd_closure),
+                    cfg.label + ": host closure forwarding caller sql option");
+                # host fixed SQL behind closure: allowed on core Datasource (base rule), refused on DbDataProvider
+                # because the library cannot distinguish host SQL from forwarded SQL (base rule)
+                assertEq("ok", p.callFunction("e", host_fixed_ds_sql),
+                    cfg.label + ": host fixed SQL on Datasource via closure");
+                assertEq("DB-SANDBOX-ERROR", p.callFunction("e", host_fixed_dp_sql),
+                    cfg.label + ": host fixed SQL on DbDataProvider via closure (base rule)");
+            } else {
+                # non-strict tenant (uncontrolled APIs allowed): base rule allows host closure / host service
+                # forwarding SQL text on DbDataProvider even when setRawSqlAllowed(False) is set on the tenant
+                assertEq("ok", p.callFunction("via_svc", svc),
+                    cfg.label + ": host object forwarding caller sql option (base rule)");
+                assertEq("ok", p.callFunction("via_closure", fwd_closure),
+                    cfg.label + ": host closure forwarding caller sql option (base rule)");
+                assertEq("ok", p.callFunction("e", host_fixed_ds_sql),
+                    cfg.label + ": host fixed SQL on Datasource via closure");
+                assertEq("ok", p.callFunction("e", host_fixed_dp_sql),
+                    cfg.label + ": host fixed SQL on DbDataProvider via closure (base rule)");
+            }
+            # contrast: sandbox's own SQL text on a lent provider follows setRawSqlAllowed()
+            hash<string, string> lh = p.callFunction("lent", {
+                "ds": ds,
+                "db": db,
+                "table": db.getTable("t_data"),
+                "exec": host_exec,
+                "prov": priv_dp,
+                "inbound": new InboundTableMapper(db.getTable("t_data"), {"id": "id"}),
+            });
+            assertEq(cfg.raw ? "ok" : "DB-SANDBOX-ERROR", lh.DbExecSqlDataProvider,
+                cfg.label + ": direct lent DbExecSqlDataProvider");
+            ds.rollback();
+        }
+    }
+
+    #! method-reference x host-runner test (qore#9135 F1): sandboxed code passes references to lent provider methods
+    #! (\exec.doRequest(), \dp.searchRecords(), ...) with SQL text to a host function that invokes what it gets;
+    #! refused with DB-SANDBOX-ERROR under setRawSqlAllowed(False) and under PO_NO_DATABASE, with write verified
+    #! not applied
+    methodRefHostRunnerTest(string name) {
+        checkDb(name);
+        Datasource ds(connstr(name));
+        on_exit ds.rollback();
+        AbstractDatabase db = AbstractDatabase::getDatabase(ds);
+        DbExecSqlDataProvider exec(db);
+        DbDataProvider dp(db);
+
+        code run_cfa = auto sub (code c, list<auto> args) {
+            return call_function_args(c, args);
+        };
+        code run_call = auto sub (code c, list<auto> args) {
+            switch (args.size()) {
+                case 1: return c(args[0]);
+                case 2: return c(args[0], args[1]);
+                default: return c(args[0], args[1], args[2]);
+            }
+        };
+
+        code run_iter = auto sub (AbstractDatasource d, *hash<auto> opts) {
+            DbSelectRecordIterator i(d, NOTHING, opts);
+            return i.next();
+        };
+        code run_bulk = auto sub (AbstractDatasource d, *hash<auto> opts) {
+            return (new DbSelectBulkRecordInterface(10, d, NOTHING, opts)).getValue();
+        };
+        foreach hash<auto> cfg in ((
+            {"label": "plain sandbox, SQL text off", "po": 0, "raw": False},
+            {"label": "strict tenant, SQL text off", "po": 0, "domain": "ref-off-" + name, "raw": False},
+            {"label": "plain sandbox, PO_NO_DATABASE", "po": PO_NO_DATABASE, "raw": True},
+            {"label": "strict tenant, PO_NO_DATABASE", "po": PO_NO_DATABASE, "domain": "ref-nodb-" + name, "raw": True},
+        )) {
+            SandboxManager sm();
+            sm.setRawDatasourcePolicy(True);
+            if (name == "sqlite") {
+                sm.setFilesystemSandboxRoot(dir);
+            } else {
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+            }
+            if (cfg.domain) {
+                sm.setIsolationDomain(cfg.domain);
+            }
+            sm.setRawSqlAllowed(cfg.raw);
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | cfg.po, True);
+            map p.loadModule($1), (name == "sqlite" ? "sqlite3" : "pgsql", DriverModules{name}, "DbDataProvider");
+            p.parse(MethodRefSource, "ref-runner");
+            p.setSandboxManager(sm);
+
+            foreach hash<auto> runner in (({"name": "cfa", "fn": run_cfa}, {"name": "call", "fn": run_call})) {
+                string tbl = sprintf("t_ref_ix_%d", ++seq);
+                hash<string, string> res = p.callFunction("method_ref_via_host", runner.fn, run_iter, run_bulk, exec,
+                    dp, ds, tbl);
+                foreach hash<auto> i in (res.pairIterator()) {
+                    assertEq("DB-SANDBOX-ERROR", i.value,
+                        sprintf("%s (%s): %s", cfg.label, runner.name, i.key));
+                }
+                ds.rollback();
+                # verify the write did NOT modify t_data!
+                assertEq(0, ds.selectRow("select count(*) c from t_data where id = 99").c,
+                    sprintf("%s (%s): host sees no id=99 row", cfg.label, runner.name));
+                assertEq(1, ds.selectRow("select id from t_data where id = 1").id,
+                    sprintf("%s (%s): host sees id=1 row unchanged", cfg.label, runner.name));
+                ds.rollback();
+            }
         }
     }
 

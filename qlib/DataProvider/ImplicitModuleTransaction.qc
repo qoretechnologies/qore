@@ -471,8 +471,7 @@ public class ImplicitModuleTransaction {
         if (!caller) {
             return;
         }
-        scope_owner_lock.lock();
-        on_exit scope_owner_lock.unlock();
+        AutoLock owner_guard(scope_owner_lock);
         if (exists scope_tokens{caller.program_id}) {
             return;
         }
@@ -499,8 +498,7 @@ public class ImplicitModuleTransaction {
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
         auto owner_token;
         if (token && caller && caller.module == "ConnectionProvider") {
-            scope_owner_lock.lock();
-            on_exit scope_owner_lock.unlock();
+            AutoLock owner_guard(scope_owner_lock);
             owner_token = scope_tokens{caller.program_id};
         }
         if (!owner_token || owner_token !== token) {

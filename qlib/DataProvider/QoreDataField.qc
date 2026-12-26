@@ -281,9 +281,13 @@ public class QoreDataField inherits AbstractDataField {
         # Schema adapters initially build fields with AutoType to break recursive graphs.
         # Convert choices before publishing the final type, including integer/boolean
         # values represented as strings by schema lookup sets. Labels remain untouched.
-        *Type previous_type = self.type.getValueType();
-        *list<hash<AllowedValueInfo>> converted = previous_type && previous_type.isEqual(AutoType)
-            ? allowed_values : NOTHING;
+        *list<hash<AllowedValueInfo>> converted;
+        if (*Type value_type = self.type.getValueType()) {
+            Type previous_type = value_type;
+            if (previous_type.isEqual(AutoType)) {
+                converted = allowed_values;
+            }
+        }
         foreach hash<AllowedValueInfo> choice in (converted) {
             choice.value = type.acceptsValue(choice.value);
             converted[$#] = choice;

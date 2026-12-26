@@ -108,7 +108,8 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
         assertEq(("exec-sql", "select-sql"), sort(raw_sql_actions));
     }
 
-    #! Behavioural guard: raw_sql actions must raise DB-SANDBOX-ERROR for sandboxed SQL text;
+    #! Behavioural guard: raw_sql actions must raise DB-SANDBOX-ERROR when the sandbox refuses SQL text
+    #! (setRawSqlAllowed(False)) and succeed on a lent connection when the sandbox allows SQL text (the default);
     #! non-raw actions must actually execute with valid input inside the sandboxed tenant (catching any
     #! unexpected raw-SQL gate on their main path) and must not raise DB-SANDBOX-ERROR when SQL text
     #! is passed in their declared string options/fields.
@@ -116,7 +117,8 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
         if (!ds) {
             testSkip("the sqlite3 module is not available");
         }
-        Program tenant = createSandboxedTenant();
+        Program tenant_refused = createSandboxedTenant(False);
+        Program tenant_allowed = createSandboxedTenant(True);
         list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActions(DbDataProvider::AppName);
 
         int raw_sql_checked = 0;
@@ -138,22 +140,36 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
                 ++raw_sql_checked;
                 switch (act.action_code) {
                     case DPAT_API: {
-                        assertThrows("DB-SANDBOX-ERROR", \tenant.callFunction(),
+                        assertThrows("DB-SANDBOX-ERROR", \tenant_refused.callFunction(),
                             ("call_api_sql", dp, segs),
-                            sprintf("raw_sql DPAT_API action %s must raise DB-SANDBOX-ERROR", act.action));
+                            sprintf("raw_sql DPAT_API action %s must raise DB-SANDBOX-ERROR when raw_sql=False",
+                                act.action));
+                        assertTrue(exists tenant_allowed.callFunction("call_api_sql", dp, segs),
+                            sprintf("raw_sql DPAT_API action %s succeeds on lent dp when raw_sql=True", act.action));
                         break;
                     }
                     case DPAT_FIND: {
-                        assertThrows("DB-SANDBOX-ERROR", \tenant.callFunction(),
+                        assertThrows("DB-SANDBOX-ERROR", \tenant_refused.callFunction(),
                             ("call_find_sql", dp, segs),
-                            sprintf("raw_sql DPAT_FIND %s searchRecords must raise DB-SANDBOX-ERROR", act.action));
-                        assertThrows("DB-SANDBOX-ERROR", \tenant.callFunction(),
-                            ("call_find_bulk_sql", dp, segs),
-                            sprintf("raw_sql DPAT_FIND %s searchRecordsBulk must raise DB-SANDBOX-ERROR",
+                            sprintf("raw_sql DPAT_FIND %s searchRecords must raise DB-SANDBOX-ERROR when raw_sql=False",
                                 act.action));
-                        assertThrows("DB-SANDBOX-ERROR", \tenant.callFunction(),
+                        assertThrows("DB-SANDBOX-ERROR", \tenant_refused.callFunction(),
+                            ("call_find_bulk_sql", dp, segs),
+                            sprintf("raw_sql DPAT_FIND %s searchRecordsBulk must raise DB-SANDBOX-ERROR when "
+                                "raw_sql=False", act.action));
+                        assertThrows("DB-SANDBOX-ERROR", \tenant_refused.callFunction(),
                             ("call_record_type_sql", dp, segs),
-                            sprintf("raw_sql DPAT_FIND %s getRecordType must raise DB-SANDBOX-ERROR", act.action));
+                            sprintf("raw_sql DPAT_FIND %s getRecordType must raise DB-SANDBOX-ERROR when "
+                                "raw_sql=False", act.action));
+                        assertTrue(exists tenant_allowed.callFunction("call_find_sql", dp, segs),
+                            sprintf("raw_sql DPAT_FIND %s searchRecords succeeds on lent dp when raw_sql=True",
+                                act.action));
+                        assertTrue(exists tenant_allowed.callFunction("call_find_bulk_sql", dp, segs),
+                            sprintf("raw_sql DPAT_FIND %s searchRecordsBulk succeeds on lent dp when raw_sql=True",
+                                act.action));
+                        assertTrue(exists tenant_allowed.callFunction("call_record_type_sql", dp, segs),
+                            sprintf("raw_sql DPAT_FIND %s getRecordType succeeds on lent dp when raw_sql=True",
+                                act.action));
                         break;
                     }
                     default:
@@ -163,13 +179,13 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
                 ++non_raw_checked;
                 # 1. Valid-input probe: action must reach its implementation and succeed for a sandboxed caller
                 # (kills Mutant M6 where a non-raw action erroneously gates its main path with checkSqlOnConnection)
-                hash<auto> res = tenant.callFunction("execute_non_raw_action", dp, segs, act.action_code,
+                hash<auto> res = tenant_refused.callFunction("execute_non_raw_action", dp, segs, act.action_code,
                     act.action);
                 assertTrue(res.ok, sprintf("non-raw action %s must execute for sandboxed caller (err=%y: %y)",
                     act.action, res.err, res.desc));
                 # 2. Declared-option SQL-text probe: passing SQL text in declared string options must not
                 # trigger DB-SANDBOX-ERROR
-                list<string> sql_errs = tenant.callFunction("probe_declared_string_options", dp, segs,
+                list<string> sql_errs = tenant_refused.callFunction("probe_declared_string_options", dp, segs,
                     act.action_code);
                 assertEq((), sql_errs,
                     sprintf("non-raw action %s declared options must not raise DB-SANDBOX-ERROR: %y",
@@ -256,7 +272,7 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
         return p.split("/");
     }
 
-    private static Program createSandboxedTenant() {
+    private static Program createSandboxedTenant(bool raw_sql_allowed = False) {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
         p.parse(
             "%requires DataProvider\n"
@@ -271,7 +287,9 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
             "    return nav(dp, segs).doRequest({\"sql\": \"select 1\"});\n"
             "}\n"
             "auto sub call_find_sql(object dp, list<string> segs) {\n"
-            "    return nav(dp, segs).searchRecords(NOTHING, {\"sql\": \"select 1\"}).getValue();\n"
+            "    AbstractDataProviderRecordIterator i = nav(dp, segs).searchRecords(NOTHING, {\"sql\": \"select 1\"});\n"
+            "    i.next();\n"
+            "    return i.getValue();\n"
             "}\n"
             "auto sub call_find_bulk_sql(object dp, list<string> segs) {\n"
             "    return nav(dp, segs).searchRecordsBulk(100, NOTHING, {\"sql\": \"select 1\"}).getValue();\n"
@@ -370,7 +388,9 @@ class DbDataProviderRawSqlActionsTest inherits QUnit::Test {
             "}\n",
             "raw-sql-tenant"
         );
-        p.setSandboxManager(new SandboxManager());
+        SandboxManager sm();
+        sm.setRawSqlAllowed(raw_sql_allowed);
+        p.setSandboxManager(sm);
         return p;
     }
 }

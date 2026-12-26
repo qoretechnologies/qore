@@ -3050,6 +3050,43 @@ public:
     //! For LValuePathTernary
     LVTernaryOp ternary_op = LVTernaryOp::Splice;
 
+    //! For LValuePathTernary: true if the code gives a length or substitution that can have no value when it runs
+    /** An operand that is not given is passed as no value as well: without a length, all elements up to the end are
+        removed, while a length without a value is 0.  The flags are not set for a literal, whose value tells it: a
+        literal NOTHING is handled as no operand is.  So AOT modules need a new feature only for the other operands
+        (qore#9944)
+    */
+    bool ternary_length = false, ternary_substitution = false;
+
+    //! The bits of ternary_length and ternary_substitution in the byte of the operation in AOT modules
+    /** An image with one of them requires the feature QORE_AOT_FEAT2_LVPATH_OPERANDS_GIVEN
+    */
+    static constexpr uint8_t TernaryLengthGiven = 0x40, TernarySubstitutionGiven = 0x80;
+    static constexpr uint8_t TernaryGivenMask = TernaryLengthGiven | TernarySubstitutionGiven;
+
+    //! Returns true if the operation has a length, whose value is \a length
+    DLLLOCAL bool hasTernaryLength(const QoreValue& length) const {
+        return ternary_length || !length.isNothing();
+    }
+
+    //! Returns true if the operation has a substitution, whose value is \a substitution
+    DLLLOCAL bool hasTernarySubstitution(const QoreValue& substitution) const {
+        return ternary_substitution || !substitution.isNothing();
+    }
+
+    //! Returns the operation and the operands given as one byte, as it is stored in AOT modules
+    DLLLOCAL uint8_t getTernaryByte() const {
+        return static_cast<uint8_t>(ternary_op) | (ternary_length ? TernaryLengthGiven : 0)
+            | (ternary_substitution ? TernarySubstitutionGiven : 0);
+    }
+
+    //! Sets the operation and the operands given from the byte that getTernaryByte() returned
+    DLLLOCAL void setTernaryByte(uint8_t code) {
+        ternary_op = static_cast<LVTernaryOp>(code & ~TernaryGivenMask);
+        ternary_length = code & TernaryLengthGiven;
+        ternary_substitution = code & TernarySubstitutionGiven;
+    }
+
     //! For RegexSubst/Transliterate — pattern info
     const QoreValue pattern_expr;   //!< Regex/transliteration pattern (for runtime eval)
     bool owns_pattern_expr = false; //!< True for AOT-deserialized pattern_expr values.
