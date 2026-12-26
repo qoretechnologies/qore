@@ -27,6 +27,10 @@ const *string LABEL = NOTHING;
     The explicit type is resolved when the constant is initialized at parse commit, like an inferred type, so it can
     name a @ref hashdecl "hashdecl" or @ref qore_classes "class" declared later in the same source or module.
 
+    The names in a @ref closure "closure" in the value of a constant are resolved in the
+    @ref Qore::Program "Program" that declares the constant, also if code of another Program calls the closure while the
+    constant is initialized.
+
     @note The \c const keyword also declares @ref readonly_local_variables "read-only local variables" and @ref readonly_function_parameters "read-only function parameters" in statement and parameter contexts, and marks @ref const_methods "const methods" after a method parameter list. Read-only bindings are runtime local variables, not parse-time constants, and are not affected by @ref no-constant-defs "%no-constant-defs".
 
     @since 0.8.1 The expression used to initialize a constant can be any valid @ref expressions "Qore expression" as long as no variables are referenced.
