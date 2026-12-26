@@ -3723,9 +3723,9 @@ private:
 
     mutable std::mutex datagram_mutex_;  //!< protects datagram_queues_, datagram_qqueues_ and datagram_queue_info_
 
-    //! Socket objects to wake when controller-backed datagram reads can make progress
+    //! I/O identity hashes of the sockets to wake when controller-backed datagram reads can make progress
     std::mutex datagram_waiters_mtx_;
-    std::unordered_map<QoreObject*, size_t> datagram_waiters_;
+    std::unordered_map<std::string, size_t> datagram_waiters_;
 
     DLLLOCAL void notifyDatagramData();
     DLLLOCAL void wakeDatagramWaiters();
@@ -3816,18 +3816,19 @@ private:
     //! the time when each error of a send was logged last; protected by mtx_
     std::map<int, ngtcp2_tstamp> send_errors_logged_;
 
-    //! Socket objects to wake when stream drain notifications fire
+    //! I/O identity hashes of the sockets to wake when stream drain notifications fire
     std::mutex drain_waiters_mtx_;
-    std::unordered_map<QoreObject*, size_t> drain_waiters_;
+    std::unordered_map<std::string, size_t> drain_waiters_;
 
     DLLLOCAL void wakeStreamDrainWaiters();
 
-    //! Socket objects to wake when stream data notifications fire (server headers-only and client reads; qore#9949)
+    //! I/O identity hashes of the sockets to wake when stream data notifications fire (server headers-only and client
+    //! reads; qore#9949)
     /** Signaled by h3RecvDataCallback, markStreamComplete, and peer stream resets when data arrives or
         a stream completes/resets.  Used by the controller-backed readQuicStreamDataBlock() poll operation.
     */
     std::mutex stream_data_waiters_mtx_;
-    std::unordered_map<QoreObject*, size_t> stream_data_waiters_;
+    std::unordered_map<std::string, size_t> stream_data_waiters_;
     //! Fast-path flag indicating whether any socket is registered in stream_data_waiters_ (qore#9949)
     /** Updated under stream_data_waiters_mtx_ with memory_order_seq_cst so notifyStreamData() avoids
         locking stream_data_waiters_mtx_ when no waiter is registered while preventing lost wakes against
@@ -3842,16 +3843,16 @@ public:
     DLLLOCAL void notifyStreamDrain();
 
     //! Register a controller socket operation waiting for stream drain notifications
-    DLLLOCAL void registerStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void registerStreamDrainWaiter(const std::string& sock_hash);
 
     //! Unregister a controller socket operation waiting for stream drain notifications
-    DLLLOCAL void unregisterStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void unregisterStreamDrainWaiter(const std::string& sock_hash);
 
     //! Register a controller socket operation waiting for QUIC stream data notifications
-    DLLLOCAL void registerStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void registerStreamDataWaiter(const std::string& sock_hash);
 
     //! Unregister a controller socket operation waiting for QUIC stream data notifications
-    DLLLOCAL void unregisterStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void unregisterStreamDataWaiter(const std::string& sock_hash);
 
     //! Marks every live stream as locally shut-down for read and wakes any pending @ref
     //! readQuicStreamDataBlock() callers
@@ -3890,10 +3891,10 @@ public:
     DLLLOCAL void shutdownStreamRead(int64_t stream_id);
 
     //! Register a controller socket operation waiting for QUIC datagram notifications
-    DLLLOCAL void registerDatagramWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void registerDatagramWaiter(const std::string& sock_hash);
 
     //! Unregister a controller socket operation waiting for QUIC datagram notifications
-    DLLLOCAL void unregisterDatagramWaiter(QoreObject* sock_obj, ExceptionSink* xsink);
+    DLLLOCAL void unregisterDatagramWaiter(const std::string& sock_hash);
 };
 
 #ifdef DEBUG

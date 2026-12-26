@@ -249,87 +249,47 @@ static void quic_ngtcp2_log_printf(void* /*user_data*/, const char* fmt, ...) {
     va_end(ap);
 }
 
-static void quicRegisterSocketWaiter(std::mutex& waiters_mtx,
-        std::unordered_map<QoreObject*, size_t>& waiters, QoreObject* sock_obj,
-        std::atomic<bool>* has_waiters = nullptr) {
-    assert(sock_obj);
+// The waiters are kept by the I/O identity hash of their socket, which no other object has while the process runs, and
+// not by a reference: a session wakes them with its lock held, on the I/O thread and in callbacks of ngtcp2, where the
+// release of the last reference to a reader's object, and with it to the Program of the reader, could run other code or
+// wait for it (qore#9817).  A hash whose socket is gone finds no operation, and nothing is woken.
+static void quicRegisterSocketWaiter(std::mutex& waiters_mtx, std::unordered_map<std::string, size_t>& waiters,
+        const std::string& sock_hash, std::atomic<bool>* has_waiters = nullptr) {
+    assert(!sock_hash.empty());
     std::lock_guard<std::mutex> lock(waiters_mtx);
-    auto [it, inserted] = waiters.emplace(sock_obj, 0);
-    if (inserted) {
-        sock_obj->ref();
-    }
-    ++it->second;
+    ++waiters[sock_hash];
     if (has_waiters) {
         has_waiters->store(true, std::memory_order_seq_cst);
     }
 }
 
-static void quicUnregisterSocketWaiter(std::mutex& waiters_mtx,
-        std::unordered_map<QoreObject*, size_t>& waiters, QoreObject* sock_obj,
-        ExceptionSink* xsink, std::atomic<bool>* has_waiters = nullptr) {
-    if (!sock_obj) {
+static void quicUnregisterSocketWaiter(std::mutex& waiters_mtx, std::unordered_map<std::string, size_t>& waiters,
+        const std::string& sock_hash, std::atomic<bool>* has_waiters = nullptr) {
+    std::lock_guard<std::mutex> lock(waiters_mtx);
+    auto it = waiters.find(sock_hash);
+    if (it == waiters.end()) {
         return;
     }
-
-    QoreObject* deref_obj = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(waiters_mtx);
-        auto it = waiters.find(sock_obj);
-        if (it == waiters.end()) {
-            return;
+    assert(it->second > 0);
+    if (!--it->second) {
+        waiters.erase(it);
+        if (has_waiters && waiters.empty()) {
+            has_waiters->store(false, std::memory_order_seq_cst);
         }
-        assert(it->second > 0);
-        if (!--it->second) {
-            deref_obj = it->first;
-            waiters.erase(it);
-            if (has_waiters && waiters.empty()) {
-                has_waiters->store(false, std::memory_order_seq_cst);
-            }
-        }
-    }
-
-    if (deref_obj) {
-        deref_obj->deref(xsink);
     }
 }
 
-static void quicWakeSocketWaiters(std::mutex& waiters_mtx,
-        std::unordered_map<QoreObject*, size_t>& waiters) {
-    std::vector<QoreObject*> waiter_objs;
+static void quicWakeSocketWaiters(std::mutex& waiters_mtx, const std::unordered_map<std::string, size_t>& waiters) {
+    std::vector<std::string> hashes;
     {
         std::lock_guard<std::mutex> lock(waiters_mtx);
-        waiter_objs.reserve(waiters.size());
-        for (auto& [obj, count] : waiters) {
-            (void)count;
-            obj->ref();
-            waiter_objs.push_back(obj);
+        hashes.reserve(waiters.size());
+        for (const auto& i : waiters) {
+            hashes.push_back(i.first);
         }
     }
-    if (waiter_objs.empty()) {
-        return;
-    }
-
-    ExceptionSink xsink;
-    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(&xsink), &xsink);
-    ReferenceHolder<AsyncIoControllerPriv> ctrl(
-        ctl_obj
-            ? static_cast<AsyncIoControllerPriv*>(
-                (*ctl_obj)->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, &xsink))
-            : nullptr,
-        &xsink);
-    if (!xsink && ctrl) {
-        for (QoreObject* obj : waiter_objs) {
-            ctrl->wakeSocketByObject(obj, &xsink);
-            if (xsink) {
-                break;
-            }
-        }
-    }
-    for (QoreObject* obj : waiter_objs) {
-        obj->deref(&xsink);
-    }
-    if (xsink) {
-        xsink.clear();
+    for (const std::string& hash : hashes) {
+        qore_http_stream_wake_socket(hash);
     }
 }
 
@@ -1400,21 +1360,6 @@ QuicSession::~QuicSession() {
         quic_test_held_sessions.erase(this);
     }
 #endif
-    {
-        ExceptionSink xsink;
-        std::unordered_map<QoreObject*, size_t> waiters;
-        {
-            std::lock_guard<std::mutex> lock(drain_waiters_mtx_);
-            waiters.swap(drain_waiters_);
-        }
-        for (auto& [obj, count] : waiters) {
-            (void)count;
-            obj->deref(&xsink);
-        }
-        if (xsink) {
-            xsink.clear();
-        }
-    }
 
     // Unregister all CIDs from the dispatcher before destroying the connection
     // (no-op if already done at session-removal time).
@@ -5141,13 +5086,12 @@ void QuicSession::notifyStreamDrain() {
 #endif
 }
 
-void QuicSession::registerStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    (void)xsink;
-    quicRegisterSocketWaiter(drain_waiters_mtx_, drain_waiters_, sock_obj);
+void QuicSession::registerStreamDrainWaiter(const std::string& sock_hash) {
+    quicRegisterSocketWaiter(drain_waiters_mtx_, drain_waiters_, sock_hash);
 }
 
-void QuicSession::unregisterStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    quicUnregisterSocketWaiter(drain_waiters_mtx_, drain_waiters_, sock_obj, xsink);
+void QuicSession::unregisterStreamDrainWaiter(const std::string& sock_hash) {
+    quicUnregisterSocketWaiter(drain_waiters_mtx_, drain_waiters_, sock_hash);
 }
 
 void QuicSession::wakeStreamDrainWaiters() {
@@ -5160,17 +5104,12 @@ void QuicSession::notifyStreamData() {
     }
 }
 
-void QuicSession::registerStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    (void)xsink;
-    if (!sock_obj) {
-        return;
-    }
-    quicRegisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_obj, &has_stream_data_waiters_);
+void QuicSession::registerStreamDataWaiter(const std::string& sock_hash) {
+    quicRegisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_hash, &has_stream_data_waiters_);
 }
 
-void QuicSession::unregisterStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    quicUnregisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_obj, xsink,
-        &has_stream_data_waiters_);
+void QuicSession::unregisterStreamDataWaiter(const std::string& sock_hash) {
+    quicUnregisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_hash, &has_stream_data_waiters_);
 }
 
 void QuicSession::wakeStreamDataWaiters() {
@@ -5213,13 +5152,12 @@ void QuicSession::notifyDatagramData() {
     wakeDatagramWaiters();
 }
 
-void QuicSession::registerDatagramWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    (void)xsink;
-    quicRegisterSocketWaiter(datagram_waiters_mtx_, datagram_waiters_, sock_obj);
+void QuicSession::registerDatagramWaiter(const std::string& sock_hash) {
+    quicRegisterSocketWaiter(datagram_waiters_mtx_, datagram_waiters_, sock_hash);
 }
 
-void QuicSession::unregisterDatagramWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    quicUnregisterSocketWaiter(datagram_waiters_mtx_, datagram_waiters_, sock_obj, xsink);
+void QuicSession::unregisterDatagramWaiter(const std::string& sock_hash) {
+    quicUnregisterSocketWaiter(datagram_waiters_mtx_, datagram_waiters_, sock_hash);
 }
 
 void QuicSession::wakeDatagramWaiters() {

@@ -569,15 +569,16 @@ private:
         if (!ensureSession(xsink)) {
             return -1;
         }
+        if (quic) {
+            quic->registerStreamDrainWaiter(sock->getIoIdentityHash());
+            registered = true;
+            return 0;
+        }
         ReferenceHolder<QoreObject> obj(getReferencedSocketObject(xsink), xsink);
         if (*xsink) {
             return -1;
         }
-        if (h2) {
-            h2->registerStreamDrainWaiter(*obj, xsink);
-        } else {
-            quic->registerStreamDrainWaiter(*obj, xsink);
-        }
+        h2->registerStreamDrainWaiter(*obj, xsink);
         if (*xsink) {
             return -1;
         }
@@ -587,11 +588,11 @@ private:
     }
 
     DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        if (registered && waiter_sock_obj) {
-            if (h2) {
+        if (registered) {
+            if (quic) {
+                quic->unregisterStreamDrainWaiter(sock->getIoIdentityHash());
+            } else {
                 h2->unregisterStreamDrainWaiter(waiter_sock_obj, xsink);
-            } else if (quic) {
-                quic->unregisterStreamDrainWaiter(waiter_sock_obj, xsink);
             }
             registered = false;
         }
@@ -638,19 +639,19 @@ QoreHashNode* QoreSocketObjectQuicStreamDataPollOperation::continuePoll(Exceptio
 
     int rc = checkData(xsink);
     if (rc != 1) {
-        cleanup(xsink);
+        cleanup();
         return nullptr;
     }
 
     if (!registered && registerWaiter(xsink)) {
         done = true;
-        cleanup(xsink);
+        cleanup();
         return nullptr;
     }
 
     rc = checkData(xsink);
     if (rc != 1) {
-        cleanup(xsink);
+        cleanup();
         return nullptr;
     }
 
@@ -741,11 +742,8 @@ public:
     }
 
     DLLLOCAL ~QoreSocketObjectQuicDatagramPollOperation() override {
+        cleanup();
         ExceptionSink xsink;
-        cleanup(&xsink);
-        if (xsink) {
-            xsink.clear();
-        }
         sock->deref(&xsink);
         if (xsink) {
             xsink.clear();
@@ -756,10 +754,10 @@ public:
         return done;
     }
 
-    DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
+    DLLLOCAL virtual void abort(ExceptionSink*) override {
         done = true;
         data.discard();
-        cleanup(xsink);
+        cleanup();
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
@@ -769,19 +767,19 @@ public:
 
         int rc = checkData(xsink);
         if (rc != 1) {
-            cleanup(xsink);
+            cleanup();
             return nullptr;
         }
 
         if (!registered && registerWaiter(xsink)) {
             done = true;
-            cleanup(xsink);
+            cleanup();
             return nullptr;
         }
 
         rc = checkData(xsink);
         if (rc != 1) {
-            cleanup(xsink);
+            cleanup();
             return nullptr;
         }
 
@@ -790,7 +788,7 @@ public:
             wakeIoThread(xsink);
             if (*xsink) {
                 done = true;
-                cleanup(xsink);
+                cleanup();
                 return nullptr;
             }
         }
@@ -853,34 +851,21 @@ private:
         if (!ensureSession(xsink)) {
             return -1;
         }
-        ReferenceHolder<QoreObject> obj(getReferencedSocketObject(xsink), xsink);
-        if (*xsink) {
-            return -1;
-        }
-        session->registerDatagramWaiter(*obj, xsink);
-        if (*xsink) {
-            return -1;
-        }
-        waiter_sock_obj = obj.release();
+        session->registerDatagramWaiter(sock->getIoIdentityHash());
         registered = true;
         return 0;
     }
 
-    DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        if (registered && waiter_sock_obj && session) {
-            session->unregisterDatagramWaiter(waiter_sock_obj, xsink);
+    DLLLOCAL void cleanup() {
+        if (registered) {
+            session->unregisterDatagramWaiter(sock->getIoIdentityHash());
             registered = false;
-        }
-        if (waiter_sock_obj) {
-            waiter_sock_obj->deref(xsink);
-            waiter_sock_obj = nullptr;
         }
     }
 
     QoreSocketObject* sock;
     std::shared_ptr<QuicSession> session;
     SimpleRefHolder<BinaryNode> data;
-    QoreObject* waiter_sock_obj = nullptr;
     int64_t session_id;
     int64_t stream_id;
     bool done = false;
