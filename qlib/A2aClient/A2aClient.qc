@@ -863,12 +863,12 @@ public class A2aClient {
         @param config optional configuration
 
         @throw A2A-ERROR if the request fails, the agent answers with a JSON-RPC error, also as a JSON document in place
-        of the event stream, or the response has another content type than an event stream (since A2aClient 1.4)
+        of the event stream, or the response has another content type than an event stream (since A2aClient 1.5)
         @throw A2A-HTTP-ERROR the response has an HTTP status other than 2xx, also for a redirect, which streaming calls
-        do not follow (since A2aClient 1.4)
+        do not follow (since A2aClient 1.5)
 
         @note the \c timeout option of the client limits the wait for the response of the server, which raises
-        \c A2A-ERROR; an open stream has no time limit (since A2aClient 1.4)
+        \c A2A-ERROR; an open stream has no time limit (since A2aClient 1.5)
 
         @note a response without a content type is read as an event stream: a JSON-RPC error without one gives no event
         and no error
@@ -930,12 +930,12 @@ public class A2aClient {
 
         @throw A2A-ERROR if the resubscription fails, the agent answers with a JSON-RPC error, also as a JSON document
         in place of the event stream, or the response has another content type than an event stream (since A2aClient
-        1.4)
+        1.5)
         @throw A2A-HTTP-ERROR the response has an HTTP status other than 2xx, also for a redirect, which streaming calls
-        do not follow (since A2aClient 1.4)
+        do not follow (since A2aClient 1.5)
 
         @note the \c timeout option of the client limits the wait for the response of the server, which raises
-        \c A2A-ERROR; an open stream has no time limit (since A2aClient 1.4)
+        \c A2A-ERROR; an open stream has no time limit (since A2aClient 1.5)
 
         @note a response without a content type is read as an event stream: a JSON-RPC error without one gives no event
         and no error
