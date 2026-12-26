@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.29
+%requires(reexport) RestClient >= 2.40
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
 %requires AwsEventStream >= 1.1
@@ -43,7 +43,7 @@
 %requires Util >= 3.13
 
 module AwsRestClient {
-    version = "1.15";
+    version = "1.16";
     desc = "user module for calling AWS REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -158,6 +158,10 @@ printf("%Y\n", ans.body);
     credentials' session token are never moved to another server or to plain HTTP.
 
     @section Awsrestclientrelnotes Release Notes
+
+    @subsection awsrestclientv1_16 AwsRestClient v1.16
+    - headers set to \c NOTHING are omitted before signing the request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
 
     @subsection awsrestclientv1_15 AwsRestClient v1.15
     - URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()" so credentials,
@@ -1564,7 +1568,7 @@ AwsRestClient rest({
         string signed_headers;
 
         # add configured headers without overriding
-        hdr = headers + hdr;
+        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
 
         # get signature
         string sig = getSignature(m, sign_path, \hdr, body, gmtime, scope, \signed_headers);
@@ -1590,7 +1594,7 @@ AwsRestClient rest({
         string signed_headers;
 
         # add configured headers without overriding
-        hdr = headers + hdr;
+        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
 
         # get signature
         string sig = getSignature(method, path, \hdr, body, gmtime, scope, \signed_headers);
@@ -1677,7 +1681,8 @@ AwsRestClient rest({
         hdr += {"host": getHostHeaderValue()};
 
         # sort headers
-        hdr = map {$1: hdr{$1}}, sort(keys hdr);
+        # Keep NOTHING in the request to suppress a transport default, but sign only headers sent.
+        hdr = map {$1: hdr{$1}}, sort(keys hdr), exists hdr{$1};
 
         cstr += (
             foldl $1 + $2, (
@@ -2553,7 +2558,8 @@ hash<RestClient::RestResponseInfo> response = future.get();
 
         # Convert header keys to lowercase and sort
         hdr = map {$1.key.lwr(): $1.value}, hdr.pairIterator();
-        hdr = map {$1: hdr{$1}}, sort(keys hdr);
+        # Keep NOTHING in the request to suppress a transport default, but sign only headers sent.
+        hdr = map {$1: hdr{$1}}, sort(keys hdr), exists hdr{$1};
 
         cstr += (
             foldl $1 + $2, (

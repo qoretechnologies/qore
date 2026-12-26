@@ -10,12 +10,26 @@
 %requires HttpServer
 %requires RestClient
 %requires RestClientIo
+%requires AwsRestClient
 %requires json
 
 %exec-class RestClientDefaultHeaderRemovalTest
 
 class HeaderHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue pings();
+    }
+
     hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path == "ping") {
+            pings.push(!hdr.hasKey("content-encoding") && hdr."x-keep" == "yes");
+        }
+        if (hdr.path == "aws") {
+            # Check only the names covered by the signature.
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, make_json(
+                !hdr.hasKey("x-omit") && hdr."x-keep" == "yes" && hdr.authorization =~ /SignedHeaders=[^,]*x-keep/
+                && hdr.authorization !~ /SignedHeaders=[^,]*x-omit/), {"Content-Type": "application/json"}));
+        }
         return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, make_json({
             "removed": !hdr.hasKey("content-encoding"),
             "kept": hdr."x-keep" ?? "absent",
@@ -59,8 +73,38 @@ class RestClientDefaultHeaderRemovalTest inherits Test {
         }
 
         RestClient rest(opts);
-        RestRequestPollOperation op = rest.startPollRequestTarget("GET", <RestRequestTarget>{"path": "/"},
-            NOTHING, {"Content-Encoding": NOTHING}, True);
+        hash<auto> omit = {"Content-Encoding": NOTHING};
+        hash<auto> expected = {"removed": True, "kept": "yes"};
+        assertEq(expected, poll(rest.startPollRequestTarget("GET", <RestRequestTarget>{"path": "/"},
+            NOTHING, omit, True)).body);
+        assertEq(expected, poll(rest.startPollGet("/", NOTHING, omit)).body);
+        assertEq(expected, rest.doRequestWithResponseLimit("GET", "/", NOTHING, 4096, NOTHING, True, omit).body);
+        code signer = string sub (hash<auto> info) { return "signed"; };
+        assertEq(expected, rest.doSignedRequest("X-Test-Signature", signer, "GET", "/", NOTHING, NOTHING,
+            True, omit).body);
+
+        RestConnection conn("headers", "test", sprintf("rest://127.0.0.1:%d", port), {}, {
+            "headers": opts.headers, "ping_headers": omit, "ping_path": "/ping", "ping_method": "GET",
+        });
+        assertTrue(conn.ping(True).ok);
+        assertTrue(handler.pings.get(5s));
+
+        # The loopback server checks both the wire headers and the signed names.
+        hash<auto> aws_opts = {
+            "url": opts.url, "headers": {"X-Omit": "default", "X-Keep": "yes"},
+            "aws_region": "us-east-1", "aws_service": "s3",
+            "aws_keyid": get_random_bytes(8).toHex(), "aws_secret": get_random_bytes(16).toHex(),
+        };
+        AwsRestClient aws(aws_opts);
+        AwsRestClientIo io(aws_opts);
+        foreach string key in (("X-Omit", "x-omit")) {
+            assertTrue(aws.restGet("/aws", {key: NOTHING}).body);
+            assertTrue(poll(aws.startPollGet("/aws", NOTHING, {key: NOTHING})).body);
+            assertTrue(io.restGet("/aws", {key: NOTHING}).body);
+        }
+    }
+
+    private static auto poll(AbstractPollOperation op) {
         int deadline = clock_get_monotonic_us() + get_duration_microseconds(10s);
         while (!op.goalReached()) {
             *hash<SocketPollInfo> pi = op.continuePoll();
@@ -70,12 +114,12 @@ class RestClientDefaultHeaderRemovalTest inherits Test {
             int remaining = (deadline - clock_get_monotonic_us()) / 1000;
             if (remaining <= 0) {
                 op.abort();
-                throw "TEST-TIMEOUT", "raw request did not complete";
+                throw "TEST-TIMEOUT", "request did not complete";
             }
             if (pi) {
                 Socket::poll((pi,), remaining);
             }
         }
-        assertEq({"removed": True, "kept": "yes"}, op.getOutput().body);
+        return op.getOutput();
     }
 }

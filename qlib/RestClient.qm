@@ -5264,6 +5264,23 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     #! Replaces default headers
     abstract replaceDefaultHeaders(*hash<auto> hdr);
 
+    #! A request header set to NOTHING suppresses every spelling of the default (qore#10209)
+    private static hash<auto> mergeRequestHeaders(hash<auto> defaults, *hash<auto> hdr) {
+        # Start with {} to keep the result a hash<auto>. Keep the request's own keys, including NOTHING.
+        hash<auto> merged = {} + defaults + hdr;
+        if (hdr) {
+            *hash<string, bool> omitted = map {$1.lwr(): True}, keys hdr, !exists hdr{$1};
+            if (omitted) {
+                foreach string name in (keys merged) {
+                    if (omitted{name.lwr()} && !hdr.hasKey(name)) {
+                        remove merged{name};
+                    }
+                }
+            }
+        }
+        return merged;
+    }
+
     #! Returns the \c Accept header for the response types of a request's operation if the request would send the default one
     /** A schema validator gives the media types of the responses of an operation in the \c response_content of
         its @ref RestSchemaValidator::RestRequestClientInfo "RestRequestClientInfo"; they are sent in the \c Accept
@@ -7327,8 +7344,11 @@ rest.addDefaultHeaders({"Accept-Encoding": "compress"});
 
         @note default headers can also be set in the constructor
 
-        A request can override a default header or omit it by setting it to \c NOTHING. Since %RestClient 2.40,
-        omission matches the default header name regardless of letter case.
+        A request can override a default header by using the same spelling of its name. Setting a request header to
+        \c NOTHING omits the corresponding default header regardless of letter case (since %RestClient 2.40).
+
+        @par Limits
+        If the client repeats a request after refreshing a token, it adds \c Authorization again even if omitted.
 
         @see @ref RestClient::RestClient::getDefaultHeaders() "RestClient::getDefaultHeaders()"
 
@@ -8263,7 +8283,7 @@ hash<auto> ans = rest.del("/orders/1");
         string raw_path = getRequestTargetPath(target);
         string encoded_path = encodeRequestTargetPath(raw_path);
         if (raw) {
-            hdr = mergeRequestHeaders(hdr);
+            hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
         } else {
             prepareResolvedMsg(method, raw_path, \body, \hdr);
         }
@@ -9772,7 +9792,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        hdr = mergeRequestHeaders(hdr);
+        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
 
         on_exit if (exists body) {
             info += {
@@ -11814,7 +11834,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             # the headers whose values are redacted; each masking reads them itself, so that a failure to read them
             # fails it (see MaskingLoggerWrapper::maskHandledException(); qore#9668)
             code req_headers = *hash<auto> sub () {
-                *hash<auto> req_hdrs = getEchoRequestHeaders(mergeRequestHeaders(hdr));
+                *hash<auto> req_hdrs = getEchoRequestHeaders(AbstractRestClient::mergeRequestHeaders(headers, hdr));
                 if (exists signature) {
                     # the send path adds it to the headers; the server can return it with a body that cannot be used
                     req_hdrs{as.alt_token_signer_header} = signature;
@@ -11993,28 +12013,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         prepareResolvedMsg(method, path, \body, \hdr, ct);
     }
 
-    #! A request header set to NOTHING suppresses every spelling of the default (qore#10209)
-    private:internal hash<auto> mergeRequestHeaders(*hash<auto> hdr) {
-        # Start with {} to keep the result a hash<auto>. Keep the request's own keys, including NOTHING.
-        hash<auto> merged = {} + headers + hdr;
-        if (hdr) {
-            *hash<string, bool> omitted = map {$1.lwr(): True}, keys hdr, !exists hdr{$1};
-            if (omitted) {
-                foreach string name in (keys merged) {
-                    if (omitted{name.lwr()} && !hdr.hasKey(name)) {
-                        remove merged{name};
-                    }
-                }
-            }
-        }
-        return merged;
-    }
-
     #! Serializes a body against the effective target, without composing a path again
     private nothing prepareResolvedMsg(string method, string path, reference<auto> body,
             reference<hash<auto>> hdr, string ct = "Content-Type") {
         *hash<auto> request_headers = hdr;
-        hdr = mergeRequestHeaders(hdr);
+        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr);
         body = preprocessRequestBody(body);
         hash<RestRequestClientInfo> req = runInValidatorView(hash<RestRequestClientInfo> sub () {
             return validator.processRequest(method, path, body, hdr, sct);

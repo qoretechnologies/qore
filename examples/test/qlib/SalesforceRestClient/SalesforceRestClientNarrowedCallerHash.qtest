@@ -130,6 +130,11 @@ public class SalesforceRestClientNarrowedCallerHashTest inherits QUnit::Test {
         assertEq("tok", hdr."X-SFDC-Session");
         assertEq("text/csv", hdr."Content-Type");
         assertEq("POST", rest.calls[0].method);
+
+        rest.addDefaultHeaders({"X-Omit": "default", "X-Keep": "yes"});
+        rest.bulkJobAddBatch("j1", "a,b\n1,2\n", "CSV", NOTHING, {"x-omit": NOTHING});
+        assertFalse(rest.calls[1].hdr.hasKey("X-Omit"));
+        assertEq("yes", rest.calls[1].hdr."X-Keep");
     }
 
     tableauDoRequestTest() {
