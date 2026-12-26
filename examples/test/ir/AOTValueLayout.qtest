@@ -18,8 +18,8 @@
 /** The private data of lists, hashes and objects is not covered by the AOT runtime identity: AOT code reads its
     offsets from \c qore_rt_value_layout, which libqore fills when it is initialized, and takes the runtime helper of
     the test when that libqore does not know the layout (a debug build leaves it unknown with
-    \c QORE_DEBUG_VALUE_LAYOUT_UNKNOWN).  The calls of the fixture (qore#7850) and the weak share test of a store
-    (qore#7342) are checked: their code, and their results with the layout known and unknown.
+    \c QORE_DEBUG_VALUE_LAYOUT_UNKNOWN).  The inline live-value check of a guarded call (qore#7850) and the weak share
+    test of a store (qore#7342) are checked: their code, and their results with the layout known and unknown.
 */
 class AOTValueLayoutTest inherits QUnit::Test {
     public {
@@ -36,6 +36,14 @@ int sub weak_loop(int n) {
     int t = 0;
     for (int i = 0; i < n; ++i) {
         t += size_of(w);
+    }
+    return t;
+}
+int sub object_loop(int n) {
+    object o = new C();
+    int t = 0;
+    for (int i = 0; i < n; ++i) {
+        t += obj_size(o);
     }
     return t;
 }
@@ -61,8 +69,11 @@ string sub deleted_call() {
         return ex.err;
     }
 }
-printf(\"%d %s %s\\n\", weak_loop(3), freed_call(), deleted_call());
+printf(\"%d %d %s %s\\n\", weak_loop(3), object_loop(3), freed_call(), deleted_call());
 ";
+
+        #! the output of LiveSource
+        const LiveResult = "6 3 RUNTIME-OVERLOAD-ERROR RUNTIME-OVERLOAD-ERROR";
 
         #! a weakly designated list stored in another local: the local gets a copy of its own (qore#7342)
         const ShareSource = "%modern
@@ -86,7 +97,8 @@ main();
     }
 
     constructor() : QUnit::Test("AOT value layout", "1.0", \ARGV) {
-        addTestCase("the code of the calls in weak_loop() and deleted_call()", \liveCheck());
+        addTestCase("the live-value check of a guarded call is inline", \liveCheck());
+        addTestCase("a freed list and a deleted object raise the error of the parameter", \liveModes());
         addTestCase("the weak share test of a store reads the layout of the running libqore", \weakShare());
         set_return_value(main());
     }
@@ -94,13 +106,12 @@ main();
     liveCheck() {
         string dump;
         string exe = compile("live", LiveSource, 3, "QORE_DUMP_IR_AFTER_OPT=1", \dump);
-        string fn = getFunction(dump, "weak_loop");
-        # the call in weak_loop() binds its argument
-        assertRegex("call [^\n]*@qore_rt_call_direct_aot", fn, "the call binds its argument: " + fn);
-        assertFalse(fn =~ /call [^\n]*@"?size_of[^\n(]*_fast/, "the call does not go to the fast entry: " + fn);
-        # the call in deleted_call() tests the value inline: the helper is called only where the layout is not known
-        string deleted = getFunction(dump, "deleted_call");
-        list<string> blocks = getBlocks(deleted);
+        # the fast entry of the function, which holds the loop
+        *string entry = (dump =~ x/^define [^\n]*@"?(object_loop[^"(]*_fast_[^"(]*)"?\(/m)[0];
+        assertTrue(entry.val(), "object_loop() has a fast entry");
+        string fn = getDefinition(dump, entry);
+        # the fast path tests the value inline: the helper is called only where the layout is not known
+        list<string> blocks = getBlocks(fn);
         int calls;
         foreach string block in (blocks) {
             if (block =~ /call i32 @qore_rt_value_is_live\(/) {
@@ -108,7 +119,17 @@ main();
                 assertRegex("^layout_unknown", block, "the helper is called only for an unknown layout: " + block);
             }
         }
-        assertGt(0, calls, "the call in deleted_call() is checked: " + deleted);
+        assertGt(0, calls, "the direct call with an object is checked: " + fn);
+        # the offsets are read from the layout of the running libqore through a pointer of the code's own, with
+        # invariant loads that are taken out of the loop: no block of the check reads them again
+        int reads;
+        foreach string block in (blocks) {
+            if (block =~ /@qore_aot_value_layout_ptr/) {
+                ++reads;
+                assertFalse(block =~ /^(live_|layout_known)/, "the layout is read before the loop: " + block);
+            }
+        }
+        assertGt(0, reads, "the offsets are read from the layout of the running libqore: " + fn);
         # a weak symbol: a libqore without the table still loads the code, which then reads an unknown layout of its
         # own in place of the table; the constructor of the code selects the table once, and the functions read only
         # the pointer that it sets
@@ -121,20 +142,76 @@ main();
             "a missing table reads as an unknown layout: " + init);
         assertTrue(dump =~ /^@llvm\.global_ctors = appending global [^\n]*@qore_aot_value_layout_init/m,
             "the pointer is set when the code is loaded: " + dump);
+        assertFalse(fn =~ /@qore_rt_value_layout/, "the function reads the table only through the pointer: " + fn);
+        # the loop of the call reads nothing of the layout: the loads of the fields and of the pointer are taken out of
+        # it, which needs them to be speculatable (a dereferenceable pointer)
+        list<string> loop = getLoopBlocks(blocks);
+        assertGt(0, (select loop, $1 =~ /^live_/).size(), "the check is made in the loop: " + fn);
+        hash<string, bool> layout_values = getLayoutValues(fn);
+        foreach string block in (loop) {
+            assertFalse(readsLayout(block, layout_values), "the layout is read before the loop: " + block);
+        }
         # the plain pointer, the usual node, is tested with one compare of its tag before the node path; an opaque
         # reference is tested apart, only for a value that is not a plain pointer
         int node_preds;
         foreach string block in (blocks) {
             if (block =~ /label %live_node[0-9]*[,\s]/) {
                 ++node_preds;
-                assertEq(1, (regex_extract(block, "(= icmp )", Qore::RE_Global) ?? ()).size(),
-                    "one tag compare before the node path: " + block);
+                # none in the block if the value is the same in every iteration: the compare is then made before the
+                # loop
+                assertTrue((regex_extract(block, "(= icmp )", Qore::RE_Global) ?? ()).size() <= 1,
+                    "at most one tag compare before the node path: " + block);
             }
         }
-        assertGt(0, node_preds, "the node path is entered after a tag test: " + deleted);
+        int decided;
+        # a compare always decides: the condition of each branch to the node path is the result of one in the function
+        foreach string block in (blocks) {
+            *list<*string> cond = (block =~ x/br i1 (%[-A-Za-z0-9_.$]+), label %live_node[0-9]*[, ]/);
+            if (cond) {
+                ++decided;
+                assertGt(0, (select fn.split("\n"), trim($1).startsWith(cond[0] + " = icmp ")).size(),
+                    sprintf("%s, which decides about the node path, is a tag compare: %s", cond[0], fn));
+            }
+        }
+        assertEq(node_preds, decided, "every entry of the node path is decided by a condition: " + fn);
+        assertGt(0, node_preds, "the node path is entered after a tag test: " + fn);
         # the results of the AST interpreter and IR execution: a freed list and a deleted object are no value for the
         # parameter (qore#7760)
-        checkRuns(exe, "6 RUNTIME-OVERLOAD-ERROR RUNTIME-OVERLOAD-ERROR");
+        checkRuns(exe, LiveResult);
+        # the call with an object that can be deleted is made directly, after the check
+        fn = getFunction(dump, "deleted_call");
+        assertRegex("@qore_rt_value_is_live\\(", fn, "the call with a deleted object is checked: " + fn);
+        # a weak assignment does not check the value, so a call with the variable binds the parameter, which checks that
+        # the list is still there: it is never made directly
+        foreach string name in (("weak_loop", "freed_call")) {
+            fn = getFunction(dump, name);
+            assertRegex("call [^\n]*@qore_rt_call_direct_aot", fn, name + ": the call binds the parameter: " + fn);
+            assertFalse(fn =~ /call [^\n]*@"?size_of[^\n(]*_fast/, name + ": the call is not made directly: " + fn);
+        }
+    }
+
+    #! a freed list and a deleted object are no value for a parameter in every way to run the program
+    liveModes() {
+        string path = tmp.path + DirSep + "live-modes.q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(LiveSource);
+        f.close();
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "%s QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 QORE_JIT_TIMING=1 %s -b --exec-mode=%s %s",
+                getEnv(), qore, mode, path));
+            assertEq(0, r.rc, mode + ": " + r.stderr);
+            assertEq(LiveResult, trim(r.stdout), mode);
+            # the calls are made by native code in the modes that have it
+            if (mode == "jit" || mode == "tiered") {
+                foreach string name in (("weak_loop", "object_loop", "freed_call", "deleted_call")) {
+                    assertRegex("compiled '" + name + "@", r.trace.join("\n"), mode + ": native code of " + name);
+                }
+            }
+        }
+        string dump;
+        checkRuns(compile("live0", LiveSource, 0, "", \dump), LiveResult);
     }
 
     weakShare() {
@@ -201,6 +278,43 @@ main();
         return m[0] ?? "";
     }
 
+    #! returns the label of the basic block \a block (see getBlocks())
+    private static string getLabel(string block) {
+        return (block =~ x/^"?([-A-Za-z0-9_.$]+)"?:/)[0] ?? "";
+    }
+
+    #! returns the blocks of \a blocks that are in a loop: those that can be reached again from their successors
+    private static list<string> getLoopBlocks(list<string> blocks) {
+        hash<string, list<string>> succ;
+        foreach string block in (blocks) {
+            # in a function body, a block's label operands are those of its terminator
+            succ{getLabel(block)} = (regex_extract(block, "label %\"?([-A-Za-z0-9_.$]+)", Qore::RE_Global) ?? ());
+        }
+        list<string> rv = ();
+        foreach string block in (blocks) {
+            string label = getLabel(block);
+            hash<string, bool> seen;
+            list<string> todo = succ{label} ?? ();
+            bool in_loop;
+            while (todo) {
+                string next = shift todo;
+                if (next == label) {
+                    in_loop = True;
+                    break;
+                }
+                if (seen{next}) {
+                    continue;
+                }
+                seen{next} = True;
+                todo += succ{next} ?? ();
+            }
+            if (in_loop) {
+                push rv, block;
+            }
+        }
+        return rv;
+    }
+
     #! returns the names of the values of the function definition \a fn that are the layout or addresses in it: those
     #! defined with a layout symbol, and the addresses, selects and phis made of them
     private static hash<string, bool> getLayoutValues(string fn) {
@@ -254,6 +368,21 @@ main();
                 if (values{op}) {
                     return True;
                 }
+            }
+        }
+        return False;
+    }
+
+    #! returns True if the basic block \a block reads the layout: names a layout symbol or loads from one of
+    #! \a layout_values (see getLayoutValues())
+    private static bool readsLayout(string block, hash<string, bool> layout_values) {
+        if (block =~ /@(qore_aot_value_layout_ptr|qore_rt_value_layout|qore_aot_value_layout_unknown)\b/) {
+            return True;
+        }
+        foreach *string addr in (regex_extract(block, "= load [^\n]*?, ptr %\"?([-A-Za-z0-9_.$]+)", Qore::RE_Global)
+                ?? ()) {
+            if (layout_values{addr}) {
+                return True;
             }
         }
         return False;
