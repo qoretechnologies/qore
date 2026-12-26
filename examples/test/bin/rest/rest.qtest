@@ -12,11 +12,11 @@
 
 class RestCommandHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        return makeResponse(cx.raw_path == "/failure" ? 503 : 200, make_json({
+        return makeResponse(cx.raw_path =~ /failure$/ ? 503 : 200, make_json({
             "path": cx.raw_path, "method": hdr.method,
             "body": body ? parse_json(string(body)) : NOTHING,
             "authorization": hdr.authorization,
-        }), {"Content-Type": "application/json"});
+        }), {"Content-Type": cx.raw_path =~ /as-html/ ? "text/html" : "application/json"});
     }
 }
 
@@ -36,6 +36,7 @@ class RestCommandTest inherits QUnit::Test {
         addTestCase("methods and structured bodies", \methodTest());
         addTestCase("named connection paths remain API-relative", \connectionTest());
         addTestCase("the password of a named connection is not shown", \connectionPasswordTest());
+        addTestCase("errors do not show the password", \errorPasswordTest());
         addTestCase("Swagger paths are composed only once", \schemaTest());
         addTestCase("HTTP errors and ignore-errors status", \errorTest());
         addTestCase("invalid targets and URLs fail", \invalidTest());
@@ -56,7 +57,9 @@ class RestCommandTest inherits QUnit::Test {
             + "author = \"Qore Technologies\"; url = \"https://qore.org\"; }\n"
             + "public namespace RestCommandConnections {\n"
             + "public ConnectionProvider::AbstractConnection sub get_mod_connection(string name) {\n"
-            + "if (name != \"test-server\") { throw \"CONNECTION-ERROR\", name; }\n"
+            + "if (name != \"test-server\" && name != \"refused\") { throw \"CONNECTION-ERROR\", name; }\n"
+            + "if (name == \"refused\") { return new RestConnection(name, \"test\", "
+            + "\"rest://reader:test-pw@127.0.0.1:1/\"); }\n"
             + sprintf("return new RestConnection(name, \"test\", %y);\n",
                 replace(origin, "http://", "http://reader:test-pw@") + "/api/root")
             + "}\npublic *hash<auto> sub get_mod_connections() {}\n}\n");
@@ -148,6 +151,28 @@ class RestCommandTest inherits QUnit::Test {
         assertEq(-1, result.output.find("test-pw"), result.output);
         # it is sent to the server
         assertEq("Basic " + make_base64_string("reader:test-pw"), request(("test-server", "items")).authorization);
+    }
+
+    #! no message about a failed request shows the password
+    errorPasswordTest() {
+        string login = replace(origin, "http://", "http://reader:test-pw@");
+        hash<string, list<string>> cases = {
+            "HTTP error of a connection": ("test-server", "failure"),
+            "HTML answer of a connection": ("test-server", "as-html"),
+            "refused connection": ("refused", "items"),
+            "HTTP error of a URL": (login + "/failure",),
+            "HTML answer of a URL": (login + "/as-html",),
+            "refused URL": ("http://reader:test-pw@127.0.0.1:1/items",),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach list<string> opts in ((), ("-E",)) {
+                hash<auto> result = run(opts + i.value);
+                string what = sprintf("%s %y: %s", i.key, opts, result.output);
+                assertNeq(0, result.rc, what);
+                assertEq(-1, result.output.find("test-pw"), what);
+                assertRegex("reader:<masked>@127.0.0.1", result.output, what);
+            }
+        }
     }
 
     schemaTest() {

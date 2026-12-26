@@ -223,6 +223,7 @@ class RestCmd {
         }
 
         string request_path;
+        # the URL for messages, without the password
         string rest_url;
         RestClientIo::RestClientIo rest;
 
@@ -241,7 +242,7 @@ class RestCmd {
                 request_path = body;
                 body = shift ARGV;
                 rest = conn.getAsync(False);
-                rest_url = conn.url;
+                rest_url = conn.getSafeUrl();
             } catch (hash<ExceptionInfo> ex) {
                 if (opt.fullex) {
                     stderr.printf("%s\n", get_exception_string(ex));
@@ -305,7 +306,7 @@ class RestCmd {
                 opts.oauth2_token_url = opt.token_url;
             }
 
-            rest_url = opts.url;
+            rest_url = get_masked_url(opts.url);
             rest = new RestClientIo::RestClientIo(opts);
         }
 
