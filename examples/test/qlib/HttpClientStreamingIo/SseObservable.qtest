@@ -107,6 +107,27 @@ class JsonSseHandler inherits ServerSentEventHandler {
     }
 }
 
+#! A validator whose check of each message reaches the limit of the checks at once
+/** The checks are counted in one step and not made, as a test that waits for them would depend on the speed of the
+    machine; AsyncApiCheckLimit.qtest tests the messages that reach the limit
+*/
+class CheckLimitSchema inherits AsyncApi::AsyncApi3Schema {
+    constructor() : AsyncApi::AsyncApi3Schema("", {
+        "asyncapi": "3.0.0",
+        "info": {"title": "SSE check limit test", "version": "1.0.0"},
+    }) {
+    }
+
+    validateIncomingMessage(string channel, reference<auto> msg, hash<auto> headers) {
+        ValueCheckBudget::run(msg, any sub () {
+            ValueCheckBudget budget = ValueCheckBudget::getCurrent();
+            budget.enter(ValueCheckBudget::Counted);
+            # more checks than any message can have
+            budget.use(MAXINT / 2);
+        });
+    }
+}
+
 class InvalidJsonSseHandler inherits ServerSentEventHandler {
     public {
         hash<auto> data;
@@ -742,38 +763,7 @@ class SseObservableTest inherits Test {
 
     #! An event whose check reaches the limit of the checks is an event that is not valid
     testAsyncApiIncomingCheckLimit() {
-        hash<auto!> schemas = {"s6": {"type": "string"}};
-        hash<auto!> data = {"n": 1};
-        for (int i = 5; i >= 0; --i) {
-            list<auto> alternatives = ();
-            for (int j = 0; j < 5; ++j) {
-                push alternatives, {
-                    "type": "object",
-                    "title": "a" + j,
-                    "properties": {"n": {"$ref": "#/components/schemas/s" + (i + 1)}},
-                };
-            }
-            schemas{"s" + i} = {"anyOf": alternatives};
-            if (i) {
-                hash<auto!> outer = {};
-                outer.n = data;
-                data = outer;
-            }
-        }
-        checkInvalidEvent("SCHEMA-CHECK-LIMIT-ERROR", AsyncApi::AsyncApi3Loader::fromString(make_json({
-            "asyncapi": "3.0.0",
-            "info": {"title": "SSE limit test", "version": "1.0.0"},
-            "channels": {
-                "events": {
-                    "address": "events",
-                    "messages": {"greeting": {"payload": {"$ref": "#/components/schemas/s0"}}},
-                },
-            },
-            "operations": {
-                "in": {"action": "receive", "channel": {"$ref": "#/channels/events"}},
-            },
-            "components": {"schemas": schemas},
-        }), True), data);
+        checkInvalidEvent("SCHEMA-CHECK-LIMIT-ERROR", new CheckLimitSchema(), {"unexpected": True});
     }
 
     private checkInvalidEvent(string err, AsyncApi::AsyncApi3Schema schema, hash<auto> data) {
