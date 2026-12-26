@@ -1515,6 +1515,8 @@ static void print_usage(const char* prog) {
            "                         directives (the host, or an executable when it\n"
            "                         starts, loads the module at runtime).  Not for a\n"
            "                         module, which uses %%requires.\n"
+           "                         MOD is a name or a path; a source module outside of the\n"
+           "                         module directories is compiled into the executable.\n"
            "                         May be repeated; modules load in declaration order.\n"
            "                         Matches `qore -l <mod>` CLI convention.\n");
     printf("      --stub=FILE        Preload a declarative Qore source file into the\n"
@@ -4492,6 +4494,7 @@ static void dump_aot_metadata_blob(const AOTDumpMetadataBlob& blob, size_t index
         printf("    dependencies: error: %s\n", error.c_str());
         error.clear();
     }
+    print_string_list("contained modules", reader.getContainedModules());
 
     std::vector<std::string> imports;
     bool imports_present = false;

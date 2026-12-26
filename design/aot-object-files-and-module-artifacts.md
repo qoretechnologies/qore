@@ -1149,7 +1149,9 @@ EOF trailer and in a `qore_aot_pcloc` (Mach-O `__QORE,__pcloc`) object section.
 ## Inspection
 
 `qcc --dump-info <path>` inspects executables, `.qmod`, `.qo`, `.qoa`, and
-ordinary object files without executing embedded Qore code.
+ordinary object files without executing embedded Qore code.  The list
+`contained modules` names the modules that were compiled into an executable
+(the `CONTAINED_MODULES` section, which every image has).
 
 Optional flags:
 

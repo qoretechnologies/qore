@@ -60,6 +60,7 @@ class AOTEmbeddedSourceModuleTest inherits QUnit::Test {
         addTestCase("a module that an embedded module loads by a relative path is embedded too",
             \testNestedRelativeModule());
 
+        addTestCase("qcc --dump-info names the contained modules", \testContainedList());
         addTestCase("the executable uses its own copy of a contained module", \testOwnCopy());
         addTestCase("a declaration that the contained module does not have is not found", \testNotFound());
 
@@ -258,6 +259,77 @@ printf(\"%%d %%d\\n\", c.run(10), AesmCalc::twice(3));
 
         assertEq("31 6\n", compileRunAndCompare(tmp.path, script, "class methods"),
             "static and instance methods of an embedded module's class both run");
+    }
+
+    #! returns the source of a module with a function that returns its name and what the module that it requires returns
+    private string chainModule(string name, *string next) {
+        return sprintf("%%modern
+%s
+module %s {
+    version = \"1.0\";
+    desc = \"embedded source module regression: a module of a chain\";
+    author = \"Qore\";
+    license = \"MIT\";
+}
+
+public namespace %s {
+    public string sub %s_name() {
+        return \"%s\"%s;
+    }
+}
+", next ? sprintf("%%requires ./%s.qm", next) : "", name, name, name.lwr(), name,
+            next ? sprintf(" + \" \" + %s_name()", next.lwr()) : "");
+    }
+
+    #! checks the names of the contained modules, sorted, and the output of the executable without the module files
+    private checkContained(string dir, string script, list<string> names, string expected, string qcc_opts = "") {
+        string exe = dir + "/aot-exe";
+        string out = run(sprintf("%s %s -O0 %s -o %s %s", env, TestInterpreter::require_qcc_compiler(), qcc_opts, exe,
+            script));
+        assertTrue(is_file(exe), "qcc produced an executable: " + out);
+        out = run(sprintf("%s %s --dump-info %s", env, TestInterpreter::require_qcc_compiler(), exe));
+        string list_text = names
+            ? "    contained modules:\n" + (foldl $1 + $2, (map "      " + $1 + "\n", names))
+            : "    contained modules: (none)\n";
+        assertTrue(out.find(list_text) >= 0, sprintf("contained modules %y: %s", names, out));
+        # the next line is not another name
+        assertTrue(out.find(list_text + "      ") < 0, sprintf("only %y: %s", names, out));
+        if (is_dir(dir + "/lib")) {
+            rename(dir + "/lib", dir + "/away");
+        }
+        assertEq(expected, run(sprintf("%s %s", env, exe)), sprintf("output with %y", names));
+    }
+
+    testContainedList() {
+        {
+            TmpDir tmp("qore-aot-contained-none-");
+            string script = writeFile(tmp.path + "/run.q", "%modern
+printf(\"no module\\n\");
+");
+            checkContained(tmp.path, script, (), "no module\n");
+        }
+        {
+            TmpDir tmp("qore-aot-contained-path-");
+            mkdir(tmp.path + "/lib");
+            string qm = writeFile(tmp.path + "/lib/AesmOne.qm", chainModule("AesmOne"));
+            string script = writeFile(tmp.path + "/run.q", "%modern
+printf(\"%s\\n\", aesmone_name());
+");
+            checkContained(tmp.path, script, ("AesmOne",), "AesmOne\n", "-l " + qm);
+        }
+        {
+            # the modules that a contained module requires in the same way are contained, too, over two levels
+            TmpDir tmp("qore-aot-contained-chain-");
+            mkdir(tmp.path + "/lib");
+            string qm = writeFile(tmp.path + "/lib/AesmTop.qm", chainModule("AesmTop", "AesmMid"));
+            writeFile(tmp.path + "/lib/AesmMid.qm", chainModule("AesmMid", "AesmLow"));
+            writeFile(tmp.path + "/lib/AesmLow.qm", chainModule("AesmLow"));
+            string script = writeFile(tmp.path + "/run.q", sprintf("%%modern
+%%requires %s
+printf(\"%%s\\n\", aesmtop_name());
+", qm));
+            checkContained(tmp.path, script, ("AesmLow", "AesmMid", "AesmTop"), "AesmTop AesmMid AesmLow\n");
+        }
     }
 
     #! The executable uses the declarations that were compiled into it, also when the module is loaded at run time

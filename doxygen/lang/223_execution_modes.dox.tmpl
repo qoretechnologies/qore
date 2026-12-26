@@ -745,7 +745,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     |\c --batch-script-aggregate=SYM|Also emit runtime aggregate metadata from the committed batch program, avoiding a second parse; requires \c --batch-script-aggregate-output
     |\c --batch-script-aggregate-output=FILE|Output path for the fused batch runtime aggregate
     |\c --batch-script-aggregate-manifest-input=FILE|Record a fused-aggregate manifest input; repeat to match a standalone aggregate rule
-    |\c -l, \c --load=MOD|Load a module into the compile program before parsing, when compiling a script, an object or an executable (an executable loads it when it starts); not when compiling a module, which uses @ref requires "%requires"; the parse errors and warnings of the module are reported as those of the compiled code, and its warnings are errors with \c -r
+    |\c -l, \c --load=MOD|Load a module into the compile program before parsing, when compiling a script, an object or an executable (an executable loads it when it starts); \c MOD is a name or a path; a source module outside of the module directories is compiled into the executable (see @ref qcc_contained_modules); not when compiling a module, which uses @ref requires "%requires"; the parse errors and warnings of the module are reported as those of the compiled code, and its warnings are errors with \c -r
     |\c --stub=FILE|Preload declaration-only Qore source supplied by a host
     |\c --define=NAME[=VALUE]|Set a parser define before parsing
     |\c --parse-option=NAME|OR a parse option into the compile program
@@ -970,6 +970,9 @@ qcc --dump-info MyModule.qmod
 qcc --dump-info --dump-symbols app
 qcc --dump-info --dump-sections build/file.qo
     @endcode
+
+    For an executable, the list <tt>contained modules</tt> names the modules that were compiled into it; it is
+    <tt>(none)</tt> if there are none (see @ref qcc_contained_modules).
 
     For a <tt>.qmod</tt>, the output ends with the module metadata that the loader reads before loading the module (its
     name, dependencies, and the modules of failed \c %%try-module directives), and where it is stored in the image;
