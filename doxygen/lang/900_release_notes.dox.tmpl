@@ -3830,6 +3830,9 @@
       \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overloads on opt-in while preserving unencoded paths and
       override signatures for subclasses (see @ref restclientv2_29;
       <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref datastreamclientintro "DataStreamClient" omits a default header set to \c NOTHING in a streamed request
+      regardless of letter case (see @ref datastreamclient_v1_16;
+      <a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
     - @ref datastreamclientintro "DataStreamClient" 1.11 opts into single-encoded explicit target dispatch via the new
       per-request \c pre_encoded @ref Qore::HTTPClient::sendWithRecvCallback() "HTTPClient::sendWithRecvCallback()"
       overload (see @ref datastreamclient_v1_11;
