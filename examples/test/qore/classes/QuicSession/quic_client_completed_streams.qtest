@@ -447,9 +447,12 @@ public class QuicClientCompletedStreamsTest inherits QUnit::Test {
         assertEq(200, second.get(HangGuard).status_code, "the second request");
         assertEq(1, mgr.getStats().total_connections, "one connection");
 
-        # the I/O thread is held in a pass, after its last look for a response
-        map arm($1), ("h3-pre-flush", "h3-response-buffered");
+        # submitted before the hold is armed: this waits for the I/O thread, which could be held in an earlier pass
         auto third = mgr.requestAsync(url, "GET", "/third");
+        # the I/O thread is held in a pass, after its last look for a response: in one that runs now, or in the one that
+        # the wake-up starts; it is made after the hold is armed, so that no earlier pass can take it
+        map arm($1), ("h3-pre-flush", "h3-response-buffered");
+        mgr.getController().wakeSocket(conn.getSocket());
         assertEq(0, hold."h3-pre-flush".reached.waitForZero(HangGuard), "the I/O thread is held");
         # not earlier: the hook holds the first thread that registers a request
         arm("h3-register");
@@ -624,6 +627,7 @@ public class QuicClientCompletedStreamsTest inherits QUnit::Test {
     */
     private passSendDelay() {
         if (clock_steps) {
+            # debug-builtin-guard: each row that steps the clock has skipped without library debugging
             call_function("dbg_quic_shift_clock", SendShiftMs);
         }
     }
