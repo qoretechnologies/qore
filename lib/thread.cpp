@@ -15039,6 +15039,90 @@ int qore_find_caller_program(QoreProgram*& pgm, qore_program_id_t& id) {
     }
 }
 
+const QoreProgram* qore_innermost_untrusted_program() {
+    ThreadData* td = thread_data.get();
+    // before the library is initialized, only the embedding application runs
+    if (!td) {
+        return nullptr;
+    }
+    // the innermost barrier that hides the code below it: not one of library code that untrusted code loaded, and none
+    // below a lift
+    const ThreadData::ModuleInitBarrier* mib = nullptr;
+    for (size_t i = td->module_init_barriers.size(); i; --i) {
+        const ThreadData::ModuleInitBarrier& b = td->module_init_barriers[i - 1];
+        if (b.lift) {
+            break;
+        }
+        if (!b.loader_untrusted) {
+            mib = &b;
+            break;
+        }
+    }
+    const size_t save_end = mib ? mib->pch_count : 0;
+    size_t entry = td->foreign_code_entries.size();
+    const size_t entry_end = mib ? mib->foreign_entries : 0;
+    assert(td->foreign_code_entry_switches.size() == entry);
+
+    // the code that runs now, if it was compiled in another Program
+    if (const QoreProgram* code_pgm = td->runtime_po_state.code_pgm) {
+        if ((!mib || entry > entry_end) && qore_program_code_is_untrusted(code_pgm)) {
+            return code_pgm;
+        }
+    }
+
+    // every frame, innermost first: the current Program, and then the Programs that the switches replaced, as in
+    // qore_find_caller_program(); a frame is identified by its program context helper and the number of
+    // QoreProgramContextHelper switches made before it ended
+    const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx;
+    size_t save = td->programContextSaveCount();
+    const QoreProgram* pgm = td->current_pgm;
+    bool innermost = true;
+    while (true) {
+        // code compiled in another Program that was entered in this frame
+        while (entry > entry_end) {
+            const ThreadData::ForeignCodeEntrySwitch& fs = td->foreign_code_entry_switches[entry - 1];
+            if (fs.ctx != ch || fs.pch_count != save) {
+                break;
+            }
+            --entry;
+            if (qore_program_code_is_untrusted(td->foreign_code_entries[entry])) {
+                return td->foreign_code_entries[entry];
+            }
+        }
+        // the frame in which the barrier was set is that of the code that loads the module or calls the trusted build,
+        // except if nothing switched since a trusted build began: then the Program that created the capability called
+        // it
+        const bool at_barrier = mib && ch == mib->ctx && save == save_end;
+        if (at_barrier && !(mib->build && innermost)) {
+            return nullptr;
+        }
+        if (qore_program_code_is_untrusted(pgm)) {
+            return pgm;
+        }
+        if (at_barrier) {
+            return nullptr;
+        }
+        innermost = false;
+        if (save > save_end && td->programContextSave(save - 1).ctx == ch) {
+            pgm = td->programContextSave(--save).pgm;
+            continue;
+        }
+        if (!ch) {
+            break;
+        }
+        pgm = ch->getOldProgram();
+        ch = ch->getOldContext();
+    }
+    // an entry that belongs to no frame found: not left out
+    while (entry > entry_end) {
+        if (qore_program_code_is_untrusted(td->foreign_code_entries[--entry])) {
+            return td->foreign_code_entries[entry];
+        }
+    }
+    // the fallback of getProgram() for a thread without a current Program
+    return !mib && qore_program_code_is_untrusted(td->call_program_context) ? td->call_program_context : nullptr;
+}
+
 int qore_get_caller_program_id(qore_program_id_t& id) {
     QoreProgram* pgm;
     return qore_find_caller_program(pgm, id);

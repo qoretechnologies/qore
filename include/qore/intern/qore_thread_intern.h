@@ -5199,6 +5199,30 @@ DLLLOCAL void qore_program_mark_sandboxed(QoreProgram& pgm);
 //! Returns true if the Program is sandboxed or its parse options restrict a functional domain
 DLLLOCAL bool qore_program_code_is_untrusted(const QoreProgram* pgm);
 
+//! Returns the innermost Program on the call stack of the current thread whose code is not trusted, or nullptr
+/** For limits that code must not escape by having other code act for it: what the code of a Program makes counts for
+    the innermost Program with untrusted code (see qore_program_code_is_untrusted()) that is on the stack, also below
+    trusted or module code that it called, and also if a parse or module load in another Program replaced it as the
+    current Program.  Code compiled in another Program than the one it runs in is that Program's code.
+
+    Unlike the lookup of the governing sandbox, it finds a Program that only its parse options restrict.
+
+    The code that loads library code is not found while that code is initialized, as the state that it makes belongs to
+    no caller, unless the loading code is not trusted itself: then the walk goes on to it, as the library code has its
+    sandbox.  A lift ends the effect of the barriers below it.  The code that calls a trusted build is not found while
+    the build runs.
+
+    Only what is on the stack of this thread is found: not the code that started the thread or that submitted a
+    continued operation, and not the code that created a callback, if their Program is not on the stack; their sandbox
+    is found with qore_caller_sandbox_ref().
+
+    Takes no lock and allocates nothing: it reads the data of the thread and atomic variables of the Programs, so it
+    can be called while the thread parses or holds a lock.
+
+    @return the Program, not referenced: it is valid only while the caller runs on this stack
+*/
+DLLLOCAL const QoreProgram* qore_innermost_untrusted_program();
+
 //! Returns true if the Program is restricted (qore_program_is_restricted()) or its parse options restrict a
 //! functional domain (qore#7737)
 /** As qore_program_code_is_untrusted(), for the rules that restrict what code may do: a Program that a trusted
