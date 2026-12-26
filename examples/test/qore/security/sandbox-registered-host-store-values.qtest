@@ -75,6 +75,7 @@ class SandboxRegisteredHostStoreValuesTest inherits QUnit::Test {
         addTestCase("the object of a host callback that a lazy value builds", \lazyCallbackTest());
         addTestCase("a task for the threads of a registered pool", \poolTaskTest());
         addTestCase("a store through a weak reference", \weakTest());
+        addTestCase("a host's own copy of a registered list or hash", \copyTest());
         addTestCase("a store after another thread held a lock for a while", \waitTest());
         addTestCase("a store ends if the locks of the value stay held", \timeoutTest());
         set_return_value(main());
@@ -446,6 +447,44 @@ class SandboxRegisteredHostStoreValuesTest inherits QUnit::Test {
         assertEq({"a": 1, "s": "s"}, b.h);
         w.k = good;
         assertTrue(b.h.k == good);
+    }
+
+    #! a copy that host code made for itself is not part of the registered graph
+    /** also if a weak reference to the original was taken before the copy was made
+    */
+    copyTest() {
+        object bad = holders()."a Program"(tenant.callFunction("closure"));
+        foreach bool weak in (False, True) {
+            foreach string kind in ("an element of a list", "a hash in a hash") {
+                string label = sprintf("%s, weak reference to the original: %y", kind, weak);
+                HostBox b();
+                b.v = ({"a": 1, "s": "s"},);
+                b.h = {"n": {"a": 1, "s": "s"}, "s": "s"};
+                assertEq("ok", register(b), label);
+                # the originals still refuse the value
+                if (weak) {
+                    hash<auto> wl := b.v[0];
+                    assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { wl.k = bad; });
+                    hash<auto> wh := b.h.n;
+                    assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { wh.k = bad; });
+                }
+                if (kind == "an element of a list") {
+                    auto copy = b.v;
+                    copy[0].a = 2;
+                    hash<auto> w := copy[0];
+                    w.k = bad;
+                    assertTrue(copy[0].k == bad, label);
+                } else {
+                    auto copy = b.h;
+                    copy.n.a = 2;
+                    hash<auto> w := copy.n;
+                    w.k = bad;
+                    assertTrue(copy.n.k == bad, label);
+                }
+                assertEq({"a": 1, "s": "s"}, b.v[0], label);
+                assertEq({"a": 1, "s": "s"}, b.h.n, label);
+            }
+        }
     }
 
     waitTest() {

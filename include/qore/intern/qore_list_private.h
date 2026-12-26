@@ -93,9 +93,14 @@ struct qore_list_private {
     std::atomic<bool> weak_pinned{false};
     //! set on a pinned list that a registered object or a variable that a closure of a registered graph captured holds
     //! (or held): a write through a weak reference to it applies the rule of its owner, which the write does not
-    //! resolve (see LValueHelper::lockWeakList(), qore#8936); also set when a process-wide registration or a
-    //! publication reaches it (qore_container_mark_registered(), qore#6948); never cleared
+    //! resolve (see LValueHelper::lockWeakList(), qore#8936); never cleared
     std::atomic<bool> weak_registered{false};
+    //! set when a process-wide registration or a publication reaches the list, or a weak reference to it is taken
+    //! through one (see qore_container_mark_registered()): code that a sandbox governs cannot change it through a weak
+    //! reference, which no check of the registered values sees (qore#6948); never cleared; unlike weak_registered,
+    //! also set on a list that no weak reference pinned, and a change through a weak reference is made in place, with
+    //! the lock of these changes held; in the padding before weak_commits
+    std::atomic<bool> registry_reached{false};
     //! set when a public member of an object with the rule of lent objects reaches the list through a weak reference
     //! (see qore_container_mark_lent()): code that a sandbox governs cannot change it through a weak reference, which
     //! no check of the object sees (qore#9701); never cleared; unlike a list with weak_registered, it is changed in
@@ -1972,14 +1977,14 @@ public:
         l.priv->obj_count = count;
     }
 
-    //! marks the list as reached by a process-wide registration or a publication (see qore_container_mark_registered())
+    //! marks the list as reached by a process-wide registration or a publication (see registry_reached)
     DLLLOCAL static void markRegistryReached(const QoreListNode& l) {
-        l.priv->weak_registered.store(true, std::memory_order_release);
+        l.priv->registry_reached.store(true, std::memory_order_release);
     }
 
     //! returns true if the list has the mark of markRegistryReached()
     DLLLOCAL static bool isRegistryReached(const QoreListNode& l) {
-        return l.priv->weak_registered.load(std::memory_order_acquire);
+        return l.priv->registry_reached.load(std::memory_order_acquire);
     }
 
     //! marks the list as reached by a member of an object with the rule of lent objects (see lent_reached)
