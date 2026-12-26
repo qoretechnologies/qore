@@ -582,6 +582,11 @@ final class VertexCredential {
     <tt>:streamGenerateContent</tt> with SSE framing (\c alt=sse) and deliver each
     response chunk as it arrives.  Claude and Llama models on Vertex AI, which
     use <tt>:rawPredict</tt>, are not supported.
+
+    @note Sandboxed code that an object is lent to can give the full resource name of a cached content (see
+    @ref resolveCachedContentName()), and so read, change or delete the cached contents of each project that the
+    credential of the object's owner reaches.  An owner that does not want this lends an object with a credential
+    that reaches less.
 */
 public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelProvider {
     public {

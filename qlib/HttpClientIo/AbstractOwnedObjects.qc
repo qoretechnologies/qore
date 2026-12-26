@@ -190,7 +190,8 @@ public class AbstractOwnedObjects {
         A value that was got with the rights of the owner is kept in this object until shortly before it expires, and
         after an error it is not got again for a second, so that a caller cannot make the owner's requests with each
         call; the callers of the object wait for one request.  If a caller is ended while its request runs, the next
-        caller waits until a second has passed.  The owner drops the kept values with @ref dropOwnedValues(), for
+        caller waits until a second has passed; that can be the same caller again, so a caller that keeps ending its
+        calls can delay the others for longer.  The owner drops the kept values with @ref dropOwnedValues(), for
         example after it revoked a credential.
 
         The class that calls this method must:
@@ -278,6 +279,8 @@ public class AbstractOwnedObjects {
     /** A class that calls @ref getForOwner() implements this method.  Its code runs nothing that a caller could have
         given to this object, such as a callback or a logger, and uses only what the owner set before it lent the
         object: what the caller can change, such as an environment variable, is read when the object is created.
+        An HTTP client without a proxy setting reads the proxy variables of the environment when it is made, so for
+        them the environment at the time of the call counts.
         It must not call @ref getForOwner().
 
         An HTTP client that this method makes belongs to the caller, so the method keeps none: an object that is kept is

@@ -77,6 +77,8 @@ class Owned inherits HttpClientIo::AbstractOwnedObjects {
                 return <OwnedValueInfo>{"value": OwnedObjectValuesTest::rights(path) + {"lent": lent}};
             case "error":
                 throw "HOST-ERROR", "cannot read " + path, {"path": path};
+            case "memory":
+                return <OwnedValueInfo>{"value": strmul("x", 64 * 1024 * 1024)};
             case "wait":
                 waiting.push("");
                 try {
@@ -332,37 +334,69 @@ hash<ExceptionInfo> sub error_of(object o) {
         assertEq(2, old.gets.getCurrent(), "got again");
     }
 
+    #! A Program whose calls may take 100 ms
+    private Program shortTenant() {
+        return tenant(sub (SandboxManager sm) { sm.setWallTimeLimit(100); });
+    }
+
     endedCalls() {
+        hash<string, code> ends = {
+            "SANDBOX-TIMEOUT": sub (Owned o) {
+                o.mode = "wait";
+                shortTenant().callFunction("use_secret", o);
+            },
+            "PROGRAM-INTERRUPTED": sub (Owned o) {
+                o.mode = "wait";
+                *SandboxManager manager;
+                Program p = tenant(sub (SandboxManager sm) { manager = sm; });
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    o.waiting.get(30s);
+                    manager.requestInterrupt();
+                }();
+                on_exit done.waitForZero();
+                p.callFunction("use_secret", o);
+            },
+            "SANDBOX-MEMORY-LIMIT": sub (Owned o) {
+                o.mode = "memory";
+                tenant(sub (SandboxManager sm) { sm.setMemoryLimit(4 * 1024 * 1024); })
+                    .callFunction("use_secret", o);
+            },
+        };
+        map checkEnded($1.key, $1.value), ends.pairIterator();
+    }
+
+    #! Checks what the next callers get after a call that ended with the given error in getOwned()
+    private checkEnded(string ended, code call) {
         Owned o(path);
         int end;
         # a slow machine can use up the interval in which the second caller has to wait: try again then
         for (int i = 0; i < 20; ++i) {
             o = new Owned(path);
-            o.mode = "wait";
             end = clock_get_monotonic_us();
-            assertThrows("SANDBOX-TIMEOUT", \tenant(sub (SandboxManager sm) { sm.setWallTimeLimit(100); })
-                .callFunction(), ("use_secret", o));
+            assertThrows(ended, call, o);
             o.mode = "secret";
-            assertEq(1, o.gets.getCurrent());
+            assertEq(1, o.gets.getCurrent(), ended);
             # the limits of the next caller end its wait for the next attempt
             string err = "none";
             try {
-                tenant(sub (SandboxManager sm) { sm.setWallTimeLimit(100); }).callFunction("use_secret", o);
+                shortTenant().callFunction("use_secret", o);
             } catch (hash<ExceptionInfo> ex) {
                 err = ex.err;
             }
             if (clock_get_monotonic_us() - end < 1000000) {
-                assertEq("SANDBOX-TIMEOUT", err, "the second caller");
+                assertEq("SANDBOX-TIMEOUT", err, ended + ": the second caller");
                 break;
             }
         }
-        assertEq(1, o.gets.getCurrent(), "the second caller made no attempt");
+        assertEq(1, o.gets.getCurrent(), ended + ": the second caller made no attempt");
         # the host does not wait
         assertEq(8, o.useSecret());
         assertEq(2, o.gets.getCurrent());
-        assertEq(8, tenant().callFunction("use_secret", o), "a caller with more time");
+        assertEq(8, tenant().callFunction("use_secret", o), ended + ": a caller with more time");
         assertEq(3, o.gets.getCurrent());
-        assertGe(1000000, clock_get_monotonic_us() - end, "the next attempt was made a second later");
+        assertGe(1000000, clock_get_monotonic_us() - end, ended + ": the next attempt was made a second later");
     }
 
     dropped() {

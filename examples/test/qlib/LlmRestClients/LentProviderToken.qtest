@@ -76,6 +76,9 @@ class ModelHandler inherits AbstractHttpRequestHandler {
         #! the status of the next answers
         int status = 200;
 
+        #! how many of the next requests get a temporary error
+        int busy = 0;
+
         #! the other server, for an answer that redirects
         *string redirect;
     }
@@ -86,8 +89,17 @@ class ModelHandler inherits AbstractHttpRequestHandler {
         if (redirect) {
             return makeResponse({"Location": redirect + cx.raw_path}, 307, "");
         }
+        if (busy) {
+            --busy;
+            return makeResponse({"Content-Type": MimeTypeJson}, 503, "{\"error\": {\"message\": \"busy\"}}");
+        }
         if (status != 200) {
             return makeResponse({"Content-Type": MimeTypeJson}, status, "{\"error\": {\"message\": \"refused\"}}");
+        }
+        if (body && (body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body) =~ /"stream": *true/) {
+            return makeResponse({"Content-Type": "text/event-stream"}, 200, "%s", "data: " + make_json({
+                "choices": ({"index": 0, "delta": {"content": "hello"}, "finish_reason": "stop"},),
+            }) + "\r\n\r\ndata: [DONE]\r\n\r\n");
         }
         if (cx.raw_path =~ /streamGenerateContent/) {
             return makeResponse({"Content-Type": "text/event-stream"}, 200, "%s",
@@ -205,6 +217,31 @@ auto sub stream(object p) {
     });
     return rv;
 }
+# makes an asynchronous call; returns the text and what each callback got
+hash<auto> sub async(object p, bool stream) {
+    LlmThreadPoolExecutor executor();
+    hash<auto> rv = {'text': '', 'completed': 0};
+    list<hash<ChatMessage>> msgs = (<ChatMessage>{'role': 'user', 'content': 'x'},);
+    hash<LlmAsyncCallOptions> opts = <LlmAsyncCallOptions>{
+        'executor': executor,
+        'on_complete': sub (LlmAsyncOperation op) {
+            ++rv.completed;
+            rv.error = op.getError();
+        },
+    };
+    LlmAsyncOperation op = stream
+        ? p.chatStreamAsync(msgs, sub (hash<ChatStreamEvent> ev) { rv.text += ev.delta ?? ''; }, NOTHING, NOTHING,
+            opts)
+        : p.chatAsync(msgs, NOTHING, NOTHING, opts);
+    if (!op.wait(60s)) {
+        throw 'TIMEOUT', 'the call did not end';
+    }
+    if (!stream && !op.isError()) {
+        rv.text = op.getResult().content;
+    }
+    executor.shutdown();
+    return rv;
+}
 auto sub cached(object p) { return p.getCachedContent('cache-1'); }
 auto sub encode(object p) { return p.encode('x'); }
 auto sub headers(object p) { return p.getRequestHeaders(); }
@@ -269,6 +306,7 @@ hash<ExceptionInfo> sub error_of(object p, string f) {
         addTestCase("Azure OpenAI: a lent provider with a managed identity works", \azureManaged());
         addTestCase("Vertex AI: the credentials are those of the time when the object was made", \vertexEnvironment());
         addTestCase("Azure OpenAI: a lent provider works", \azureLent());
+        addTestCase("Azure OpenAI: asynchronous calls of a lent provider", \azureAsync());
         addTestCase("the token is kept, also one that is valid for a short time", \tokenKept());
         addTestCase("a token that the owner withdrew", \withdrawn());
         addTestCase("Vertex AI: the owner had no credentials", \noCredentials());
@@ -312,6 +350,7 @@ hash<ExceptionInfo> sub error_of(object p, string f) {
         tokens.mode = "token";
         tokens.expires_in = 3600;
         models.status = 200;
+        models.busy = 0;
         remove models.redirect;
         map $1.clear(), (tokens.requests, models.auth, others.auth);
     }
@@ -367,12 +406,13 @@ hash<ExceptionInfo> sub error_of(object p, string f) {
         });
     }
 
-    private TestAzureProvider azure(string mode = AuthModeEntraClientCredentials) {
+    private TestAzureProvider azure(string mode = AuthModeEntraClientCredentials, int max_retries = 0) {
         return new TestAzureProvider(<LlmBackendConfig>{
             "mode": "azure-openai",
             "url": model_url,
             "model": "gpt-4o",
-            "max_retries": 0,
+            "max_retries": max_retries,
+            "retry_delay_ms": 10,
             "provider_options": {
                 "azure_deployment": "d",
                 "azure_auth_mode": mode,
@@ -456,6 +496,42 @@ hash<ExceptionInfo> sub error_of(object p, string f) {
         checkAuth("chat");
         assertEq(1, tokens.requests.size());
         assertRegex("^/metadata/identity/oauth2/token", tokens.requests.get(), "the managed identity");
+    }
+
+    azureAsync() {
+        Program p = tenant();
+        foreach bool stream in ((False, True)) {
+            string what = stream ? "stream" : "chat";
+            tokens.requests.clear();
+            TestAzureProvider a = azure(AuthModeEntraClientCredentials, 1);
+            hash<auto> h = p.callFunction("async", a, stream);
+            assertEq({"text": "hello", "completed": 1, "error": NOTHING}, h, what);
+            checkAuth(what);
+            assertTrue(a.rights.get(30s), what + ": got with the rights of the host");
+            # the header is made again for the second attempt
+            models.busy = 1;
+            assertEq("hello", p.callFunction("async", a, stream).text, what + " with a second attempt");
+            assertEq(2, models.auth.size(), what + ": two attempts");
+            map assertRegex("^Bearer " + TokenPrefix, models.auth.get(0), what + " attempt " + $1), (1, 2);
+            assertEq(1, tokens.requests.size(), what + ": one token request");
+            assertEq(0, a.rights.size(), what + ": the token was got once");
+            # the errors that the callback gets: of the request, and of the token request
+            models.status = 400;
+            h = p.callFunction("async", a, stream);
+            assertEq(1, h.completed, what + ": refused request");
+            checkAuth(what + ": refused request");
+            checkHidden(h.error, what + ": refused request");
+            models.status = 200;
+            AzureAuth::clearTokenCache();
+            tokens.mode = "error";
+            h = p.callFunction("async", azure(), stream);
+            tokens.mode = "token";
+            assertEq(1, h.completed, what + ": no token");
+            assertRegex("OWNED-VALUE-ERROR|could not get what the request needs", get_exception_string(h.error),
+                what + ": no token");
+            checkHidden(h.error, what + ": no token");
+            assertEq(0, models.auth.size(), what + ": no request without a token");
+        }
     }
 
     callerCode() {
