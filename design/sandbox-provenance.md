@@ -237,6 +237,10 @@ iterator and converts each element. A type is added to the simple ones only with
    ordinary call does, selects the variant, checks its access, converts the arguments and leaves the list, the variant
    and the type arguments in a `QoreCallArgumentRecord`. It ends before a call stack frame is pushed and before anything
    of the variant runs. Native code takes its arguments as they are and notes that there is nothing to convert.
+
+   If the capability is a build with `caller_policy`, the policy that it keeps and the one that applies to its caller
+   apply in this step too, as in the build. If the code of a system-policy call calls such a build, the policy that the
+   build keeps still applies; that of the system-policy call's own caller does not, as it is masked.
 2. `LexicalSemanticPolicy::CS_CALL_CONVERTED`, with the elevation: the call takes the record, checks the functional
    domains and the uncontrolled API, evaluates the default values and runs the variant.
 
