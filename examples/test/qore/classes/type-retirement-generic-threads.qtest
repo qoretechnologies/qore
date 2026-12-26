@@ -1,0 +1,181 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class TypeRetirementGenericThreadsTest
+
+#! Many Programs with inherited generic hashdecls are created and deleted in several threads
+/** In each round, every thread creates Programs, the generic hashdecls of each Program are used with the declarations
+    of others, and every thread deletes its Programs; the types made are kept until library cleanup and are used
+    afterwards.  No thread is held at any place, so which deletions meet depends on chance: a library with a fault here
+    can pass, above all with the small size that is the default; type-retirement-generic-arguments.qtest has the orders
+    that are fixed.
+
+    The options \c --programs (pairs of Programs in each round), \c --threads, \c --rounds and \c --seconds (no round
+    starts after this time) set the size.
+*/
+class TypeRetirementGenericThreadsTest inherits QUnit::Test {
+    public {
+        const ParseOpts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS;
+
+        const MyOpts = Opts + {
+            "programs": "programs=i",
+            "threads": "threads=i",
+            "rounds": "rounds=i",
+            "seconds": "seconds=i",
+        };
+
+        #! the declaration that the type arguments are built on
+        const SrcArg = "hashdecl %pH { int a = 1; }
+list<hash<%pH>> sub mk() { list<hash<%pH>> l = (); return l; }";
+
+        #! generic hashdecls that inherit each other
+        const SrcGen = "hashdecl %pGen<T> { *T v; }
+hashdecl %pSub<T> inherits %pGen<list<T>> { *T w; }
+hashdecl %pLast<T> inherits %pSub<T> { *list<T> x; }
+list<auto> sub mk<A>(list<A> a) { list<hash<%pLast<list<A>>>> l = (); return l; }";
+
+        #! the timeout of a wait for the other threads; reached only if the test fails
+        const WaitTimeout = 120000;
+    }
+
+    private {
+        #! the values whose types are kept, with the names of their types
+        list<hash<auto>> kept = ();
+        #! the exceptions of the threads
+        list<string> errors = ();
+        #! protects \a errors and the Programs of a round
+        Mutex m();
+    }
+
+    constructor() : Test("type retirement: generic hashdecls in many Programs", "1.0", \ARGV, MyOpts) {
+        addTestCase("Programs created and deleted in several threads", \manyPrograms());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_program_set_deletable_decls")) {
+            testSkip("requires a debug build of the library");
+        }
+    }
+
+    manyPrograms() {
+        int programs = m_options.programs ?? 4;
+        int threads = m_options.threads ?? 4;
+        int rounds = m_options.rounds ?? 10;
+        date end = now_us() + seconds(m_options.seconds ?? 60);
+        int done = 0;
+        while (done < rounds && now_us() < end) {
+            runRound(sprintf("Tgt%d", done), programs, threads);
+            ++done;
+            if (errors) {
+                break;
+            }
+        }
+        if (m_options.verbose) {
+            printf("%d of %d rounds, %d pairs of Programs, %d threads, %d types\n", done, rounds, programs, threads,
+                kept.size());
+        }
+        assertEq((), errors, "exceptions in the threads");
+        # the types are used once every round has ended
+        int wrong = 0;
+        foreach hash<auto> h in (kept) {
+            if (h.value.fullType() != h.name || !refuses(h.value, "string") || !refuses(h.value, {"v": 1})) {
+                ++wrong;
+            }
+        }
+        assertEq(0, wrong, "types that are not usable");
+        if (rounds) {
+            assertGt(0, kept.size(), "types");
+        }
+    }
+
+    private runRound(string p, int programs, int threads) {
+        hash<string, Program> pa = {};
+        hash<string, Program> pg = {};
+        Counter ready(threads);
+        Counter go(1);
+        list<int> tids = ();
+        on_exit {
+            # also when the round fails, so that no thread stays
+            if (go.getCount()) {
+                go.dec();
+            }
+            map thread_join($1), tids;
+        }
+        for (int t = 0; t < threads; ++t) {
+            int first = t;
+            tids += background sub () {
+                hash<string, Program> mine = {};
+                try {
+                    on_exit ready.dec();
+                    for (int i = first; i < programs; i += threads) {
+                        Program a = parse(SrcArg, p);
+                        Program g = parse(SrcGen, p);
+                        mine{"a" + i} = a;
+                        mine{"g" + i} = g;
+                        AutoLock al(m);
+                        pa{i} = a;
+                        pg{i} = g;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    error(ex);
+                }
+                try {
+                    if (go.waitForZero(WaitTimeout)) {
+                        throw "TIMEOUT", "the round was not started";
+                    }
+                    foreach string k in (keys mine) {
+                        Program pgm = remove mine{k};
+                        delete pgm;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    error(ex);
+                }
+            }();
+        }
+        if (ready.waitForZero(WaitTimeout)) {
+            throw "TIMEOUT", "the Programs were not created";
+        }
+        if (errors) {
+            return;
+        }
+        for (int i = 0; i < programs; ++i) {
+            # the declarations of the same Program pair and of the next one
+            foreach int j in (i, (i + 1) % programs) {
+                list<auto> l = pg{i}.callFunction("mk", pa{j}.callFunction("mk"));
+                kept += {"value": l, "name": l.fullType()};
+            }
+        }
+        remove pa;
+        remove pg;
+        go.dec();
+    }
+
+    private error(hash<ExceptionInfo> ex) {
+        AutoLock al(m);
+        errors += sprintf("%s: %s", ex.err, ex.desc);
+    }
+
+    private static bool refuses(list<auto> l, auto v) {
+        try {
+            l += v;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "RUNTIME-TYPE-ERROR";
+        }
+        return False;
+    }
+
+    #! returns a Program whose derived types are kept until library cleanup, as those of an embedder's Program are
+    private static Program parse(string src, string p) {
+        Program pgm(ParseOpts);
+        call_function("dbg_program_set_deletable_decls", pgm, False);
+        pgm.parse(replace(src, "%p", p), "src");
+        return pgm;
+    }
+}
