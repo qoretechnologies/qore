@@ -264,7 +264,6 @@ class DataStreamClientRepeatedRequestTest inherits QUnit::Test {
         # from another request
         foreach hash<auto> i in ((
             {"err": "TEST-ERROR", "arg": {"status_code": 415}},
-            {"err": "CONNECT-PROTOCOL-FALLBACK"},
         )) {
             code<nothing(auto)> recv = nothing sub (auto data) {
                 throw i.err, "the request of the callback failed", i.arg;
@@ -346,6 +345,15 @@ class DataStreamClientRepeatedRequestTest inherits QUnit::Test {
                     object client = getClient(io);
                     hash<auto> h = requestWith(client, method, "/" + path);
                     string desc = sprintf("%s.%s(): %s", client.className(), method, path);
+                    if (path == "ignored") {
+                        # HTTP 200 with non-Connect content type must NOT be retried (qore#10140): the server may
+                        # have processed the request already; caller gets CONNECT-PROTOCOL-ERROR naming the content
+                        # type and the protocol option
+                        assertEq(("connect",), (map $1.protocol, h.requests), desc + ": no second request");
+                        assertEq("CONNECT-PROTOCOL-ERROR", h.err, desc + ": error");
+                        assertRegex("protocol", h.desc ?? "", desc + ": names protocol option");
+                        continue;
+                    }
                     if (method == "recvDataStream") {
                         assertEq(("connect", "v1"), (map $1.protocol, h.requests), desc + ": the requests");
                         assertNothing(h.err, desc + ": no error");

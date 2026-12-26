@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.10";
+    version = "1.11";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -328,6 +328,17 @@ message: "Hello, Hello, World!!"
     module for automatic dual-protocol handling.
 */
 /** @page datastreamutilrelnotes Release Notes
+
+    @section datastreamutil_v1_11 DataStreamUtil v1.11
+    - added @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" and the optional
+      \a require_end_record parameter to @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" so Connect
+      responses ending without a \c CONNECT_FLAG_END_STREAM frame (except HTTP 204) report an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
+    - added the optional \a err_check parameter to
+      @ref DataStreamUtil::connect_get_send_interactive() "connect_get_send_interactive()" to emit an error
+      \c EndStreamResponse frame when the receive side fails (keeping the first error if sending also fails), and
+      fixed the \c NoJson error frame format to wrap the object under the \c "error" key
+      (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
 
     @section datastreamutil_v1_10 DataStreamUtil v1.10
     - several compressed streams in one body and several YAML documents in one text are each split in one pass
@@ -1589,8 +1600,21 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @since DataStreamUtil 1.4
     */
     public code<auto()> sub connect_get_send_interactive(code<auto()> scb, *code enc_func,
-            code<bool()> eos_check) {
+            code<bool()> eos_check, *code<auto()> err_check) {
         bool eos_sent = False;
+        code<*string()> get_err_msg = *string sub () {
+            if (!err_check) {
+                return NOTHING;
+            }
+            auto err = err_check();
+            if (err.typeCode() == NT_HASH && err.err) {
+                return DataStreamUtilPrivate::ds_error_line(err);
+            }
+            if (err.typeCode() == NT_STRING && err.val()) {
+                return err;
+            }
+            return NOTHING;
+        };
         return auto sub () {
             if (eos_sent) {
                 return NOTHING;
@@ -1599,6 +1623,12 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             try {
                 data = scb();
                 if (!exists data) {
+                    # Emit an error end record if the receive side recorded an error
+                    *string err_msg = get_err_msg();
+                    if (err_msg.val()) {
+                        eos_sent = True;
+                        return DataStreamUtilPrivate::connect_make_end_error_frame(err_msg);
+                    }
                     # no more replies for the current operation; only close the stream once the
                     # inbound side has been fully received (the client half-closed the stream)
                     if (eos_check()) {
@@ -1620,16 +1650,10 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                     rethrow;
                 }
-                # Emit EndStreamResponse with error
+                # Emit EndStreamResponse with error; the first error (e.g. from recv) wins over a later rollback error
                 eos_sent = True;
-                string err_msg = DataStreamUtilPrivate::ds_error_line(ex);
-%ifdef NoJson
-                string json = "{\"code\":\"internal\",\"message\":"
-                    + connect_json_escape(err_msg) + "}";
-%else
-                string json = make_json({"error": {"code": "internal", "message": err_msg}});
-%endif
-                return connect_frame_message(binary(json), CONNECT_FLAG_END_STREAM);
+                string err_msg = get_err_msg() ?? DataStreamUtilPrivate::ds_error_line(ex);
+                return DataStreamUtilPrivate::connect_make_end_error_frame(err_msg);
             }
         };
     }
@@ -1673,14 +1697,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 }
                 # Emit EndStreamResponse with error
                 eos_sent = True;
-                string err_msg = DataStreamUtilPrivate::ds_error_line(ex);
-%ifdef NoJson
-                string json = "{\"code\":\"internal\",\"message\":"
-                    + connect_json_escape(err_msg) + "}";
-%else
-                string json = make_json({"error": {"code": "internal", "message": err_msg}});
-%endif
-                return connect_frame_message(binary(json), CONNECT_FLAG_END_STREAM);
+                return DataStreamUtilPrivate::connect_make_end_error_frame(DataStreamUtilPrivate::ds_error_line(ex));
             }
         };
     }
@@ -1689,6 +1706,11 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
     /** @since DataStreamUtil 1.6
     */
     public const ConnectTruncatedError = "the stream ended within a message";
+
+    #! The error of a Connect response stream that ends without an end-of-stream record
+    /** @since DataStreamUtil 1.11
+    */
+    public const ConnectMissingEndRecordError = "the stream ended without an end-of-stream record";
 
     #! The error of a Connect stream that ends after an exception with a message or an end record that was not read
     const ConnectUnreadError = "not all data received were read";
@@ -1761,12 +1783,15 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
     */
     public code<nothing(hash<auto>)> sub connect_get_recv(code<nothing(auto)> recv_cb, code<nothing(*string)> eod_cb, *code<nothing(string, string)> body_cb,
             *bool extern_decode, int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
-            int max_decoded_size = DataStreamDefaultMaxDecodedSize, int max_record_size = 0) {
+            int max_decoded_size = DataStreamDefaultMaxDecodedSize, int max_record_size = 0,
+            bool require_end_record = False) {
         # binary buffer for accumulating frame data, and the position of the next frame in it
         binary buf = binary();
         int pos = 0;
         # header parsed flag
         bool hp;
+        # response status code (from first header delivery)
+        int resp_status = 200;
         # the end of the stream has been reported
         bool done;
         # decode content encoding
@@ -1781,9 +1806,16 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             if (h.hasKey("hdr")) {
                 if (hp) {
                     # Second header delivery = trailer (end of data); a stream that ends within a message is not
-                    # complete (qore#10016); a complete message is left only if an exception ended the reading
-                    eod_cb(!buf ? NOTHING : (connect_next_frame_size(buf.substr(pos)) < 0
-                        ? ConnectTruncatedError : ConnectUnreadError));
+                    # complete (qore#10016); a complete message is left only if an exception ended the reading;
+                    # a Connect response without an end-of-stream record (except HTTP 204) is also an error (qore#10139)
+                    *string end_err;
+                    if (buf) {
+                        end_err = connect_next_frame_size(buf.substr(pos)) < 0
+                            ? ConnectTruncatedError : ConnectUnreadError;
+                    } else if (require_end_record && resp_status != 204) {
+                        end_err = ConnectMissingEndRecordError;
+                    }
+                    eod_cb(end_err);
                     done = True;
                     return;
                 }
@@ -1794,7 +1826,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 # body as Connect frames — plain text would be misinterpreted as frame
                 # headers, causing spurious CONNECT-MESSAGE-SIZE-ERROR
                 hash<auto> fields = h.hdr.headers ?? h.hdr;
-                int resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
+                resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
                 *string ct = fields."content-type";
                 if (resp_status >= 400 && ct.val() && ct !~ /^application\/connect\+/i) {
                     throw "CONNECT-HTTP-ERROR",
@@ -2124,6 +2156,16 @@ namespace DataStreamUtilPrivate {
         string str = sprintf("%s: %s", err, desc);
         str =~ s/[\r\n]/ /g;
         return str;
+    }
+
+    binary sub connect_make_end_error_frame(string err_msg) {
+%ifdef NoJson
+        string json = "{\"error\":{\"code\":\"internal\",\"message\":"
+            + DataStreamUtil::connect_json_escape(err_msg) + "}}";
+%else
+        string json = make_json({"error": {"code": "internal", "message": err_msg}});
+%endif
+        return DataStreamUtil::connect_frame_message(binary(json), DataStreamUtil::CONNECT_FLAG_END_STREAM);
     }
 
     # private function

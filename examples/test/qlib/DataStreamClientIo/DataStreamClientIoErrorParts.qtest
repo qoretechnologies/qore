@@ -1,0 +1,138 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# The body of an HTTP error response to a Connect request is the same however its bytes arrive
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires HttpClientIo
+%requires DataStreamClientIo
+
+%exec-class DataStreamClientIoErrorPartsTest
+
+# the maximum message size of the client
+const Limit = 1000;
+
+# gives the parts of a response body as they are
+class PartStream inherits HttpClientIo::Http1ClientStreamHandle {
+    public {
+        list<auto> parts;
+    }
+
+    private {
+        string content_type;
+    }
+
+    constructor(list<auto> parts, string content_type) : HttpClientIo::Http1ClientStreamHandle(
+            new HttpClientIo::Http1ClientConnection({"host": "127.0.0.1", "port": 1, "is_https": False}, 1s, NOTHING,
+                1)) {
+        self.parts = parts;
+        self.content_type = content_type;
+    }
+
+    auto readData(timeout timeout_ms) {
+        return parts ? (shift parts) : {"end_stream": True};
+    }
+
+    *hash<auto> getResponse() {
+        return {"status_code": 500, "status_message": "Failed", "headers": {
+            "content-type": content_type,
+            # a field in several lines
+            "x-list": ("a", "b"),
+        }};
+    }
+}
+
+class TestClient inherits DataStreamClientIo {
+    constructor() : DataStreamClientIo({"url": "http://127.0.0.1:1", "protocol": "connect",
+            "max_message_size": Limit}) {
+    }
+
+    # returns the exception that the caller of a request gets for the response
+    hash<ExceptionInfo> getError(PartStream stream) {
+        try {
+            readConnectStream(stream, sub (auto data) {}, sub (*string err) {}, 1s);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", "no error";
+    }
+}
+
+class DataStreamClientIoErrorPartsTest inherits QUnit::Test {
+    private {
+        TestClient client();
+    }
+
+    constructor() : Test("DataStreamClientIoErrorParts", "1.0") {
+        addTestCase("an error of the server", \remoteErrorTest());
+        addTestCase("a text", \textTest());
+        addTestCase("the maximum size", \limitTest());
+        addTestCase("stream error after HTTP error status with Connect content type", \connectContentTypeResetTest());
+        set_return_value(main());
+    }
+
+    # the body cut at each position, and byte by byte
+    private static list<list<binary>> getParts(binary body) {
+        list<list<binary>> rv = ((body,),);
+        for (int i = 1; i < body.size(); ++i) {
+            push rv, (body.substr(0, i), body.substr(i));
+        }
+        push rv, (map body.substr($1, 1), xrange(body.size()));
+        return rv;
+    }
+
+    remoteErrorTest() {
+        foreach hash<auto> i in ((
+            {"type": "text/x-yaml", "body": "{err: SERVER-ERROR, desc: it failed, arg: {a: 1}}"},
+            {"type": "application/json",
+                "body": make_json({"err": "SERVER-ERROR", "desc": "it failed", "arg": {"a": 1}})},
+        )) {
+            foreach list<binary> parts in (getParts(binary(i."body"))) {
+                hash<ExceptionInfo> ex = client.getError(new PartStream(parts, i.type));
+                string label = sprintf("%s, %d parts, the first has %d bytes", i.type, parts.size(), parts[0].size());
+                assertEq("SERVER-ERROR", ex.err, label);
+                assertEq("server-side error: it failed", ex.desc, label);
+                assertEq({"a": 1}, ex.arg, label);
+            }
+        }
+    }
+
+    textTest() {
+        string text = "the service is not available";
+        foreach list<binary> parts in (getParts(binary(text))) {
+            hash<ExceptionInfo> ex = client.getError(new PartStream(parts, "text/plain"));
+            string label = sprintf("%d parts, the first has %d bytes", parts.size(), parts[0].size());
+            assertEq("CONNECT-HTTP-ERROR", ex.err, label);
+            assertEq({"status_code": 500, "body": text}, ex.arg, label);
+        }
+    }
+
+    limitTest() {
+        binary half = binary(strmul("x", Limit / 2));
+        # a body of the maximum size is complete
+        hash<ExceptionInfo> ex = client.getError(new PartStream((half, half), "text/plain"));
+        assertEq("CONNECT-HTTP-ERROR", ex.err);
+        assertEq({"status_code": 500, "body": strmul("x", Limit)}, ex.arg);
+
+        # a larger one is not kept, and the rest of it is not read
+        PartStream stream((half, half, binary("x"), half, half), "text/plain");
+        ex = client.getError(stream);
+        assertEq("CONNECT-HTTP-ERROR", ex.err);
+        assertEq({"status_code": 500, "body": ""}, ex.arg);
+        assertEq(2, stream.parts.size(), "parts that were not read");
+    }
+
+    connectContentTypeResetTest() {
+        # Connect content type + HTTP 500 + partial Connect frame + stream reset -> HTTP error status preserved
+        binary partial = <0000000014> + binary("part");
+        PartStream stream((partial, {"error": "RST_STREAM"}), "application/connect+yaml");
+        hash<ExceptionInfo> ex = client.getError(stream);
+        assertEq("CONNECT-HTTP-ERROR", ex.err, "HTTP error status preserved over CONNECT-STREAM-ERROR");
+        assertEq(500, ex.arg.status_code, "status_code 500 preserved");
+    }
+}

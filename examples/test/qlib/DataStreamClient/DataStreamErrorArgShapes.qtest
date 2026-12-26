@@ -34,18 +34,18 @@ class DsErrArgObject {
 }
 
 class DataStreamClientProbe inherits DataStreamClient::DataStreamClient {
-    static bool probe(hash<ExceptionInfo> ex) {
-        return DataStreamClient::DataStreamClient::isConnectRejection(ex);
+    static bool probe(hash<ExceptionInfo> ex, auto answer = False) {
+        return DataStreamClient::DataStreamClient::isConnectRejection(ex, answer);
     }
 }
 
 class DataStreamClientIoProbe inherits DataStreamClient::DataStreamClientIo {
-    static bool rejection(hash<ExceptionInfo> ex) {
-        return DataStreamClient::DataStreamClientIo::isConnectRejectionEx(ex);
+    static bool rejection(hash<ExceptionInfo> ex, *hash<auto> answer) {
+        return DataStreamClient::DataStreamClientIo::isConnectRejectionEx(ex, answer);
     }
 
-    static bool cache(hash<ExceptionInfo> ex) {
-        return DataStreamClient::DataStreamClientIo::shouldCacheDataStreamFallback(ex);
+    static bool cache(hash<ExceptionInfo> ex, *hash<auto> answer) {
+        return DataStreamClient::DataStreamClientIo::shouldCacheDataStreamFallback(ex, answer);
     }
 }
 
@@ -87,19 +87,13 @@ class DataStreamErrorArgShapesTest inherits QUnit::Test {
             assertFalse(DataStreamClientIoProbe::cache(mkex("SOME-ERROR", i.value)), "io cache: " + i.key);
         }
 
-        # the errors that are a rejection by their code, whatever the argument they carry: the fallback decision is made
-        # (the old read of the status raised INVALID-MEMBER before the code was looked at)
+        # frame/protocol error codes without an explicit 415/406/501 status are never Connect rejections (qore#10140)
         foreach hash<auto> i in (others.pairIterator()) {
-            foreach string err in ("CONNECT-FRAMING-ERROR", "CONNECT-MESSAGE-SIZE-ERROR") {
-                assertTrue(DataStreamClientProbe::probe(mkex(err, i.value)), "client: " + err + ": " + i.key);
-                # no rejection of the Io client, which treats them as errors of the request
+            foreach string err in ("CONNECT-FRAMING-ERROR", "CONNECT-MESSAGE-SIZE-ERROR", "CONNECT-PROTOCOL-ERROR") {
+                assertFalse(DataStreamClientProbe::probe(mkex(err, i.value)), "client: " + err + ": " + i.key);
                 assertFalse(DataStreamClientIoProbe::rejection(mkex(err, i.value)), "io: " + err + ": " + i.key);
+                assertFalse(DataStreamClientIoProbe::cache(mkex(err, i.value)), "io cache: " + err + ": " + i.key);
             }
-            assertTrue(DataStreamClientIoProbe::rejection(mkex("CONNECT-PROTOCOL-FALLBACK", i.value)),
-                "io: fallback: " + i.key);
-            # the fallback is cached only for a status of the peer
-            assertFalse(DataStreamClientIoProbe::cache(mkex("CONNECT-PROTOCOL-FALLBACK", i.value)),
-                "io cache: fallback: " + i.key);
         }
 
         # the statuses that a server answers a Connect request with when it does not support it
@@ -110,6 +104,15 @@ class DataStreamErrorArgShapesTest inherits QUnit::Test {
                 assertTrue(DataStreamClientIoProbe::rejection(mkex("SOME-ERROR", arg)), "io: " + what);
                 assertTrue(DataStreamClientIoProbe::cache(mkex("SOME-ERROR", arg)), "io cache: " + what);
             }
+        }
+
+        # ex.arg.status_code is ignored when source or callback ran and no response status was observed (qore#10140)
+        hash<ExceptionInfo> ex415 = mkex("SOME-ERROR", {"status_code": 415});
+        foreach hash<auto> ans in (({"source_used": True}, {"given": True})) {
+            string label = sprintf("answer=%y", ans);
+            assertFalse(DataStreamClientProbe::probe(ex415, ans), "client: " + label);
+            assertFalse(DataStreamClientIoProbe::rejection(ex415, ans), "io: " + label);
+            assertFalse(DataStreamClientIoProbe::cache(ex415, ans), "io cache: " + label);
         }
     }
 }
