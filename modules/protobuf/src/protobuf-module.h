@@ -43,6 +43,10 @@
 #define QORE_PROTOBUF_V22_PLUS 1
 #include <absl/strings/string_view.h>
 #endif
+// Protobuf v36+ (GOOGLE_PROTOBUF_VERSION >= 7036000): the JSON parser does not look at the kind of a field with a null
+#if GOOGLE_PROTOBUF_VERSION >= 7036000
+#define QORE_PROTOBUF_V36_PLUS 1
+#endif
 
 // Forward declarations
 class QoreProtobufSchema;
