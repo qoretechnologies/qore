@@ -233,6 +233,23 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
             record_info.field_types{key}, value.type());
     }
 
+    #! Returns the text of a pattern of the \c "like" operator
+    /** @param key the name of the field
+        @param value the pattern
+
+        @return the text of the pattern
+
+        @throw WHERE-ERROR the pattern is not a string
+
+        @since %SalesforceRestDataProvider 2.6
+    */
+    string getLikeValue(string key, auto value) {
+        if (value.typeCode() != NT_STRING) {
+            throw "WHERE-ERROR", sprintf("the pattern for field %y must be a string; got type %y", key, value.type());
+        }
+        return sprintf("'%s'", soql_escape_like(value));
+    }
+
     private string getOrderBy(softlist<string> coll) {
         return foldl $1 + "," + $2, (map $1, coll, checkColumnName($1));
     }

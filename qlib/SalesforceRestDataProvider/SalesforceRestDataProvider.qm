@@ -282,6 +282,12 @@ module SalesforceRestDataProvider {
       them, and expressions with the logical "not" operator
     - an update or a delete without a condition, or with a condition that has an empty part, such as an empty list of
       values, is refused with \c WHERE-ERROR; to change all records, give a condition that all of them match
+    - texts in conditions are written in the query in UTF-8 with the escape sequences of SOQL for backslashes, single
+      quotes, line breaks and tabs, so that the service compares with the text as given; a text with another control
+      character is refused with \c WHERE-ERROR.  In a pattern of the \c "like" operator, a backslash before \c "%",
+      \c "_" or another backslash still makes the next character stand for itself (see
+      @ref SalesforceRestDataProvider::soql_escape_string() "soql_escape_string()" and
+      @ref SalesforceRestDataProvider::soql_escape_like() "soql_escape_like()")
 
     @subsection salesforcerestdataprovider_v2_5 SalesforceRestDataProvider v2.5
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of
