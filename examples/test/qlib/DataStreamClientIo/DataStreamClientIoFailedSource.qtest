@@ -232,6 +232,9 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
             "only an error status": "STATUS",
         };
 
+        #! what a server can have answered when it resets the stream after the send failed
+        const ResetAnswers = ("the start of a good answer", "an error without its end");
+
         #! the error of a protocol for an error status without a body that tells more
         const StatusErrors = {
             "datastream": "DATASTREAM-CLIENT-RECEIVE-ERROR",
@@ -269,6 +272,10 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                 (protocol, $1)), keys Answers;
             addTestCase(protocol + ": an error arrived before the thread was cancelled in a send", \earlyAnswerTest(),
                 (protocol, "an error", True));
+            map addTestCase(protocol + ": " + $1 + " arrived, and the stream was reset after the send failed",
+                \earlyAnswerTest(), (protocol, $1, False, True)), ResetAnswers;
+            addTestCase(protocol + ": the stream was reset after the send failed, and the thread was cancelled",
+                \earlyAnswerTest(), (protocol, "the start of a good answer", False, True, True));
             addTestCase(protocol + ": only an error status arrived before the stream was reset", \statusResetTest(),
                 protocol);
         }
@@ -613,7 +620,7 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
 
     #! answers a request whose sender gets no more credit, and reports how the request ended
     private static answerStalled(RawHttp2TestServer::RawHttp2Listener listener, Queue events, Queue tids,
-            string answer, string content_type, Counter answered) {
+            string answer, string content_type, Counter answered, *Counter failed) {
         try {
             RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
             int size = 0;
@@ -649,6 +656,10 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                             binary(make_yaml({"err": "SERVER-ERROR", "desc": "refused"})));
                     }
                 }
+                if (failed) {
+                    failed.waitForZero(Guard);
+                    conn.rstStream(f.stream_id, RawHttp2TestServer::Cancel);
+                }
                 # the client has read the answer when it acknowledges the first PING frame, and has handed it to the
                 # stream when it acknowledges the second one
                 for (int i = 0; i < 2; ++i) {
@@ -667,8 +678,13 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
     #! an answer that has arrived tells more than the error of the send, and the request is given up all the same
     /** @param cancelled the send does not fail: its thread is cancelled when the answer has arrived, and the caller
         gets that and not the answer
+        @param reset the server resets the stream after the send failed, and the client reads the answer after that: the
+        error of the stream is no answer
+        @param cancel_read the thread is cancelled after the send failed, before it reads the answer: the caller gets
+        that and neither the error of the send nor that of the stream
     */
-    earlyAnswerTest(string protocol, string answer, bool cancelled = False) {
+    earlyAnswerTest(string protocol, string answer, bool cancelled = False, bool reset = False,
+            bool cancel_read = False) {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the library is not built with debugging");
         }
@@ -678,14 +694,28 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
             Queue events();
             Queue tids();
             Counter answered(1);
+            *Counter failed = reset ? new Counter(1) : NOTHING;
             background answerStalled(listener, events, tids, answer, protocol == "connect" ? ConnectType : Yaml,
-                answered);
+                answered, failed);
             # DataStream v1 looks for an answer before each part: the read after the failed send waits for the answer
             int reads = protocol == "connect" ? 0 : 3;
 %ifdef QoreDebug
             HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook(sub () {
                 if (!reads--) {
+                    if (failed) {
+                        failed.dec();
+                    }
                     answered.waitForZero(Guard);
+                    if (cancel_read) {
+                        # a thread cannot cancel itself; the wait can raise the cancellation, which stays pending
+                        int reader = gettid();
+                        Counter requested(1);
+                        background sub () {
+                            cancel_thread(reader, "test");
+                            requested.dec();
+                        }();
+                        requested.waitForZero(Guard);
+                    }
                 }
             });
             on_exit HttpClientIo::HttpClientStreamHandle::dbgSetReadWaitHook();
@@ -703,6 +733,9 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                 } catch (hash<ExceptionInfo> ex) {
                     result = {"err": ex.err, "desc": ex.desc};
                 }
+                if (cancel_read) {
+                    clear_thread_cancel();
+                }
                 results.push(result);
             }();
             int tid = sender.get(Guard);
@@ -712,14 +745,17 @@ public class DataStreamClientIoFailedSourceTest inherits QUnit::Test {
                     method);
             }
             hash<auto> result = results.get(Guard * 2);
-            string expected = cancelled ? "THREAD-CANCELLED" : Answers{answer};
+            string expected = cancelled || cancel_read ? "THREAD-CANCELLED" : Answers{answer};
             if (expected == "STATUS") {
                 expected = StatusErrors{protocol};
                 assertRegex("status code 500", result.desc, method);
             }
-            assertEq(expected, result.err, method);
+            assertEq(expected, result.err, method + ": " + result.desc);
             assertEq(0, answered.getCount(), method);
-            assertEq("reset", events.get(Guard), method);
+            # the client does not reset a stream that the server has reset
+            if (!reset) {
+                assertEq("reset", events.get(Guard), method);
+            }
         }
     }
 

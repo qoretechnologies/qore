@@ -243,6 +243,8 @@ public class ConnectFailedRequestTest inherits QUnit::Test {
         addTestCase("a response that cannot be read", \badResponseTest(), ("serverStream",));
         addTestCase("a bidirectional response that cannot be read", \badResponseTest(), ("bidiStream",));
         addTestCase("an answer that arrived before the write() failed", \earlyAnswerTest());
+        addTestCase("a stream that is reset after the write() failed", \lateResetTest(), (False,));
+        addTestCase("a stream that is reset after the write() failed, and a read()", \lateResetTest(), (True,));
         set_return_value(main());
     }
 
@@ -469,6 +471,65 @@ public class ConnectFailedRequestTest inherits QUnit::Test {
         assertEq(Connect::CONNECT_ERROR_RESOURCE_EXHAUSTED, result.error.code);
         assertEq("too much", result.error.message);
         assertEq(Incomplete, events.get(Guard));
+    }
+
+    #! an error of the stream after the write() failed is no answer of the server: the error of the write is returned
+    /** @param read the caller has got the error of the stream from read() before
+    */
+    lateResetTest(bool read) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not built with debugging");
+        }
+        RawHttp2TestServer::RawHttp2Listener listener();
+        on_exit listener.close();
+        Counter failed(1);
+        Counter reset(1);
+        background sub () {
+            try {
+                RawHttp2TestServer::RawHttp2Connection conn = listener.accept(Guard);
+                hash<auto> f;
+                do {
+                    f = conn.readFrame(Guard);
+                } while (f.type != RawHttp2TestServer::FrameData);
+                conn.respondHeaders(f.stream_id, "application/connect+yaml");
+                conn.sendFrame(RawHttp2TestServer::FrameData, 0, f.stream_id,
+                    ConnectHelper::frameMessage(binary("name: answer")));
+                failed.waitForZero(Guard);
+                conn.rstStream(f.stream_id, RawHttp2TestServer::Cancel);
+                # the client has read the reset when it acknowledges the first PING frame, and has handed it to the
+                # stream when it acknowledges the second one
+                for (int i = 0; i < 2; ++i) {
+                    conn.sendFrame(RawHttp2TestServer::FramePing, 0, 0, binary("answered"));
+                    do {
+                        f = conn.readFrame(Guard);
+                    } while (f.type != RawHttp2TestServer::FramePing);
+                }
+                reset.dec();
+                while (True) {
+                    conn.readFrame(Guard);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the client has closed the connection
+            }
+        }();
+        HttpClientIo::HttpClientConnectionManager mgr = getManager("h2", 3s);
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle handle;
+        Connect::ConnectClientStream stream = openLimited(mgr, listener.getUrl(), "bidiStream", \handle);
+        assertEq("answer", stream.read(Guard).name);
+        hold("h2", handle);
+        on_exit release("h2");
+        stream.write({"name": strmul("x", 2 * 1024 * 1024)});
+        assertThrows("HTTP2-FLOW-CONTROL", \stream.write(), {"name": "last"});
+        failed.dec();
+        assertEq(0, reset.waitForZero(Guard));
+        if (read) {
+            assertThrows("CONNECT-STREAM-ERROR", "HTTP2-STREAM-RESET", \stream.read(), Guard);
+        }
+        hash<Connect::ConnectCallResult> result = stream.finish();
+        assertEq(Connect::CONNECT_ERROR_INTERNAL, result.error.code);
+        assertRegex("^HTTP2-FLOW-CONTROL: ", result.error.message);
+        assertEq("answer", result.body.name);
     }
 
     #! the client can make other calls

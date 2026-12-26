@@ -122,7 +122,7 @@ ds.recvDataStream(
 
     The request is aborted in the same way if its data cannot be sent although the server has not ended the stream, for
     example if the server does not take the data in time.  The caller gets the answer of the server if it has arrived by
-    then, and the error of the send otherwise.
+    then, and the error of the send otherwise, also if the stream has ended with an error of its own after that.
 
     A server can also answer before the source has finished.  With the DataStream protocol, no more data are sent then:
     - an answer with an error status is raised to the caller, and the request is aborted
@@ -1765,9 +1765,6 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             timeout timeout_ms, *binary initial_data, *hash<ExceptionInfo> send_ex, *hash<auto> early,
             *reference<hash<auto>> answer) {
         bool incomplete = send_ex || early.aborted;
-        if (send_ex) {
-            timeout_ms = 0;
-        }
         binary buf = initial_data ?? binary();
         *code dce = ds_get_content_decode(getSendEncoding(), getMaxDecodedSize());
         int max_msg_size = getMaxMessageSizeIntern();
@@ -1868,7 +1865,7 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             }
 
             # Read more data
-            auto rd = stream.readData(timeout_ms);
+            auto rd = send_ex ? DataStreamClientIo::readArrived(stream) : stream.readData(timeout_ms);
             if (!exists rd) {
                 if (send_ex) {
                     # an HTTP error status tells more than the error of the send, also without the whole body
@@ -1931,6 +1928,26 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         }
     }
 
+    #! Internal: reads the next item of an answer that has arrived after a failed send, without a wait
+    /** An error that ended the stream is no answer: the caller of the request gets the error of the send then
+
+        @param stream the stream of the request
+
+        @return the item, or @ref nothing if no more of the answer has arrived or the stream has ended without its end
+    */
+    private:internal static auto readArrived(HttpClientIo::HttpClientStreamHandle stream) {
+        auto rd;
+        try {
+            rd = stream.readData(0);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTPCLIENT-STREAM-CLOSED") {
+                return;
+            }
+            rethrow;
+        }
+        return rd.typeCode() == NT_HASH && rd.error ? NOTHING : rd;
+    }
+
     #! Throws a typed exception from a non-Connect HTTP error response
     private throwConnectHttpErrorResponse(int status_code, *string status_message,
             binary body) {
@@ -1982,9 +1999,6 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
             timeout timeout_ms, *hash<ExceptionInfo> send_ex, *hash<auto> early) {
         bool aborted = early.aborted ?? False;
-        if (send_ex) {
-            timeout_ms = 0;
-        }
         code<nothing(hash<auto>)> ds_recv = ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
             \RestClient::RestDiagnostics::noteRemoteError(), getMaxDecodedSize());
 
@@ -2038,6 +2052,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             if (exists first) {
                 rd = first;
                 first = NOTHING;
+            } else if (send_ex) {
+                rd = DataStreamClientIo::readArrived(stream);
             } else {
                 # the server can wait for the rest of the request before it completes a good answer: no wait then
                 rd = stream.readData(aborted && headers_delivered && !exists error_body ? 0 : timeout_ms);

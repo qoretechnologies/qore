@@ -320,9 +320,9 @@ public class ConnectClientStream {
 
         The server takes the messages sent until then as the complete request: call @ref cancel() instead of or before
         this method if not all messages were sent.  If a @ref write() failed although the stream had not ended, this
-        method cancels the call and returns the error of that write, unless a later message was sent or
-        @ref writesDone() was called after it.  If the server had finished the call already, its answer is returned
-        instead.
+        method cancels the call and returns the error of that write, also if the stream has ended with an error of its
+        own after that, unless a later message was sent or @ref writesDone() was called after it.  If the server had
+        finished the call already, its answer is returned instead.
 
         @return a ConnectCallResult with response body, metadata, and error info; the error is
         @ref CONNECT_ERROR_CANCELED for a call cancelled with @ref cancel() before it finished
@@ -368,7 +368,8 @@ public class ConnectClientStream {
     }
 
     #! Reads the remaining messages of the server; an error is reported by finish()
-    /** @param arrived read only what has arrived already
+    /** @param arrived read only what has arrived already; a stream that has ended with an error is no answer of the
+        server, so that error is not reported then
     */
     private readAll(bool arrived = False) {
         try {
@@ -380,6 +381,10 @@ public class ConnectClientStream {
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
+            }
+            if (arrived && !m_reads_done
+                    && (ex.err == "CONNECT-STREAM-ERROR" || ex.err == "HTTPCLIENT-STREAM-CLOSED")) {
+                return;
             }
             m_reads_done = True;
             if (!m_error) {
