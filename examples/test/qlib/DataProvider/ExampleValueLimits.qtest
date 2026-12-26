@@ -162,6 +162,13 @@ public class ExampleValueLimitsTest inherits QUnit::Test {
         assertLt(DescriptionValues + 1000, CountingType::made);
         # the type itself, one type for each field, and the type in the hashes without declared fields
         assertEq(fields + 1, graph.types.size());
+        # the same for a description as an input type
+        CountingType::made = 0;
+        hash<DataTypeInfo> input = t.getInputInfo();
+        assertLt(DescriptionValues + 1000, CountingType::made);
+        assertEq(fields + 1, input.fields.size());
+        assertEq(300, input.fields.f0.example_value.size());
+        assertNothing(input.fields{"f" + (fields - 1)}.example_value);
         # an example that is made after a description that reached its limit
         assertEq(300, wide(300).getExampleValue().size());
     }
@@ -179,6 +186,7 @@ public class ExampleValueLimitsTest inherits QUnit::Test {
             assertThrows("FAILING-FIELD", \t.getExampleValue());
             assertThrows("FAILING-FIELD", \t.getInfo());
             assertThrows("FAILING-FIELD", \t.getInfoGraph());
+            assertThrows("FAILING-FIELD", \t.getInputInfo());
         }
         assertEq(small, nested(1).getExampleValue());
         assertEq(small, field(nested(1)).getInfo().fields.f.example_value);
