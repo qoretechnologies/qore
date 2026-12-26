@@ -58,6 +58,7 @@ try { my $strict = <DefaultOptions::Strict>{}; } catch (my $ex) { printf("%s\n",
 
     constructor() : QUnit::Test("AOTDefaultSourceOptionsTest", "1.0", \ARGV) {
         addTestCase("compiled parameter and hashdecl defaults keep their source options", \defaults());
+        addTestCase("qcc refuses legacy defaults in an included source", \mixed());
         set_return_value(main());
     }
 
@@ -70,6 +71,49 @@ try { my $strict = <DefaultOptions::Strict>{}; } catch (my $ex) { printf("%s\n",
         file.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
         file.write(source);
         file.close();
+    }
+
+    mixed() {
+        TmpDir tmp("aot-mixed-options-");
+        string source = tmp.path + "/MixedOptions.qm";
+        string compiled = tmp.path + "/MixedOptions.qmod";
+        string consumer = tmp.path + "/consumer.q";
+        writeSource(tmp.path + "/legacy.qc", '%old-style
+%push-parse-options
+%no-negative-offsets
+%allow-bare-refs
+public namespace MixedOptions {
+    public any sub legacy(any v = values()[-1]) { return v; }
+}
+');
+        writeSource(source, '%modern
+module MixedOptions {
+    version = "1.0";
+    desc = "Mixed defaults";
+    author = "Qore";
+    license = "MIT";
+}
+public namespace MixedOptions {
+    list<auto> sub values() { return (1, 2, 3); }
+    public any sub last(any v = values()[-1]) { return v; }
+}
+%include legacy.qc
+%modern
+');
+        writeSource(consumer, '%requires MixedOptions
+printf("%y %y\n", MixedOptions::legacy(), MixedOptions::last());
+');
+        string cmd = "QORE_MODULE_DIR=" + shellQuote(tmp.path) + " " + shellQuote(qore_bin)
+            + " -b --exec-mode=ast " + shellQuote(consumer);
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd);
+        assertEq(0, r.rc, r.stderr);
+        assertEq("null 3\n", r.stdout);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        r = ExecModeHarness::run_command("QORE_LIBDIR=" + shellQuote(libqore_dir)
+            + " " + shellQuote(qcc_bin) + " --module --strip-source -o " + shellQuote(compiled) + " " + shellQuote(source));
+        assertNeq(0, r.rc);
+        assertRegex("legacy.qc.*requires the AST tier", r.stderr);
+        assertFalse(is_file(compiled));
     }
 
     defaults() {

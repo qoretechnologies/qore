@@ -11,6 +11,7 @@ class DefaultSourceOptionsTest inherits QUnit::Test {
     constructor() : QUnit::Test("DefaultSourceOptionsTest", "1.0", \ARGV) {
         addTestCase("parameter defaults", \parameters());
         addTestCase("hashdecl defaults", \members());
+        addTestCase("nested and throwing defaults restore the caller's options", \restoreOptions());
         set_return_value(main());
     }
 
@@ -25,6 +26,7 @@ auto sub takeFirst(auto v = shift x) { return v; }
 auto sub appendValue(auto v = (push x, 2)) { return v; }
 auto sub setLast(auto v = (l[-1] = 9)) { return l; }
 list<auto> sub values() { return (1, 2, 3); }
+auto sub nested(auto v = (legacyLast(), values()[-1])) { return v; }
 hashdecl H {
     auto r = values()[-2..-1];
     auto i = values()[-1];
@@ -33,7 +35,13 @@ hashdecl Strict { auto v = pop x; }
 auto sub makeStrict() { hash<Strict> h(); return h; }
 auto sub makeH() { hash<H> h(); return (h.r, h.i); }
 ", "modern");
-        p.parsePending("any sub call_takeLast() { return takeLast(); }
+        p.parsePending("any sub legacyLast(any v = values()[-1]) { return v; }
+any sub call_nested() { return nested(); }
+any sub afterError() {
+    try { takeLast(); } catch (hash ex) { return (ex.err, values()[-1]); }
+    return False;
+}
+any sub call_takeLast() { return takeLast(); }
 any sub call_takeFirst() { return takeFirst(); }
 any sub call_appendValue() { return appendValue(); }
 any sub call_setLast() { return setLast(); }
@@ -49,6 +57,12 @@ any sub call_makeStrict() { return makeStrict(); }", "legacy");
         assertThrows("SHIFT-ERROR", \p.callFunction(), ("call_takeFirst",));
         assertThrows("PUSH-ERROR", \p.callFunction(), ("call_appendValue",));
         assertEq((1, 2, 9), p.callFunction("call_setLast"));
+    }
+
+    restoreOptions() {
+        Program p = makeProgram();
+        assertEq((NOTHING, 3), p.callFunction("call_nested"));
+        assertEq(("POP-ERROR", NOTHING), p.callFunction("afterError"));
     }
 
     members() {

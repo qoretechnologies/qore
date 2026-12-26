@@ -68,9 +68,36 @@ static QoreHashNode* QoreReflectionClass_serializer(const QoreObject& self, cons
     return rv.release();
 }
 
+// Construction and deserialization resolve the same class name in the caller's Program.
+static QoreReflectionClass* lookup_reflection_class(const QoreStringNode* path, RuntimeConfig& runtime_cfg,
+        ExceptionSink* xsink) {
+    // the name is looked up as a C string, which would be cut at a NUL character and name another class
+    if (q_check_no_nul(path->c_str(), path->size(), "class name", "class names", "UNKNOWN-CLASS", xsink)) {
+        return nullptr;
+    }
+    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+
+    QoreProgram* lookup_pgm = get_reflection_lookup_program(runtime_cfg);
+    // the export boundary of a user module applies only to a lookup in another module's Program
+    ReflectionLookupCaller caller(lookup_pgm);
+    ReferenceHolder<QoreReflectionClass> cls(
+        new QoreReflectionClass(xsink, npath->c_str(), lookup_pgm, runtime_cfg.getLocation()), xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    // a declaration that a module does not export is not found by a caller its export boundary applies to
+    if (!caller.canSeeClass(lookup_pgm, cls->cls)) {
+        xsink->raiseException("UNKNOWN-CLASS", "cannot resolve class '%s'", npath->c_str());
+        return nullptr;
+    }
+    return cls.release();
+}
+
 static void QoreReflectionClass_deserializer(QoreObject& self, const QoreHashNode* sdata,
         QoreDeserializationContext& context, RuntimeConfig& runtime_cfg, ExceptionSink* xsink) {
-    (void)runtime_cfg;
     if (sdata) {
         QoreValue val = sdata->getKeyValue("cls");
         if (val) {
@@ -79,9 +106,8 @@ static void QoreReflectionClass_deserializer(QoreObject& self, const QoreHashNod
                     "expecting 'string'", val.getFullTypeName());
                 return;
             }
-            QoreStringValueHelper class_name(val);
-            ReferenceHolder<QoreReflectionClass> cls(new QoreReflectionClass(xsink,
-                class_name->c_str(), getProgram()), xsink);
+            ReferenceHolder<QoreReflectionClass> cls(lookup_reflection_class(val.get<const QoreStringNode>(),
+                runtime_cfg, xsink), xsink);
             if (*xsink) {
                 QoreValue exerr = xsink->getExceptionErr();
                 assert(exerr.getType() == NT_STRING);
@@ -492,29 +518,9 @@ Class cls("Thread::Mutex");
     @see forName()
  */
 Class::constructor(string path) {
-    // the name is looked up as a C string, which would be cut at a NUL character and name another class
-    if (q_check_no_nul(path->c_str(), path->size(), "class name", "class names", "UNKNOWN-CLASS", xsink)) {
-        return;
+    if (QoreReflectionClass* cls = lookup_reflection_class(path, runtime_cfg, xsink)) {
+        self->setPrivate(CID_CLASS, cls);
     }
-    TempEncodingHelper npath(path, QCS_DEFAULT, xsink);
-    if (*xsink) {
-        return;
-    }
-
-    QoreProgram* lookup_pgm = runtime_cfg.getProgram() ? runtime_cfg.getProgram() : getProgram();
-    // the export boundary of a user module applies only to a lookup in another module's Program
-    ReflectionLookupCaller caller(lookup_pgm);
-    ReferenceHolder<QoreReflectionClass> cls(
-        new QoreReflectionClass(xsink, npath->c_str(), lookup_pgm, runtime_cfg.getLocation()), xsink);
-    if (*xsink) {
-        return;
-    }
-    // a declaration that a module does not export is not found by a caller its export boundary applies to
-    if (!caller.canSeeClass(lookup_pgm, cls->cls)) {
-        xsink->raiseException("UNKNOWN-CLASS", "cannot resolve class '%s'", npath->c_str());
-        return;
-    }
-    self->setPrivate(CID_CLASS, cls.release());
 }
 
 //! returns the class's full namespace-justified path name

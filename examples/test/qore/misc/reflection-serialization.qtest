@@ -19,6 +19,10 @@ class ReflectionSerializationTest inherits QUnit::Test {
         Class restored = Serializable::deserialize(cls.serialize());
         assertEq(cls.getName(), restored.getName());
         assertEq(cls.getPathName(), restored.getPathName());
+
+        hash<SerializationInfo> info = Serializable::serializeToData(cls);
+        info._index."0"._class_data."Qore::Reflection::Class".cls = cls.getPathName() + chr(0) + "suffix";
+        assertThrows("DESERIALIZATION-ERROR", sub () { Serializable::deserialize(info); });
     }
 
     typeTest() {
