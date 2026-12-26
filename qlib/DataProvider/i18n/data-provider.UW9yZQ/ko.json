@@ -2780,8 +2780,8 @@
           "message": "부분 문자열을 반환합니다"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.desc": {
-          "source": "Returns a substring from a string",
-          "message": "문자열에서 부분 문자열을 반환합니다"
+          "source": "Returns a substring, or no value if any supplied argument has no value",
+          "message": "부분 문자열을 반환합니다. 제공된 인수 중 하나라도 값이 없으면 값을 반환하지 않습니다"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.arg.0.display_name": {
           "source": "String value",

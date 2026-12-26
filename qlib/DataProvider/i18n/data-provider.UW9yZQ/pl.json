@@ -2780,8 +2780,8 @@
           "message": "Zwraca podciąg"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.desc": {
-          "source": "Returns a substring from a string",
-          "message": "Zwraca podciąg z łańcucha znaków"
+          "source": "Returns a substring, or no value if any supplied argument has no value",
+          "message": "Zwraca podciąg albo brak wartości, jeśli którykolwiek z podanych argumentów nie ma wartości"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.arg.0.display_name": {
           "source": "String value",

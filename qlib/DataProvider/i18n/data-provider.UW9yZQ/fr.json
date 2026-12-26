@@ -2780,8 +2780,8 @@
           "message": "Retourne une sous-chaîne"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.desc": {
-          "source": "Returns a substring from a string",
-          "message": "Retourne une sous-chaîne à partir d'une chaîne"
+          "source": "Returns a substring, or no value if any supplied argument has no value",
+          "message": "Retourne une sous-chaîne, ou aucune valeur si l'un des arguments fournis n'a pas de valeur"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.arg.0.display_name": {
           "source": "String value",
