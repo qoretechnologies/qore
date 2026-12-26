@@ -10,6 +10,9 @@
 # the calls of each case with arguments of the declared type before the others, so that they run as native code
 const Rounds = 300;
 
+# the calls made by each case with a computed argument
+const Steps = 10;
+
 hashdecl Point {
     int x;
 }
@@ -33,6 +36,11 @@ string sub f_plain_list(list<auto> v) { return v.type(); }
 string sub f_plain_string(string v) { return v.type(); }
 string sub f_plain_int(int v) { return v.type(); }
 string sub f_soft(softint v) { return v.type(); }
+# the type and the value that the callee was given
+string sub f_value_int(int v) { return sprintf("%s:%y", v.type(), v); }
+string sub f_value_float(float v) { return sprintf("%s:%y", v.type(), v); }
+string sub f_value_ints(int v, int w) { return sprintf("%s:%y %s:%y", v.type(), v, w.type(), w); }
+string sub f_value_optional(*int v) { return sprintf("%s:%y", v.type(), v); }
 hash<auto> sub f_result(*hash<auto> v, auto w) { return {"type": v.type(), "w": w}; }
 
 string sub f_int_hash(int i, *hash<auto> v) { return v.type(); }
@@ -259,6 +267,7 @@ class Source {
     private:internal string own(*hash<auto> v) { return v.type(); }
     private:internal string own_plain(hash<auto> v) { return v.type(); }
     private:internal string own_int(*int v) { return v.type(); }
+    private:internal string own_value(int v) { return sprintf("%s:%y", v.type(), v); }
     private:internal string own_string(*string v) { return v.type(); }
     private:internal string own_default(*hash<auto> v = get_hash()) { return v.type(); }
     static string fixed(*hash<auto> v) { return v.type(); }
@@ -550,6 +559,71 @@ class Source {
                 r = 9;
                 return f_plain_int(i - 1);
             }
+            # sums, differences and products of numbers whose types are known, one of which surely has a value
+            case "known-computed-int": {
+                int a = 7;
+                int b = 2;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1);
+                    rv += " " + f_value_int(a - 1);
+                    rv += " " + f_value_int(1 - a);
+                    rv += " " + f_value_int(2 * a);
+                    rv += " " + f_value_int((a + 1) * b);
+                    rv += " " + f_value_int(a - (b * 2 + 1));
+                    rv += " " + f_value_int(-3 + a);
+                }
+                return rv;
+            }
+            case "known-computed-two": {
+                int a = 7;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_ints(a - 1, a * 2);
+                }
+                return rv;
+            }
+            case "known-computed-limits": {
+                int a = 9223372036854775807;
+                int b = -9223372036854775807 - 1;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_int(a + 1);
+                    rv += " " + f_value_int(b - 1);
+                    rv += " " + f_value_int(a * 2);
+                    rv += " " + f_value_int((a + 1) * 2);
+                }
+                return rv;
+            }
+            case "known-computed-float": {
+                float f = 2.5;
+                int a = 3;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_float(f + 1.5);
+                    rv += " " + f_value_float(f - 1.5);
+                    rv += " " + f_value_float(1.5 * f);
+                    rv += " " + f_value_float(a * 1.5);
+                    rv += " " + f_value_float((a + 0.5) * f);
+                }
+                return rv;
+            }
+            case "known-computed-optional": {
+                int a = 7;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = f_value_optional(a + 1) + " " + f_value_optional(a - 1);
+                }
+                return rv;
+            }
+            case "known-computed-method": {
+                int a = 7;
+                string rv;
+                for (int i = 0; i < Steps; ++i) {
+                    rv = own_value(a - 1) + " " + own_value(2 * a);
+                }
+                return rv;
+            }
             case "int-both-unassigned": return sum(1, 2) + " " + sum() + " " + difference() + " " + product();
             case "int-one-unassigned": {
                 int a;
@@ -658,7 +732,9 @@ const KnownCases = ("known-local", "known-plain-local", "known-literal", "bound-
     "bound-captured-variable", "bound-referenced-variable", "int-plus", "int-minus",
     "int-changed-by-reference", "int-both-unassigned", "int-one-unassigned", "int-bits-unassigned", "int-optional",
     "merged-concat", "merged-nested", "merged-size", "merged-value", "merged-forward",
-    "merged-member", "merged-element", "merged-out-of-range", "merged-given-to-call");
+    "merged-member", "merged-element", "merged-out-of-range", "merged-given-to-call",
+    "known-computed-int", "known-computed-two", "known-computed-limits", "known-computed-float",
+    "known-computed-optional", "known-computed-method");
 
 sub show(Given g, string name) {
     string result;
@@ -701,7 +777,8 @@ foreach string name in (KnownCases) {
     }
 %ifdef QoreDebug
     # the calls of a "known" case are made in a loop in it: 0 if they bind nothing, whatever the call of the case does
-    result += sprintf(" bound=%d", (dbg_aot_stack_bound_calls() - bound) / (Rounds * Rounds));
+    result += sprintf(" bound=%d", (dbg_aot_stack_bound_calls() - bound)
+        / (Rounds * (name =~ /^known-computed-/ ? Steps : Rounds)));
 %endif
     printf("%s=%s\n", name, result);
 }

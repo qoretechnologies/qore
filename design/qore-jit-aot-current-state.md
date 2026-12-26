@@ -449,14 +449,22 @@ call binds its arguments, which checks each value against its parameter.  Proven
   thread-local variable, a reference, or a variable declared `auto`, `hash<auto>`, `list<auto>` (also with `*`), whose
   parse-time type is narrowed to that of the value assigned last, or with the type parameter of a generic function or
   class
+- a sum, difference or product (`+`, `-`, `*`) whose operands are int or float literals or constants, proven local
+  variables declared `int` or `float`, or such expressions again (`qore_ir_get_proven_number_type()`), if one operand
+  is known to have a value, and for a float result one that is a float: `n - 1` and `2 * n + 1` are proven.  A variable
+  has no value before its first assignment and after `delete`, and two operands without a value give no value, so
+  `a + b` with two variables is not proven; nor is `1 + f` with a `float` variable, which is an int if `f` has no value;
+  `QORE_DISABLE_PROVEN_NUMBER_ARGUMENT`
 
 Every other expression is not proven, also when its value happens to have the type: the result of a call, a member, an
-element, an assignment, and an operator.  The result of a call is not proven even if the function has a declared return
-type, as the class of the object, the values of the arguments (which select an overload) and the version of the module
-that provides the function decide at run time which code runs.  A local variable with the declared type keeps such a
-value for the fast entry (`int next = i + 1;`).  The same function decides in the JIT and in qcc
+element, an assignment, and any other operator.  The result of a call is not proven even if the function has a declared
+return type, as the class of the object, the values of the arguments (which select an overload) and the version of the
+module that provides the function decide at run time which code runs.  A local variable with the declared type keeps such a
+value for the fast entry (`int next = a + b;`).  The same function decides in the JIT and in qcc
 (`lib/QoreIRToLLVM.cpp`) and in the stage of qcc that composes calls (`lib/QoreAOT.cpp`), as a call that the second
-stage composes must be one that the first one lowered without binding.
+stage composes must be one that the first one lowered without binding.  That stage also decides with it whether a
+function runs without a context of its own (`BatchCalleeInfo::context_independent_fast_entry`): each of its calls must
+then be proven, as no check at run time can take the binding path in such a function.
 
 `qore_ir_classify_local_stores()` decides after the lowering of a function which of its local variables are given only
 checked values (`LocalVar::storesChecked()`).  `qore_ir_get_local_store_kind()` lists the instructions whose stores

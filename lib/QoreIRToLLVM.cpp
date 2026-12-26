@@ -258,6 +258,70 @@ static bool qore_ir_is_non_overridable_method_target(const QoreClass* qc,
     return method_variant && method_variant->isNonOverridable();
 }
 
+static bool qore_ir_expr_type_is_proven(const QoreValue& v);
+
+//! Returns the type int or float if every value of an arithmetic expression is known to have it, else \c nullptr
+/** The expression is a literal or a constant, a local variable declared \c int or \c float whose type is proven
+    (qore_ir_expr_type_is_proven()), or the sum, difference or product of two such expressions.  The value types of the
+    operands decide the value type of the result, as in the evalImpl() functions of the three operators, and a variable
+    has no value before its first assignment and after \c delete:
+    - two ints, or an int and no value, give an int, also when the result overflows
+    - a float and an int, a float or no value give a float
+    - two operands without a value give no value, and an int and a \c float variable without a value give an int
+
+    So one operand must be known to have a value, and for a float result one that is a float.
+
+    @param v the expression
+    @param has_value set to true if the expression is known to have a value; valid only if a type is returned
+*/
+static const QoreTypeInfo* qore_ir_get_proven_number_type(const QoreValue& v, bool& has_value) {
+    switch (v.getType()) {
+        case NT_INT:
+            has_value = true;
+            return bigIntTypeInfo;
+        case NT_FLOAT:
+            has_value = true;
+            return floatTypeInfo;
+        default:
+            break;
+    }
+    const AbstractQoreNode* node = v.hasNode() ? v.getInternalNode() : nullptr;
+    if (!node) {
+        return nullptr;
+    }
+    if (const auto* var = dynamic_cast<const VarRefNode*>(node)) {
+        if (!qore_ir_expr_type_is_proven(v)) {
+            return nullptr;
+        }
+        const QoreTypeInfo* declared = var->ref.id->parseGetTypeInfoForInitialAssignment();
+        has_value = false;
+        return declared == bigIntTypeInfo || declared == floatTypeInfo ? declared : nullptr;
+    }
+    // no other operator: the type of the result of a division or a shift, for example, is not looked at here
+    if (!dynamic_cast<const QorePlusOperatorNode*>(node) && !dynamic_cast<const QoreMinusOperatorNode*>(node)
+            && !dynamic_cast<const QoreMultiplicationOperatorNode*>(node)) {
+        return nullptr;
+    }
+    const auto* op = static_cast<const QoreBinaryOperatorNode<>*>(node);
+    bool left_has_value;
+    const QoreTypeInfo* left = qore_ir_get_proven_number_type(op->getLeft(), left_has_value);
+    if (!left) {
+        return nullptr;
+    }
+    bool right_has_value;
+    const QoreTypeInfo* right = qore_ir_get_proven_number_type(op->getRight(), right_has_value);
+    if (!right) {
+        return nullptr;
+    }
+    const QoreTypeInfo* result = left == floatTypeInfo || right == floatTypeInfo ? floatTypeInfo : bigIntTypeInfo;
+    if (!(left == result && left_has_value) && !(right == result && right_has_value)) {
+        return nullptr;
+    }
+    has_value = true;
+    // the callers compare the parse-time type with the type of the parameter
+    return op->getTypeInfo() == result ? result : nullptr;
+}
+
 //! Returns true if the value of an expression is known to have the expression's parse-time type
 /** The parse-time type of an expression is not always a proof of the type of its value.  Only these are trusted:
     - a value: a scalar literal or a constant, whose value the generated code holds; not a list or hash expression with
@@ -266,6 +330,7 @@ static bool qore_ir_is_non_overridable_method_target(const QoreClass* qc,
       (qore_ir_classify_local_stores()); not the variable of a foreach statement or a catch block, one that a closure
       captures or that a reference is made to, a global or thread-local variable, or a variable declared \c auto,
       \c hash<auto>, \c list<auto> (also with \c *) or with the type parameter of a generic function or class
+    - a sum, difference or product of ints and floats that are proven themselves; see qore_ir_get_proven_number_type()
 
     The result of a call is not trusted: the class of the object, the values of the arguments and the version of the
     module that provides the code decide at run time which code runs.
@@ -277,6 +342,11 @@ static bool qore_ir_expr_type_is_proven(const QoreValue& v) {
     }
     if (node->is_value()) {
         return !node->needs_eval();
+    }
+    if (dynamic_cast<const QoreOperatorNode*>(node)) {
+        bool has_value;
+        return !QORE_ENV_IS_SET("QORE_DISABLE_PROVEN_NUMBER_ARGUMENT")
+            && qore_ir_get_proven_number_type(v, has_value);
     }
     const auto* var = dynamic_cast<const VarRefNode*>(node);
     if (!var || var->getType() != VT_LOCAL || !var->ref.id || !var->ref.id->hasKnownValueType()) {
@@ -576,6 +646,9 @@ static bool isFastMethodCallEligible(
 #include "qore/intern/ParseReferenceNode.h"
 #include "qore/intern/ObjectMethodReferenceNode.h"
 #include "qore/intern/QoreOperatorNode.h"
+#include "qore/intern/QorePlusOperatorNode.h"
+#include "qore/intern/QoreMinusOperatorNode.h"
+#include "qore/intern/QoreMultiplicationOperatorNode.h"
 #include "qore/intern/QorePseudoMethods.h"
 #include "qore/intern/QoreCastOperatorNode.h"
 #include "qore/intern/QoreInstanceOfOperatorNode.h"

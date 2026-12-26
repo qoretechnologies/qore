@@ -327,7 +327,7 @@ foreach string mode in ("ir", "tiered", "jit") {
 # the fast entries that each call took in the jit mode
 # each count includes the entry of the calling method, which the script calls through the object (qore#8154); the
 # others are the calls of the methods of the current object that took their fast entry: a call that needs binding (a
-# narrowed container, or an argument that is not a literal, a constant or a variable whose type every store checks), a
+# narrowed container, or an argument whose type is not proven, see design/qore-jit-aot-current-state.md), a
 # synchronized method, a method that reads self as a local or deletes the object, or whose closure captures a local,
 # takes none
 string expected_calls =
@@ -346,7 +346,7 @@ string expected_calls =
     "fast entries, closure reading a member: 2\n"
     "fast entries, closure capturing a local: 1\n"
     "fast entries, private member written by two calls: 3\n"
-    "fast entries, recursion: 2\n"
+    "fast entries, recursion: 102\n"
     "fast entries, recursion, the argument a variable: 102\n"
     "fast entries, runaway recursion: -\n"
     "fast entries, call after the object was deleted: 0\n";

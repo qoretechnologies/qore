@@ -1668,8 +1668,9 @@ foreach string function in (("guardedListIndex",
         "guardedPhiProjection",
         "guardedDirectPhiProjection",
         "guardedDirectFloatPhiProjection",
-        "dynamicListIndex",
-        "dynamicSignedZeroListIndex",
+        "repeatedMissingLocalProjection", "dynamicListIndex",
+        "dynamicSignedZeroListIndex", "missingHashProjection",
+        "dynamicHashKeyProjection", "repeatedDynamicHashKeyProjection",
         "dynamicDuplicateHashKeyProjection",
         "guardedDifferentIndexProjection",
         "guardedDifferentIndexBounds",
@@ -1719,7 +1720,9 @@ foreach string function in (("boxedIntMultiLocalProjection",
 }
 foreach string function in (("wrapperProjection",
         "wrapperConstantProjection", "wrapperBoxedProjection",
-        "wrapperListSize")) {
+        "wrapperListSize", "computedWrapperProjection",
+        "nestedComputedWrapperProjection",
+        "computedFloatWrapperProjection")) {
     if (!enabled_compile.regex(sprintf(
             "IR-OPT-AOT-EFFECTS: %s[^:]*:.*aggregate-projections=1",
             function))) {
@@ -1755,15 +1758,13 @@ foreach string function in (("hashSizeProjection", "hashEmptyProjection",
     }
 }
 # the type of an argument that is the result of a call, an assignment, a comparison or an int or float operator is not
-# proven when the code is compiled, so the call binds the argument, which checks it
+# proven when the code is compiled (except a sum, difference or product of numbers that are proven), so the call is not
+# merged with the use of its result
 foreach string function in (("sideEffectProjection", "singleLocalProjection",
         "boxedIntLocalProjection", "phiSideEffectProjection", "outOfRangeProjectionSideEffects",
         "guardedSideEffectOrder", "guardedDifferentIndexSideEffectOrder",
         "nestedSideEffectProjection", "aggregateConsumerSideEffects",
-        "computedFloatWrapperProjection", "conditionalComputedSideEffectOrder",
-        "dynamicHashKeyProjection", "repeatedDynamicHashKeyProjection", "missingHashProjection",
-        "repeatedMissingLocalProjection", "computedWrapperProjection",
-        "nestedComputedWrapperProjection", "nonNestedComputedProjection",
+        "conditionalComputedSideEffectOrder", "nonNestedComputedProjection",
         "nestedNativeProjection", "deepNestedProjection", "nestedBoxedProjection",
         "nestedLocalProjection", "nestedPhiProjection", "boxedTemporaryProjection")) {
     if (!enabled_compile.regex(sprintf(
@@ -1888,11 +1889,17 @@ if (row_line.find("\"aggregate_return_kind\": 2") == -1
         || word_wrapper_line.find("\"aggregate_return_kind\": 1") == -1
         || word_wrapper_line.find("\"aggregate_return_value_params\": [1, 0]") == -1
         || computed_wrapper_line.find(
-            "\"aggregate_return_kind\": 0") == -1
+            "\"aggregate_return_value_kinds\": [5, 0, 0]") == -1
+        || computed_wrapper_line.find(
+            "\"aggregate_return_value_ints\": [7, 0, 0]") == -1
         || nested_computed_wrapper_line.find(
-            "\"aggregate_return_kind\": 0") == -1
+            "\"aggregate_return_value_kinds\": [5]") == -1
+        || nested_computed_wrapper_line.find(
+            "\"aggregate_return_value_ints\": [10]") == -1
         || computed_float_wrapper_line.find(
-            "\"aggregate_return_kind\": 0") == -1
+            "\"aggregate_return_value_kinds\": [6, 0]") == -1
+        || computed_float_wrapper_line.find(
+            "\"aggregate_return_value_floats\": [0.25, 0]") == -1
         || empty_values_line.find("\"aggregate_return_kind\": 1") == -1
         || empty_values_line.find("\"aggregate_return_value_params\": []") == -1
         || empty_row_line.find("\"aggregate_return_kind\": 2") == -1

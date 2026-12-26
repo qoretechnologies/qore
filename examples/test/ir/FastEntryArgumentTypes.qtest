@@ -16,8 +16,9 @@
     known only when the call is made (the results of methods, of code references and of members), and prints the type
     that the callee was given or the error of the call.  These calls have the same results in every mode and compiled.
 
-    The calls whose arguments have types that are known when the code is compiled take the fast entry: in debug builds,
-    the fixture prints the number of calls that bound parameters on the stack (dbg_aot_stack_bound_calls()).
+    The calls whose arguments have types that are known when the code is compiled take the fast entry, also with sums,
+    differences and products of numbers such as n - 1: in debug builds, the fixture prints the number of calls that
+    bound parameters on the stack (dbg_aot_stack_bound_calls()).
 */
 class FastEntryArgumentTypesTest inherits QUnit::Test {
     public {
@@ -99,7 +100,7 @@ class FastEntryArgumentTypesTest inherits QUnit::Test {
             assertEq("RUNTIME-OVERLOAD-ERROR", r."overload-function string");
         }
         # every case with the declared type and five values, and the cases of the other list
-        assertEq((Option::HAVE_LIBRARY_DEBUGGING ? 68 : 73) * 6 + 22, r.size());
+        assertEq((Option::HAVE_LIBRARY_DEBUGGING ? 68 : 73) * 6 + 28, r.size());
     }
 
     private resultsTest() {

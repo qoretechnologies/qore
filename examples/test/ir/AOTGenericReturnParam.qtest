@@ -168,24 +168,12 @@ if (!is_file(enabled_path) || !is_file(disabled_path)) {
     test_exit(2);
 }
 
-foreach string function in (("functionLoop", "inferredFunctionLoop", "preIncrementLoop",
+foreach string function in (("functionLoop", "inferredFunctionLoop", "staticLoop", "preIncrementLoop",
         "plusEqualsLoop", "postDecrementLoop")) {
     if (!enabled_compile.regex(sprintf(
             "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.*boxed-return-calls=[1-9]",
             function))) {
         printf("missing generic return-parameter fold for %s:\n%s",
-            function, enabled_compile);
-        test_exit(2);
-    }
-}
-# the type of an argument that is an int operator is not proven when the
-# code is compiled, so the call binds the argument, which checks it
-foreach string function in (("staticLoop",)) {
-    if (!enabled_compile.regex(sprintf("IR-OPT-AOT: [^\\n]*%s[^\\n]*: loops=1", function))
-            || enabled_compile.regex(sprintf(
-            "IR-OPT-AOT-EFFECTS: [^\\n]*%s[^\\n]*:.*boxed-return-calls=[1-9]",
-            function))) {
-        printf("unexpected generic return-parameter fold for %s:\n%s",
             function, enabled_compile);
         test_exit(2);
     }
