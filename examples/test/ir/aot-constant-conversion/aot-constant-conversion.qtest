@@ -79,11 +79,12 @@ module: [{x: 7, y: 2}, {x: 7, y: 3}], hash<Item>, items: 1, members: 2
         qcc_bin = TestInterpreter::qcc_compiler();
 
         foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
             addTestCase("script " + mode, sub () {
-                testInterpreted(mode);
+                testInterpreted(execution_mode);
             });
             addTestCase("module " + mode, sub () {
-                testModule(mode, dir);
+                testModule(execution_mode, dir);
             });
         }
         addTestCase("compiled script", \testCompiledScript());

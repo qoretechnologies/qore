@@ -73,9 +73,10 @@ later parse, rounds: 200
         module_script = get_script_dir() + "/constant-init-module.q";
 
         foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
             addTestCase(mode, sub () {
-                check(mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, mode, script));
-                checkModule(mode, get_script_dir() + "/ConstantInitClass.qm");
+                check(execution_mode, sprintf("%s -b --exec-mode=%s %s", qore_bin, execution_mode, script));
+                checkModule(execution_mode, get_script_dir() + "/ConstantInitClass.qm");
             });
         }
         addTestCase("compiled", \testAot());
