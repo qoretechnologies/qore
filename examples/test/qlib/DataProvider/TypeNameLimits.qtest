@@ -28,6 +28,9 @@ public class TypeNameLimitsTest inherits QUnit::Test {
         #! the longest name of a union, in bytes
         const UnionNameSize = 16384;
 
+        #! the longest name of a type that has the name of another type in its name, in bytes
+        const CompositeNameSize = 20480;
+
         #! the most alternatives of a union that is given as text
         const TextAlternatives = 128;
 
@@ -40,6 +43,7 @@ public class TypeNameLimitsTest inherits QUnit::Test {
         addTestCase("nesting of a type name", \nestingTest());
         addTestCase("nesting of soft lists", \softListTest());
         addTestCase("length of the name of a union", \unionNameTest());
+        addTestCase("types with the long name of a union in their name", \longElementNameTest());
         addTestCase("descriptions restored one after the other", \storedTest());
         addTestCase("alternatives of a union", \splitTest());
         addTestCase("nesting of a description", \descriptionTest());
@@ -183,6 +187,77 @@ public class TypeNameLimitsTest inherits QUnit::Test {
             } else {
                 assertThrows("UNKNOWN-TYPE", "at most 16384 bytes", \AbstractDataProviderType::getFromGraph(), graph);
             }
+        }
+    }
+
+    #! A type that refers to a union has the name of the union in its name, which is not read when it is restored
+    private longElementNameTest() {
+        # a short name, one above the limit of a text, and the longest name of a union
+        foreach int size in ((50, 5000, UnionNameSize)) {
+            AbstractDataProviderType u = new QoreUnionDataType((AbstractDataProviderType::get("int"), named(size - 4)));
+            assertEq(size, u.getName().size());
+            HashDataType other();
+            other.setDefaultOtherFieldType(u);
+            HashDataType named_other(AutoHashType, strmul("o", size));
+            named_other.setDefaultOtherFieldType(u);
+            hash<string, AbstractDataProviderType> types = {
+                "list": new ListDataType(u),
+                "optional list": new ListDataType(u, True),
+                "soft list": new SoftListDataType(u),
+                "optional soft list": new SoftListDataType(u, True),
+                "list of lists": new ListDataType(new ListDataType(u)),
+                "field": new HashDataType("H", {"f": new QoreDataField("f", "f", new ListDataType(u))}),
+                "other fields": other,
+                "named other fields": named_other,
+            };
+            foreach hash<auto> i in (types.pairIterator()) {
+                foreach AbstractDataProviderType t in ((AbstractDataProviderType::get(i.value.getInfo()),
+                    AbstractDataProviderType::getFromGraph(i.value.getInfoGraph()))) {
+                    string label = sprintf("%s, %d bytes", i.key, size);
+                    assertEq(i.value.getName(), t.getName(), label);
+                    assertEq(i.value.className(), t.className(), label);
+                    foreach auto value in ((1, "a", (1,), ({"a": 1},), ((1,),), ("a",), {"f": (1,)}, {"f": 1},
+                        {"f": "a"}, NOTHING)) {
+                        assertEq(accepted(i.value, value), accepted(t, value), sprintf("%s: %y", label, value));
+                    }
+                }
+            }
+        }
+
+        # a type that is registered is found by its path, and the name is not read
+        string path = "/test/type-name-limits/registered";
+        HashDataType registered("registered");
+        DataProvider::getTypeCache().registerType(path, registered);
+        on_exit DataProvider::getTypeCache().removeType(path);
+        hash<DataTypeInfo> info = <DataTypeInfo>{"name": strmul("n", 5000), "path": path, "base_type": "hash"};
+        assertTrue(AbstractDataProviderType::get(info) == registered);
+
+        # the name of a list with a described element type, and of a hash with described other fields, has a limit
+        HashDataType others("h");
+        others.setDefaultOtherFieldType(AbstractDataProviderType::get("int"));
+        foreach hash<DataTypeInfo> i in ((new ListDataType(StringType).getInfo(),
+            new SoftListDataType(StringType).getInfo(), others.getInfo())) {
+            remove i.path;
+            i.unique_key = "";
+            i.name = strmul("n", CompositeNameSize);
+            assertEq(i.name, AbstractDataProviderType::get(i).getName());
+            i.name += "n";
+            assertThrows("UNKNOWN-TYPE", "at most 20480 bytes", \AbstractDataProviderType::get(), i);
+        }
+
+        # a name that is the only description of the type is read
+        foreach string base in (("hash", "list", "string")) {
+            info = <DataTypeInfo>{"name": strmul("n", 5000), "base_type": base, "mandatory": True};
+            assertThrows("UNKNOWN-TYPE", "too long", \AbstractDataProviderType::get(), info);
+        }
+    }
+
+    #! Returns the value that the type returns for a value, or the error
+    private static auto accepted(AbstractDataProviderType t, auto value) {
+        try {
+            return {"value": t.acceptsValue(value)};
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
         }
     }
 

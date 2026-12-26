@@ -2286,7 +2286,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @return the type registered with the description's \c path in this process, if any, otherwise a type
         restored from the structure in the description
 
-        @throw UNKNOWN-TYPE the name of a type without alternatives and fields has more than 4096 bytes
+        @throw UNKNOWN-TYPE the name of a type that only its name describes (without alternatives, fields, an element
+        type or a type of other fields) has more than 4096 bytes, or the name of a list with a described element type
+        or of a hash type with a described type of other fields has more than 20480 bytes
         @throw TYPE-ARG-ERROR the description has a \c path that is not registered in this process, and no name or
         base type to restore the type from, or it refers to a type graph that it is not part of, or it is nested in
         more than 256 levels
@@ -2449,11 +2451,6 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     private static AbstractDataProviderType getFromInfo(hash<DataTypeInfo> info, *string key, reference<bool> shared,
             reference<bool> done) {
-        # the name of a union is made of the names of its alternatives, and the name of a type with fields is any text;
-        # neither is read as the name of a Qore type
-        if (info.name && !info.union_types && !info.fields) {
-            Priv::check_type_text(info.name);
-        }
         if (info.path) {
             # the path identifies the type registered in this process, which keeps the custom behavior of the
             # original type's class; a path registered only where its app is loaded is not known here, and the type
@@ -2499,9 +2496,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             return rv;
         }
         # a hash type is restored by its name and description when the name is not a Qore type, even if it has no
-        # fields
-        if (info.fields || (info.base_type == "hash" && (!AbstractDataProviderType::isQoreTypeName(info.name)
-                || info.default_field_type_info))) {
+        # fields; the name is only read as the name of a Qore type if nothing else describes the type
+        if (!info.fields && info.base_type == "hash" && info.default_field_type_info) {
+            Priv::check_composite_name(info.name);
+        }
+        if (info.fields || (info.base_type == "hash" && (info.default_field_type_info
+                || !AbstractDataProviderType::isQoreTypeName(info.name)))) {
             hash<string, AbstractDataField> no_fields = {};
             HashDataType rv(info.mandatory ? AutoHashType : AutoHashOrNothingType, info.name, no_fields,
                 info.options, info.tags, info.default_value, attr ? cast<hash<NameDescInfo>>(attr) : NOTHING);
@@ -2526,14 +2526,18 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             return rv;
         }
         if ((info.base_type == "list" || info.name =~ /^.?list</) && info.element_type) {
+            # the name of a list is made of the name of its element type and is not read, except below
+            Priv::check_composite_name(info.name);
             *hash<NameDescInfo> name_desc = attr ? cast<hash<NameDescInfo>>(attr) : NOTHING;
             # like a soft scalar type, a soft list converts a single element to a list, so restoring it as a plain
             # list would reject values the original type accepts; a description written by an earlier version only
             # says so with the type's name
             bool soft = exists info.soft_list ? info.soft_list : (info.name =~ /^\*?softlist</);
             # a mandatory soft list type that accepts no value is a Qore soft list type, which converts no value to an
-            # empty list; it is restored as get(Type) returns it
+            # empty list; it is restored as get(Type) returns it.  A name that is too long to be read is not an error,
+            # as the element type is described: the list is restored from it, and then it does not accept no value
             if (soft && info.mandatory && inlist("nothing", info.types_accepted)
+                    && info.name.size() <= Priv::MaxTypeTextSize
                     && AbstractDataProviderType::isQoreTypeName(info.name)) {
                 AbstractDataProviderType rv = Priv::get_data_type(new Type(info.name), info.options,
                     info.tags, info.default_value, name_desc);
@@ -2564,6 +2568,10 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             }
             rv.updateElementType(Priv::get_data_type(info.element_type), True);
             return rv;
+        }
+        # from here on, the name is read as the name of a Qore type
+        if (info.name) {
+            Priv::check_type_text(info.name);
         }
         *Type t = DataTypeMap{info.name};
         # the map has aliases (e.g. "any" for "auto"); the type named by the description is restored under that name
@@ -2690,12 +2698,15 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         @return @ref True if @a name is a Qore type name
 
+        @throw UNKNOWN-TYPE the name has more than 4096 bytes
+
         @since DataProvider 3.8
     */
     private static bool isQoreTypeName(string name) {
         if (DataTypeMap{name}) {
             return True;
         }
+        Priv::check_type_text(name);
         try {
             Type t(name);
             return True;
@@ -2927,6 +2938,20 @@ sub check_type_text(string typename) {
 */
 const int MaxUnionNameSize = 16384;
 
+#! The longest name of a list with a described element type or of a hash type with described other fields, in bytes
+/** Such a name is made of the name of the other type; it can have the longest name of a union in it, and 16 bytes for
+    each level of descriptions around it, such as <tt>*softlist\<...\></tt>
+*/
+const int MaxCompositeNameSize = MaxUnionNameSize + 16 * MaxDescriptionLevels;
+
+#! Raises an exception if the name of a type that is made of the name of another type is too long
+sub check_composite_name(*string name) {
+    if (name.size() > MaxCompositeNameSize) {
+        throw "UNKNOWN-TYPE", sprintf("the name of type %y is too long; it can have at most %d bytes",
+            get_type_text_shown(name), MaxCompositeNameSize);
+    }
+}
+
 #! Returns the name of a union with the given names of its alternatives
 string sub join_type_names(list<string> names) {
     # the size is known before the names are joined
@@ -3107,10 +3132,9 @@ bool sub open_examples() {
 
 #! An entry in the soft type conversion memo
 hashdecl SoftTypeMemoInfo {
-    #! The source type, retained so that no other type can take its identity while the memo is live
-    /** The engine's identity of an object (get_object_unique_hash()) is based on its address, so a source type released
-        during the conversion could otherwise be replaced at the same address by an unrelated type, which would
-        then be given the first type's soft type.  Holding a reference here keeps the address unavailable.
+    #! The source type
+    /** The memo is keyed by the engine's identity of this object (get_object_unique_hash()), which is never used again
+        for another object, also after the object has been released
     */
     AbstractDataProviderType src;
 
