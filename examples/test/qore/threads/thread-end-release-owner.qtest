@@ -63,8 +63,9 @@ class ThreadEndReleaseOwnerTest inherits QUnit::Test {
             # spend the host's own passes, nor may two sandboxes through one host draw from each other (9751 pt 3)
             "two-sandbox-host-share": (GovernedRefused, GovernedRefused, "+host resource set", "+host cleanup ran"),
             # twelve sandboxes in sequence in one release at a THREAD END (where the new-owner ceiling exists, unlike
-            # the RB_LOOP of throw_thread_resource_exceptions()), each renewing 100 passes through the host: the twelve
-            # pairs are twelve distinct owners, each a new owner only once, so they advance the ceiling (1024) by at
+            # the RB_LOOP of throw_thread_resource_exceptions()), each on its own mark so the marks release one after
+            # another, each renewing ~100 passes through the host -- ~1200 passes in sequence, past the ceiling (1024):
+            # the twelve pairs are twelve distinct owners, each a new owner only once, so they advance the ceiling by at
             # most twelve -- far below it -- and the main's one-shot resource set last still succeeds.  A legal
             # teardown of a fixed set of reused sandboxes is not cut short by the ceiling (qore#9751, invariant 2)
             "twelve-sandbox-ceiling": (map GovernedRefused, xrange(12)) + ("+host resource set",

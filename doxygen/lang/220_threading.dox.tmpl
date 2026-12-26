@@ -405,13 +405,15 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     because another has.  A first entry that a sandbox's code causes is counted for that sandbox, so a sandbox cannot
     spend another owner's passes; a first entry into a %Program that no sandbox governs is counted for that %Program, so
     the destructor of its object runs when host code releases it.  The destructor of an object of a %Program without a
-    @ref Qore::SandboxManager "SandboxManager" runs also when the code of a %Program with one releases the object; what
+    @ref Qore::SandboxManager "SandboxManager" runs also when the code of a %Program with one releases the object, for
+    256 passes of first entries of that sandbox; what
     it stores then is counted for the pair of that sandbox and the host %Program, bounded on its own, so that the
     sandbox cannot spend the host's passes and two sandboxes acting through one host never draw from each other.  A
     release is bounded all the same by the ceiling of 1024 passes that introduce a new owner, governed or not: after
-    it, a further new owner's stores are refused and the destructor whose first store would be a new owner's is skipped
-    (its object is freed without it), so that even a release which mints a fresh sandbox in each pass ends.  The
-    values that exist are always released.
+    it, a further new owner's first store is refused -- a refused first entry into a %Program skips the destructor whose
+    call would have entered it (its object is freed without it), while a refused save is dropped and a refused thread
+    resource raises, and the destructor runs on -- so that even a release which mints a fresh sandbox in each pass ends.
+    The values that exist are always released.
 
     At the end of a thread, its thread-local data is there while the cleanup routines run, also for the resources that
     they set.  When the code of a %Program has stored new values in the last pass in which it can, the thread-local data

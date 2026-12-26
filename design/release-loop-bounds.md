@@ -12,14 +12,15 @@ values stored during it are left for the next pass. A bound refuses new stores o
 many passes. The values that exist are always released.
 
 The regular stores (saved values and thread resources) of one owner are refused after 100 passes of a release, and its
-first entries into Programs after 256 passes of its own, counted apart. The code that a sandbox governs is bounded by
-these per-owner caps alone. The owners that no sandbox governs (host code) are bounded, beyond their per-owner caps, by
-a ceiling of 1024 passes counted over the passes that host owners drive: the host can make a fresh Program in each
-pass, a new owner that the per-owner caps never reach, so the ceiling ends the release of a thread, a pool worker's
-clear or a Program's deletion that the host drives that far; a sandbox's passes do not count against it, so the legal
-teardown of any number of sandboxes takes passes from no host owner and from no other sandbox. A save of thread-local
-data that a bound refuses is dropped silently (no exception); a refused thread resource or a refused first entry into a
-Program raises an exception.
+first entries into Programs after 256 passes of its own, counted apart. Beyond these per-owner caps, all owners are
+bounded by a ceiling of 1024 passes counted over the passes that introduce a new owner (a key not yet seen in the
+release), governed or not: the host can make a fresh Program in each pass, and governed code a fresh Program with a
+fresh SandboxManager, a new owner each time that the per-owner caps never reach, so the ceiling ends the release of a
+thread, a pool worker's clear or a Program's deletion that mints new owners that far. An owner already counted keeps
+its own per-owner caps and is never refused by the ceiling, so the legal teardown of a fixed set of owners (any number
+of sandboxes reused across their passes) takes passes from no other owner and is never cut short. A save of
+thread-local data that a bound refuses is dropped silently (no exception); a refused thread resource or a refused first
+entry into a Program raises an exception.
 
 ## The bound
 
@@ -35,12 +36,14 @@ Program raises an exception.
     refused more; its first entries into Programs are counted apart and refused after `FIRST_ENTRY_PASSES` (256) passes
     of its own (a first entry gives a Program's data once and releases it, so an owner that enters many Programs runs on
     past the per-owner cap of its regular stores);
-  - the owners that no sandbox governs (host code) are refused, beyond their per-owner caps, once the passes that host
-    owners drive reach `RELEASE_PASS_CEILING` (1024), counted once per pass however many host owners store in it: the
-    host can make a fresh Program in each pass, a new owner that the per-owner caps never reach, so the ceiling is the
-    one bound that ends such a release. The code that a sandbox governs counts neither for this ceiling nor against
-    another owner: its passes count only for its own per-owner caps, so the legal teardown of any number of sandboxes
-    takes passes from no host owner and from no other sandbox. The ceiling applies only to a loop owner
+  - all owners are refused, beyond their per-owner caps, once the passes that introduce a new owner reach
+    `RELEASE_PASS_CEILING` (1024), counted once per pass in which an owner not yet seen in the bound (governed or not)
+    first appears, however many new owners appear in it: the host can make a fresh Program in each pass, and governed
+    code a fresh Program with a fresh SandboxManager, a new owner each time that the per-owner caps never reach, so the
+    ceiling is the one bound that ends such a release. An owner already counted keeps its own per-owner caps and counts
+    for neither the ceiling nor another owner: its further passes count only for its own per-owner caps, so the legal
+    teardown of a fixed set of owners (any number of sandboxes reused across their passes) takes passes from no other
+    owner and is never cut short. The ceiling applies only to a loop owner
     (`kind != RB_LOOP`), not to a cleanup that a Program calls, whose code runs as long as the Program's and cannot make
     another Program's release fail.
   - Every bound counts, so that a loop whose passes store their values in a nested loop (a destructor that deletes a
