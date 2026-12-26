@@ -2,7 +2,7 @@
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 
-**Status:** Accepted on 2026-12-26 for Qore 3.1; not implemented. A prototype was run. Section 9 has the decisions.
+**Status:** Accepted on 2026-12-26 for Qore 3.1 (qore#10167); not implemented. A prototype was run. Section 9 has the decisions.
 
 **Reviews:** two independent reviews of draft 1, both "agree with changes"; both reviewers agree with draft 2.
 
