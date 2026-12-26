@@ -66,9 +66,9 @@ class EndedObservable inherits HttpClientStreamingIo::SseObservable {
             : SseObservable(mgr, "http://127.0.0.1:1", "GET", "/", NOTHING, NOTHING, {"idle_timeout": 0}) {
     }
 
-    private notifierDone() {
+    private notifierDone(int id) {
         on_exit ended.dec();
-        SseObservable::notifierDone();
+        SseObservable::notifierDone(id);
     }
 }
 
