@@ -1129,7 +1129,10 @@ public class LeftByModule {
 }
 public sub leave(string label) { LeftByModule left(label); }
 class LeavesOnRelease {
-    destructor() { leave(\"static variable\"); }
+    destructor() {
+        printf(\"data\\n\");
+        leave(\"static variable\");
+    }
 }
 class ModuleData {
     public { static LeavesOnRelease data(); }
@@ -1147,7 +1150,7 @@ printf(\"end\\n\");
             TestInterpreter::quoted_child_interpreter_options(get_script_path()), ENV.QORE_MODULE_DIR ?? qlib_dir,
             script, tmp.path + "/del.out", tmp.path + "/del.err");
         assertEq(0, r.rc, "stderr: " + r.stderr);
-        assertEq("end\ndel\nreleased: del\nreleased: static variable\n", r.stdout);
+        assertEq("end\ndel\nreleased: del\ndata\nreleased: static variable\n", r.stdout);
     }
 
     threadEndTest() {

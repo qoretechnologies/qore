@@ -9941,10 +9941,9 @@ void QoreModuleManager::orderModulesDependentsFirst(std::vector<std::string>& na
     }
 }
 
-// deletes only user modules
 //! Releases the scoped values and the resources that module code has left in the main thread during the module cleanup
-/** While the Programs of all modules exist, as their destructors need them; with the same bound as the release at the
-    start of the library cleanup (see qore_cleanup())
+/** While the Programs of all modules exist, as their destructors need them; with a bound of the same kind as the
+    release at the start of the library cleanup (see qore_cleanup())
 */
 static void release_values_left_by_modules() {
     ExceptionSink xsink;
@@ -9953,6 +9952,7 @@ static void release_values_left_by_modules() {
     qore_release_main_thread_values(&xsink);
 }
 
+// deletes only user modules
 void QoreModuleManager::delUser() {
     //md_map.show("md_map");
     //rmd_map.show("rmd_map");
