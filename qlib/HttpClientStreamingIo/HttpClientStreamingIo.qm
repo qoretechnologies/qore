@@ -58,6 +58,7 @@ module HttpClientStreamingIo {
     @subsection httpclientstreamingio_v1_5 HttpClientStreamingIo v1.5
     - the request of an @ref HttpClientStreamingIo::SseObservable "SseObservable" is ended if its start fails after it
       was sent
+    - an observer can start the stream again in the closed event: the end of a start does not touch the next one
 
     @subsection httpclientstreamingio_v1_4 HttpClientStreamingIo v1.4
     - the cleanup of an event stream also runs completely in a cancelled thread

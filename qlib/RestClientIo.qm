@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.20";
+    version = "1.21";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,10 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_21 Version 1.21
+    - the startup operation of an event stream gives the number of its start to the observable, so that it does not
+      touch a later start
 
     @subsection restclientio_v1_20 Version 1.20
     - harmless fields of an error that an application returned in a response body, such as \c auth_state, keep their
@@ -10505,6 +10509,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
     private {
         RestClientIo rcio;
         HttpClientStreamingIo::SseObservable observable;
+        #! The number of the start of the observable: the operation does not touch a later start
+        int start_id;
         string method;
         string path;
         auto body;
@@ -10597,6 +10603,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             }
             started = True;
         }
+        start_id = observable.getStartId();
         starter = RestClientIoCookieAccess::getStarter(rcio, makers, self);
         HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, sub () { startStep(); });
     }
@@ -11002,8 +11009,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         clearPendingStream();
         goal_reached = True;
         state = SPS_COMPLETE;
-        observable.activateStartedStream(started_stream, sse_queue,
-            stream_notifier);
+        observable.activateStartedStream(started_stream, sse_queue, stream_notifier, start_id);
     }
 
     private *data getInitialBody(auto item) {
@@ -11085,7 +11091,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         });
         # the observers are called without the lock
         if (!ended) {
-            observable.startupFailed(ex);
+            observable.startupFailed(ex, start_id);
         }
     }
 
