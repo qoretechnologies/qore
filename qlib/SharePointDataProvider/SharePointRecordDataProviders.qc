@@ -82,6 +82,12 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
         const ProviderSummaryInfo = cast<hash<DataProviderSummaryInfo>>(ProviderInfo{
             AbstractDataProvider::DataProviderSummaryInfoKeys
         });
+
+        #! The known keys of a SharePoint \c hyperlinkOrPicture column
+        const HyperlinkFields = {
+            "Url": True,
+            "Description": True,
+        };
     }
 
     private {
@@ -93,6 +99,9 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
 
         #! The list backing this table
         string list_id;
+
+        #! Cached record fields populated by getRecordTypeImpl()
+        *hash<string, AbstractDataField> cached_record_fields;
     }
 
     #! Creates the object for a single list
@@ -122,8 +131,9 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
     #! Returns the record type: the list's own columns plus the metadata Graph maintains
     private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
         HashDataType t("SharePointRecord-" + table_name);
-        t.addQoreFields(ItemMetadataFields + getListColumnFields(getListOptions()));
-        return t.getFields();
+        t.addQoreFields(getListColumnFields(getListOptions()) + ItemMetadataFields);
+        cached_record_fields = t.getFields();
+        return cached_record_fields;
     }
 
     #! Returns an iterator over the records matching the given condition
@@ -147,7 +157,7 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
                 try {
                     hash<auto> item = doRestCommand("GET", getListBasePath(getListOptions()) + "/items/"
                         + item_id + "?$expand=fields").body;
-                    rv += SharePointRecordTableDataProvider::flattenItem(item);
+                    rv += SharePointRecordTableDataProvider::flattenItem(item, getColumns());
                 } catch (hash<ExceptionInfo> ex) {
                     if (!SharePointRecordTableDataProvider::isNotFound(ex)) {
                         rethrow;
@@ -169,12 +179,18 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
                 ? search_options.offset + search_options.limit
                 : search_options.limit;
         }
-        list<hash<auto>> items = map SharePointRecordTableDataProvider::flattenItem($1),
+        hash<string, AbstractDataField> columns = getColumns();
+        list<hash<auto>> items = map SharePointRecordTableDataProvider::flattenItem($1, columns),
             getAllPages(path, page_limit, NonIndexedQueryHeaders);
 
         # when the condition could not be turned into a $filter the framework evaluates it here
         return new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(items),
             local_filter ? where_cond : NOTHING, search_options);
+    }
+
+    #! Returns the fields of the records; the columns of the list are read if they are not known yet
+    private hash<string, AbstractDataField> getColumns() {
+        return cached_record_fields ?? getRecordTypeImpl();
     }
 
     #! Creates a list item from the given record
@@ -183,17 +199,46 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
             "fields": SharePointListItemWriteDataProviderBase::getWritableFields(rec),
         };
         hash<auto> item = doRestCommand("POST", getListBasePath(getListOptions()) + "/items", body).body;
-        return SharePointRecordTableDataProvider::flattenItem(item);
+        return SharePointRecordTableDataProvider::flattenItem(item, getColumns());
+    }
+
+    #! Checks the condition of an update or a delete and resolves its template references
+    /** The columns of the list are read if they are not known yet, but no item is.
+
+        @param where_cond the condition
+        @param search_options the search options
+
+        @return the prepared condition, or @ref nothing if there is no condition
+
+        @throw WHERE-ERROR the condition cannot be evaluated (see
+        @ref DataProvider::DataProviderCondition::prepare() "DataProviderCondition::prepare()"), or it has a key that
+        a hyperlink column does not have
+    */
+    private *DataProviderCondition prepareCondition(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (!where_cond) {
+            return;
+        }
+        *DataProviderCondition cond = DataProviderCondition::prepare(where_cond, getColumns(),
+            search_options.template_context);
+        foreach hash<DataProviderConditionTerm> term in (cond ? cond.getComparisons() : ()) {
+            # hyperlink columns are the only ones with nested values, and their type does not declare the keys
+            if (term.path.size() > 1 && (term.path.size() > 2 || !HyperlinkFields{term.path[1]})) {
+                throw "WHERE-ERROR", sprintf("field %y is not a key of column %y in SharePoint list %y; known keys: %y",
+                    term.field, term.path[0], table_name, keys HyperlinkFields);
+            }
+        }
+        return cond;
     }
 
     #! Updates every list item matching the given condition
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        *DataProviderCondition cond = prepareCondition(where_cond, search_options);
         hash<auto> body = SharePointListItemWriteDataProviderBase::getWritableFields(set);
         if (!body) {
             return 0;
         }
         int count = 0;
-        foreach string id in (getMatchingIds(where_cond, search_options)) {
+        foreach string id in (getMatchingIds(cond, search_options)) {
             doRestCommand("PATCH", getListBasePath(getListOptions()) + "/items/" + id + "/fields", body);
             ++count;
         }
@@ -202,8 +247,9 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
 
     #! Deletes every list item matching the given condition
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        *DataProviderCondition cond = prepareCondition(where_cond, search_options);
         int count = 0;
-        foreach string id in (getMatchingIds(where_cond, search_options)) {
+        foreach string id in (getMatchingIds(cond, search_options)) {
             doRestCommand("DELETE", getListBasePath(getListOptions()) + "/items/" + id);
             ++count;
         }
@@ -211,25 +257,60 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
     }
 
     #! Returns the IDs of the items matching the given condition
-    /** @param where_cond the condition
+    /** The service evaluates a condition that can be expressed as an OData filter; any other condition, and the
+        condition for a single item that is read directly, is compared with the items here.
+
+        @param cond the prepared condition
         @param search_options the search options
 
         @return the matching item IDs
     */
-    private list<string> getMatchingIds(*hash<auto> where_cond, *hash<auto> search_options) {
+    private list<string> getMatchingIds(*DataProviderCondition cond, *hash<auto> search_options) {
+        # nothing is read if no record can be changed
+        if (exists search_options.limit && search_options.limit == 0) {
+            return ();
+        }
+        *hash<auto> service_cond = SharePointRecordTableDataProvider::getServiceCondition(cond);
+        # the condition is compared here unless the service has evaluated it as a filter
+        bool compare = cond && (!service_cond || keys service_cond == (RecordKeyField,));
+        # the key of each item is needed, whatever columns are given
+        *hash<auto> options = search_options - "columns";
+        # when the condition is compared here, the limits apply to the items that fit it
+        AbstractDataProviderRecordIterator<hash<auto>> i = searchRecordsImpl(service_cond, compare ? NOTHING : options);
+        if (compare) {
+            list<hash<auto>> items = map $1, i, cond.fits($1);
+            i = new DefaultRecordIterator<hash<auto>>(new ListIterator<hash<auto>>(items), NOTHING, options);
+        }
         list<string> rv = ();
-        # Ignore output column projection when fetching item keys for update/delete so RecordKeyField is never dropped
-        *hash<auto> id_opts = search_options ? search_options - "columns" : NOTHING;
-        AbstractDataProviderRecordIterator<hash<auto>> i = searchRecords(where_cond, id_opts);
         while (i.next()) {
-            *string id = exists i.getValue(){RecordKeyField} ? string(i.getValue(){RecordKeyField}) : NOTHING;
-            if (!id.val()) {
+            auto id = i.getValue(){RecordKeyField};
+            if (!exists id || !string(id).val()) {
                 throw "SHAREPOINT-ERROR", sprintf("matching SharePoint item is missing required key field %y",
                     RecordKeyField);
             }
-            rv += id;
+            rv += string(id);
         }
         return rv;
+    }
+
+    #! Returns the part of a prepared condition that is given to the service, or @ref nothing to read all items
+    /** Values have been converted to the types of the columns when the condition was prepared
+
+        @param cond the prepared condition
+
+        @return the condition if each column is compared with one value that has an OData literal, or @ref nothing
+    */
+    private static *hash<auto> getServiceCondition(*DataProviderCondition cond) {
+        hash<auto!> rv = {};
+        foreach hash<DataProviderConditionTerm> term in (cond ? cond.getTerms() : ()) {
+            # operators and nested hashes are compared locally
+            if (term.op != DP_SEARCH_OP_EQ || term.path.size() != 1
+                || cond.getCondition(){term.path[0]}.typeCode() == NT_HASH) {
+                return;
+            }
+            rv{term.path[0]} = term.arg;
+        }
+        return SharePointRecordTableDataProvider::getODataFilter(rv).val() ? rv : NOTHING;
     }
 
     #! Flattens a Graph list item into a record
@@ -237,10 +318,12 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
         record is one flat hash, so the two are merged with the internal bookkeeping keys dropped.
 
         @param item the list item as Graph returned it
+        @param columns the declared fields of the record; a column whose name starts with an underscore is only kept if
+        it is declared
 
-        @return the item as a flat record
+        @return the item as a flat record; the item's own metadata is never replaced by a value under \c fields
     */
-    static hash<auto> flattenItem(hash<auto> item) {
+    static hash<auto> flattenItem(hash<auto> item, *hash<string, AbstractDataField> columns) {
         # a record genuinely holds mixed types - the four metadata keys are strings, but the column
         # values that follow are whatever the list's columns are typed as.  Qore infers a *narrow*
         # value type from a hash literal, so a plain "hash<auto>" here would be hash<string, string>
@@ -252,7 +335,7 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
             "webUrl": item.webUrl,
         };
         foreach hash<auto> p in (item.fields.pairIterator()) {
-            if (p.key =~ /^@odata/ || p.key =~ /^_/) {
+            if (ItemMetadataFields{p.key} || p.key =~ /^@odata/ || (p.key =~ /^_/ && !columns{p.key})) {
                 continue;
             }
             rv{p.key} = p.value;
@@ -319,6 +402,10 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
             if (!exists literal) {
                 return;
             }
+            # the metadata of the item is not under "fields"; except for the ID, it is evaluated locally
+            if (ItemMetadataFields{p.key} && p.key != RecordKeyField) {
+                return;
+            }
             string field = p.key == RecordKeyField ? "id" : "fields/" + p.key;
             parts += sprintf("%s eq %s", field, literal);
         }
@@ -352,10 +439,14 @@ public class SharePointRecordTableDataProvider inherits SharePointDataProviderBa
                 if (f != f || f * 0.0 != 0.0) {
                     return;
                 }
-                return string(f);
+                return DataProvider::getDecimalFloatText(f);
             }
             case NT_NUMBER: {
-                string str = string(value);
+                # the service could read such a number as zero or as infinity; it is evaluated locally
+                if (DataProvider::isOutsideFloatRange(value)) {
+                    return;
+                }
+                string str = DataProvider::getExactNumberText(value);
                 # NaN and the infinite numbers are written with "@"
                 if (str.find("@") >= 0) {
                     return;

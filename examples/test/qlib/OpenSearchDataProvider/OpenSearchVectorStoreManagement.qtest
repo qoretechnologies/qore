@@ -60,6 +60,7 @@ public class OpenSearchVectorStoreManagementTest inherits QUnit::Test {
         addTestCase("countByFilter", \countTest());
         addTestCase("deleteByFilter", \deleteTest());
         addTestCase("summarizeBy", \summarizeTest());
+        addTestCase("the name of the collection is one path segment", \collectionTest());
         set_return_value(main());
     }
 
@@ -69,6 +70,27 @@ public class OpenSearchVectorStoreManagementTest inherits QUnit::Test {
             "collection": "mgmt",
             "options": {"dimension": 3, "refresh": "true"},
         }, fake);
+    }
+
+    collectionTest() {
+        code count = list<string> sub (string collection) {
+            FakeOpenSearchRestClient fake();
+            OpenSearchDataProvider::OpenSearchVectorStore store(<QoreRagUtils::VectorStoreConfig>{
+                "backend": "opensearch",
+                "collection": collection,
+                "options": {"dimension": 3},
+            }, fake);
+            try {
+                store.countByFilter();
+            } catch (hash<ExceptionInfo> ex) {
+                return (ex.err,) + (map $1.path, fake.requests);
+            }
+            return map $1.path, fake.requests;
+        };
+        assertEq(("a%2Fb%3Fc/_count",), count("a/b?c"));
+        assertEq((".../_count",), count("..."));
+        assertEq(("PATH-ERROR",), count("."));
+        assertEq(("PATH-ERROR",), count(".."));
     }
 
     countTest() {

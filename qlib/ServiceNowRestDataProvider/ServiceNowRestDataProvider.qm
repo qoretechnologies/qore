@@ -30,14 +30,14 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.44
 %requires Logger >= 1.7
 %requires(reexport) ServiceNowRestClient
 
 module ServiceNowRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.5.1";
+    version = "2.6";
     desc = "user module providing a data provider API for ServiceNow instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,25 @@ module ServiceNowRestDataProvider {
     - @ref ServiceNowRestDataProvider::ServiceNowTablesDataProvider "ServiceNowTablesDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowTableDataProvider "ServiceNowTableDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator "ServiceNowRestRecordIterator"
+
+    @subsection servicenowrestdataprovider_v2_6 ServiceNowRestDataProvider v2.6
+    - floating-point numbers are written in a filter with all the digits that they need and without an exponent;
+      numbers with more than nine significant digits, such as \c 123456789.12 and \c 123456789.13, were written as the
+      same number, so that an update or a delete could change other records.  A number that is not finite is refused
+      with \c WHERE-ERROR
+    - the values of search expressions are checked with the type of the field in ServiceNow and encoded in the URI; a
+      value that does not have the type of the field, or that cannot be written as one value in an encoded query, raises
+      \c WHERE-ERROR before any request is made (see
+      @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator::getArgValue() "ServiceNowRestRecordIterator::getArgValue()"):
+      no value (use \c isEmpty), a hash or a list, a text with \c "^", a text with a comma in a list of values, and a
+      text that would make a longer operator of the operator before it, such as \c "=1" after \c ">"
+    - behaviour change: a text that starts with \c "javascript:" is refused in a search expression, as values are only
+      compared; give a date/time value to search by date
+    - fixed the \c "in" and \c "not in" operators, which failed with more than one value, and the format of date/time
+      values in search expressions
+    - fixed searches, updates and deletes with a hash of fields and values without operators, which failed before any
+      request was made
+      (<a href="https://github.com/qoretechnologies/qore/issues/10154">issue 10154</a>)
 
     @subsection servicenowrestdataprovider_v2_5_1 ServiceNowRestDataProvider v2.5.1
     - update and delete operations by condition take \c ==, \c in with a single element, and \c and expressions on plain

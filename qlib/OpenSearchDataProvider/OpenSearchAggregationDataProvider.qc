@@ -106,7 +106,7 @@ public class OpenSearchAggregationDataProvider inherits OpenSearchDataProviderBa
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string index = remove req.index;
-        string uri = sprintf("%s/_search", index);
+        string uri = sprintf("%s/_search", OpenSearchIndexTableDataProvider::getIndexPath(index));
 
         # Build query parameters
         bool has_query_params;

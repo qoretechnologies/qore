@@ -44,6 +44,17 @@ public class LinearLabelDataProvider inherits LinearDataProviderBase {
 
         #! Record type
         static LinearLabelDataType recordType();
+
+        #! Fields fetched by GetLabelQuery (LabelFieldsFragment), including nested object sub-fields
+        const FetchedFields = {
+            "id": True,
+            "name": True,
+            "description": True,
+            "color": True,
+            "team": {"id": True, "name": True, "key": True},
+            "createdAt": True,
+            "updatedAt": True,
+        };
     }
 
     #! Creates the object
@@ -67,22 +78,41 @@ public class LinearLabelDataProvider inherits LinearDataProviderBase {
         return recordType.getFields();
     }
 
+    #! Returns the label record from the service, if there is one
+    private *hash<auto> fetchRecord() {
+        @debug(log(LoggerLevel::DEBUG, "fetchRecord: fetching label id=%y", labelId));
+        hash<auto> data = doGraphQL(GetLabelQuery, {"id": labelId});
+        @debug(log(LoggerLevel::DEBUG, "fetchRecord: label found=%y", exists data.issueLabel));
+        return data.issueLabel ? normalizeRecord(data.issueLabel, recordType.getFields()) : NOTHING;
+    }
+
     #! Searches for the label record (returns single record iterator)
+    /** @throw WHERE-ERROR the condition has a field that is not fetched, or it cannot be evaluated
+    */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: fetching label id=%y", labelId));
-        hash<auto> data = doGraphQL(GetLabelQuery, {"id": labelId});
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: label found=%y", exists data.issueLabel));
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(data.issueLabel ? (data.issueLabel,) : ()),
-            where_cond, search_options, recordType.getFields());
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearLabelDataProvider", True);
+        return getFetchedRecordIterator(fetchRecord(), cond, search_options, recordType.getFields());
     }
 
     #! Updates the label
+    /** @note When \a where_cond is non-empty, the label is fetched and checked client-side before sending the
+        mutation; the label may change on the server between reading and updating.
+    */
     private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond,
             *hash<auto> search_options) {
         @assert(set, "update data cannot be empty");
-        @debug(log(LoggerLevel::DEBUG, "updateSingleRecordImpl: updating label id=%y fields=%y", labelId, keys set));
-        hash<auto> data = doGraphQL(UpdateLabelMutation, {"id": labelId, "input": set});
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearLabelDataProvider");
+        *string id = cond
+            ? getFittingId(labelId, fetchRecord(), cond, search_options, recordType.getFields())
+            : labelId;
+        if (!id) {
+            return False;
+        }
+        @debug(log(LoggerLevel::DEBUG, "updateSingleRecordImpl: updating label id=%y fields=%y", id, keys set));
+        hash<auto> data = doGraphQL(UpdateLabelMutation, {"id": id, "input": set});
         @assert(data.issueLabelUpdate, "issueLabelUpdate response cannot be null");
         if (!data.issueLabelUpdate.success) {
             throw "UPDATE-ERROR", "Failed to update label";
@@ -92,9 +122,20 @@ public class LinearLabelDataProvider inherits LinearDataProviderBase {
     }
 
     #! Deletes the label
+    /** @note When \a where_cond is non-empty, the label is fetched and checked client-side before sending the
+        mutation; the label may change on the server between reading and deleting.
+    */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: deleting label id=%y", labelId));
-        hash<auto> data = doGraphQL(DeleteLabelMutation, {"id": labelId});
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearLabelDataProvider");
+        *string id = cond
+            ? getFittingId(labelId, fetchRecord(), cond, search_options, recordType.getFields())
+            : labelId;
+        if (!id) {
+            return 0;
+        }
+        @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: deleting label id=%y", id));
+        hash<auto> data = doGraphQL(DeleteLabelMutation, {"id": id});
         @assert(data.issueLabelDelete, "issueLabelDelete response cannot be null");
         @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: delete success=%y", data.issueLabelDelete.success));
         return data.issueLabelDelete.success ? 1 : 0;

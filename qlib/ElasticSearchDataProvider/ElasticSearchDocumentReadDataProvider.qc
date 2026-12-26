@@ -81,7 +81,8 @@ public class ElasticSearchDocumentReadDataProvider inherits ElasticSearchDataPro
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string uri_path = sprintf("%s/_doc/%s", remove req.index, remove req.id);
+        string uri_path = sprintf("%s/_doc/%s", ElasticSearchIndexTableDataProvider::getIndexPath(remove req.index),
+            ElasticSearchIndexTableDataProvider::getPathSegment(remove req.id));
         bool q;
         foreach string arg in (QueryArgs) {
             if (!exists req{arg}) {
@@ -93,7 +94,7 @@ public class ElasticSearchDocumentReadDataProvider inherits ElasticSearchDataPro
             } else {
                 uri_path += "&";
             }
-            uri_path += sprintf("%s=%s", arg, remove req{arg});
+            uri_path += sprintf("%s=%s", arg, encode_url(string(remove req{arg}), True));
         }
         return rest.restGet(uri_path).body;
     }

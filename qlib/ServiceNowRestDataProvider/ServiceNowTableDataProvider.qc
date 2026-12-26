@@ -29,7 +29,7 @@ hashdecl ServiceNowRestRecordInfo {
     #! The record type for the object
     hash<string, AbstractDataField> record_type;
 
-    #! The original field type names
+    #! The ServiceNow type names of the fields
     hash<string, string> field_types;
 
     #! Hash of date/time fields for this record
@@ -923,12 +923,26 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         throw "WHERE-ERROR", sprintf("unsupported field type %y for field %y", ftype, col);
     }
 
+    #! Returns the URI path of a record
+    /** @param id the ID of the record
+
+        @return the path, in which the ID is always one segment
+
+        @throw PATH-ERROR the ID is empty, \c "." or \c "..", which do not name anything in a path
+    */
+    private string getRecordPath(string id) {
+        if (id == "" || id == "." || id == "..") {
+            throw "PATH-ERROR", sprintf("%y cannot be used as a name in a request path", id);
+        }
+        return sprintf("%s/%s", uri_path, encode_url(id, True));
+    }
+
     #! updates a single record
     private updateSingleRecord(string id, hash<auto> set) {
         if (!id.val()) {
             throw "UPDATE-RECORDS-ERROR", "missing sys_id for record update";
         }
-        string url = sprintf("%s/%s", uri_path, encode_url(id, True));
+        string url = getRecordPath(id);
         # the exception argument of an error response includes the response; the response has the actual values
         # set on the server (which might be different from those requested) in response.result, which are not used
         rest.restPatch(url, set);
@@ -939,7 +953,7 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
         if (!id.val()) {
             throw "DELETE-RECORDS-ERROR", "missing sys_id for record delete";
         }
-        string url = sprintf("%s/%s", uri_path, encode_url(id, True));
+        string url = getRecordPath(id);
         # the exception argument of an error response includes the response
         rest.restDel(url, NOTHING);
     }
@@ -990,18 +1004,12 @@ public class ServiceNowTableDataProvider inherits ServiceNowRestDataProviderBase
             }
             # get description
             *string desc = i.value.column_label;
-            record_info.field_types{i.key} = type.getBaseTypeName();
+            # the service can give a field without a type
+            if (*string type_name = i.value.internal_type.value) {
+                record_info.field_types{i.key} = type_name;
+            }
             record_info.record_type{i.key} = new QoreDataField(i.key, desc, type);
         }
-    }
-
-    #! Returns an equality comparison expression
-    private hash<DataProviderExpression> getEqualityComparisonExpression(int role, hash<DataProviderInfo> info, string key,
-            auto value) {
-        return <DataProviderExpression>{
-            "exp": info.expressions.eq.name,
-            "args": (<DataProviderFieldReference>{"field": key},) + value,
-        };
     }
 }
 }

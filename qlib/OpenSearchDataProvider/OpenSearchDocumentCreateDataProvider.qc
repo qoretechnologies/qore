@@ -83,7 +83,7 @@ public class OpenSearchDocumentCreateDataProvider inherits OpenSearchDataProvide
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string uri_path = sprintf("%s/_doc", remove req.index);
+        string uri_path = sprintf("%s/_doc", OpenSearchIndexTableDataProvider::getIndexPath(remove req.index));
         bool q;
         foreach string arg in (QueryArgs) {
             if (!exists req{arg}) {
@@ -95,7 +95,7 @@ public class OpenSearchDocumentCreateDataProvider inherits OpenSearchDataProvide
             } else {
                 uri_path += "&";
             }
-            uri_path += sprintf("%s=%s", arg, remove req{arg});
+            uri_path += sprintf("%s=%s", arg, encode_url(string(remove req{arg}), True));
         }
         return rest.restPost(uri_path, req).body;
     }

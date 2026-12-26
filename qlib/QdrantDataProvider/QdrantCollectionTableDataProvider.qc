@@ -225,7 +225,7 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         @param where_cond a hash identifying the point(s) to update; must contain <tt>id</tt>
         @param search_options the search options after processing by validateSearchOptions()
 
-        @return the number of records updated
+        @return the number of points updated; points that do not exist are not counted
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
         list<auto> id_list = getPointIds(where_cond, "update");
@@ -236,6 +236,11 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
         if (!exists vector_data && !payload_data) {
             throw "QDRANT-UPDATE-ERROR", sprintf("nothing to update in collection %y; 'set' must contain "
                 "'payload' and/or 'vector' fields", collection_name);
+        }
+
+        id_list = getExistingPointIds(id_list);
+        if (!id_list) {
+            return 0;
         }
 
         if (exists vector_data && payload_data) {
@@ -269,10 +274,13 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
     /** @param where_cond a hash identifying the point(s) to delete; must contain <tt>id</tt>
         @param search_options the search options after processing by validateSearchOptions()
 
-        @return the number of records deleted
+        @return the number of points deleted; points that do not exist are not counted
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        list<auto> id_list = getPointIds(where_cond, "delete");
+        list<auto> id_list = getExistingPointIds(getPointIds(where_cond, "delete"));
+        if (!id_list) {
+            return 0;
+        }
         string uri = buildWriteUri("/points/delete", search_options);
         rest.restPost(uri, {"points": id_list});
         return id_list.size();
@@ -315,12 +323,12 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
     }
 
     #! Extracts and validates point ID(s) from where_cond
-    /** @param where_cond the where condition; must contain \c id — can be a plain hash or a
+    /** @param where_cond the where condition; must identify point ID(s) only — can be a plain hash or a
         \c DataProviderExpression (when \c supports_search_expressions is True, the framework
         converts plain hashes to expressions before calling the implementation)
         @param operation the operation name for error messages
 
-        @return a list of point IDs
+        @return a non-empty list of validated point IDs
     */
     private list<auto> getPointIds(*auto where_cond, string operation) {
         if (!where_cond) {
@@ -338,77 +346,131 @@ public class QdrantCollectionTableDataProvider inherits QdrantDataProviderBase {
                 "point(s) to %s in collection %y; got type %y", operation, collection_name, where_cond.fullType());
         }
         hash<auto> id_cond = cast<hash>(where_cond);
-        if (!exists id_cond.id) {
-            throw "QDRANT-" + operation.upr() + "-ERROR", sprintf("missing 'id' field in where_cond to identify "
-                "point(s) to %s in collection %y", operation, collection_name);
-        }
-        if (id_cond.size() > 1) {
-            throw "QDRANT-" + operation.upr() + "-ERROR", sprintf("only 'id' field is supported in where_cond "
+        if (id_cond.size() != 1 || !id_cond.hasKey("id")) {
+            throw "QDRANT-" + operation.upr() + "-ERROR", sprintf("only the 'id' field is supported in where_cond "
                 "for %s in collection %y; got fields: %y", operation, collection_name, keys id_cond);
         }
-        return id_cond.id.typeCode() == NT_LIST ? id_cond.id : (id_cond.id,);
+        return validatePointIdList(id_cond.id, operation);
+    }
+
+    #! Returns the IDs of the points that exist in the collection, each one once
+    /** The service does not report how many points a write changes, so the points are looked up with one request before
+        the write.
+
+        @param ids the point IDs to look up
+
+        @return the IDs as the service writes them
+    */
+    private list<auto> getExistingPointIds(list<auto> ids) {
+        *list<auto> points = doQdrantPost(collectionPath(collection_name, "/points"), {
+            "ids": ids,
+            "with_payload": False,
+            "with_vector": False,
+        });
+        hash<string, bool> found = {};
+        list<auto!> rv = ();
+        foreach auto point in (points) {
+            # an integer ID and a string ID with the same digits are different IDs
+            string key = point.id.typeCode() + ":" + point.id;
+            if (!found{key}) {
+                found{key} = True;
+                push rv, point.id;
+            }
+        }
+        return rv;
+    }
+
+    #! Validates that a point ID or list of point IDs is non-empty and contains only valid Qdrant point IDs
+    private list<auto> validatePointIdList(auto raw, string operation) {
+        string err = "QDRANT-" + operation.upr() + "-ERROR";
+        if (!exists raw || raw.typeCode() == NT_NULL) {
+            throw err, sprintf("unset or NULL 'id' value is not allowed for %s in collection %y", operation,
+                collection_name);
+        }
+        list<auto> items = raw.typeCode() == NT_LIST ? raw : (raw,);
+        if (!items.size()) {
+            throw err, sprintf("empty 'id' list is not allowed for %s in collection %y", operation, collection_name);
+        }
+        list<auto> rv = ();
+        foreach auto item in (items) {
+            if (!exists item || item.typeCode() == NT_NULL) {
+                throw err, sprintf("unset or NULL element in 'id' list is not allowed for %s in collection %y",
+                    operation, collection_name);
+            }
+            int tc = item.typeCode();
+            if (tc == NT_INT) {
+                if (item < 0) {
+                    throw err, sprintf("negative integer point id %d is not allowed for %s in collection %y",
+                        item, operation, collection_name);
+                }
+                push rv, item;
+            } else if (tc == NT_STRING) {
+                if (!item.val()) {
+                    throw err, sprintf("empty string point id is not allowed for %s in collection %y",
+                        operation, collection_name);
+                }
+                push rv, item;
+            } else {
+                throw err, sprintf("invalid point id of type %y for %s in collection %y; expected non-negative int "
+                    "or non-empty string", item.fullType(), operation, collection_name);
+            }
+        }
+        return rv;
     }
 
     #! Extracts point IDs from a DataProviderExpression
-    /** @param exp the expression to extract IDs from; must reference the \c id field
+    /** Only an exact \c id equality (\c ==), \c id membership (\c in), or a single-child \c and wrapping one of
+        those is accepted. Any other condition (including compound \c and with additional conditions, a second \c id
+        condition, \c or, or an unset \c id) is refused.
+
+        @param exp the expression to extract IDs from; must reference only the \c id field
         @param operation the operation name for error messages
 
-        @return a list of point IDs
+        @return a non-empty list of validated point IDs
     */
     private list<auto> extractIdsFromExpression(hash<DataProviderExpression> exp, string operation) {
         switch (exp.exp) {
             case DP_SEARCH_OP_EQ: {
-                if (exp.args.size() >= 2
-                        && (exp.args[0] instanceof hash<DataProviderFieldReference>)
-                        && cast<hash<DataProviderFieldReference>>(exp.args[0]).field == "id") {
-                    auto val = exp.args[1];
-                    return val.typeCode() == NT_LIST ? val : (val,);
+                if (exp.args.size() == 2
+                        && (exp.args[0] instanceof hash<DataProviderFieldReference>)) {
+                    hash<DataProviderFieldReference> fref = cast<hash<DataProviderFieldReference>>(exp.args[0]);
+                    if (fref.field == "id" && !fref.field_path.val()) {
+                        return validatePointIdList(exp.args[1], operation);
+                    }
                 }
                 break;
             }
             case DP_SEARCH_OP_IN: {
                 if (exp.args.size() >= 2
-                        && (exp.args[0] instanceof hash<DataProviderFieldReference>)
-                        && cast<hash<DataProviderFieldReference>>(exp.args[0]).field == "id") {
-                    list<auto> ids;
-                    for (int j = 1; j < exp.args.size(); ++j) {
-                        if (exp.args[j].typeCode() == NT_LIST) {
-                            ids += exp.args[j];
-                        } else {
-                            push ids, exp.args[j];
+                        && (exp.args[0] instanceof hash<DataProviderFieldReference>)) {
+                    hash<DataProviderFieldReference> fref = cast<hash<DataProviderFieldReference>>(exp.args[0]);
+                    if (fref.field == "id" && !fref.field_path.val()) {
+                        list<auto> ids = ();
+                        for (int j = 1; j < exp.args.size(); ++j) {
+                            if (exp.args[j].typeCode() == NT_LIST) {
+                                ids += exp.args[j];
+                            } else {
+                                push ids, exp.args[j];
+                            }
                         }
+                        return validatePointIdList(ids, operation);
                     }
-                    return ids;
                 }
                 break;
             }
             case DP_OP_AND: {
-                # AND wrapping a single ID expression
-                foreach auto arg in (exp.args) {
-                    if (arg instanceof hash<DataProviderExpression>) {
-                        *list<auto> ids = extractIdsFromExpressionSafe(
-                            cast<hash<DataProviderExpression>>(arg), operation);
-                        if (ids) {
-                            return ids;
-                        }
-                    }
+                # Only an AND wrapping a single ID expression is accepted; compound AND (including extra conditions
+                # or a second id condition) is refused so no predicate is silently dropped
+                if (exp.args.size() == 1 && (exp.args[0] instanceof hash<DataProviderExpression>)) {
+                    return extractIdsFromExpression(cast<hash<DataProviderExpression>>(exp.args[0]), operation);
                 }
                 break;
             }
         }
 
         throw "QDRANT-" + operation.upr() + "-ERROR",
-            sprintf("where_cond expression must reference the 'id' field for %s in collection %y; "
-                "got expression: %y", operation, collection_name, exp);
-    }
-
-    #! Safe version of extractIdsFromExpression that returns NOTHING instead of throwing
-    private *list<auto> extractIdsFromExpressionSafe(hash<DataProviderExpression> exp, string operation) {
-        try {
-            return extractIdsFromExpression(exp, operation);
-        } catch () {
-            # not an ID expression
-        }
+            sprintf("where_cond expression must reference only the 'id' field (via '==' or 'in') for %s in "
+                "collection %y; got expression: %y", operation, collection_name, exp);
     }
 
     #! Builds a collection URI with write query parameters (wait, ordering)

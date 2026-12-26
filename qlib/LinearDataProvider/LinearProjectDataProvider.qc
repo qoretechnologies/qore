@@ -44,6 +44,21 @@ public class LinearProjectDataProvider inherits LinearDataProviderBase {
 
         #! Record type
         static LinearProjectDataType recordType();
+
+        #! Fields fetched by GetProjectQuery (ProjectFieldsFragment), including nested object sub-fields
+        const FetchedFields = {
+            "id": True,
+            "name": True,
+            "description": True,
+            "slugId": True,
+            "state": True,
+            "url": True,
+            "startDate": True,
+            "targetDate": True,
+            "lead": {"id": True, "name": True},
+            "createdAt": True,
+            "updatedAt": True,
+        };
     }
 
     #! Creates the object
@@ -67,23 +82,41 @@ public class LinearProjectDataProvider inherits LinearDataProviderBase {
         return recordType.getFields();
     }
 
+    #! Returns the project record from the service, if there is one
+    private *hash<auto> fetchRecord() {
+        @debug(log(LoggerLevel::DEBUG, "fetchRecord: fetching project id=%y", projectId));
+        hash<auto> data = doGraphQL(GetProjectQuery, {"id": projectId});
+        @debug(log(LoggerLevel::DEBUG, "fetchRecord: project found=%y", exists data.project));
+        return data.project ? normalizeRecord(data.project, recordType.getFields()) : NOTHING;
+    }
+
     #! Searches for the project record (returns single record iterator)
+    /** @throw WHERE-ERROR the condition has a field that is not fetched, or it cannot be evaluated
+    */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: fetching project id=%y", projectId));
-        hash<auto> data = doGraphQL(GetProjectQuery, {"id": projectId});
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: project found=%y", exists data.project));
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(data.project ? (data.project,) : ()),
-            where_cond, search_options, recordType.getFields());
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearProjectDataProvider", True);
+        return getFetchedRecordIterator(fetchRecord(), cond, search_options, recordType.getFields());
     }
 
     #! Updates the project
+    /** @note When \a where_cond is non-empty, the project is fetched and checked client-side before sending the
+        mutation; the project may change on the server between reading and updating.
+    */
     private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond,
             *hash<auto> search_options) {
         @assert(set, "update data cannot be empty");
-        @debug(log(LoggerLevel::DEBUG, "updateSingleRecordImpl: updating project id=%y fields=%y", projectId,
-            keys set));
-        hash<auto> data = doGraphQL(UpdateProjectMutation, {"id": projectId, "input": set});
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearProjectDataProvider");
+        *string id = cond
+            ? getFittingId(projectId, fetchRecord(), cond, search_options, recordType.getFields())
+            : projectId;
+        if (!id) {
+            return False;
+        }
+        @debug(log(LoggerLevel::DEBUG, "updateSingleRecordImpl: updating project id=%y fields=%y", id, keys set));
+        hash<auto> data = doGraphQL(UpdateProjectMutation, {"id": id, "input": set});
         @assert(data.projectUpdate, "projectUpdate response cannot be null");
         if (!data.projectUpdate.success) {
             throw "UPDATE-ERROR", "Failed to update project";
@@ -93,9 +126,20 @@ public class LinearProjectDataProvider inherits LinearDataProviderBase {
     }
 
     #! Archives (soft-deletes) the project
+    /** @note When \a where_cond is non-empty, the project is fetched and checked client-side before sending the
+        mutation; the project may change on the server between reading and archiving.
+    */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: archiving project id=%y", projectId));
-        hash<auto> data = doGraphQL(ArchiveProjectMutation, {"id": projectId});
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearProjectDataProvider");
+        *string id = cond
+            ? getFittingId(projectId, fetchRecord(), cond, search_options, recordType.getFields())
+            : projectId;
+        if (!id) {
+            return 0;
+        }
+        @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: archiving project id=%y", id));
+        hash<auto> data = doGraphQL(ArchiveProjectMutation, {"id": id});
         @assert(data.projectArchive, "projectArchive response cannot be null");
         @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: archive success=%y", data.projectArchive.success));
         return data.projectArchive.success ? 1 : 0;

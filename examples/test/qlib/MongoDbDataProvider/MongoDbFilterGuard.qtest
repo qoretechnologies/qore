@@ -1,0 +1,551 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%try-module mongodb
+%define NoMongoDb
+%endtry
+
+%ifndef NoMongoDb
+%requires MongoDbDataProvider
+%endif
+
+%exec-class MongoDbFilterGuardTest
+
+public class MongoDbFilterGuardTest inherits QUnit::Test {
+    private {
+%ifndef NoMongoDb
+        MongoClient client;
+        MongoDatabase db;
+        MongoCollection coll;
+        MongoDbDeleteDataProvider del_dp;
+        MongoDbUpdateDataProvider upd_dp;
+        MongoDbBulkDataProvider bulk_dp;
+        MongoDbCollectionDataProvider coll_dp;
+%endif
+    }
+
+    constructor() : Test("MongoDbFilterGuardTest", "1.0") {
+        addTestCase("deleteOne and deleteMany refuse missing/empty filter before server call", \testDeleteGuard());
+        addTestCase("updateOne and updateMany refuse missing/empty filter before server call", \testUpdateGuard());
+        addTestCase("bulk validates all operations before executing the first", \testBulkGuard());
+        addTestCase("collection updateRecords and deleteRecords refuse missing/empty condition",
+            \testCollectionGuard());
+        addTestCase("M1/M2/M3: strict match_all, NOTHING/vacuous filters, and limit/skip guards",
+            \testStrictFilterAndOptions());
+        addTestCase("template references and data provider operators are refused before server call",
+            \testReferences());
+        addTestCase("live MongoDB server mutation guard verification", \testLiveMongoDb());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoMongoDb
+        # Unreachable loopback port with very short serverSelectionTimeoutMS; lazy connection means
+        # any guard rejection happens immediately without touching the network.
+        client = new MongoClient("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50&connectTimeoutMS=50");
+        db = client.getDatabase("filter_guard_test_db");
+        coll = db.getCollection("filter_guard_test_coll");
+        del_dp = new MongoDbDeleteDataProvider(client, db, coll);
+        upd_dp = new MongoDbUpdateDataProvider(client, db, coll);
+        bulk_dp = new MongoDbBulkDataProvider(client, db, coll);
+        coll_dp = new MongoDbCollectionDataProvider(client, db, "filter_guard_test_coll");
+%endif
+    }
+
+    private assertRefusedBeforeServer(code fn, string expected_err, string expected_desc_rx, string label) {
+        try {
+            fn();
+            fail(sprintf("%s: expected exception %s", label, expected_err));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(expected_err, ex.err, label + " error code");
+            assertRegex(expected_desc_rx, ex.desc, label + " error description");
+        }
+    }
+
+    private assertReachesServer(code fn, string guard_rx, string label) {
+        try {
+            fn();
+            fail(sprintf("%s: expected server connection failure on unreachable port", label));
+        } catch (hash<ExceptionInfo> ex) {
+            assertFalse(regex(ex.desc, guard_rx),
+                sprintf("%s: should pass filter guard and reach driver (got %s: %s)", label, ex.err, ex.desc));
+        }
+    }
+
+    testDeleteGuard() {
+%ifdef NoMongoDb
+        testSkip("mongodb module is not available");
+%else
+        # deleteMany (delete_one: False / omitted) refuses missing, NOTHING, NULL, {}
+        list<hash<auto>> bad_many = (
+            {"label": "deleteMany missing filter", "req": {}},
+            {"label": "deleteMany NOTHING filter", "req": {"filter": NOTHING}},
+            {"label": "deleteMany NULL filter", "req": {"filter": NULL}},
+            {"label": "deleteMany empty hash filter", "req": {"filter": {}}},
+            {"label": "deleteMany match_all False", "req": {"filter": {}, "match_all": False}},
+        );
+        foreach hash<auto> c in (bad_many) {
+            assertRefusedBeforeServer(sub () { del_dp.doRequest(c.req); },
+                "MONGODB-DELETE-ERROR", "non-empty filter", c.label);
+        }
+
+        # deleteOne (delete_one: True) refuses missing, NOTHING, NULL, {} AND refuses match_all: True
+        list<hash<auto>> bad_one = (
+            {"label": "deleteOne missing filter", "req": {"delete_one": True}},
+            {"label": "deleteOne NOTHING filter", "req": {"delete_one": True, "filter": NOTHING}},
+            {"label": "deleteOne NULL filter", "req": {"delete_one": True, "filter": NULL}},
+            {"label": "deleteOne empty hash filter", "req": {"delete_one": True, "filter": {}}},
+            {"label": "deleteOne match_all True rejected",
+                "req": {"delete_one": True, "filter": {}, "match_all": True}},
+        );
+        foreach hash<auto> c in (bad_one) {
+            assertRefusedBeforeServer(sub () { del_dp.doRequest(c.req); },
+                "MONGODB-DELETE-ERROR", "non-empty filter", c.label);
+        }
+
+        # deleteMany with match_all: True passes guard and reaches driver
+        assertReachesServer(sub () { del_dp.doRequest({"match_all": True}); },
+            "non-empty filter", "deleteMany match_all: True");
+%endif
+    }
+
+    testUpdateGuard() {
+%ifdef NoMongoDb
+        testSkip("mongodb module is not available");
+%else
+        hash<auto> upd = {"$set": {"a": 1}};
+
+        # updateMany refuses missing, NOTHING, NULL, {}
+        list<hash<auto>> bad_many = (
+            {"label": "updateMany missing filter", "req": {"update": upd}},
+            {"label": "updateMany NOTHING filter", "req": {"filter": NOTHING, "update": upd}},
+            {"label": "updateMany NULL filter", "req": {"filter": NULL, "update": upd}},
+            {"label": "updateMany empty hash filter", "req": {"filter": {}, "update": upd}},
+            {"label": "updateMany match_all False", "req": {"filter": {}, "update": upd, "match_all": False}},
+        );
+        foreach hash<auto> c in (bad_many) {
+            assertRefusedBeforeServer(sub () { upd_dp.doRequest(c.req); },
+                "MONGODB-UPDATE-ERROR", "non-empty filter", c.label);
+        }
+
+        # updateOne refuses missing, NOTHING, NULL, {} AND refuses match_all: True
+        list<hash<auto>> bad_one = (
+            {"label": "updateOne missing filter", "req": {"update_one": True, "update": upd}},
+            {"label": "updateOne NOTHING filter", "req": {"update_one": True, "filter": NOTHING, "update": upd}},
+            {"label": "updateOne NULL filter", "req": {"update_one": True, "filter": NULL, "update": upd}},
+            {"label": "updateOne empty hash filter", "req": {"update_one": True, "filter": {}, "update": upd}},
+            {"label": "updateOne match_all True rejected",
+                "req": {"update_one": True, "filter": {}, "update": upd, "match_all": True}},
+        );
+        foreach hash<auto> c in (bad_one) {
+            assertRefusedBeforeServer(sub () { upd_dp.doRequest(c.req); },
+                "MONGODB-UPDATE-ERROR", "non-empty filter", c.label);
+        }
+
+        # updateMany with match_all: True passes guard and reaches driver
+        assertReachesServer(sub () { upd_dp.doRequest({"update": upd, "match_all": True}); },
+            "non-empty filter", "updateMany match_all: True");
+%endif
+    }
+
+    testBulkGuard() {
+%ifdef NoMongoDb
+        testSkip("mongodb module is not available");
+%else
+        hash<auto> upd = {"$set": {"a": 1}};
+
+        # Each of the 5 mutating bulk op kinds with missing/empty filter (preceded by an insertOne so we also
+        # verify ALL operations are checked BEFORE the first one runs!)
+        list<hash<auto>> bad_ops = (
+            {"label": "bulk updateOne missing", "op": {"updateOne": {"update": upd}}},
+            {"label": "bulk updateOne empty", "op": {"updateOne": {"filter": {}, "update": upd}}},
+            {"label": "bulk updateOne NULL", "op": {"updateOne": {"filter": NULL, "update": upd}}},
+            {"label": "bulk updateOne match_all",
+                "op": {"updateOne": {"filter": {}, "update": upd, "match_all": True}}},
+            {"label": "bulk updateMany missing", "op": {"updateMany": {"update": upd}}},
+            {"label": "bulk updateMany empty", "op": {"updateMany": {"filter": {}, "update": upd}}},
+            {"label": "bulk updateMany NOTHING", "op": {"updateMany": {"filter": NOTHING, "update": upd}}},
+            {"label": "bulk deleteOne missing", "op": {"deleteOne": {"x": 1}}},
+            {"label": "bulk deleteOne empty", "op": {"deleteOne": {"filter": {}}}},
+            {"label": "bulk deleteOne match_all", "op": {"deleteOne": {"filter": {}, "match_all": True}}},
+            {"label": "bulk deleteMany missing", "op": {"deleteMany": {"x": 1}}},
+            {"label": "bulk deleteMany empty", "op": {"deleteMany": {"filter": {}}}},
+            {"label": "bulk deleteMany NULL", "op": {"deleteMany": {"filter": NULL}}},
+            {"label": "bulk replaceOne missing", "op": {"replaceOne": {"replacement": {"a": 1}}}},
+            {"label": "bulk replaceOne empty", "op": {"replaceOne": {"filter": {}, "replacement": {"a": 1}}}},
+            {"label": "bulk replaceOne match_all",
+                "op": {"replaceOne": {"filter": {}, "replacement": {"a": 1}, "match_all": True}}},
+        );
+
+        foreach hash<auto> c in (bad_ops) {
+            # Put insertOne FIRST: if pre-validation didn't run before op #0, insertOne would try to connect
+            # to the unreachable server and fail with a connection error instead of MONGODB-BULK-ERROR!
+            list<hash<auto>> ops = (
+                {"insertOne": {"document": {"x": 1}}},
+                c.op,
+            );
+            assertRefusedBeforeServer(sub () { bulk_dp.doRequest({"operations": ops}); },
+                "MONGODB-BULK-ERROR", "non-empty filter", c.label);
+        }
+
+        # bulk updateMany / deleteMany with match_all: True pass guard and reach driver
+        assertReachesServer(sub () {
+            bulk_dp.doRequest({"operations": ({"deleteMany": {"match_all": True}},)});
+        }, "non-empty filter", "bulk deleteMany match_all: True");
+        assertReachesServer(sub () {
+            bulk_dp.doRequest({"operations": ({"updateMany": {"update": upd, "match_all": True}},)});
+        }, "non-empty filter", "bulk updateMany match_all: True");
+%endif
+    }
+
+    testCollectionGuard() {
+%ifdef NoMongoDb
+        testSkip("mongodb module is not available");
+%else
+        # updateRecords / deleteRecords refuse NOTHING and {} without match_all: True
+        assertRefusedBeforeServer(sub () { coll_dp.updateRecords({"a": 1}, NOTHING); },
+            "UPDATE-RECORDS-ERROR", "non-empty filter", "updateRecords NOTHING");
+        assertRefusedBeforeServer(sub () { coll_dp.updateRecords({"a": 1}, {}); },
+            "UPDATE-RECORDS-ERROR", "non-empty filter", "updateRecords {}");
+        assertRefusedBeforeServer(sub () { coll_dp.deleteRecords(NOTHING); },
+            "DELETE-RECORDS-ERROR", "non-empty filter", "deleteRecords NOTHING");
+        assertRefusedBeforeServer(sub () { coll_dp.deleteRecords({}); },
+            "DELETE-RECORDS-ERROR", "non-empty filter", "deleteRecords {}");
+
+        # With match_all: True, passes guard and reaches driver
+        assertReachesServer(sub () { coll_dp.updateRecords({"a": 1}, {}, {"match_all": True}); },
+            "non-empty filter", "updateRecords match_all: True");
+        assertReachesServer(sub () { coll_dp.deleteRecords(NOTHING, {"match_all": True}); },
+            "non-empty filter", "deleteRecords match_all: True");
+%endif
+    }
+
+    testStrictFilterAndOptions() {
+%ifdef NoMongoDb
+        testSkip("mongodb module is not available");
+%else
+        hash<auto> upd = {"$set": {"a": 1}};
+
+        # M1: non-boolean match_all values refused BEFORE op #0 in bulk, and in delete/update/collection
+        list<auto> bad_match_all = ("false", "no", {"a": 1}, (False,), 1);
+        foreach auto bad_val in (bad_match_all) {
+            list<hash<auto>> ops = (
+                {"insertOne": {"document": {"x": 1}}},
+                {"deleteMany": {"match_all": bad_val}},
+            );
+            assertRefusedBeforeServer(sub () { bulk_dp.doRequest({"operations": ops}); },
+                "MONGODB-BULK-ERROR", "must be a boolean",
+                sprintf("bulk deleteMany match_all=%y", bad_val));
+
+            assertRefusedBeforeServer(sub () { del_dp.doRequest({"match_all": bad_val}); },
+                "TYPE-VALUE-ERROR", "",
+                sprintf("deleteMany match_all=%y", bad_val));
+
+            assertRefusedBeforeServer(sub () { upd_dp.doRequest({"update": upd, "match_all": bad_val}); },
+                "TYPE-VALUE-ERROR", "",
+                sprintf("updateMany match_all=%y", bad_val));
+
+            assertRefusedBeforeServer(sub () { coll_dp.deleteRecords({}, {"match_all": bad_val}); },
+                "OPTION-VALUE-ERROR", "",
+                sprintf("deleteRecords match_all=%y", bad_val));
+        }
+
+        # Mutant #1: match_all: True on *One WITH a non-empty filter must still be refused
+        assertRefusedBeforeServer(sub () {
+            del_dp.doRequest({"delete_one": True, "filter": {"a": 1}, "match_all": True});
+        }, "MONGODB-DELETE-ERROR", "does not support 'match_all'", "deleteOne non-empty filter + match_all");
+        assertRefusedBeforeServer(sub () {
+            upd_dp.doRequest({"update_one": True, "filter": {"a": 1}, "update": upd, "match_all": True});
+        }, "MONGODB-UPDATE-ERROR", "does not support 'match_all'", "updateOne non-empty filter + match_all");
+        assertRefusedBeforeServer(sub () {
+            bulk_dp.doRequest({"operations": ({"deleteOne": {"filter": {"a": 1}, "match_all": True}},)});
+        }, "MONGODB-BULK-ERROR", "does not support 'match_all'", "bulk deleteOne non-empty filter + match_all");
+        assertRefusedBeforeServer(sub () {
+            bulk_dp.doRequest({"operations": ({"updateOne": {"filter": {"a": 1}, "update": upd, "match_all": True}},)});
+        }, "MONGODB-BULK-ERROR", "does not support 'match_all'", "bulk updateOne non-empty filter + match_all");
+        assertRefusedBeforeServer(sub () {
+            bulk_dp.doRequest({"operations": (
+                {"replaceOne": {"filter": {"a": 1}, "replacement": {"a": 2}, "match_all": True}},
+            )});
+        }, "MONGODB-BULK-ERROR", "does not support 'match_all'", "bulk replaceOne non-empty filter + match_all");
+
+        # Mutant #2: non-hash filter in bulk refused before op #0
+        foreach auto bad_filter in ("not-a-hash", 42, (1, 2)) {
+            assertRefusedBeforeServer(sub () {
+                bulk_dp.doRequest({"operations": (
+                    {"insertOne": {"document": {"x": 1}}},
+                    {"deleteMany": {"filter": bad_filter}},
+                )});
+            }, "MONGODB-BULK-ERROR", "must be a hash", sprintf("bulk non-hash filter=%y", bad_filter));
+        }
+
+        # M2: NOTHING at any depth refused and names the key
+        list<hash<auto>> nothing_cases = (
+            {"label": "top-level zz: NOTHING", "filter": {"zz": NOTHING}, "key_rx": "zz"},
+            {"label": "empty key '': NOTHING", "filter": {"": NOTHING}, "key_rx": "\"\""},
+            {"label": "nested b: NOTHING", "filter": {"a": {"b": NOTHING}}, "key_rx": "b"},
+            {"label": "list in $and with k: NOTHING", "filter": {"$and": ({"k": NOTHING},)}, "key_rx": "k"},
+            {"label": "NOTHING inside $in list", "filter": {"a": {"$in": (1, NOTHING)}}, "key_rx": "\\$in"},
+            {"label": "NOTHING directly in $nor list", "filter": {"$nor": ({"a": 1}, NOTHING)}, "key_rx": "\\$nor"},
+            {"label": "NOTHING inside hash in $nor list", "filter": {"$nor": ({"a": NOTHING},)}, "key_rx": "a"},
+        );
+        foreach hash<auto> c in (nothing_cases) {
+            assertRefusedBeforeServer(sub () { del_dp.doRequest({"filter": c.filter}); },
+                "MONGODB-DELETE-ERROR", c.key_rx, "delete " + c.label);
+            assertRefusedBeforeServer(sub () {
+                bulk_dp.doRequest({"operations": (
+                    {"insertOne": {"document": {"x": 1}}},
+                    {"deleteMany": {"filter": c.filter}},
+                )});
+            }, "MONGODB-BULK-ERROR", c.key_rx, "bulk " + c.label);
+            assertRefusedBeforeServer(sub () { coll_dp.deleteRecords(c.filter); },
+                "DELETE-RECORDS-ERROR", c.key_rx, "collection " + c.label);
+        }
+
+        # M2: vacuous $and / $or / $comment-only refused
+        list<hash<auto>> vacuous_cases = (
+            {"label": "$and with {}", "filter": {"$and": ({},)}, "rx": "empty condition hash"},
+            {"label": "$or with {} and {a: 1}", "filter": {"$or": ({}, {"a": 1})}, "rx": "empty condition hash"},
+            {"label": "nested $and/$or with {}", "filter": {"$and": ({"$or": ({}, {"a": 1})},)},
+                "rx": "empty condition hash"},
+            {"label": "$and with $comment only", "filter": {"$and": ({"$comment": "x"},)},
+                "rx": "empty condition hash"},
+            {"label": "$comment only", "filter": {"$comment": "x"}, "rx": "non-empty filter"},
+        );
+        foreach hash<auto> c in (vacuous_cases) {
+            assertRefusedBeforeServer(sub () { del_dp.doRequest({"filter": c.filter}); },
+                "MONGODB-DELETE-ERROR", c.rx, "delete " + c.label);
+            assertRefusedBeforeServer(sub () {
+                bulk_dp.doRequest({"operations": (
+                    {"insertOne": {"document": {"x": 1}}},
+                    {"updateMany": {"filter": c.filter, "update": upd}},
+                )});
+            }, "MONGODB-BULK-ERROR", c.rx, "bulk " + c.label);
+            assertRefusedBeforeServer(sub () { coll_dp.updateRecords({"a": 1}, c.filter); },
+                "UPDATE-RECORDS-ERROR", c.rx, "collection " + c.label);
+        }
+
+        # M2: allowed filters pass guard and reach driver (NULL, $exists, $expr, $nor, empty $nin, $comment + cond)
+        list<hash<auto>> allowed_filters = (
+            {"label": "NULL value", "filter": {"a": NULL}},
+            {"label": "$exists", "filter": {"a": {"$exists": True}}},
+            {"label": "$expr", "filter": {"$expr": {"$gt": ("$a", "$b")}}},
+            {"label": "$nor", "filter": {"$nor": ({"a": 1},)}},
+            {"label": "empty $nin", "filter": {"a": {"$nin": ()}}},
+            {"label": "$comment with real condition", "filter": {"$comment": "x", "a": 1}},
+        );
+        foreach hash<auto> c in (allowed_filters) {
+            assertReachesServer(sub () { del_dp.doRequest({"filter": c.filter}); },
+                "non-empty filter|unset value|empty condition hash", "allowed " + c.label);
+        }
+
+        # M3: limit and skip refused on updateRecords / deleteRecords
+        assertRefusedBeforeServer(sub () { coll_dp.updateRecords({"a": 2}, {"a": 1}, {"limit": 1}); },
+            "UPDATE-RECORDS-ERROR", "limit", "updateRecords limit refused");
+        assertRefusedBeforeServer(sub () { coll_dp.updateRecords({"a": 2}, {"a": 1}, {"skip": 1}); },
+            "UPDATE-RECORDS-ERROR", "skip", "updateRecords skip refused");
+        assertRefusedBeforeServer(sub () { coll_dp.deleteRecords({"a": 1}, {"limit": 1}); },
+            "DELETE-RECORDS-ERROR", "limit", "deleteRecords limit refused");
+        assertRefusedBeforeServer(sub () { coll_dp.deleteRecords({"a": 1}, {"skip": 1}); },
+            "DELETE-RECORDS-ERROR", "skip", "deleteRecords skip refused");
+%endif
+    }
+
+    testReferences() {
+%ifdef NoMongoDb
+        testSkip("mongodb module is not available");
+%else
+        # the server compares with its own rules, so only a value that is in the filter reaches it: a hash that is a
+        # reference to the value equals no document, and "$ne" with it would fit every document
+        int resolved = 0;
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            ++resolved;
+            return val == "list" ? ("a", "b") : True;
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+
+        hash<string, auto> values = {
+            "operator": dp_op_ne("a"),
+            "untyped operator": {"op": "ne", "arg": "a"},
+            "expression": <DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "a"}, 1),
+            },
+        };
+        foreach string kind in ("scalar", "list") {
+            hash<DataProviderTemplateReference> ref = <DataProviderTemplateReference>{
+                "tmpl_context": "static",
+                "tmpl_value": kind,
+                "raw": "$static:" + kind,
+            };
+            values{"reference to a " + kind} = ref;
+            hash<auto!> untyped = {};
+            untyped += {"tmpl_context": ref.tmpl_context, "tmpl_value": ref.tmpl_value, "raw": ref.raw};
+            values{"untyped reference to a " + kind} = untyped;
+        }
+        foreach hash<auto> v in (values.pairIterator()) {
+            hash<string, hash<auto>> filters = {
+                "value": {"tags": v.value},
+                "$ne": {"tags": {"$ne": v.value}},
+                "$not": {"tags": {"$not": {"$eq": v.value}}},
+                "$nin": {"tags": {"$nin": ("a", v.value)}},
+                "$nor": {"$nor": ({"tags": v.value},)},
+                "$and": {"$and": ({"tags": {"$ne": v.value}},)},
+            };
+            foreach hash<auto> f in (filters.pairIterator()) {
+                string label = v.key + " in " + f.key;
+                assertRefusedBeforeServer(sub () { coll_dp.updateRecords({"a": 1}, f.value); },
+                    "UPDATE-RECORDS-ERROR", "WHERE-ERROR.*not evaluated", "updateRecords " + label);
+                assertRefusedBeforeServer(sub () { coll_dp.deleteRecords(f.value); },
+                    "DELETE-RECORDS-ERROR", "WHERE-ERROR.*not evaluated", "deleteRecords " + label);
+                assertRefusedBeforeServer(sub () { del_dp.doRequest({"filter": f.value}); },
+                    "MONGODB-DELETE-ERROR", "not evaluated", "delete " + label);
+                assertRefusedBeforeServer(sub () {
+                    upd_dp.doRequest({"filter": f.value, "update": {"$set": {"a": 1}}});
+                }, "MONGODB-UPDATE-ERROR", "not evaluated", "update " + label);
+                assertRefusedBeforeServer(sub () {
+                    bulk_dp.doRequest({"operations": ({"deleteMany": {"filter": f.value}},)});
+                }, "MONGODB-BULK-ERROR", "not evaluated", "bulk " + label);
+            }
+        }
+        assertEq(0, resolved);
+        # the values themselves reach the server
+        foreach auto value in ((True, ("a", "b"))) {
+            assertReachesServer(sub () { coll_dp.deleteRecords({"tags": {"$ne": value}}); }, "not evaluated",
+                sprintf("$ne %y", value));
+        }
+        # a document that only has some of the keys is data
+        foreach hash<auto> value in (({"op": "x", "arg": 1}, {"op": "==", "n": 1}, {"exp": "2027-01"},
+                {"raw": "a", "tmpl_value": "b"})) {
+            assertReachesServer(sub () { coll_dp.deleteRecords({"doc": value}); }, "not evaluated",
+                sprintf("%y", value));
+        }
+%endif
+    }
+
+    testLiveMongoDb() {
+%ifdef NoMongoDb
+        testSkip("mongodb module is not available");
+%else
+        *string live_url = ENV.QORE_MONGODB_TEST_URL;
+        if (!live_url) {
+            testSkip("QORE_MONGODB_TEST_URL is not set");
+        }
+
+        MongoClient lc(live_url);
+        MongoDatabase ldb = lc.getDatabase("qore_filter_guard_live_test");
+        string cname = sprintf("fg_%d_%d", getpid(), rand() % 1000000);
+        MongoCollection lcoll = ldb.getCollection(cname);
+        on_exit {
+            try {
+                lcoll.drop();
+            } catch () {
+            }
+        }
+
+        MongoDbDeleteDataProvider ldel(lc, ldb, lcoll);
+        MongoDbUpdateDataProvider lupd(lc, ldb, lcoll);
+        MongoDbBulkDataProvider lbulk(lc, ldb, lcoll);
+        MongoDbCollectionDataProvider lcdp(lc, ldb, cname);
+
+        code seed = sub () {
+            lcoll.deleteMany({});
+            lcoll.insertOne({"grp": "a", "val": 1});
+            lcoll.insertOne({"grp": "a", "val": 2});
+            lcoll.insertOne({"grp": "b", "val": 3});
+            lcoll.insertOne({"grp": "c", "val": NULL});
+        };
+
+        seed();
+        assertEq(4, lcoll.countDocuments({}), "initial 4 docs");
+
+        # Refused operations must leave all 4 documents untouched
+        assertRefusedBeforeServer(sub () {
+            lbulk.doRequest({"operations": (
+                {"insertOne": {"document": {"grp": "should_not_exist"}}},
+                {"deleteMany": {"match_all": "false"}},
+            )});
+        }, "MONGODB-BULK-ERROR", "must be a boolean", "live bulk match_all='false'");
+        assertEq(4, lcoll.countDocuments({}), "live bulk match_all='false' left 4 docs and did not insert");
+
+        assertRefusedBeforeServer(sub () { ldel.doRequest({"filter": {"zz": NOTHING}}); },
+            "MONGODB-DELETE-ERROR", "zz", "live delete NOTHING");
+        assertRefusedBeforeServer(sub () { ldel.doRequest({"filter": {"$and": ({},)}}); },
+            "MONGODB-DELETE-ERROR", "empty condition hash", "live delete $and {}");
+        assertRefusedBeforeServer(sub () { ldel.doRequest({"filter": {"$or": ({}, {"grp": "a"})}}); },
+            "MONGODB-DELETE-ERROR", "empty condition hash", "live delete $or {}");
+        assertRefusedBeforeServer(sub () { ldel.doRequest({"filter": {"$comment": "x"}}); },
+            "MONGODB-DELETE-ERROR", "non-empty filter", "live delete $comment only");
+        assertRefusedBeforeServer(sub () { lcdp.deleteRecords({"grp": "a"}, {"limit": 1}); },
+            "DELETE-RECORDS-ERROR", "limit", "live deleteRecords limit refused");
+        assertRefusedBeforeServer(sub () {
+            ldel.doRequest({"delete_one": True, "filter": {"grp": "a"}, "match_all": True});
+        }, "MONGODB-DELETE-ERROR", "does not support 'match_all'", "live deleteOne match_all refused");
+        assertEq(4, lcoll.countDocuments({}), "all refused ops left 4 docs untouched");
+
+        # NULL filter matches only the NULL doc
+        hash<auto> r = ldel.doRequest({"filter": {"val": NULL}});
+        assertEq(1, r.deleted_count, "live delete val: NULL deleted 1 doc");
+        assertEq(3, lcoll.countDocuments({}), "3 docs remain after val: NULL");
+
+        # deleteOne deletes ONLY ONE of the two grp='a' docs
+        r = ldel.doRequest({"delete_one": True, "filter": {"grp": "a"}});
+        assertEq(1, r.deleted_count, "live deleteOne grp='a' deleted 1 doc");
+        assertEq(2, lcoll.countDocuments({}), "2 docs remain after deleteOne");
+
+        # bulk deleteMany with filter deletes ONLY matching docs
+        r = lbulk.doRequest({"operations": ({"deleteMany": {"filter": {"grp": "a"}}},)});
+        assertEq(1, r.deleted_count, "live bulk deleteMany grp='a' deleted 1 doc");
+        assertEq(1, lcoll.countDocuments({}), "1 doc (grp='b') remains after bulk deleteMany");
+
+        # collection deleteRecords with filter deletes ONLY matching docs
+        seed();
+        assertEq(2, lcdp.deleteRecords({"grp": "a"}), "live deleteRecords grp='a' deleted 2 docs");
+        assertEq(2, lcoll.countDocuments({}), "2 docs remain after deleteRecords grp='a'");
+
+        # the numbers of documents that are changed on a server
+        seed();
+        r = lbulk.doRequest({"operations": (
+            {"updateMany": {"filter": {"grp": "a"}, "update": {"$set": {"tag": "bm"}}}},
+        )});
+        assertEq(2, r.modified_count, "live bulk updateMany grp='a' modified 2 docs");
+        assertEq(2, lcoll.countDocuments({"tag": "bm"}), "only 2 grp='a' docs got tag='bm'");
+        assertEq(0, lcoll.countDocuments({"grp": "b", "tag": "bm"}), "grp='b' untouched by bulk updateMany");
+
+        seed();
+        assertEq(2, lcdp.updateRecords({"tag": "ur"}, {"grp": "a"}), "live updateRecords grp='a' modified 2 docs");
+        assertEq(2, lcoll.countDocuments({"tag": "ur"}), "only 2 grp='a' docs got tag='ur'");
+        assertEq(0, lcoll.countDocuments({"grp": "b", "tag": "ur"}), "grp='b' untouched by updateRecords");
+
+        seed();
+        r = lupd.doRequest({"update_one": True, "filter": {"grp": "a"}, "update": {"$set": {"tag": "u1"}}});
+        assertEq(1, r.modified_count, "live updateOne grp='a' modified 1 doc");
+        assertEq(1, lcoll.countDocuments({"tag": "u1"}), "exactly 1 doc got tag='u1'");
+
+        # Explicit allowed operators ($exists, $expr, $nor, empty $nin) work on live MongoDB
+        seed();
+        r = lupd.doRequest({"filter": {"val": {"$exists": True}}, "update": {"$set": {"seen": True}}});
+        assertEq(4, r.matched_count, "live $exists matched 4 docs");
+        r = ldel.doRequest({"filter": {"$expr": {"$eq": ("$grp", "b")}}});
+        assertEq(1, r.deleted_count, "live $expr deleted 1 doc");
+        assertEq(3, lcoll.countDocuments({}), "3 docs remain after $expr");
+        r = ldel.doRequest({"filter": {"$nor": ({"grp": "a"}, {"grp": "c"})}});
+        assertEq(0, r.deleted_count, "live $nor deleted 0 docs");
+        r = ldel.doRequest({"filter": {"grp": {"$nin": ()}}});
+        assertEq(3, r.deleted_count, "live empty $nin deleted remaining 3 docs");
+        assertEq(0, lcoll.countDocuments({}), "0 docs remain after empty $nin");
+
+        # Explicit match_all: True deletes all docs
+        seed();
+        assertEq(4, lcdp.deleteRecords({}, {"match_all": True}), "live deleteRecords match_all deleted 4");
+        assertEq(0, lcoll.countDocuments({}), "0 docs remain after match_all");
+%endif
+    }
+}

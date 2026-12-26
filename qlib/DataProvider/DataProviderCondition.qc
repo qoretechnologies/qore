@@ -1,0 +1,1112 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! Qore DataProviderCondition class definition
+
+/** DataProviderCondition.qc Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+#! contains all public definitions in the DataProvider module
+public namespace DataProvider {
+#! One comparison, or one logical operator, of a condition prepared with @ref DataProviderCondition::prepare()
+/** @since DataProvider 3.43
+*/
+public hashdecl DataProviderConditionTerm {
+    #! The operator: a comparison, \c "&&", \c "||" or \c "!"
+    string op;
+
+    #! The name of the field as it is written in error messages
+    string field;
+
+    #! The keys that lead to the value in the record
+    *list<string> path;
+
+    #! The checked argument of a comparison; a list for \c "between" and \c "in"
+    auto arg;
+
+    #! The type codes of the field's values; @ref nothing if the type is not known
+    *hash<string, bool> value_types;
+
+    #! Options for \c "regex"
+    int regex_options = 0;
+
+    #! The operands of a logical operator
+    *list<hash<DataProviderConditionTerm>> parts;
+}
+
+#! A checked condition of an update or a delete that is compared with the records locally
+/** An update or a delete must never treat a condition that cannot be evaluated as one that fits every record, or as one
+    that fits none.  prepare() checks the whole condition once, before anything is read or changed, and refuses what
+    cannot be evaluated; fits() then compares each record with the prepared condition.  An object of this class can only
+    be created by prepare() and cannot be changed.
+
+    @par Example:
+    @code{.py}
+private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+    *DataProviderCondition cond = DataProviderCondition::prepare(where_cond, getRecordTypeImpl());
+    # ... only now read the records, and delete those for which this returns True:
+    #     !cond || cond.fits(record)
+}
+    @endcode
+
+    @par Rules
+    - no condition, or an empty hash as the whole condition, means all records, as in
+      @ref AbstractDataProvider::deleteRecords(); a provider can refuse it where all records are too much at stake, as
+      the model registry does for the deletion of a whole model
+    - @ref nothing and @ref null as a value mean "has no value": they fit a field that has no value and nothing else,
+      and no other value fits a field that has no value; they must be written in the condition: a template reference
+      without a value is refused, so that a missing input is not taken for "has no value"
+    - a value must have the type of the field; text that is a number or an ISO-8601 date, and the text \c "true" or
+      \c "false", is accepted for a field of that type
+    - a date is compared as a date even if the record holds it as ISO-8601 text; text without a time zone is in the
+      current time zone; a relative date, such as \c 5D, can only be compared with a relative date
+    - numbers are compared by their exact values if one of them is a whole number; a decimal number is compared with a
+      floating-point number as a floating-point number
+    - a boolean value is compared with a boolean value; the numbers \c 1 and \c 0 and the text \c "true" and
+      \c "false" in a record are the values of a boolean field that is stored in another type
+    - a value of a record that cannot be read as the type of the field, such as text that is not a number in a number
+      field, is neither equal nor not equal to the value of the condition, so the condition is refused, also with
+      \c "!=" and in \c "not"; a number, a date or a boolean value in the condition is also not compared with a value of
+      another type if the type of the field is not known.  Empty text in a record is not equal to a number or a date
+    - \c "<", \c "<=", \c ">", \c ">=", \c "between" and \c "regex" do not fit a field that has no value
+    - \c "between" includes both bounds; if the first one is greater than the second one, the condition is refused
+    - \c "in" compares with each element of its list; an empty list is refused in an update or a delete: skip the
+      operation if the selection is empty.  In a search, it fits no record
+    - a hash as a value fits if each of its keys fits; no operator accepts a hash
+    - a list as a value fits a list with the same elements in the same order; the elements are compared with their
+      types, so \c "1" and @ref True do not equal \c 1, and a hash in a list equals one with the same
+      keys and values, where a key without a value equals a missing key
+
+    Error messages name the field, the operator and the types, but never a value of the condition or of a record.
+
+    @since DataProvider 3.43
+*/
+public final class DataProviderCondition {
+    private:internal {
+        #! The condition with each template reference replaced by its value
+        hash<auto> cond;
+
+        #! The comparisons; a record fits if all of them fit
+        list<hash<DataProviderConditionTerm>> terms;
+
+        #! Text that is a decimal number
+        const NumberPattern = "^[+-]?([0-9]+(\\.[0-9]*)?|\\.[0-9]+)([eE][+-]?[0-9]+)?\\z";
+
+        #! Text that is an ISO-8601 date
+        const DatePattern = "^[0-9]{4}-[0-9]{2}-[0-9]{2}([T ][0-9]{2}:[0-9]{2}(:[0-9]{2}([.][0-9]+)?)?"
+            "(Z|[+-][0-9]{2}:?[0-9]{2})?)?\\z";
+
+        #! Operators that compare the order of values
+        const OrderOps = {
+            DP_SEARCH_OP_LT: True,
+            DP_SEARCH_OP_LE: True,
+            DP_SEARCH_OP_GT: True,
+            DP_SEARCH_OP_GE: True,
+        };
+
+        #! The keys of an operator hash
+        const OperatorKeys = {
+            "op": True,
+            "arg": True,
+            "op_args": True,
+        };
+
+        #! Whole numbers from here on can be lost in a floating-point number
+        const MaxExactFloat = 9007199254740992.0;
+    }
+
+    #! Creates the object; only prepare() does it, after the condition has been checked
+    private:internal constructor(hash<auto> cond, list<hash<DataProviderConditionTerm>> terms) {
+        self.cond = cond;
+        self.terms = terms;
+    }
+
+    #! Returns the condition with each template reference replaced by its value
+    hash<auto> getCondition() {
+        return cond;
+    }
+
+    #! Returns the terms of the condition; a record fits if all of them fit
+    list<hash<DataProviderConditionTerm>> getTerms() {
+        return terms;
+    }
+
+    #! Returns all comparisons of the condition, also those inside logical operators
+    /** Use this method to check the names of fields, as a logical operator has no path of its own
+    */
+    list<hash<DataProviderConditionTerm>> getComparisons() {
+        return DataProviderCondition::getComparisonsOf(terms);
+    }
+
+    #! Checks a condition, resolves its template references, and returns it prepared for fits()
+    /** Each template reference is resolved exactly once.
+
+        @param where_cond the condition: a hash of field names and values, where a value can be an operator made with a
+        \c dp_op_*() function, or a @ref DataProviderExpression with logical and comparison operators, where the first
+        argument of a comparison is a field
+        @param record_type the fields of the record, if known; without them, field names and types are not checked
+        @param template_context optional context for the resolution of template references
+        @param search @ref True if the condition is used for a search only: \c "in" with an empty list then fits no
+        record, and a template reference without a value is the value @ref nothing, instead of an error
+
+        @return the prepared condition, or @ref nothing if there is no condition
+
+        @throw WHERE-ERROR the condition cannot be evaluated; the description names the field:
+        - a field name with a dot, or a field that the record type does not have
+        - an empty hash as a value, a hash for a field that is not a hash, or a list for a field that is not a list
+        - a value whose type is not the type of the field
+        - an operator that is not known, that is inside a hash, that has unknown keys, or whose arguments are missing or
+          cannot be used
+        - a template reference without a value, or whose value contains a template reference
+        @throw TEMPLATE-RESOLUTION-ERROR a template reference cannot be resolved; the description names the field, but
+        not the reason, which could contain a value
+    */
+    static *DataProviderCondition prepare(*hash<auto> where_cond, *hash<string, AbstractDataField> record_type,
+            *hash<auto> template_context, bool search = False) {
+        if (!where_cond) {
+            return;
+        }
+        if (where_cond instanceof hash<DataProviderExpression>) {
+            hash<auto> exp = DataProviderCondition::resolveExpression(cast<hash<DataProviderExpression>>(where_cond),
+                template_context, search);
+            return new DataProviderCondition(exp,
+                (DataProviderCondition::getExpressionTerm(exp, record_type, search),));
+        }
+
+        # check the names first, so that no template callback is called for a condition with an invalid name
+        foreach string key in (keys where_cond) {
+            DataProviderCondition::getField(key, key, record_type);
+        }
+        hash<auto!> cond = {};
+        list<hash<DataProviderConditionTerm>> terms = ();
+        foreach hash<auto> i in (where_cond.pairIterator()) {
+            list<string> path = (i.key,);
+            *AbstractDataProviderType type = DataProviderCondition::getField(i.key, i.key, record_type);
+            if (DataProviderCondition::isOperator(i.value, type)) {
+                hash<auto> op = DataProviderCondition::resolveOperator(i.key, i.value, template_context, search);
+                cond{i.key} = op;
+                push terms, DataProviderCondition::getOperatorTerm(i.key, path, op, type, search);
+                continue;
+            }
+            cond{i.key} = DataProviderCondition::resolve(i.key, i.value, template_context, search);
+            terms += DataProviderCondition::getValueTerms(i.key, path, cond{i.key}, type);
+        }
+        return new DataProviderCondition(cond, terms);
+    }
+
+    #! Returns @ref True if the record fits the condition
+    /** @param record the record
+
+        @return @ref True if the record fits
+
+        @throw WHERE-ERROR the record has a value that cannot be compared with the condition, such as text that is not a
+        number in a field that is compared with a number
+    */
+    bool fits(hash<auto> record) {
+        foreach hash<DataProviderConditionTerm> term in (terms) {
+            if (!DataProviderCondition::evalTerm(record, term)) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns the comparisons in the terms
+    private static list<hash<DataProviderConditionTerm>> getComparisonsOf(
+            list<hash<DataProviderConditionTerm>> terms) {
+        list<hash<DataProviderConditionTerm>> rv = ();
+        foreach hash<DataProviderConditionTerm> term in (terms) {
+            if (term.parts) {
+                rv += DataProviderCondition::getComparisonsOf(term.parts);
+            } else {
+                push rv, term;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the name of an operator for an error message; the name of an unknown one can be a value
+    private static string getOpName(auto op) {
+        return op.typeCode() == NT_STRING
+                && (DefaultGenericSearchOpMap{op} || OperatorAliasMap{op} || op == DP_OP_AND || op == DP_OP_OR)
+            ? sprintf("operator %y", op)
+            : "an unknown operator";
+    }
+
+    #! Returns @ref True if the value is a typed or normalized template reference
+    private static bool isTemplateReference(auto val) {
+        return val instanceof hash<DataProviderTemplateReference>
+            || (val.typeCode() == NT_HASH
+                && val.hasKey("tmpl_context") && val.tmpl_context.typeCode() == NT_STRING
+                && val.hasKey("tmpl_value") && val.tmpl_value.typeCode() == NT_STRING
+                && val.hasKey("raw") && val.raw.typeCode() == NT_STRING);
+    }
+
+    #! Returns @ref True if there is a template reference anywhere in the value
+    private static bool hasTemplateReference(auto val) {
+        if (DataProviderCondition::isTemplateReference(val)) {
+            return True;
+        }
+        switch (val.typeCode()) {
+            case NT_LIST:
+                foreach auto elem in (val) {
+                    if (DataProviderCondition::hasTemplateReference(elem)) {
+                        return True;
+                    }
+                }
+                break;
+            case NT_HASH:
+                foreach hash<auto> i in (val.pairIterator()) {
+                    if (DataProviderCondition::hasTemplateReference(i.value)) {
+                        return True;
+                    }
+                }
+                break;
+        }
+        return False;
+    }
+
+    #! Returns @ref True if there is @ref nothing or @ref null anywhere in the value
+    private static bool hasUnset(auto val) {
+        switch (val.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+                return True;
+            case NT_LIST:
+                foreach auto elem in (val) {
+                    if (DataProviderCondition::hasUnset(elem)) {
+                        return True;
+                    }
+                }
+                break;
+            case NT_HASH:
+                foreach hash<auto> i in (val.pairIterator()) {
+                    if (DataProviderCondition::hasUnset(i.value)) {
+                        return True;
+                    }
+                }
+                break;
+        }
+        return False;
+    }
+
+    #! Returns the value with each template reference in it replaced by its value
+    private static auto resolve(string field, auto val, *hash<auto> template_context, bool search) {
+        if (DataProviderCondition::isTemplateReference(val)) {
+            auto rv;
+            try {
+                rv = AbstractDataProvider::evalGenericExpressionValue({},
+                    cast<hash<DataProviderTemplateReference>>(val), template_context);
+            } catch (hash<ExceptionInfo> ex) {
+                # the error is raised by code that has the value, so nothing of it is given on; a sandbox or security
+                # policy denial keeps its code
+                throw dp_is_sandbox_denial_error(ex.err) ? ex.err : "TEMPLATE-RESOLUTION-ERROR", sprintf(
+                    "field %y: a template reference in the condition cannot be resolved", field);
+            }
+            if (DataProviderCondition::hasTemplateReference(rv)) {
+                throw "WHERE-ERROR", sprintf("field %y: the value of a template reference contains a template "
+                    "reference, which is not resolved", field);
+            }
+            if (!search && DataProviderCondition::hasUnset(rv)) {
+                throw "WHERE-ERROR", sprintf("field %y: a template reference has no value; write NOTHING in the "
+                    "condition to compare with \"no value\"", field);
+            }
+            return rv;
+        }
+        switch (val.typeCode()) {
+            case NT_LIST: {
+                list<auto!> rv = ();
+                foreach auto elem in (val) {
+                    push rv, DataProviderCondition::resolve(field, elem, template_context, search);
+                }
+                return rv;
+            }
+            case NT_HASH: {
+                if (DataProviderCondition::isTypedExpression(val)) {
+                    return val;
+                }
+                hash<auto!> rv = {};
+                foreach hash<auto> i in (val.pairIterator()) {
+                    rv{i.key} = DataProviderCondition::resolve(field + "." + i.key, i.value, template_context, search);
+                }
+                return rv;
+            }
+        }
+        return val;
+    }
+
+    #! Returns an operator hash with the template references in its argument replaced by their values
+    private static hash<auto> resolveOperator(string field, hash<auto> op, *hash<auto> template_context, bool search) {
+        if (exists (select keys op, !OperatorKeys{$1})[0]) {
+            throw "WHERE-ERROR", sprintf("field %y: %s has keys other than \"op\" and \"arg\"", field,
+                DataProviderCondition::getOpName(op.op));
+        }
+        hash<auto!> rv = {"op": op.op};
+        if (op.hasKey("arg")) {
+            # the operand of "not" is another operator
+            if (DataProviderCondition::isOperator(op.arg)) {
+                rv.arg = DataProviderCondition::resolveOperator(field, op.arg, template_context, search);
+            } else {
+                rv.arg = DataProviderCondition::resolve(field, op.arg, template_context, search);
+                if (DataProviderCondition::isOperator(rv.arg)) {
+                    throw "WHERE-ERROR", sprintf("field %y: the value of a template reference is an operator, which is "
+                        "not evaluated", field);
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns an expression with the template references in its arguments replaced by their values
+    private static hash<auto> resolveExpression(hash<DataProviderExpression> exp, *hash<auto> template_context,
+            bool search) {
+        string field = DataProviderCondition::getOpName(exp.exp);
+        list<auto!> args = ();
+        foreach auto arg in (exp.args) {
+            if (arg instanceof hash<DataProviderFieldReference>) {
+                field = arg.field;
+                push args, arg;
+            } else if (arg instanceof hash<DataProviderExpression>) {
+                push args, DataProviderCondition::resolveExpression(cast<hash<DataProviderExpression>>(arg),
+                    template_context, search);
+            } else {
+                push args, DataProviderCondition::resolve(field, arg, template_context, search);
+            }
+        }
+        return {
+            "exp": exp.exp,
+            "args": args,
+        };
+    }
+
+    #! Returns @ref True if the value is an expression or a field reference
+    private static bool isTypedExpression(auto val) {
+        return val instanceof hash<DataProviderExpression> || val instanceof hash<DataProviderFieldReference>;
+    }
+
+    #! Returns @ref True if the value is an operator hash, whether or not the operator is known
+    /** A hash with only a key \c op is data unless the operator is known, and so is any hash whose field is declared
+        with a key \c op
+    */
+    private static bool isOperator(auto val, *AbstractDataProviderType type) {
+        if (val instanceof hash<SearchOperatorInfo>) {
+            return True;
+        }
+        return val.typeCode() == NT_HASH && !DataProviderCondition::isTypedExpression(val)
+            && val.hasKey("op") && val.op.typeCode() == NT_STRING
+            && (val.hasKey("arg") || DefaultGenericSearchOpMap{val.op}
+                || DefaultGenericSearchOpMap{OperatorAliasMap{val.op}})
+            && !(type && type.getFields(){"op"});
+    }
+
+    #! Returns the type of a field after checking its name
+    private static *AbstractDataProviderType getField(string field, string key,
+            *hash<string, AbstractDataField> fields) {
+        if (!AbstractDataProvider::isPlainFieldPath(key)) {
+            throw "WHERE-ERROR", sprintf("field %y: a field path is not supported in a condition of an update or "
+                "delete; use a nested hash condition instead", field);
+        }
+        if (!fields) {
+            return;
+        }
+        *AbstractDataField f = fields{key};
+        if (!f) {
+            throw "WHERE-ERROR", sprintf("field %y is not a field of the record and cannot be used in a condition; "
+                "known fields: %y", field, keys fields);
+        }
+        return f.getType();
+    }
+
+    #! Returns the type codes that a field accepts; \c NT_ALL if it accepts any value or if its type is not known
+    private static hash<string, bool> getTypeCodes(*AbstractDataProviderType type) {
+        return (type ? type.getDirectTypeHash() : NOTHING) ?? {NT_ALL: True};
+    }
+
+    #! Returns the terms for a field that is given with a value and no operator
+    private static list<hash<DataProviderConditionTerm>> getValueTerms(string field, list<string> path, auto val,
+            *AbstractDataProviderType type) {
+        if (val.typeCode() != NT_HASH) {
+            return (<DataProviderConditionTerm>{
+                "op": DP_SEARCH_OP_EQ,
+                "field": field,
+                "path": path,
+                "arg": DataProviderCondition::checkValue(field, DP_SEARCH_OP_EQ, val, type),
+                "value_types": type ? type.getDirectTypeHash() : NOTHING,
+            },);
+        }
+        DataProviderCondition::checkHash(field, val, type);
+        *hash<string, AbstractDataField> fields = type ? type.getFields() : NOTHING;
+        list<hash<DataProviderConditionTerm>> rv = ();
+        foreach hash<auto> i in (val.pairIterator()) {
+            string name = field + "." + i.key;
+            rv += DataProviderCondition::getValueTerms(name, path + i.key, i.value,
+                DataProviderCondition::getField(name, i.key, fields));
+        }
+        return rv;
+    }
+
+    #! Checks a hash that is a value in a condition; its keys are checked by the caller
+    private static checkHash(string field, hash<auto> val, *AbstractDataProviderType type) {
+        if (DataProviderCondition::isTypedExpression(val)) {
+            throw "WHERE-ERROR", sprintf("field %y: an expression cannot be used as a value in a condition", field);
+        }
+        if (DataProviderCondition::isOperator(val, type)) {
+            throw "WHERE-ERROR", sprintf("field %y: %s cannot be used here; an operator is only evaluated as the value "
+                "of a top-level field", field, DataProviderCondition::getOpName(val.op));
+        }
+        hash<string, bool> codes = DataProviderCondition::getTypeCodes(type);
+        if (!codes{NT_HASH} && !codes{NT_ALL}) {
+            throw "WHERE-ERROR", sprintf("field %y of type %y has no nested fields and cannot be compared with a hash",
+                field, type.getName());
+        }
+        if (!val) {
+            throw "WHERE-ERROR", sprintf("field %y cannot be compared with an empty hash", field);
+        }
+    }
+
+    #! Returns the term for an operator hash whose template references have been resolved
+    private static hash<DataProviderConditionTerm> getOperatorTerm(string field, list<string> path, hash<auto> cmd,
+            *AbstractDataProviderType type, bool search) {
+        string op = DefaultGenericSearchOpMap{cmd.op} ? cmd.op : (OperatorAliasMap{cmd.op} ?? cmd.op);
+        if (!DefaultGenericSearchOpMap{op}) {
+            throw "WHERE-ERROR", sprintf("field %y: unknown operator; known operators: %y", field,
+                keys DefaultGenericSearchOpMap);
+        }
+        if (!cmd.hasKey("arg")) {
+            throw "WHERE-ERROR", sprintf("field %y: operator %y has no argument", field, cmd.op);
+        }
+        if (op == DP_SEARCH_OP_NOT) {
+            if (!DataProviderCondition::isOperator(cmd.arg)) {
+                throw "WHERE-ERROR", sprintf("field %y: the argument of operator %y must be another operator; got "
+                    "type %y", field, cmd.op, cmd.arg.type());
+            }
+            return <DataProviderConditionTerm>{
+                "op": op,
+                "field": field,
+                "parts": (DataProviderCondition::getOperatorTerm(field, path, cmd.arg, type, search),),
+            };
+        }
+        return DataProviderCondition::getComparisonTerm(field, path, op, cmd.arg, type, search);
+    }
+
+    #! Returns the term for a comparison operator after checking the number and the types of its arguments
+    private static hash<DataProviderConditionTerm> getComparisonTerm(string field, list<string> path, string op,
+            auto arg, *AbstractDataProviderType type, bool search) {
+        hash<DataProviderConditionTerm> rv = <DataProviderConditionTerm>{
+            "op": op,
+            "field": field,
+            "path": path,
+            "value_types": type ? type.getDirectTypeHash() : NOTHING,
+        };
+        switch (op) {
+            case DP_SEARCH_OP_EQ:
+            case DP_SEARCH_OP_NE:
+                # a hash given as a value fits if its keys fit, but two hashes are only equal with all keys
+                if (arg.typeCode() == NT_HASH) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y cannot compare with a hash; use a nested hash "
+                        "condition without an operator instead", field, op);
+                }
+                rv.arg = DataProviderCondition::checkValue(field, op, arg, type);
+                break;
+
+            case DP_SEARCH_OP_LT:
+            case DP_SEARCH_OP_LE:
+            case DP_SEARCH_OP_GT:
+            case DP_SEARCH_OP_GE:
+                rv.arg = DataProviderCondition::checkOrderValue(field, op, arg, type);
+                break;
+
+            case DP_SEARCH_OP_BETWEEN: {
+                if (arg.typeCode() != NT_LIST || arg.size() != 2) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y needs a list of two values; got %s", field, op,
+                        DataProviderCondition::getArgType(arg));
+                }
+                auto lower = DataProviderCondition::checkOrderValue(field, op, arg[0], type);
+                auto upper = DataProviderCondition::checkOrderValue(field, op, arg[1], type);
+                *list<auto> pair = DataProviderCondition::getComparable(field, lower, upper);
+                if (!pair || pair[0] > pair[1]) {
+                    throw "WHERE-ERROR", sprintf("field %y: the first value of operator %y must not be greater than "
+                        "the second one, and both must have types that can be compared; got %s", field, op,
+                        DataProviderCondition::getArgType(arg));
+                }
+                rv.arg = (lower, upper);
+                break;
+            }
+
+            case DP_SEARCH_OP_IN: {
+                if (arg.typeCode() != NT_LIST) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y needs a list of values; got type %y", field, op,
+                        arg.type());
+                }
+                if (!arg && !search) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y has an empty list; skip the operation if the "
+                        "selection is empty", field, op);
+                }
+                list<auto!> values = ();
+                foreach auto elem in (arg) {
+                    if (DataProviderCondition::isUnset(elem) || elem.typeCode() == NT_HASH) {
+                        throw "WHERE-ERROR", sprintf("field %y: operator %y cannot compare with a value of type %y in "
+                            "its list", field, op, elem.type());
+                    }
+                    push values, DataProviderCondition::checkValue(field, op, elem, type);
+                }
+                rv.arg = values;
+                break;
+            }
+
+            case DP_SEARCH_OP_REGEX: {
+                auto pattern = arg;
+                auto options = 0;
+                if (arg.typeCode() == NT_LIST) {
+                    pattern = arg[0];
+                    options = arg[1] ?? 0;
+                    if (arg.size() > 2) {
+                        throw "WHERE-ERROR", sprintf("field %y: operator %y needs a pattern and optional options; got "
+                            "%s", field, op, DataProviderCondition::getArgType(arg));
+                    }
+                }
+                if (pattern.typeCode() != NT_STRING || !pattern.val() || options.typeCode() != NT_INT) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y needs a pattern that is not empty; got %s",
+                        field, op, DataProviderCondition::getArgType(arg));
+                }
+                hash<string, bool> codes = DataProviderCondition::getTypeCodes(type);
+                if (!codes{NT_STRING} && !codes{NT_ALL}) {
+                    throw "WHERE-ERROR", sprintf("field %y of type %y is not text and cannot be used with operator %y",
+                        field, type.getName(), op);
+                }
+                try {
+                    bool valid = regex("", pattern, options);
+                    remove valid;
+                } catch (hash<ExceptionInfo> ex) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y has an invalid pattern: %s", field, op,
+                        ex.err);
+                }
+                rv.arg = pattern;
+                rv.regex_options = options;
+                break;
+            }
+
+            default:
+                throw "WHERE-ERROR", sprintf("field %y: %s is not supported in a condition of an update or delete",
+                    field, DataProviderCondition::getOpName(op));
+        }
+        return rv;
+    }
+
+    #! Returns the term for an expression whose template references have been resolved
+    private static hash<DataProviderConditionTerm> getExpressionTerm(hash<auto> exp,
+            *hash<string, AbstractDataField> record_type, bool search) {
+        string op = OperatorAliasMap{exp.exp} ?? exp.exp;
+        list<auto> args = exp.args;
+        if (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT) {
+            if (!args || (op == DP_SEARCH_OP_NOT && args.size() != 1)) {
+                throw "WHERE-ERROR", sprintf("operator %y has %d arguments", exp.exp, args.size());
+            }
+            list<hash<DataProviderConditionTerm>> parts = ();
+            foreach auto arg in (args) {
+                if (arg.typeCode() != NT_HASH || !arg.hasKey("exp")) {
+                    throw "WHERE-ERROR", sprintf("the arguments of operator %y must be comparisons; got type %y",
+                        exp.exp, arg.type());
+                }
+                push parts, DataProviderCondition::getExpressionTerm(arg, record_type, search);
+            }
+            return <DataProviderConditionTerm>{
+                "op": op,
+                "field": (map $1.field, parts).join(", "),
+                "parts": parts,
+            };
+        }
+
+        auto ref = args[0];
+        if (!(ref instanceof hash<DataProviderFieldReference>)) {
+            throw "WHERE-ERROR", sprintf("%s in a condition of an update or delete needs a field as its first "
+                "argument; got type %y", DataProviderCondition::getOpName(exp.exp), ref.type());
+        }
+        string field = ref.field;
+        list<string> path = ref.field_path ?? AbstractDataProvider::getFieldPath(field);
+        *hash<string, AbstractDataField> fields = record_type;
+        *AbstractDataProviderType type;
+        foreach string key in (path) {
+            if ($#) {
+                hash<string, bool> codes = DataProviderCondition::getTypeCodes(type);
+                if (!codes{NT_HASH} && !codes{NT_ALL}) {
+                    throw "WHERE-ERROR", sprintf("field %y: there is no %y in a field of type %y", field, key,
+                        type.getName());
+                }
+            }
+            if (fields && !fields{key}) {
+                throw "WHERE-ERROR", sprintf("field %y is not a field of the record and cannot be used in a condition; "
+                    "known fields: %y", field, keys fields);
+            }
+            type = fields ? fields{key}.getType() : NOTHING;
+            fields = type ? type.getFields() : NOTHING;
+        }
+
+        args = args[1..];
+        foreach auto arg in (args) {
+            if (DataProviderCondition::isTypedExpression(arg) || (arg.typeCode() == NT_HASH && arg.hasKey("exp"))) {
+                throw "WHERE-ERROR", sprintf("field %y: %s in a condition of an update or delete compares a field with "
+                    "values only", field, DataProviderCondition::getOpName(exp.exp));
+            }
+        }
+        auto arg;
+        switch (op) {
+            case DP_SEARCH_OP_BETWEEN:
+                arg = args;
+                break;
+            case DP_SEARCH_OP_IN:
+                # "in" is given with one list, or with the values as separate arguments
+                arg = args.size() == 1 && args[0].typeCode() == NT_LIST ? args[0] : args;
+                break;
+            default:
+                if (args.size() != 1) {
+                    throw "WHERE-ERROR", sprintf("field %y: %s needs one value; got %d", field,
+                        DataProviderCondition::getOpName(exp.exp), args.size());
+                }
+                arg = args[0];
+                break;
+        }
+        return DataProviderCondition::getComparisonTerm(field, path, op, arg, type, search);
+    }
+
+    #! Checks a value that is compared for its order
+    private static auto checkOrderValue(string field, string op, auto val, *AbstractDataProviderType type) {
+        auto rv = DataProviderCondition::checkValue(field, op, val, type);
+        switch (rv.typeCode()) {
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_DATE:
+                return rv;
+            case NT_STRING:
+                if (rv.val()) {
+                    return rv;
+                }
+                break;
+        }
+        throw "WHERE-ERROR", sprintf("field %y: operator %y cannot compare the order of a value of type %y%s", field,
+            op, val.type(), val === "" ? " that is empty" : "");
+    }
+
+    #! Returns the text of a string or a number; the text of a number has all its digits
+    private static string getNumericText(auto val) {
+        switch (val.typeCode()) {
+            case NT_FLOAT:
+                return DataProvider::getFloatText(val);
+            case NT_NUMBER:
+                return DataProvider::getExactNumberText(val);
+        }
+        return val.toString();
+    }
+
+    #! Checks a value that is not a hash against the type of the field and returns it in the type to compare
+    private static auto checkValue(string field, string op, auto val, *AbstractDataProviderType type) {
+        if (DataProviderCondition::isUnset(val)) {
+            return;
+        }
+        hash<string, bool> codes = DataProviderCondition::getTypeCodes(type);
+        bool any = codes{NT_ALL} ?? False;
+        bool numeric = codes{NT_INT} || codes{NT_FLOAT} || codes{NT_NUMBER};
+        if (numeric && DataProvider::isOutsideFloatRange(val)) {
+            throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is outside the range of a "
+                "float with operator %y", field, op);
+        }
+        switch (val.typeCode()) {
+            case NT_STRING:
+                if (any || codes{NT_STRING}) {
+                    return val;
+                }
+                if (numeric && DataProviderCondition::isNumberText(val)) {
+                    return number(val);
+                }
+                if (codes{NT_DATE} && exists (*date d = DataProviderCondition::getDate(val))) {
+                    return d;
+                }
+                if (codes{NT_BOOLEAN} && (val == "true" || val == "false")) {
+                    return val == "true";
+                }
+                break;
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                # a value that is not equal to itself (NaN) has no order and equals nothing
+                if (val != val) {
+                    break;
+                }
+                if (any || numeric) {
+                    return val;
+                }
+                # a text field that accepts numbers holds them as text
+                if (codes{NT_STRING} && type.getAcceptTypeHash(){val.type()}) {
+                    return DataProviderCondition::getNumericText(val);
+                }
+                break;
+            case NT_LIST:
+                if (any || codes{NT_LIST}) {
+                    return DataProviderCondition::checkList(field, op, val, type);
+                }
+                break;
+            case NT_BOOLEAN:
+            case NT_DATE:
+            case NT_BINARY:
+                if (any || codes{val.typeCode()} || (val.typeCode() == NT_BINARY && type.getAcceptTypeHash().binary)) {
+                    return val;
+                }
+                break;
+        }
+        throw "WHERE-ERROR", sprintf("field %y%s cannot be compared with this value of type %y with operator %y", field,
+            type ? sprintf(" of type %y", type.getName()) : "", val.type(), op);
+    }
+
+    #! Checks a list that is compared as a whole and returns it with its elements in the types to compare
+    private static list<auto> checkList(string field, string op, list<auto> val, *AbstractDataProviderType type) {
+        *AbstractDataProviderType elem_type = type ? type.getElementType() : NOTHING;
+        list<auto!> rv = ();
+        foreach auto elem in (val) {
+            push rv, DataProviderCondition::checkElement(field, op, elem, elem_type);
+        }
+        return rv;
+    }
+
+    #! Checks a value inside a list and returns it in the type to compare
+    /** The elements are data, so an operator, an expression or an unknown key in them is refused
+    */
+    private static auto checkElement(string field, string op, auto val, *AbstractDataProviderType type) {
+        if (val.typeCode() != NT_HASH) {
+            return DataProviderCondition::checkValue(field, op, val, type);
+        }
+        DataProviderCondition::checkHash(field, val, type);
+        *hash<string, AbstractDataField> fields = type ? type.getFields() : NOTHING;
+        hash<auto!> rv = {};
+        foreach hash<auto> i in (val.pairIterator()) {
+            string name = field + "." + i.key;
+            rv{i.key} = DataProviderCondition::checkElement(name, op, i.value,
+                DataProviderCondition::getField(name, i.key, fields));
+        }
+        return rv;
+    }
+
+    #! Returns the type of an operator's argument, with the types of the elements of a list, for error messages
+    private static string getArgType(auto arg) {
+        return arg.typeCode() == NT_LIST
+            ? sprintf("a list with the types %y", (map $1.type(), arg))
+            : sprintf("type %y", arg.type());
+    }
+
+    #! Returns @ref True if the text is a decimal number
+    private static bool isNumberText(string val) {
+        return val.isEncodingValid() && regex(val, NumberPattern);
+    }
+
+    #! Returns @ref True if the value is @ref nothing or @ref null
+    private static bool isUnset(auto val) {
+        return !exists val || val === NULL;
+    }
+
+    #! Returns the date for ISO-8601 text, or @ref nothing if the text is not a date
+    private static *date getDate(string val) {
+        if (!val.isEncodingValid() || !regex(val, DatePattern)) {
+            return;
+        }
+        try {
+            return date(val);
+        } catch (hash<ExceptionInfo> ex) {
+            # the text has the form of a date but is not one, such as 2026-02-30
+            return;
+        }
+    }
+
+    #! Returns the value of the field in the record
+    private static auto getRecordValue(hash<auto> record, hash<DataProviderConditionTerm> term) {
+        auto rv = record;
+        foreach string key in (term.path) {
+            if (DataProviderCondition::isUnset(rv)) {
+                return;
+            }
+            if (rv.typeCode() != NT_HASH) {
+                throw "WHERE-ERROR", sprintf("field %y cannot be compared: the record has a value of type %y where the "
+                    "condition has a hash", term.field, rv.type());
+            }
+            rv = rv{key};
+        }
+        return rv;
+    }
+
+    #! Evaluates a term
+    private static bool evalTerm(hash<auto> record, hash<DataProviderConditionTerm> term) {
+        switch (term.op) {
+            case DP_SEARCH_OP_EQ:
+                return DataProviderCondition::isAnyEqual(term, DataProviderCondition::getRecordValue(record, term),
+                    (term.arg,));
+            case DP_SEARCH_OP_NE:
+                return !DataProviderCondition::isAnyEqual(term, DataProviderCondition::getRecordValue(record, term),
+                    (term.arg,));
+            case DP_SEARCH_OP_NOT:
+                return !DataProviderCondition::evalTerm(record, term.parts[0]);
+            case DP_OP_AND:
+                foreach hash<DataProviderConditionTerm> part in (term.parts) {
+                    if (!DataProviderCondition::evalTerm(record, part)) {
+                        return False;
+                    }
+                }
+                return True;
+            case DP_OP_OR:
+                foreach hash<DataProviderConditionTerm> part in (term.parts) {
+                    if (DataProviderCondition::evalTerm(record, part)) {
+                        return True;
+                    }
+                }
+                return False;
+        }
+
+        auto val = DataProviderCondition::getRecordValue(record, term);
+        if (DataProviderCondition::isUnset(val)) {
+            return False;
+        }
+        switch (term.op) {
+            case DP_SEARCH_OP_BETWEEN:
+                return DataProviderCondition::isInOrder(DP_SEARCH_OP_GE, term.field, val, term.arg[0])
+                    && DataProviderCondition::isInOrder(DP_SEARCH_OP_LE, term.field, val, term.arg[1]);
+            case DP_SEARCH_OP_IN:
+                return DataProviderCondition::isAnyEqual(term, val, term.arg);
+            case DP_SEARCH_OP_REGEX:
+                switch (val.typeCode()) {
+                    case NT_STRING:
+                    case NT_INT:
+                    case NT_FLOAT:
+                    case NT_NUMBER: {
+                        string text = DataProviderCondition::getNumericText(val);
+                        if (!text.isEncodingValid()) {
+                            throw "WHERE-ERROR", sprintf("field %y: the record has text with an invalid encoding",
+                                term.field);
+                        }
+                        return regex(text, term.arg, term.regex_options);
+                    }
+                }
+                throw "WHERE-ERROR", sprintf("field %y: the record has a value of type %y, which is not text",
+                    term.field, val.type());
+        }
+        @assert(OrderOps{term.op}, "unexpected operator");
+        return DataProviderCondition::isInOrder(term.op, term.field, val, term.arg);
+    }
+
+    #! Returns @ref True if a value of a record equals one of the checked values of a condition
+    /** If it equals none, and cannot be compared with one of them, the condition is refused: "not equal" would fit
+        such a record, and "equal" would not, although neither is known
+    */
+    private static bool isAnyEqual(hash<DataProviderConditionTerm> term, auto val, list<auto> args) {
+        *string wrong;
+        foreach auto arg in (args) {
+            *bool equal = DataProviderCondition::isEqual(term, val, arg);
+            if (equal) {
+                return True;
+            }
+            if (!exists equal) {
+                wrong = arg.type();
+            }
+        }
+        if (wrong) {
+            throw "WHERE-ERROR", sprintf("field %y: the record has a value of type %y that cannot be read as a value "
+                "of the field and cannot be compared with a value of type %y", term.field, val.type(), wrong);
+        }
+        return False;
+    }
+
+    #! Returns if a value of a record equals a checked value of a condition; @ref nothing if they cannot be compared
+    private static *bool isEqual(hash<DataProviderConditionTerm> term, auto val, auto arg) {
+        if (DataProviderCondition::isUnset(val) || DataProviderCondition::isUnset(arg)) {
+            return DataProviderCondition::isUnset(val) && DataProviderCondition::isUnset(arg);
+        }
+        if (val.typeCode() == NT_LIST && arg.typeCode() == NT_LIST) {
+            return DataProviderCondition::isSame(term.field, val, arg);
+        }
+        *list<auto> pair = DataProviderCondition::getComparable(term.field, val, arg);
+        if (pair) {
+            return pair[0] == pair[1];
+        }
+        if (DataProviderCondition::isDifferent(term, val, arg)) {
+            return False;
+        }
+    }
+
+    #! Returns @ref True if two values without a common type are different, and not only impossible to compare
+    private static bool isDifferent(hash<DataProviderConditionTerm> term, auto val, auto arg) {
+        # a boolean field can be stored as a number or as text, so any other value has no known meaning
+        if (arg.typeCode() == NT_BOOLEAN) {
+            return False;
+        }
+        # empty text is not a value that cannot be read, but no value
+        if (val === "") {
+            return True;
+        }
+        bool typed = term.value_types && !term.value_types{NT_ALL};
+        if (typed && term.value_types{val.typeCode()}) {
+            return True;
+        }
+        if (DataProviderCondition::isNumeric(arg) || arg.typeCode() == NT_DATE) {
+            return False;
+        }
+        # a single value can be read as text; a field without a type can have any value
+        return !typed || (arg.typeCode() == NT_STRING && val.typeCode() != NT_LIST && val.typeCode() != NT_HASH
+            && val.typeCode() != NT_BINARY);
+    }
+
+    #! Returns @ref True if a value in a list of a record is the same as the one in the list of a condition
+    /** Only numbers of different types, and a date and its text, are the same with different types
+    */
+    private static bool isSame(string field, auto val, auto arg) {
+        if (DataProviderCondition::isUnset(val) || DataProviderCondition::isUnset(arg)) {
+            return DataProviderCondition::isUnset(val) && DataProviderCondition::isUnset(arg);
+        }
+        if (val.typeCode() == NT_LIST && arg.typeCode() == NT_LIST) {
+            if (val.size() != arg.size()) {
+                return False;
+            }
+            foreach auto elem in (arg) {
+                if (!DataProviderCondition::isSame(field, val[$#], elem)) {
+                    return False;
+                }
+            }
+            return True;
+        }
+        if (val.typeCode() == NT_HASH && arg.typeCode() == NT_HASH) {
+            foreach string key in (keys (val + arg)) {
+                if (!DataProviderCondition::isSame(field, val{key}, arg{key})) {
+                    return False;
+                }
+            }
+            return True;
+        }
+        if (val.typeCode() != arg.typeCode()
+            && !(DataProviderCondition::isNumeric(val) && DataProviderCondition::isNumeric(arg))
+            && !(val.typeCode() == NT_DATE && arg.typeCode() == NT_STRING)
+            && !(val.typeCode() == NT_STRING && arg.typeCode() == NT_DATE)) {
+            return False;
+        }
+        *list<auto> pair = DataProviderCondition::getComparable(field, val, arg);
+        return pair ? pair[0] == pair[1] : False;
+    }
+
+    #! Returns @ref True if a value of a record has the given order to a checked value of a condition
+    private static bool isInOrder(string op, string field, auto val, auto arg) {
+        *list<auto> pair = DataProviderCondition::getComparable(field, val, arg);
+        if (!pair) {
+            throw "WHERE-ERROR", sprintf("field %y: the record's value of type %y has no order to a value of type %y",
+                field, val.type(), arg.type());
+        }
+        switch (op) {
+            case DP_SEARCH_OP_LT:
+                return pair[0] < pair[1];
+            case DP_SEARCH_OP_LE:
+                return pair[0] <= pair[1];
+            case DP_SEARCH_OP_GT:
+                return pair[0] > pair[1];
+        }
+        return pair[0] >= pair[1];
+    }
+
+    #! Returns two values as values that can be compared, or @ref nothing if they cannot be compared
+    private static *list<auto> getComparable(string field, auto val, auto arg) {
+        bool val_number = DataProviderCondition::isNumeric(val);
+        bool arg_number = DataProviderCondition::isNumeric(arg);
+        if (val_number && arg_number) {
+            return DataProviderCondition::getComparableNumbers(field, val, arg);
+        }
+        if (val.typeCode() == NT_DATE && arg.typeCode() == NT_DATE) {
+            return DataProviderCondition::getComparableDates(field, val, arg);
+        }
+        if (val.typeCode() == arg.typeCode()) {
+            return (val, arg);
+        }
+        if (arg.typeCode() == NT_BOOLEAN) {
+            # a boolean field can be stored as a number or as text
+            if (val_number && (val == 0 || val == 1)) {
+                return (val == 1, arg);
+            }
+            if (val.typeCode() == NT_STRING && (val == "true" || val == "false")) {
+                return (val == "true", arg);
+            }
+            return;
+        }
+        if (val.typeCode() == NT_STRING) {
+            if (arg_number && DataProviderCondition::isNumberText(val) && !DataProvider::isOutsideNumberRange(val)) {
+                return DataProviderCondition::getComparableNumbers(field, number(val), arg);
+            }
+            if (arg.typeCode() == NT_DATE && exists (*date d = DataProviderCondition::getDate(val))) {
+                return DataProviderCondition::getComparableDates(field, d, arg);
+            }
+            return;
+        }
+        if (arg.typeCode() == NT_STRING) {
+            if (val_number && DataProviderCondition::isNumberText(arg)) {
+                return DataProviderCondition::getComparableNumbers(field, val, number(arg));
+            }
+            if (val.typeCode() == NT_DATE && exists (*date d = DataProviderCondition::getDate(arg))) {
+                return DataProviderCondition::getComparableDates(field, val, d);
+            }
+        }
+    }
+
+    #! Returns two dates after checking that both are relative or both are absolute
+    /** An absolute date is always greater than a relative one, so a comparison would fit all records or none
+    */
+    private static list<auto> getComparableDates(string field, date val, date arg) {
+        if (val.relative() != arg.relative()) {
+            throw "WHERE-ERROR", sprintf("field %y: a relative date cannot be compared with an absolute date", field);
+        }
+        return (val, arg);
+    }
+
+    #! Returns two numbers in a type that keeps their values
+    /** A decimal number that is the nearest float only by rounding, and not by its digits, is refused: the record could
+        have been read from that number or from another one
+    */
+    private static list<auto> getComparableNumbers(string field, auto val, auto arg) {
+        if (val.typeCode() == arg.typeCode()) {
+            return (val, arg);
+        }
+        # a decimal number is not exact as a float, so 0.1n is compared with the float 0.1 as a float; whole numbers,
+        # and values where a float cannot hold each whole number, are compared exactly
+        if ((val.typeCode() == NT_FLOAT && DataProviderCondition::isDecimal(arg))
+            || (arg.typeCode() == NT_FLOAT && DataProviderCondition::isDecimal(val))) {
+            if (float(val) == float(arg) && !dp_eq(val, arg)) {
+                throw "WHERE-ERROR", sprintf("field %y: a number with more digits than a float has cannot be compared "
+                    "with a float", field);
+            }
+            return (float(val), float(arg));
+        }
+        return (DataProviderCondition::getExactNumber(val), DataProviderCondition::getExactNumber(arg));
+    }
+
+    #! Returns the number of a value; the conversion of a whole float would lose digits
+    private static number getExactNumber(auto val) {
+        return number(val.typeCode() == NT_FLOAT && val - val == 0.0 ? DataProvider::getDecimalFloatText(val) : val);
+    }
+
+    #! Returns @ref True for an arbitrary-precision number with decimal places that a float can hold approximately
+    private static bool isDecimal(auto val) {
+        return val.typeCode() == NT_NUMBER && val.abs() < MaxExactFloat && val != floor(val);
+    }
+
+    #! Returns @ref True if the value is a number
+    private static bool isNumeric(auto val) {
+        return val.typeCode() == NT_INT || val.typeCode() == NT_FLOAT || val.typeCode() == NT_NUMBER;
+    }
+}
+}

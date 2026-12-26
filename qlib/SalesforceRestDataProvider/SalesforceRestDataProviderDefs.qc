@@ -734,12 +734,67 @@ public hash<SoqlColumnOperatorInfo> sub soql_cop_week_in_year(auto column) {
     - soql_wop_or(): for combining SOQL expressions with \c "or"
 */
 #/@{
-#! Escapes a string value for use in SOQL queries by escaping single quotes
+#! Escapes a string value for use between single quotes in SOQL queries
 /** @param value the string value to escape
     @return the escaped string value safe for use in SOQL
+
+    Backslashes, quotes and control characters are written with the escape sequences of SOQL.
+
+    @see soql_escape_like() for a pattern of the \c "like" operator
 */
 public string sub soql_escape_string(string value) {
-    return replace(value, "'", "\\'");
+    # in the encoding of the query: the characters escaped below can have other codes in the encoding of the value
+    value = convert_encoding(value, "UTF-8");
+    value = replace(value, "\\", "\\\\");
+    value = replace(value, "'", "\\'");
+    return soql_escape_control_chars(value);
+}
+
+#! Escapes a pattern of the \c "like" operator for use between single quotes in SOQL queries
+/** @param value the pattern to escape
+    @return the escaped pattern safe for use in SOQL
+
+    \c "%" and \c "_" are wildcards; \c "\%", \c "\_" and \c "\\" in the pattern stand for the character after the
+    backslash.  Any other backslash stands for itself.
+
+    @since %SalesforceRestDataProvider 2.6
+*/
+public string sub soql_escape_like(string value) {
+    # see soql_escape_string()
+    value = convert_encoding(value, "UTF-8");
+    string rv = "";
+    int len = value.length();
+    for (int i = 0; i < len; ++i) {
+        string c = value[i];
+        if (c == "\\") {
+            string next = i + 1 < len ? value[i + 1] : "";
+            if (next == "%" || next == "_" || next == "\\") {
+                ++i;
+                rv += c + next;
+            } else {
+                rv += "\\\\";
+            }
+        } else if (c == "'") {
+            rv += "\\'";
+        } else {
+            rv += c;
+        }
+    }
+    return soql_escape_control_chars(rv);
+}
+
+#! Writes control characters with the escape sequences of SOQL
+string sub soql_escape_control_chars(string value) {
+    if (value !~ /[\x00-\x1f\x7f]/) {
+        return value;
+    }
+    value = replace(value, "\n", "\\n");
+    value = replace(value, "\r", "\\r");
+    value = replace(value, "\t", "\\t");
+    if (value =~ /[\x00-\x1f\x7f]/) {
+        throw "WHERE-ERROR", "a text value has a control character that cannot be written in a SOQL query";
+    }
+    return value;
 }
 
 #! returns an @ref SoqlOperatorInfo hash
@@ -1113,8 +1168,9 @@ public hash<SoqlOperatorInfo> sub soql_op_last_n_years(int n, string op = "=") {
 #! a hash of valid operators for use in where clauses
 public const DefaultSoqlOpMap = {
     SOQL_OP_LIKE: (
+        "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
-            return sprintf("%s like %s", cn, arg);
+            return sprintf("%s like %s", cn, i.getLikeValue(cn, arg));
         },
     ),
     SOQL_OP_LT: (
@@ -1163,13 +1219,16 @@ public const DefaultSoqlOpMap = {
     ),
     SOQL_OP_NOT: (
         "recursive": True,
+        "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
-            return sprintf("not (%s)", cn);
+            # SOQL needs parentheses around a "not" that is combined with other conditions
+            return sprintf("(not %s)", cn);
         },
     ),
     SOQL_OP_OR: (
-        "code": string sub (object i, string cn, list<auto> arg) {
-            return i.getOrClause(arg);
+        "no_process_arg": True,
+        "code": string sub (object i, string cn, auto arg) {
+            return i.getOrClause(arg.typeCode() == NT_LIST ? arg : ());
         },
     ),
     SOQL_OP_INCLUDES: (
@@ -1231,6 +1290,13 @@ public const SoqlExpressions = {
             # Recursively process arguments and join with " or "
             list<string> clauses = map iter.processExpressionArg($1), args;
             return "(" + (foldl $1 + " or " + $2, clauses) + ")";
+        },
+    },
+    DP_SEARCH_OP_NOT: {
+        "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_NOT},
+        "impl": string sub (object iter, list<auto> args) {
+            # SOQL needs parentheses around a "not" that is combined with other conditions
+            return sprintf("(not %s)", iter.processExpressionArg(args[0]));
         },
     },
 
@@ -1302,11 +1368,6 @@ public const SoqlExpressions = {
             return sprintf("%s not in (%s)", field, ins);
         },
     },
-    # NOTE: Standard SOQL does not support a standalone logical NOT operator in WHERE clauses.
-    #       NOT is only allowed in certain constructs (e.g., NOT IN), so a generic
-    #       DP_SEARCH_OP_NOT is intentionally not mapped here.
-    #       For simple negation of equality, use != (NE) instead.
-
     SOQL_OP_LIKE: {
         "exp": <DataProviderExpressionInfo>{
             "type": DET_Operator,
@@ -1319,7 +1380,7 @@ public const SoqlExpressions = {
             "return_type": AbstractDataProviderTypeMap."bool",
         },
         "impl": string sub (object iter, string field, auto value) {
-            return sprintf("%s like %s", field, iter.getArgValue(field, value));
+            return sprintf("%s like %s", field, iter.getLikeValue(field, value));
         },
     },
     SOQL_OP_INCLUDES: {

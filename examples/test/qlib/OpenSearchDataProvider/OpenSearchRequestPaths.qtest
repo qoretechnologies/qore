@@ -1,0 +1,159 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires OpenSearchDataProvider
+
+%exec-class OpenSearchRequestPathsTest
+
+#! Records the method and path of each request instead of making it
+class PathCaptureClient inherits RestClientIo::RestClientIo {
+    public {
+        list<string> paths = ();
+    }
+
+    constructor() : RestClientIo({"url": "http://127.0.0.1:9200", "data": "json"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restGet(string path, *hash<auto> hdr) {
+        return add("GET", path);
+    }
+
+    hash<RestClient::RestResponseInfo> restPost(string path, auto body, *hash<auto> hdr) {
+        return add("POST", path);
+    }
+
+    hash<RestClient::RestResponseInfo> restPut(string path, auto body, *hash<auto> hdr) {
+        return add("PUT", path);
+    }
+
+    hash<RestClient::RestResponseInfo> restDel(string path, auto body, *hash<auto> hdr) {
+        return add("DELETE", path);
+    }
+
+    private hash<RestClient::RestResponseInfo> add(string method, string path) {
+        paths += method + " " + path;
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "headers": {},
+            "body": {"_id": "1", "hits": {"hits": ({"_id": "1", "_score": 1.0, "_source": {"a": "x"}},)}},
+        };
+    }
+}
+
+public class OpenSearchRequestPathsTest inherits QUnit::Test {
+    private {
+        PathCaptureClient rest();
+    }
+
+    constructor() : Test("OpenSearchRequestPathsTest", "1.0") {
+        addTestCase("documents", \documentsTest());
+        addTestCase("indexes", \indexesTest());
+        addTestCase("pipelines", \pipelinesTest());
+        addTestCase("table", \tableTest());
+        addTestCase("names that are no path segment", \refusedTest());
+        set_return_value(main());
+    }
+
+    #! Returns the only request that the code makes
+    private string getRequest(code run) {
+        rest.paths = ();
+        run();
+        assertEq(1, rest.paths.size());
+        return rest.paths[0];
+    }
+
+    private string request(DataProvider::AbstractDataProvider prov, hash<auto> req) {
+        return getRequest(sub () { prov.doRequest(req); });
+    }
+
+    #! The ID and each argument stay one value
+    documentsTest() {
+        OpenSearchDocumentReadDataProvider read(rest);
+        assertEq("GET idx/_doc/1", request(read, {"index": "idx", "id": "1"}));
+        assertEq("GET idx/_doc/a%2Fb%3Fc%3Dd%26e%23f", request(read, {"index": "idx", "id": "a/b?c=d&e#f"}));
+        # a comma or "*" in an ID is a part of the ID
+        assertEq("GET idx/_doc/a%2Cb%2A", request(read, {"index": "idx", "id": "a,b*"}));
+        # a value is always given as it is, without URI encoding
+        assertEq("GET idx/_doc/a%252Fb", request(read, {"index": "idx", "id": "a%2Fb"}));
+        assertEq("GET idx/_doc/%C3%A4%20b", request(read, {"index": "idx", "id": "\xc3\xa4 b"}));
+        assertEq("GET idx/_doc/1?preference=a%26b%3Dc&routing=x%20y%2Bz",
+            request(read, {"index": "idx", "id": "1", "preference": "a&b=c", "routing": "x y+z"}));
+
+        assertEq("DELETE idx/_doc/a%2Fb?routing=a%26b",
+            request(new OpenSearchDocumentDeleteDataProvider(rest), {"index": "idx", "id": "a/b", "routing": "a&b"}));
+        assertEq("POST idx/_update/a%2Fb?routing=a%26b",
+            request(new OpenSearchDocumentUpdateDataProvider(rest),
+                {"index": "idx", "id": "a/b", "routing": "a&b", "doc": {"a": "1"}}));
+        assertEq("POST i%2Fx/_doc?routing=a%26b",
+            request(new OpenSearchDocumentCreateDataProvider(rest), {"index": "i/x", "routing": "a&b", "a": "1"}));
+    }
+
+    #! Lists and patterns of indexes are kept
+    indexesTest() {
+        OpenSearchIndexSearchDataProvider search(rest);
+        assertEq("POST a,b-*,-c/_search?q=x%3Ay%20AND%20z%26size%3D1",
+            request(search, {"index": "a,b-*,-c", "q": "x:y AND z&size=1"}));
+        # date math in the name of an index
+        assertEq("POST %3Clogs-%7Bnow%2Fd%7D%3E/_search", request(search, {"index": "<logs-{now/d}>"}));
+        assertEq("POST a%2Fb%3Fc/_search", request(search, {"index": "a/b?c"}));
+        assertEq("POST a%252Cb/_search", request(search, {"index": "a%2Cb"}));
+
+        assertEq("GET a,b*", request(new OpenSearchIndexReadDataProvider(rest), {"index": "a,b*"}));
+        assertEq("GET a%3Fb?expand_wildcards=open%26x",
+            request(new OpenSearchIndexReadDataProvider(rest), {"index": "a?b", "expand_wildcards": "open&x"}));
+        assertEq("DELETE a%2Fb", request(new OpenSearchIndexDeleteDataProvider(rest), {"index": "a/b"}));
+        assertEq("PUT a%2Fb", request(new OpenSearchIndexCreateDataProvider(rest), {"index": "a/b"}));
+
+        assertEq("POST a,b%2Fc/_search?scroll=1m%26x&size=5&routing=a%26b",
+            request(new OpenSearchScrollSearchDataProvider(rest),
+                {"index": "a,b/c", "scroll": "1m&x", "size": 5, "routing": "a&b"}));
+    }
+
+    pipelinesTest() {
+        assertEq("GET _ingest/pipeline/a%2Fb*?master_timeout=1s%26x",
+            request(new OpenSearchPipelineReadDataProvider(rest), {"pipeline": "a/b*", "master_timeout": "1s&x"}));
+        assertEq("DELETE _ingest/pipeline/a%3Fb",
+            request(new OpenSearchPipelineDeleteDataProvider(rest), {"pipeline": "a?b"}));
+        assertEq("PUT _ingest/pipeline/a%3Fb",
+            request(new OpenSearchPipelineCreateDataProvider(rest), {"pipeline": "a?b", "processors": ()}));
+    }
+
+    tableTest() {
+        OpenSearchIndexTableDataProvider table(rest, "idx", {"mappings": {"properties": {"a": {"type": "keyword"}}}});
+        assertEq("POST idx/_update/a%2Fb?routing=a%26b", getRequest(sub () {
+            table.updateRecords({"a": "x"}, {"_id": "a/b"}, {"routing": "a&b"});
+        }));
+        assertEq("DELETE idx/_doc/a%3Fb", getRequest(sub () { table.deleteRecords({"_id": "a?b"}); }));
+        assertEq("POST idx/_search?timeout=1s%26x", getRequest(sub () {
+            map $1, table.searchRecords(NOTHING, {"timeout": "1s&x"});
+        }));
+        # the options are added to the arguments of a scrolling search
+        assertEq("POST idx/_search?scroll=1m%26x&size=10&timeout=1s%26x", getRequest(sub () {
+            OpenSearchScrollRecordIterator i(rest, "idx", {}, {}, NOTHING, {"timeout": "1s&x"}, "1m&x", 10);
+            i.next();
+        }));
+    }
+
+    #! A name that would lead to another path is refused before the request
+    refusedTest() {
+        rest.paths = ();
+        foreach string name in ("", ".", "..") {
+            assertThrows("PATH-ERROR", sub () {
+                new OpenSearchDocumentDeleteDataProvider(rest).doRequest({"index": "idx", "id": name});
+            });
+            assertThrows("PATH-ERROR", sub () {
+                new OpenSearchIndexDeleteDataProvider(rest).doRequest({"index": name});
+            });
+        }
+        assertEq((), rest.paths);
+    }
+}

@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.43";
+    version = "3.44";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1221,6 +1221,9 @@ pipeline.append(new QoreFilterRecordsProcessor({
     - numbers are binary floating-point values with a larger precision, not decimal values: a number literal such
       as <tt>1.19n</tt> is itself the binary value nearest to the decimal value, so <tt>2125n * 1.19n</tt> prints as
       <tt>2528.75</tt> but is not equal to <tt>2528.75n</tt>
+    - in a comparison, a number with a fraction and the digits of the float written with 16 or 17 digits is equal to the
+      float too, such as <tt>number(0.1)</tt>, which is \c 0.10000000000000001n; a whole float from \c 1e15 is compared
+      with its exact value, also with an integer, and a string with an exponent or more than 15 characters as a number
     - operations on two floats, on two integers, and on an integer and a number are not affected; NaN and infinity
       are converted as with @ref Qore::number() "number()"
 
@@ -2337,6 +2340,41 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_44 DataProvider v3.44
+    - the action catalog records the module of an app or an action with the name that the module loader has for it, also
+      for a module loaded from a file with the module API or an optional module in its name; an app that is registered
+      with an empty module path belongs to no module
+    - added @ref DataProvider::DataProviderCondition "DataProviderCondition", which checks the condition of an update or
+      a delete that is compared with the records locally, once and before anything is read or changed, and refuses a
+      condition that cannot be evaluated; searches are not changed.  "in" with an empty list is such a condition: skip
+      the operation if the selection is empty
+    - added @ref DataProvider::DataProvider::getFloatText() "DataProvider::getFloatText()",
+      @ref DataProvider::DataProvider::getIntegerText() "DataProvider::getIntegerText()", and
+      @ref DataProvider::DataProvider::getNumberText() "DataProvider::getNumberText()", which write a number
+      with all its digits for a query or a filter that is sent as text
+    - added @ref DataProvider::DataProvider::getDecimalFloatText() "DataProvider::getDecimalFloatText()", which writes
+      a whole float with the digits of its exact value for a comparison with a decimal number
+    - a value in a search condition without an operator stays as it is given if the type of its field would change the
+      number, such as \c 5.5 for an integer field, or a number with more digits than a float has for a float field; the
+      condition selected the records with the converted value.  A provider can use
+      @ref DataProvider::DataProvider::getUnroundedValue() "DataProvider::getUnroundedValue()" for such values.
+      A query for a decimal field has the digits given, so \c number(0.1) is \c 0.10000000000000001 there; a comparison
+      in memory with the float \c 0.1 finds it with \c number(0.1), with and without an operator, and no comparison with
+      a string or a number reads a number such as \c "1e-400" as \c 0.  In a condition of an update or delete, a number
+      that is not zero but is zero or infinite as a float is refused for a field with numbers, as is a comparison of a
+      float in a record with a number that is only rounded to this float
+    - comparisons in memory compare a whole float from \c 1e15 with its exact value: \c 100000000000000016.0 was equal
+      to \c 100000000000000000n and \c 100000000000000020.  See @ref dpql_number_float "Numbers and Floats"
+    - the \c "in" operator of a condition given as a hash compares each element of a list in memory
+    - added @ref DataProvider::DataProvider::isNumberText() "DataProvider::isNumberText()",
+      @ref DataProvider::DataProvider::isOutsideFloatRange() "DataProvider::isOutsideFloatRange()", and
+      @ref DataProvider::DataProvider::isOutsideNumberRange() "DataProvider::isOutsideNumberRange()"
+    - string types convert a float with all the digits that it needs: \c 123456789.12 and \c 123456789.13 were both
+      converted to \c "123456789.0".  The text of a float with at most nine significant digits is unchanged
+    - added @ref DataProvider::DataProvider::getExactNumberText() "DataProvider::getExactNumberText()"; string types,
+      conditions, and @ref DataProvider::DataProvider::getNumberText() "DataProvider::getNumberText()" use it: the
+      string conversion of a number writes \c 5.00000000000000001n as \c "5"
 
     @section dataprovider_v3_43 DataProvider v3.43
     - the argument of the \c parse_yaml() expression function is read with the limits for aliases in YAML documents
