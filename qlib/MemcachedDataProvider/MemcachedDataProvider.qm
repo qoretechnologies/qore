@@ -305,6 +305,9 @@ module MemcachedDataProvider {
       \c setSendTimeout(), closes the socket on failure, and raises \c MEMCACHED-CONNECT-ERROR with the \c io_timeout
       option, value, and system error text
       (<a href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
+    - @ref MemcachedDataProvider::MemcachedClient now passes \c io_timeout to socket send and receive operations and
+      disconnects on timeouts, I/O errors, or framing errors so subsequent commands cannot read stale replies
+      (<a href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
 
     @subsection memcacheddataprovider_v1_3 MemcachedDataProvider v1.3
     - the safe URL of the memcached client masks a host with a character that a host in a URL cannot have

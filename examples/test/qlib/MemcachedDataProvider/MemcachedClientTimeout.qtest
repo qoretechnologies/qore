@@ -22,6 +22,8 @@ class LoopbackMemcachedServer {
         int port;
         bool stop_flag = False;
         Queue peer_closed();
+        Queue slow_req_seen();
+        Queue release_slow();
         Counter workers(0);
     }
 
@@ -42,6 +44,18 @@ class LoopbackMemcachedServer {
         } catch (hash<ExceptionInfo> ex) {
             return False;
         }
+    }
+
+    bool waitSlowRequest(timeout t = 5s) {
+        try {
+            return slow_req_seen.get(t) === True;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    releaseSlowReply() {
+        release_slow.push(True);
     }
 
     stop() {
@@ -93,11 +107,36 @@ class LoopbackMemcachedServer {
                 if (!b.val()) {
                     return;
                 }
+                int key_len = (b[2] << 8) | b[3];
+                int total_body = (b[8] << 24) | (b[9] << 16) | (b[10] << 8) | b[11];
+                *binary req_body = total_body > 0 ? s.recvBinary(total_body, 1s) : NOTHING;
                 # Reply to VERSION (opcode 0x0b) with a valid binary response (10-byte body "1.6.0-mock")
                 if (b[1] == 0x0b) {
                     binary ver = binary("1.6.0-mock");
                     binary hdr = <810b0000000000000000000a000000000000000000000000>;
                     s.send(hdr + ver);
+                } else if (b[1] == 0x00 && req_body && key_len > 0) {
+                    # GET (opcode 0x00)
+                    string key = req_body.substr(0, key_len).toString();
+                    if (key == "slow_key") {
+                        slow_req_seen.push(True);
+                        try {
+                            release_slow.get(500ms);
+                        } catch () {
+                        }
+                        # 4-byte flags extras + 11-byte "stale_value" = 15 (0x0f) bytes total
+                        binary val = <00000000> + binary("stale_value");
+                        binary hdr = <81000000040000000000000f000000000000000000000000>;
+                        try {
+                            s.send(hdr + val);
+                        } catch () {
+                        }
+                    } else if (key == "fresh_key") {
+                        # 4-byte flags extras + 11-byte "fresh_value" = 15 (0x0f) bytes total
+                        binary val = <00000000> + binary("fresh_value");
+                        binary hdr = <81000000040000000000000f000000000000000000000000>;
+                        s.send(hdr + val);
+                    }
                 }
             }
         } catch () {
@@ -110,6 +149,7 @@ class MemcachedClientTimeoutTest inherits QUnit::Test {
         addTestCase("invalid io_timeout raises MEMCACHED-CONNECT-ERROR and closes socket", \testInvalidTimeout());
         addTestCase("valid io_timeout connects and works", \testValidTimeout());
         addTestCase("second connect() after timeout error fails cleanly without leaking socket", \testSecondConnectAfterError());
+        addTestCase("slow operation times out and disconnects without leaking stale reply", \testOperationTimeoutAndDisconnect());
         set_return_value(main());
     }
 
@@ -178,5 +218,42 @@ class MemcachedClientTimeoutTest inherits QUnit::Test {
             assertFalse(client.isConnected(), sprintf("attempt %d leaves client disconnected", attempt));
             assertTrue(srv.waitPeerClosed(5s), sprintf("attempt %d leaves no open socket", attempt));
         }
+    }
+
+    testOperationTimeoutAndDisconnect() {
+        LoopbackMemcachedServer srv();
+        on_exit srv.stop();
+
+        MemcachedClient client({
+            "host": "127.0.0.1",
+            "port": srv.getPort(),
+            "io_timeout": 80,
+        });
+        client.connect();
+        on_exit client.disconnect();
+
+        *hash<ExceptionInfo> caught;
+        try {
+            client.get("slow_key");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "slow GET raises timeout exception");
+        assertEq("SOCKET-TIMEOUT", caught.err, "slow GET times out with SOCKET-TIMEOUT");
+        assertFalse(client.isConnected(), "client is disconnected after timeout");
+        assertTrue(srv.waitSlowRequest(5s), "server received the slow request");
+        srv.releaseSlowReply();
+        assertTrue(srv.waitPeerClosed(5s), "timed-out socket was closed");
+
+        # Calling an operation while disconnected must raise MEMCACHED-CONNECTION-ERROR, never reading the old reply
+        assertThrows("MEMCACHED-CONNECTION-ERROR", sub () { client.get("fresh_key"); });
+
+        # Reconnecting gets the fresh answer, never the stale reply from the timed-out command
+        client.connect();
+        assertTrue(client.isConnected(), "client reconnected cleanly");
+        hash<auto> res = client.get("fresh_key");
+        assertTrue(res.found, "fresh_key found after reconnect");
+        assertEq(binary("fresh_value"), res.value,
+            "GET after reconnect receives fresh reply, not stale reply");
     }
 }
