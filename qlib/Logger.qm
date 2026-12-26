@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.10";
+    version = "1.11";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -342,6 +342,22 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_11 v1.11
+    - @ref Logger::MaskingLoggerWrapper::maskException() "MaskingLoggerWrapper::maskException()" and
+      @ref Logger::MaskingLoggerWrapper::maskHandledException() "MaskingLoggerWrapper::maskHandledException()" treat an
+      error code as the other values of the exception, unless it has the form of an error code of %Qore
+    - added @ref Logger::MaskingLoggerWrapper::isErrorCodeName() "MaskingLoggerWrapper::isErrorCodeName()"
+    - @ref Logger::log_is_sensitive_key() "log_is_sensitive_key()" takes more names as sensitive: names of a login or
+      a token such as \c authcode, \c auth_ticket, \c auth_basic, \c auth_digest, \c auth_blob and \c tokenid, a
+      sensitive word with a number after it, such as \c token_1, and \c token followed by any word that is not known
+      to describe a token, such as \c tokenOld
+    - @ref Logger::log_mask_data() "log_mask_data()" no longer masks ordinary prose after \c pass or \c password;
+      white-space-separated password arguments are still masked for uppercase \c PASS commands, case-insensitive
+      \c pass commands after a wire prefix or a \c USER line, option/setting names (such as \c --password,
+      \c db_password, \c PGPASSWORD, \c requirepass), and quoted, backtick-quoted, or credential-shaped values
+      after \c pass / \c password; forms with \c =, \c :, or \c > remain masked as before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9755">issue 9755</a>)
 
     @section logger_v1_10 v1.10
     - the values of the query parameters \c code_challenge (PKCE), \c ticket, \c pgt and \c pgtId (CAS) are masked by
@@ -5256,9 +5272,9 @@ hash<auto> opts = LoggerWrapper::restrictLogger(rest.getConstructorOptions());
 */
 public const MaskFailedDesc = "the description of the exception is withheld, as it could not be masked";
 
-#! The error code of an exception that could not be masked and whose own error code is not a string
-/** An error code can be a value of any type, such as a hash that a server returned, and can then hold text that must
-    be masked (see MaskingLoggerWrapper::maskHandledException())
+#! The error code of an exception that could not be masked and whose own error code is not given
+/** An error code can be any text or a value of another type, such as a hash that a server returned, and can then hold
+    text that must be masked (see MaskingLoggerWrapper::maskHandledException())
 
     @since Logger 1.8
 */
@@ -5397,6 +5413,9 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
         @param masks the masks to apply, in order
 
         @return the masked value
+
+        @note the keys of hashes are not masked, as code reads a value by its keys and two keys could become the same:
+        give no text that must be masked as a key
     */
     static auto maskValue(auto value, *list<code<string(string)>> masks) {
         if (!masks) {
@@ -5435,17 +5454,16 @@ public class MaskingLoggerWrapper inherits LoggerWrapper {
         chain to the exception that the block rethrows.  If \a masker raises an exception, for any reason (also a
         cancellation of the thread, an interrupt of its %Program or a limit of its sandbox, raised by the masks, by a
         logger or by a method that a subclass overrides), or returns a value that is not a hash with an error code of
-        the type of the error code of \a ex in its \c err key, the result is \a ex with the description
-        @ref MaskFailedDesc, no argument and no chained exceptions, so that the text of the exception never reaches the
-        caller unmasked; its location is kept, and so is its error code if it is a string.  The exception of \a masker
-        is discarded: a cancellation of the thread stays requested and is raised again at its next cancellation point
-        (qore#9668).
+        the type of the error code of \a ex in its \c err key, or with an empty string there, the result is \a ex with
+        the description @ref MaskFailedDesc, no argument and no chained exceptions, so that the text of the exception
+        never reaches the caller unmasked; its location is kept.  The exception of \a masker is discarded: a
+        cancellation of the thread stays requested and is raised again at its next cancellation point (qore#9668).
 
-        An error code can be a value of any type, such as a hash or a list that a server returned as the error code: the
-        result then has the code that \a masker returned, and @ref MaskFailedErr if the masking failed, as the code can
-        hold text that must be masked.  \a masker masks such a code itself, as @ref maskException() does; a string code
-        is not masked by either method.  An exception without an error code gives @ref MaskFailedErr and
-        @ref MaskFailedDesc.
+        An error code can be any text or a value of another type, such as a hash that a server returned as the error
+        code.  The result has the code that \a masker returned, so \a masker masks the code itself, as
+        @ref maskException() does.  If the masking failed, the result has the code of \a ex if it has the form of an
+        error code of %Qore, by which callers decide (see @ref isErrorCodeName()), and @ref MaskFailedErr in place of any
+        other code and for an exception without one.
 
         The argument of the result is the one that \a masker returned, also when nothing was masked in it, so that its
         type does not depend on its contents (qore#10064).  Only a \c THREAD-CANCELLED exception keeps its own argument
@@ -5495,7 +5513,8 @@ on_error {
             rv = masker(ex);
             # a value that is not a hash with an error code of the type of the exception's cannot be rethrown as the
             # exception; the code can be of any type, such as a hash that a server returned
-            if (exists rv && (rv.typeCode() != NT_HASH || !exists rv.err || rv.err.typeCode() != ex.err.typeCode())) {
+            if (exists rv && (rv.typeCode() != NT_HASH || !exists rv.err || rv.err.typeCode() != ex.err.typeCode()
+                    || rv.err === "")) {
                 failed = True;
             }
         } catch () {
@@ -5504,8 +5523,8 @@ on_error {
         if (failed) {
             hash<auto> safe = ex - ("arg", "next");
             safe.desc = MaskFailedDesc;
-            # a code of another type can hold text that was to be masked
-            if (ex.err.typeCode() != NT_STRING) {
+            # any other code can hold text that was to be masked
+            if (!MaskingLoggerWrapper::isErrorCodeName(ex.err)) {
                 safe.err = MaskFailedErr;
             }
             return safe;
@@ -5552,22 +5571,51 @@ on_error {
         return rv;
     }
 
-    #! Applies masks to the description and argument of an exception and of the exceptions chained to it
-    /** An error code that is not a string, such as a hash that a server returned as the error code, is masked too; a
-        string is given as it is, as code compares it.
+    #! Returns @ref True if an error code has the form of the error codes of %Qore, such as \c "SOCKET-TIMEOUT"
+    /** Such a code is not masked, as callers decide by it (see @ref maskException() and @ref maskHandledException()).
+
+        @param err the error code of an exception, a value of any type
+
+        @return @ref True if \a err is a string of at most 80 characters that begins with a letter from \c A to \c Z, has
+        only these letters, digits, hyphens and underscores, and has at least one hyphen or underscore; also for the
+        error codes of the database drivers, \c "DBI" followed by one to three such names, each after a colon (such as
+        \c "DBI:PGSQL:CONNECTION-ERROR"), and for \c "ASSERT", \c "UNIMPLEMENTED" and \c "UNSUPPORTED"
+
+        @note a secret of exactly this form that is given as an error code is not recognized as one
+
+        @since Logger 1.11
+    */
+    static bool isErrorCodeName(auto err) {
+        if (log_type_code(err) != NT_STRING) {
+            return False;
+        }
+        try {
+            return err.length() <= 80
+                && regex(err, "\\A([A-Z][A-Z0-9]*[_-][A-Z0-9_-]*|DBI(:[A-Z][A-Z0-9_-]*){1,3}|ASSERT|UNIMPLEMENTED|UNSUPPORTED)\\z");
+        } catch () {
+            # a string that is not valid in its encoding
+            return False;
+        }
+    }
+
+    #! Applies masks to the error code, description and argument of an exception and of the exceptions chained to it
+    /** The error code is masked too, as it can be any text or a value of another type, such as a hash that a server
+        returned as the error code.  Only a code with the form of an error code of %Qore is given as it is (see
+        @ref isErrorCodeName()): callers decide by it, for example whether a request can be sent again or whether the
+        thread was cancelled, and a mask can change any text, such as one for URL paths or one that raises an exception.
 
         @param ex the exception
         @param masks the masks to apply, in order
 
-        @return the exception with the strings in its description, argument and chained exceptions masked, and those in
-        an error code that is not a string; the call stack is unchanged
+        @return the exception with the strings in its error code, description, argument and chained exceptions masked;
+        the call stack is unchanged
     */
     static hash<ExceptionInfo> maskException(hash<ExceptionInfo> ex, *list<code<string(string)>> masks) {
         if (!masks) {
             return ex;
         }
-        # the error code and the description can be any value; a string code is compared by code, and is no text
-        if (log_type_code(ex.err) != NT_STRING) {
+        # the error code and the description can be any value
+        if (!MaskingLoggerWrapper::isErrorCodeName(ex.err)) {
             ex.err = MaskingLoggerWrapper::maskValue(ex.err, masks);
         }
         ex.desc = MaskingLoggerWrapper::maskValue(ex.desc, masks);
@@ -7258,12 +7306,24 @@ binary sub log_mask_path_params(string path, int semi, string enc, bool mask_all
     - the password of a Qore datasource string (\c driver:user/password@db) up to its last \c "@"
     - the user information of every URL (\c "user:password@" or \c "token@"), and every query, fragment and path
       parameter value of a URL with a scheme, as with @ref log_mask_url()
+    - the argument of an FTP/POP3 \c PASS command (uppercase \c PASS followed by horizontal white space anywhere,
+      including after a written \c \\r or \c \\n, or case-insensitive \c pass after a wire-trace/log prefix, prompt or
+      \c USER line), and the value of a white-space-separated CLI option starting with \c - or \c / that ends in
+      \c pass or \c password (such as \c --password, \c -pass, \c /password, \c /pass), a single-word or
+      underscore-separated setting name ending in \c pass or \c password (such as \c db_password, \c DB_PASS,
+      \c PGPASSWORD, \c requirepass), or a dot- or dash-separated setting name ending in \c password (such as
+      \c db.password, \c db-password); a closing quote or bracket
+      ends the value only when its matching opening character stands unclosed before the command on the same line, a
+      value beginning with an opening quote or bracket runs to its matching closer (when followed by a boundary) or to
+      the end of the line, and a written \c \\r or \c \\n ends the value only when an enclosing quote or an earlier
+      written \c \\r / \c \\n stands before the command on the same line
     - the value after a credential phrase in text, without regard to case: \c "client secret", \c secret,
       a key with a qualifier (\c "api key", \c "secret key", \c "access key", \c "private key",
-      \c "client key"), \c key followed by \c is or \c was, \c token, \c password or \c passphrase, optionally
+      \c "client key"), \c key followed by \c is or \c was, \c token, \c password, \c passphrase or \c pass, optionally
       followed by \c provided, \c is, \c was, \c given, \c value or \c used, a state (\c wrong, \c invalid,
       \c incorrect, \c expired, \c revoked, \c rejected or \c unknown) and a colon, then white space and a value
-      in quotes, or a word of at least 8 characters with a letter and a digit (\c <tt>invalid client secret X</tt>,
+      in quotes (or backticks for \c pass / \c password), or a word of at least 8 characters with a letter and a digit
+      (or at least 4 characters with a digit for \c pass / \c password; \c <tt>invalid client secret X</tt>,
       \c <tt>token expired: X</tt>, where only \c X is masked); a key without a qualifier is an identifier
       (\c <tt>lookup key id1234567</tt>)
     - credentials of a known shape anywhere in the text, after their prefix: JSON Web Tokens (\c eyJ...) and
@@ -7604,24 +7664,48 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
         log_mask_data_names(\msg, names, "((?<![\\w.?&;-])(?<!<\\/)(?:",
             ")[ \\t]*+\\\\*[\"']?\\s*+[=:>]++\\s*+)" + LogMaskDataValuePattern, "$1<masked>...", "[\\w.-]++");
     }
-    # a value after "pass" or "password" and white space, as in the PASS command of FTP
-    # (a name followed by a separator was masked above)
-    msg = regex_subst(msg, "(pass(?:word)?\\s\\s*+)(?![=:>])" + LogMaskDataValuePattern, "$1<masked>...",
-        RE_Global | RE_Caseless);
+    # 1-3. Uppercase FTP/POP3 PASS commands, case-insensitive pass commands after a wire-trace/log prefix, prompt or
+    # USER line, and CLI/setting pass/password options (qore#9755; native O(n) byte scanner in logger_bin): a closing
+    # quote or bracket ends the value only if its opening one stands before the command on the same line, and a value
+    # beginning with a quote or bracket runs to its matching closer (if present on a boundary) or to the end of the
+    # line; written \r/\n ends the value only when an enclosing quote or an earlier written \r/\n stands before the
+    # command on the same line
+    if ((msg.find(" ") >= 0 || msg.find("\t") >= 0) && msg =~ /pass(?:word)?[ \t]/i) {
+        msg = log_mask_pass_commands(msg);
+    }
 
     # a credential in an error message that names it, and authorization schemes; all require a space or tab
     if (msg.find(" ") >= 0 || msg.find("\t") >= 0) {
         # a credential in an error message that names it, as in "invalid client secret X", "Incorrect API key
         # provided: X" or "token expired: X": a value of at least 8 characters with a letter and a digit, or one in
-        # quotes, after the name, an optional verb, an optional state and an optional colon; a key is a credential only
-        # with a qualifier (an API, secret, access, private or client key) or as "key is" or "key was", so that the
-        # identifiers of other keys ("lookup key id1234567") are kept
-        msg =~ s/\b((?:client[ \t]++secret|secret|(?:api|secret|access|private|client)[ \t]++key
-            |key(?=[ \t]++(?:is|was)\b)|token|password|passphrase)
-            (?:[ \t]++(?:provided|is|was|given|value|used))?+
-            (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
-            (?:"(?!<masked>)[^"\r\n]++"|'(?!<masked>)[^'\r\n]++'
-            |(?=[^\s"',;]*?[0-9])(?=[^\s"',;]*?[A-Za-z])(?!<masked>)[^\s"',;]{8,}+)/$1<masked>/gix;
+        # quotes (handling backslash escapes, doubled quotes, and quoted values ending in a backslash), after the name,
+        # an optional verb, an optional state and an optional colon; a key is a credential only with a qualifier (an
+        # API, secret, access, private or client key) or as "key is" or "key was", so that the identifiers of other
+        # keys ("lookup key id1234567") are kept
+        if (msg =~ /[0-9"']/) {
+            msg =~ s/\b((?:client[ \t]++secret|secret|(?:api|secret|access|private|client)[ \t]++key
+                |key(?=[ \t]++(?:is|was)\b)|token|password|passphrase|pass)
+                (?:[ \t]++(?:provided|is|was|given|value|used))?+
+                (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
+                (?:"(?!<masked>(?:\.\.\.)?")(?:[^"\\\r\n]++|""|\\.)*+"
+                |"(?!<masked>(?:\.\.\.)?")[^"\r\n]++"
+                |'(?!<masked>(?:\.\.\.)?')(?:[^'\\\r\n]++|''|\\.)*+'
+                |'(?!<masked>(?:\.\.\.)?')[^'\r\n]++'
+                |(?=[^\s"',;]*?[0-9])(?=[^\s"',;]*?[A-Za-z])(?!<masked>(?:\.\.\.)?(?:[\s"',;]|$))[^\s"',;]{8,}+)/$1<masked>/gix;
+        }
+
+        # 4. For pass and password only: also mask a value in backticks (including one ending in a backslash), a value
+        # beginning with <masked> followed by further characters, or a token of at least 4 characters containing a digit
+        # (e.g. "password hunter2", "password is hunter2", "pass 1234", "password `secret`") (qore#9755)
+        if (msg =~ /[0-9`<]/ && msg =~ /pass/i) {
+            msg =~ s/\b((?:password|pass)
+                (?:[ \t]++(?:provided|is|was|given|value|used))?+
+                (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
+                (?:`(?!<masked>(?:\.\.\.)?`)(?:[^`\\\r\n]++|\\.)*+`
+                |`(?!<masked>(?:\.\.\.)?`)[^`\r\n]++`
+                |<masked>(?:\.\.\.)?+[^\s"'`,;)\]}\\]+
+                |(?=[^\s"'`,;]*?[0-9])(?!<masked>(?:\.\.\.)?(?:[\s"'`,;)\]}\\]|$))[^\s"'`,;]{4,}+)/$1<masked>/gix;
+        }
 
         # the credentials of authorization schemes; a scheme with parameters is masked up to the end of the line
         # without regard to case, as HTTP compares scheme names (RFC 9110 11.1); a state word whose value the phrase
@@ -7768,9 +7852,10 @@ public string sub log_mask_request_path(string target, *code mask_data) {
     - one of its words (split at \c "-", \c "_", \c ".", spaces and the case changes of camel case, with any final
       \c "s" and digits removed) is \c pass, \c pwd, \c pw, \c token, \c auth, \c key, \c sig, \c otp, \c totp,
       \c hotp, \c hmac, \c pin, \c cred, \c creds, \c dsn, \c session or \c sid, and every word after it, if
-      any, describes the form of a value (such as \c value, \c data, \c id, \c b64, \c hex, \c header or
-      \c param), such as \c tokens,
-      \c refresh_token, \c Ocp-Apim-Subscription-Key, \c private_key_id, \c sig, \c otp and \c db_pw; except:
+      any, is a number or describes the form of a value (such as \c value, \c data, \c id, \c b64, \c hex,
+      \c header, \c param, \c ticket, \c basic, \c digest or \c blob), such as \c tokens, \c token_1,
+      \c auth_ticket, \c refresh_token, \c Ocp-Apim-Subscription-Key, \c private_key_id, \c sig, \c otp and
+      \c db_pw; except:
       - \c key after a word that names a key of data (\c public, \c primary, \c foreign, \c partition, \c sort,
         \c object, \c cache, \c routing, \c row, \c range, \c lookup, \c group, \c index, \c unique, \c composite,
         \c natural, \c surrogate, \c map, \c shard, \c cluster, \c dedup, \c message or \c record), such as
@@ -7778,6 +7863,15 @@ public string sub log_mask_request_path(string target, *code mask_data) {
       - \c tokens after a word that names a count of tokens (such as \c max, \c total, \c prompt, \c completion,
         \c input, \c output or \c reasoning), and \c token after \c max, \c min or \c num before a word of the
         form of a value, such as \c max_tokens, \c maxOutputTokens and \c max_token_id
+    - one of its words is \c token and the next one is any word but one that is known to describe a token (such as
+      \c type, \c info, \c url, \c endpoint, \c count, \c unit, \c usage, \c limit, \c expires, \c ttl, \c name,
+      \c status or \c error), such as \c tokenOld and \c token_new, except after \c max, \c min or \c num
+    - it has \c auth or \c token joined with \c code, \c ticket, \c basic, \c digest, \c blob, \c id, \c old,
+      \c new, \c value or \c data with no letter of the same word after it, such as \c authcode and \c tokenid, except
+      \c token after \c max, \c min or \c num
+    - the two rules above do not apply to a name whose last word is one of an error, such as \c ERROR, \c FAILED,
+      \c EXPIRED, \c CONFLICT, \c UNAVAILABLE or \c REQUIRED, so that the text after an error code such as
+      \c TOKEN-REFRESH-FAILED can be read in a log
     - its last word is \c code and it is the only word or follows a word that names a kind of credential code
       (such as \c auth, \c oauth, \c device, \c verification, \c recovery or \c otp), such as \c code and
       \c auth_code; with the same words of the form of a value after it
@@ -7810,6 +7904,8 @@ public string sub log_mask_request_path(string target, *code mask_data) {
     - Logger 1.3, as the implementation of \c http_is_sensitive_key() of the \c HttpServerUtil module
     - Logger 1.5 added the names that join a stem with \c key or \c pw, such as \c clientkey, \c authkey and
       \c userpw, and a single sensitive word in any mix of case, such as \c KeY (qore#9193)
+    - Logger 1.11 added names such as \c authcode, \c auth_ticket, \c auth_basic, \c auth_digest, \c auth_blob,
+      \c tokenid, \c token_1 and \c tokenOld
 */
 public bool sub log_is_sensitive_key(string key) {
     try {
@@ -7836,6 +7932,9 @@ const LogSensitiveKeyValueWords = {
     "base64": True, "hex": True, "raw": True, "enc": True, "encoded": True, "encrypted": True, "header": True,
     "hdr": True, "param": True, "parameter": True, "field": True, "id": True, "list": True, "plain": True,
     "cleartext": True, "byte": True, "json": True, "input": True, "hash": True, "content": True, "secret": True,
+    "ticket": True, "basic": True, "digest": True, "blob": True,
+    # a number is a word without its digits; see log_sensitive_key_word()
+    "": True,
 };
 
 # the words before "key" that name a key of data, not a credential; see log_is_sensitive_key()
@@ -7863,6 +7962,20 @@ const LogCredentialCodeWords = {
     "one": True, "pass": True, "secret": True, "grant": True, "pin": True,
 };
 
+# returns True if the last word of a name is one of an error ("TOKEN-REFRESH-FAILED"); see log_is_sensitive_key()
+/* the words that can also describe a token ("token_pending") count only if they do not follow "token" directly; the
+   form of the name does not decide, as names of headers can have the one of error codes ("X-TOKEN-PREVIOUS")
+*/
+bool sub log_is_error_name(string key) {
+    # the longest word has 12 characters: the end of the name is enough, so the time taken does not depend on its size
+    string tail = key.length() > 32 ? key.substr(-32) : key;
+    return tail =~ /(?:(?<![A-Za-z])|(?-i:(?<=[a-z])(?=[A-Z])))
+        (?:errors?|failed|failure|expired|conflict|unavailable|required|refused|denied|rejected|forbidden|exceeded
+            |exhausted|limited|unsupported|mismatch|timeout|invalid|missing
+            |not[-_. ]?(?:found|stored|saved|encrypted|valid|allowed|supported|available)
+            |(?<!token)(?<!token[-_. ])(?:pending|claimed|unsettled|stale|lost|gone|ended))$/ix;
+}
+
 # returns True if a key name is sensitive; see log_is_sensitive_key()
 bool sub log_is_sensitive_key_intern(string key) {
     # the bytes of a name that is not valid text are taken as ISO-8859-1, in which each byte is a character
@@ -7881,6 +7994,31 @@ bool sub log_is_sensitive_key_intern(string key) {
                 s?(?-i:(?=[A-Z][a-z])|(?![A-Za-z]))
             |(?:user|usr|db|admin|root|login|account|client|app|api|svc|service)[-_. ]?pw
                 (?-i:(?=[A-Z][a-z])|(?![A-Za-z]))/ix) {
+        return True;
+    }
+    # a login or a token joined with the word after it ("authcode", "tokenid"), except after a word that names a limit;
+    # a name that ends in a word of an error is an error code, whose text is to be read in a log ("TOKENID-MISMATCH")
+    if (key =~ /(?:auth|(?<!max)(?<!min)(?<!num)token)(?:code|ticket|basic|digest|blob|id|old|new|value|data)s?
+                (?-i:(?=[A-Z][a-z])|(?![A-Za-z]))/ix && !log_is_error_name(key)) {
+        return True;
+    }
+    # "token" and any word after it that is not known to describe a token ("tokenOld", "token_new"), except after a word
+    # that names a limit ("max_token_x"), and in an error code ("TOKEN-REFRESH-FAILED"); the words of the form of a
+    # value are found below
+    # INVARIANT: the time taken is linear in the size of the name: each quantifier is possessive
+    if (key =~ /(?:(?<![A-Za-z])token(?=[-_. 0-9])|(?-i:(?:(?<![A-Za-z])t|T)oken(?=[-_. 0-9A-Z])))
+            (?<!(?:max|min|num)token)(?<!(?:max|min|num)[-_. ]token)[0-9]*+[-_. ]*+
+            (?!(?:type|kind|class|info|metadata|url|uri|endpoint|path|file|dir|env|name|label|desc|description|title
+                |count|limit|size|length|len|number|total|usage|budget|bucket|rate|price|cost|quota|max|min
+                |status|state|error|err|message|msg|reason|warning|issuer|audience|scope|subject|algorithm
+                |alg|method|mode|format|version|provider|service|source|user|owner|account|client|exchange
+                |expir(?:y|e|es|ed|ing|ation)|exp|ttl|lifetime|age|duration|time|timestamp|date|day|hour|minute
+                |second|created|updated|issued|refreshed|revoked|cached|acquired|used|remaining|available
+                |required|valid|validation|invalid|enabled|disabled|present|exists?|missing|found|supported
+                |unit|counter|accounting|divisor|equivalent|action|detail|logprob|accuracy|metric|estimated?
+                |consumption|charge|credit|debit|risk|currency
+                |index|idx|position|offset|start|end|at|in|is|per|for|from|and|or|not|was|has)s?
+                (?-i:(?![A-Za-z])|(?=[A-Z][a-z])|(?<=[a-z])(?=[A-Z])))[A-Za-z]/ix && !log_is_error_name(key)) {
         return True;
     }
     # a name that is one sensitive word, in any mix of case ("KeY", "pW"), which the words below cannot find as the

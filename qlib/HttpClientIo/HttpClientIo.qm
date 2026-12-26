@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.28";
+    version = "1.31";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,34 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_31 Version 1.31
+    - added @ref HttpClientIo::HttpClientStreamHandle::getLastDataUs() "HttpClientStreamHandle::getLastDataUs()",
+      which returns the time of the last data received on a stream, also of an event or a message that is not complete
+      (<a href="https://github.com/qoretechnologies/qore/issues/10188">issue 10188</a>)
+
+    @subsection httpclientio_v1_30 Version 1.30
+    - added @ref HttpClientIo::AbstractOwnedObjects::getForOwner() "AbstractOwnedObjects::getForOwner()": an object
+      that is lent to sandboxed code can get a value that only its owner may get, such as an access token, and
+      @ref HttpClientIo::AbstractOwnedObjects::dropOwnedValues() "AbstractOwnedObjects::dropOwnedValues()", with
+      which the owner drops the values that are kept for such code
+      (<a href="https://github.com/qoretechnologies/qore/issues/10148">issue 10148</a>)
+    - @ref HttpClientIo::http_client_basic_auth_header() "http_client_basic_auth_header()" sends the \c username and
+      \c password options when the URL carries only a password and no user name; before, such a URL suppressed the
+      options but gave no login of its own, so no login was sent at all
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+
+    @subsection httpclientio_v1_29 Version 1.29
+    - added @ref HttpClientIo::HttpClientConnectionManager::addUrlLogin() "HttpClientConnectionManager::addUrlLogin()",
+      which adds the login of a URL to the header fields of a request that is sent with the fields as given
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - @ref HttpClientIo::http_client_basic_auth_header() "http_client_basic_auth_header()" gives the user name and the
+      password in UTF-8, whatever the encoding of the strings, as the login of a URL is sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - data and trailers given for a streamed HTTP/1.1 request after it was cancelled are refused and are never sent with
+      the next request on the connection (see
+      @ref HttpClientIo::Http1ClientConnection::sendStreamData() "Http1ClientConnection::sendStreamData()";
+      <a href="https://github.com/qoretechnologies/qore/issues/10092">issue 10092</a>)
 
     @subsection httpclientio_v1_28 Version 1.28
     - a server that refuses the client certificate of the connection with a TLS alert ends the request at once
@@ -1545,14 +1573,16 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
 
     #! Computes an HTTP Basic \c Authorization header value from \c username / \c password options
     /** Returns @ref nothing if \a headers already contains an \c Authorization header (matched case-insensitively),
-        or if neither \c username nor \c password is set in \a opts (or if \a url already carries userinfo credentials).
+        or if neither \c username nor \c password is set in \a opts (or if \a url already carries a login, i.e. a user
+        name in its userinfo; a password alone in the URL is not a login and does not suppress the options).
         When \c username and/or \c password are set in \a opts, both must be strings if present; the returned header
-        value is <tt>"Basic " + make_base64_string(user + ":" + pass)</tt>.
+        value is that of @ref HttpUtil::HttpAuthenticator::getBasicAuthorization()
+        "HttpAuthenticator::getBasicAuthorization()": the user name and the password are encoded in UTF-8.
 
         @param opts the client's option hash
         @param headers existing default headers (checked case-insensitively for \c Authorization)
-        @param url optional target URL; if it already contains userinfo (\c username or \c password), options do not
-        override it
+        @param url optional target URL; if its userinfo carries a user name, that login overrides the \c username and
+        \c password options (a password alone in the URL is not a login and does not suppress the options)
         @param err the exception code raised if \c username or \c password is not a string
 
         @return the \c Authorization header value, or @ref nothing
@@ -1561,6 +1591,7 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
         included in the error message)
 
         @since HttpClientIo 1.12
+        @since HttpClientIo 1.29 the user name and the password are encoded in UTF-8
     */
     public *string sub http_client_basic_auth_header(*hash<auto> opts, *hash<auto> headers, *string url,
             string err = "HTTPCLIENT-OPTION-ERROR") {
@@ -1586,7 +1617,10 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
         if (url.val()) {
             try {
                 hash<UrlInfo> ui = parse_url(url);
-                if (ui.username.val() || ui.password.val()) {
+                # a login in the URL overrides the options, but only a user name in the URL is a login: a password
+                # alone in the URL gives no login (see HttpClientConnectionManager's addUrlLogin()), so the options
+                # must still apply in that case, otherwise no login is sent at all
+                if (ui.username.val()) {
                     return NOTHING;
                 }
             } catch () {
@@ -1597,7 +1631,7 @@ verify = http_client_bool_option("ssl_verify_cert", 0.0);           # raises HTT
         if (!user.val() && !pass.val()) {
             return NOTHING;
         }
-        return "Basic " + make_base64_string((user ?? "") + ":" + (pass ?? ""));
+        return HttpAuthenticator::getBasicAuthorization(user ?? "", pass ?? "");
     }
 
     #! Returns the TLS options of a connection manager from the TLS options of a client

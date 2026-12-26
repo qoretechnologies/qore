@@ -108,7 +108,7 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
             # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
             # reliably (qore#8959)
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED, sprintf("unsupported URL scheme: %y; only \"http\" "
-                "and \"https\" URLs are loaded", get_masked_url(url)));
+                "and \"https\" URLs are loaded", mask_diagnostic_url(url)));
         }
 
         # Build Accept header for content negotiation
@@ -138,7 +138,7 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
             resp = mgr.request(url, "GET", get_http_request_target(url), hdr, NOTHING, readTimeout);
         } catch (hash<ExceptionInfo> ex) {
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
-                sprintf("HTTP request failed for %y: %s: %s", get_masked_url(url), ex.err, ex.desc));
+                sprintf("HTTP request failed for %y: %s: %s", mask_diagnostic_url(url), ex.err, ex.desc));
         }
 
         # the URL of the retrieved resource; a 303 "See Other" redirect does not change the document URL
@@ -153,7 +153,7 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
         int status_code = resp.status_code;
         if (status_code < 200 || status_code >= 300) {
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
-                sprintf("HTTP %d loading %y", status_code, get_masked_url(retrieved_url)));
+                sprintf("HTTP %d loading %y", status_code, mask_diagnostic_url(retrieved_url)));
         }
 
         string content_type = resp.headers."content-type" ?? MimeTypeJson;
@@ -167,7 +167,7 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
             document = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body ?? "");
         } catch (hash<ExceptionInfo> ex) {
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
-                sprintf("failed to parse JSON from %y: %s: %s", get_masked_url(retrieved_url), ex.err, ex.desc));
+                sprintf("failed to parse JSON from %y: %s: %s", mask_diagnostic_url(retrieved_url), ex.err, ex.desc));
         }
 
         # Check for Link header with context; a relative reference is resolved against the retrieved resource
@@ -219,7 +219,7 @@ public class HttpJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
                     ++context_count;
                     if (context_count > 1) {
                         throwJsonLdError(JSONLD_ERR_MULTIPLE_CONTEXT_LINK_HEADERS,
-                            sprintf("multiple context Link headers found for %y", get_masked_url(url)));
+                            sprintf("multiple context Link headers found for %y", mask_diagnostic_url(url)));
                     }
                     string raw_context_url = url_match[0];
                     context_url = raw_context_url;
@@ -267,19 +267,20 @@ public class FileJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
         <a href="https://github.com/qoretechnologies/qore/issues/6980">issue 6980</a>)
     */
     hash<JsonLdRemoteDocument> loadDocument(string url, *hash<JsonLdLoadDocumentOptions> opts) {
-        string file_path = url;
-        if (url =~ /^file:\/\//) {
-            file_path = substr(url, 7);
-        }
+        bool is_file_url = url =~ /^file:\/\//;
+        string file_path = is_file_url ? substr(url, 7) : url;
 
-        # the URL may come from a document's content, through other library code (qore#6980)
-        check_caller_file_access(sprintf("the JSON-LD document %y", file_path));
+        # the URL may come from a document's content, through other library code (qore#6980);
+        # plain local paths keep '&', ';', '#' as filename characters unless derived from a file:// URL
+        string safe_path = is_file_url ? mask_diagnostic_url(file_path) : file_path;
+        check_caller_file_access(sprintf("the JSON-LD document %y", safe_path));
         string body;
         try {
             body = ReadOnlyFile::readTextFile(file_path);
         } catch (hash<ExceptionInfo> ex) {
+            string desc = safe_path != file_path ? replace(ex.desc, file_path, safe_path) : ex.desc;
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
-                sprintf("failed to read file %y: %s: %s", file_path, ex.err, ex.desc));
+                sprintf("failed to read file %y: %s: %s", safe_path, ex.err, desc));
         }
 
         auto document;
@@ -287,7 +288,7 @@ public class FileJsonLdDocumentLoader inherits AbstractJsonLdDocumentLoader {
             document = parse_json(body);
         } catch (hash<ExceptionInfo> ex) {
             throwJsonLdError(JSONLD_ERR_LOADING_DOCUMENT_FAILED,
-                sprintf("failed to parse JSON from file %y: %s: %s", file_path, ex.err, ex.desc));
+                sprintf("failed to parse JSON from file %y: %s: %s", safe_path, ex.err, ex.desc));
         }
 
         return <JsonLdRemoteDocument>{

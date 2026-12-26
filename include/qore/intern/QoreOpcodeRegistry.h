@@ -523,6 +523,7 @@ constexpr OpcodeInfo OPCODE_REGISTRY[QORE_IR_MAX_OPCODE + 1] = {
     { QoreIROpcode::PopImplicitLoopContext, "PopImplicitLoopContext" , false, false, false,  1, "End the implicit-argument context of a loop", false, false, "ParseNode", false, false, false, false, false }, // 451
     { QoreIROpcode::PinCallTarget, "PinCallTarget"                , false, true , false,  1, "Pin the member that a call through a call reference to a member holding code calls, before the arguments are evaluated", true , true , "CallReferenceCallNode", true , false, false, true , false }, // 452
     { QoreIROpcode::PinMemberCallTarget, "PinMemberCallTarget"        , true , false, false,  2, "Pin the member that a direct call of a member holding code calls, before the arguments are evaluated", true , true , "QoreDotEvalOperatorNode", true , false, false, false, true  }, // 453
+    { QoreIROpcode::IteratorElementType, "IteratorElementType"            , false, true , false,  1, "Read the element type of a live iterator", true , false, "QoreStreamingOperatorNode", true , false, false, false, false }, // 454
 };
 
 //! Returns true if row i of OPCODE_REGISTRY is the opcode with value i, for every row

@@ -159,6 +159,9 @@ class StreamContextSendTimeoutTest inherits QUnit::Test {
         addTestCase("HTTP/3: the acknowledged byte count of a server stream", \h3AckedBytesTest());
         addTestCase("HTTP/3: an unknown progress count does not extend the wait", \h3UnknownProgressTest());
         addTestCase("HTTP/3: a stream that ended with its buffer full ends the wait", \h3EndedTest());
+        addTestCase("the arguments of the methods that end the waits of a stream", \endDrainWaitsTest());
+        map addTestCase(sprintf("HTTP/%d: no send waits once the waits have ended", $1), \endSendWaitsTest(), $1),
+            (2, 3);
         set_return_value(main());
     }
 
@@ -287,6 +290,36 @@ class StreamContextSendTimeoutTest inherits QUnit::Test {
         assertEq(-1, plain.getQuicStreamAckedBytes(1, 0), "no session");
         assertThrows("QUIC-ERROR", "invalid session_id", \plain.getQuicStreamAckedBytes(), (0, 0));
         assertThrows("QUIC-ERROR", "invalid stream_id", \plain.getQuicStreamAckedBytes(), (1, -1));
+    }
+
+    endDrainWaitsTest() {
+        Socket plain();
+        assertThrows("HTTP2-ERROR", "invalid stream_id", \plain.endHttp2StreamDrainWaits(), 0);
+        assertThrows("HTTP2-ERROR", "invalid stream_id", \plain.endHttp2StreamDrainWaits(), -1);
+        # not the stream 1
+        assertThrows("HTTP2-ERROR", "invalid stream_id", \plain.endHttp2StreamDrainWaits(), (1 << 32) + 1);
+        assertThrows("QUIC-ERROR", "invalid session_id", \plain.endQuicStreamDrainWaits(), (0, 0));
+        assertThrows("QUIC-ERROR", "invalid stream_id", \plain.endQuicStreamDrainWaits(), (1, -1));
+        # no session: there is no wait to end
+        assertNothing(plain.endHttp2StreamDrainWaits(1));
+        assertNothing(plain.endQuicStreamDrainWaits(1, 0));
+    }
+
+    endSendWaitsTest(int version) {
+        # the first send has room; the second one finds the buffer full, and would have room after a wait
+        FullBufferSocket sock(0);
+        AbstractStreamContext ctx = version == 2
+            ? new Http2StreamContext(sock, 1, new Queue(), True)
+            : new Http3StreamContext(sock, 1, 0, NOTHING, new Queue(), True);
+        assertFalse(ctx.endSendWaits(), "no send waits");
+        ctx.sendDataWithTimeout(<8101>, 10s);
+        sock.full_sends = 1;
+        assertThrows("STREAM-SEND-ENDED", "its send buffer is full", \ctx.sendDataWithTimeout(), (<8102>, 10s));
+        assertEq((), sock.drain_waits, "the send did not wait");
+        # the message was not sent: no other one follows it, but a close frame does
+        assertThrows("WEBSOCKET-CLOSING-ERROR", \ctx.sendDataWithTimeout(), (<8103>, 10s));
+        ctx.sendDataWithTimeout(<880203e8>, 10s);
+        assertEq((<8101>, <880203e8>), sock.sent);
     }
 
     h3WaitTest() {

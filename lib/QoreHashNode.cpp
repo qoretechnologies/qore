@@ -1125,6 +1125,10 @@ QORE_INTERN_ALWAYS_INLINE QoreHashNode* qore_hash_private::newComplexHashFromHas
         ExceptionSink* xsink, bool coerce_values, LexicalSemanticPolicy policy) {
     ReferenceHolder<QoreHashNode> init(init_hash, xsink);
 
+    if (QoreTypeInfo::isRefused(typeInfo)) [[unlikely]] {
+        qore_raise_type_limit_error(xsink, "make", "hash", typeInfo);
+        return nullptr;
+    }
     if (!init) {
         init = new QoreHashNode;
     } else if (!init->is_unique()) {

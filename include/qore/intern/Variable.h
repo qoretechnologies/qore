@@ -73,6 +73,7 @@ class QoreSquareBracketsRangeOperatorNode;
 class QoreHashObjectDereferenceOperatorNode;
 class RuntimeConfig;
 struct QoreLValuePathKeys;
+struct QoreWeakTargetHolder;
 class QoreLValuePathKeyCache;
 class QoreStorePathKeys;
 
@@ -1701,6 +1702,10 @@ private:
         ColdWeakWriteLocked = 1024,
         //! the terminal slot is a buffer element to write back
         ColdBufferElement = 2048,
+        //! the path reached a member of an object with the rule of lent objects, whoever writes (setLentPath()): the
+        //! value that the write stores holds no list or hash that a weak reference designates, and the lists and hashes
+        //! that weak references in it designate are marked (qore#9701); no work of the destructor
+        ColdLentPath = 4096,
         //! the work of the destructor with the lvalue's locks held: the bits above, tested with one instruction
         ColdLockedWork = ColdVivified | ColdRegisteredWrite | ColdRegisteredCell | ColdWeakWriteLocked,
         //! the work of the destructor after the locks: the bits above, tested with one instruction
@@ -1857,8 +1862,15 @@ public:
         //! the walk that marks the graph of the new value of code that no sandbox governs, or nullptr; released once
         //! the lvalue's locks are released, as the release of what it keeps can run destructors
         QoreRegisteredMarkWalk* walk = nullptr;
-        //! true for trusted (governed) code, false for code that no sandbox governs
+        //! true for a write whose new value is checked before it is committed (\a reg, \a lent), false for one of code
+        //! that no sandbox governs, whose new value is marked
         bool governed;
+        //! true if the rule of a registered object checks the value: trusted (governed) code (qore#7882)
+        bool reg;
+        //! true if the rule of a lent object checks the value: code that does not own it (qore#9701)
+        bool lent;
+        //! true if the rule of a lent object refused the write, for the exception
+        bool lent_refused = false;
         //! true if the exception of the write of governed code was raised already (a refusal before the commit, or
         //! a limit or a cancellation that stopped its check)
         bool governed_raised = false;
@@ -1888,9 +1900,17 @@ public:
         //! (undescendRegisteredWrite()): the entries created from \a viv_mark on are those of the copy
         bool undescended = false;
 
-        DLLLOCAL RegisteredMemberWrite(qore_object_private* obj, const char* mem, bool governed)
-                : obj(obj), member(mem ? mem : ""), governed(governed) {
+        DLLLOCAL RegisteredMemberWrite(qore_object_private* obj, const char* mem, bool governed, bool reg, bool lent)
+                : obj(obj), member(mem ? mem : ""), governed(governed), reg(reg), lent(lent) {
         }
+
+        //! Checks the new value of a governed write by the rules that apply to it; returns as
+        //! qore_registered_changes_check()
+        DLLLOCAL int check(const QoreValue& ov, const QoreValue& nv, QoreWeakTargetHolder& held, std::string& desc,
+                ExceptionSink* xsink);
+
+        //! Raises the exception of the refusal of a governed write: \a what is the change, without the member
+        DLLLOCAL void raise(const char* what, const char* reason, ExceptionSink* xsink) const;
 
         DLLLOCAL ~RegisteredMemberWrite();
 
@@ -2035,7 +2055,8 @@ public:
     DLLLOCAL int markRegisteredWrite(RegisteredMemberWrite& rw);
 
     //! Sets up the write of a member of the registered object \a obj; see RegisteredMemberWrite
-    DLLLOCAL void setRegisteredWrite(qore_object_private* obj, const char* mem, bool governed);
+    //! \a reg and \a lent: the rules that check a governed write; see RegisteredMemberWrite
+    DLLLOCAL void setRegisteredWrite(qore_object_private* obj, const char* mem, bool governed, bool reg, bool lent);
 
     //! Binds the lvalue to the member value \a slot of the registered object of the write set up for it
     DLLLOCAL void bindRegisteredWrite(QoreValue& slot, const QoreTypeInfo* ti);
@@ -2404,15 +2425,34 @@ public:
         cold_flags |= ColdRegisteredPath;
     }
 
+    //! Notes whether the path reached a public member of an object with the rule of lent objects (see ColdLentPath,
+    //! qore#9701); called for the last object that the path reached, if it has any rule for the writes of its members
+    DLLLOCAL void setLentPath(bool lent) {
+        if (lent) {
+            cold_flags |= ColdLentPath;
+        } else {
+            cold_flags &= ~ColdLentPath;
+        }
+    }
+
+    //! Returns true if the lvalue is a public member of an object with the rule of lent objects, or in the value of one
+    //! (see ColdLentPath, qore#9701)
+    /** False if the path went on from such a member to another object without the rule: what is stored there is not in
+        the lent object
+    */
+    DLLLOCAL bool isLentPath() const;
+
     //! Returns true if a value that is added to the lvalue must first be detached from the containers that a weak
     //! reference designates (see detachRegisteredStore(), qore#8936)
     /** True when the lvalue is on the path of a registered graph (a member of a registered object, a variable that a
-        registered closure captured, or a container of one): a store made there is a store into the graph, whatever
-        the operation (assignment, push, unshift, splice, extract, +=). The flags are a cheap test of the helper, so
+        registered closure captured, or a container of one) or of an object with the rule of lent objects (qore#9701):
+        a store made there is a store into the graph or the object, whatever the operation (assignment, push, unshift,
+        splice, extract, +=). The flags are a cheap test of the helper, so
         that a store outside a registered graph pays nothing more.
     */
     DLLLOCAL bool needsRegisteredDetach() const {
-        return (cold_flags & (ColdRegisteredPath | ColdRegisteredWrite | ColdRegisteredCell | ColdWeakRegistered));
+        return (cold_flags & (ColdRegisteredPath | ColdRegisteredWrite | ColdRegisteredCell | ColdWeakRegistered
+            | ColdLentPath));
     }
 
     //! Replaces the value \a v that an operation adds to the registered graph that the lvalue is part of with one that
@@ -2424,9 +2464,20 @@ public:
 
         @param v the value to add, which the caller owns; replaced by the value to add instead (the reference it held
         is released), or left as it is if the call fails
-        @return 0 if \a v can be added, -1 if an exception was raised (nothing was changed)
+        @return 0 if \a v can be added, -1 if an exception was raised (nothing was changed, and the entries that the
+        path created for the value are removed when the lvalue ends)
     */
     DLLLOCAL int detachRegisteredStore(QoreValue& v);
+
+    //! Marks the list or hash \a v, which a weak assignment to a member of an object with the rule of lent objects
+    //! designates, and the ones behind the weak references that it holds (qore#9701)
+    /** Nothing is marked for code that does not own the object, as the write is refused when it is checked
+    */
+    DLLLOCAL int markLentWeakSource(const QoreValue& v);
+
+    //! Calls \a f with a holder whose values are released with the helper's temporaries, after its locks (qore#9701)
+    template <typename F>
+    DLLLOCAL int holdWeakTargets(F f);
 
     //! Records that the value that the helper is set to is the value of a local variable (see local_var_lvalue)
     DLLLOCAL void setLocalVariableLValue() {

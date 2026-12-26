@@ -92,6 +92,8 @@ QORE_INTERN_ALWAYS_INLINE int QorePushOperatorNode::pushOn(LValueHelper& val, Qo
                 assert(*xsink);
                 return -1;
             }
+        } else if (QoreTypeInfo::isRefused(vti)) {
+            return qore_raise_type_limit_error(xsink, "use an lvalue as a", "list", vti);
         }
     }
 

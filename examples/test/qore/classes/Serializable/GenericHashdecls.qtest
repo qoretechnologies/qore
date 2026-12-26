@@ -1,0 +1,302 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class GenericHashdeclsTest
+
+namespace First {
+    hashdecl Record { string name = "first"; }
+}
+
+namespace Second {
+    hashdecl Record { int count = 42; }
+
+    hashdecl Box<T> {
+        T content;
+        int number = 1;
+    }
+
+    hashdecl Two<A, B> {
+        *A a;
+        *B b;
+    }
+
+    class Item inherits Serializable {
+        public { int count = 7; }
+    }
+}
+
+namespace Third {
+    hashdecl OnlyRecord { int count = 9; }
+}
+
+class GenericMembers inherits Serializable {
+    public {
+        *hash<KeyValueInfo<int>> pair;
+        list<hash<KeyValueInfo<int>>> pairs = ();
+        hash<string, hash<Second::Box<string>>> boxes = {};
+    }
+}
+
+#! Makes types with more levels at run time than a type in serialized data can have
+class Nest<T> {
+    auto next() { return new Nest<Nest<T>>(); }
+    auto getHash() { return cast<hash<Second::Two<Nest<T>, int>>>({"b": 1}); }
+}
+
+#! Hashes with a concrete declaration of a generic hashdecl are read back with the same declaration
+class GenericHashdeclsTest inherits QUnit::Test {
+    constructor() : Test("Serialization of generic hashdecls", "1.0", \ARGV) {
+        addTestCase("key and value pairs", \pairTest());
+        addTestCase("results of queues and channels", \tryTest());
+        addTestCase("generic hashdecls of the program", \userTest());
+        addTestCase("type arguments in namespaces", \namespaceTest());
+        addTestCase("a generic hashdecl with the name of a Qore hashdecl", \sameNameTest());
+        addTestCase("members, lists and shared hashes", \containerTest());
+        addTestCase("a hash in the place of the value", \inPlaceTest());
+        addTestCase("type arguments without their namespaces", \shortNameTest());
+        addTestCase("names without a hashdecl", \unknownTest());
+        addTestCase("members of another type", \wrongMemberTest());
+        addTestCase("types that cannot be read back", \levelsTest());
+        set_return_value(main());
+    }
+
+    #! Returns the entry of the index that the data designates
+    private hash<auto> getEntry(hash<SerializationInfo> info) {
+        return info._index{info._data._index};
+    }
+
+    #! Returns the data with another name for the hashdecl
+    private hash<SerializationInfo> withName(hash<SerializationInfo> info, string name) {
+        hash<auto> entry = getEntry(info);
+        entry._hash = name;
+        info._index{info._data._index} = entry;
+        return info;
+    }
+
+    #! Returns the data with the designated entry of the index in the place of the value
+    private hash<SerializationInfo> inPlace(hash<SerializationInfo> info) {
+        string key = info._data._index;
+        info._data = remove info._index{key};
+        return info;
+    }
+
+    #! Checks both serialized forms; returns the value read from the binary form
+    private auto check(auto value, string what) {
+        auto from_data = Serializable::deserialize(Serializable::serializeToData(value));
+        assertEq(value, from_data, what + ": data");
+        assertEq(value.fullType(), from_data.fullType(), what + ": data: type");
+
+        binary bin = Serializable::serialize(value);
+        auto from_binary = Serializable::deserialize(bin);
+        assertEq(value, from_binary, what + ": binary");
+        assertEq(value.fullType(), from_binary.fullType(), what + ": binary: type");
+
+        # the serialized data is a hash with hashdecls itself
+        auto from_read_data = Serializable::deserialize(Serializable::deserializeToData(bin));
+        assertEq(value, from_read_data, what + ": data read from the binary form");
+        return from_binary;
+    }
+
+    private pairTest() {
+        hash<string, int> h = {"a": 1, "b": 2};
+        list<auto> pairs = map $1, h.pairIterator();
+        assertEq(2, pairs.size());
+        foreach auto pair in (pairs) {
+            assertEq("hash<KeyValueInfo<int>>", pair.fullType());
+            hash<KeyValueInfo<int>> copy = check(pair, "pair " + pair.key);
+            assertThrows("RUNTIME-TYPE-ERROR", sub () { auto v = "x"; copy.value = v; }, NOTHING,
+                "the type of the value still counts");
+        }
+        assertEq("::Qore::KeyValueInfo<int>", getEntry(Serializable::serializeToData(pairs[0]))._hash);
+
+        check(cast<hash<KeyValueInfo<auto>>>({"key": "k", "value": (1, "x")}), "auto");
+        check(cast<hash<KeyValueInfo<*string>>>({"key": "k"}), "or nothing");
+        check(cast<hash<KeyValueInfo<hash<string, list<int>>>>>({"key": "k", "value": {"l": (1, 2)}}),
+            "type argument with type arguments");
+    }
+
+    private tryTest() {
+        Queue<int> queue();
+        queue.push(5);
+        *hash<QueueTryResult<int>> qr = queue.tryGet();
+        assertEq(5, qr.value);
+        check(qr, "Queue::tryGet()");
+
+        Channel<string> channel(1);
+        channel.send("x");
+        *hash<ChannelTryResult<string>> cr = channel.tryRecv();
+        assertEq("x", cr.value);
+        check(cr, "Channel::tryRecv()");
+    }
+
+    private userTest() {
+        check(cast<hash<Second::Box<int>>>({"content": 3}), "one type argument");
+        check(cast<hash<Second::Two<int, string>>>({"a": 3, "b": "x"}), "two type arguments");
+        check(cast<hash<Second::Two<hash<string, int>, list<string>>>>({"a": {"k": 3}, "b": ("x",)}),
+            "two type arguments with type arguments");
+        hash<Second::Box<int>> inner = cast<hash<Second::Box<int>>>({"content": 3});
+        check(cast<hash<Second::Box<hash<Second::Box<int>>>>>({"content": inner}), "nested");
+    }
+
+    private namespaceTest() {
+        hash<KeyValueInfo<hash<Second::Record>>> second
+            = cast<hash<KeyValueInfo<hash<Second::Record>>>>({"key": "k", "value": <Second::Record>{}});
+        hash<KeyValueInfo<hash<First::Record>>> first
+            = cast<hash<KeyValueInfo<hash<First::Record>>>>({"key": "k", "value": <First::Record>{}});
+        assertEq("::Qore::KeyValueInfo<hash<::Second::Record>>",
+            getEntry(Serializable::serializeToData(second))._hash);
+        # the variables accept only their own declaration
+        hash<KeyValueInfo<hash<Second::Record>>> second_copy = check(second, "second");
+        assertEq(42, second_copy.value.count);
+        hash<KeyValueInfo<hash<First::Record>>> first_copy = check(first, "first");
+        assertEq("first", first_copy.value.name);
+
+        hash<Second::Box<Second::Item>> box = cast<hash<Second::Box<Second::Item>>>({"content": new Second::Item()});
+        hash<Second::Box<Second::Item>> box_copy = Serializable::deserialize(Serializable::serialize(box));
+        assertEq(7, box_copy.content.count);
+        box_copy = Serializable::deserialize(Serializable::serializeToData(box));
+        assertEq(7, box_copy.content.count);
+    }
+
+    private sameNameTest() {
+        # the hashdecl in the root namespace has other members than Qore::KeyValueInfo
+        Program p(PO_NEW_STYLE);
+        p.parse("hashdecl KeyValueInfo<T> { T own; }
+            list<auto> sub test() {
+                hash<::KeyValueInfo<int>> h = cast<hash<::KeyValueInfo<int>>>({'own': 5});
+                hash<SerializationInfo> info = Serializable::serializeToData(h);
+                hash<::KeyValueInfo<int>> from_data = Serializable::deserialize(info);
+                hash<::KeyValueInfo<int>> from_binary = Serializable::deserialize(Serializable::serialize(h));
+                return (info._index{info._data._index}._hash, from_data.own, from_binary.own);
+            }", "same name");
+        assertEq(("::KeyValueInfo<int>", 5, 5), p.callFunction("test"));
+    }
+
+    private containerTest() {
+        hash<KeyValueInfo<int>> pair = cast<hash<KeyValueInfo<int>>>({"key": "k", "value": 1});
+        list<hash<KeyValueInfo<int>>> pairs = (pair, pair);
+        check(pairs, "list");
+        hash<string, hash<KeyValueInfo<int>>> lookup = {"a": pair, "b": pair};
+        check(lookup, "hash");
+        check({"a": pair, "l": pairs, "h": lookup}, "shared");
+
+        GenericMembers obj();
+        obj.pair = pair;
+        obj.pairs = pairs;
+        obj.boxes.x = cast<hash<Second::Box<string>>>({"content": "c"});
+        foreach GenericMembers copy in ((
+            Serializable::deserialize(obj.serialize()),
+            Serializable::deserialize(obj.serializeToData()),
+        )) {
+            assertEq(pair, copy.pair);
+            assertEq("hash<KeyValueInfo<int>>", copy.pair.fullType());
+            assertEq(pairs, copy.pairs);
+            assertEq("c", copy.boxes.x.content);
+            assertEq(obj.boxes.fullType(), copy.boxes.fullType());
+        }
+    }
+
+    private inPlaceTest() {
+        hash<KeyValueInfo<int>> pair = cast<hash<KeyValueInfo<int>>>({"key": "k", "value": 1});
+        auto copy = Serializable::deserialize(inPlace(Serializable::serializeToData(pair)));
+        assertEq(pair, copy);
+        assertEq("hash<KeyValueInfo<int>>", copy.fullType());
+    }
+
+    private shortNameTest() {
+        # data of earlier versions has the type arguments without their namespaces
+        hash<KeyValueInfo<hash<Third::OnlyRecord>>> pair
+            = cast<hash<KeyValueInfo<hash<Third::OnlyRecord>>>>({"key": "k", "value": <Third::OnlyRecord>{}});
+        hash<SerializationInfo> info = withName(Serializable::serializeToData(pair),
+            "Qore::KeyValueInfo<hash<OnlyRecord>>");
+        hash<KeyValueInfo<hash<Third::OnlyRecord>>> copy = Serializable::deserialize(info);
+        assertEq(pair, copy);
+    }
+
+    private unknownTest() {
+        hash<SerializationInfo> info = Serializable::serializeToData(
+            cast<hash<KeyValueInfo<int>>>({"key": "k", "value": 1}));
+        foreach string name in ((
+            "Qore::NoSuchHashdecl<int>",
+            "Qore::KeyValueInfo<NoSuchType>",
+            "Qore::KeyValueInfo<int, int>",
+            "First::Record<int>",
+            "string, int",
+            "string, list<int>",
+            "string, Qore::KeyValueInfo<int>",
+            "string, hash<Qore::KeyValueInfo<int>>",
+            # text before or after the name
+            "*Qore::KeyValueInfo<int>",
+            " Qore::KeyValueInfo<int>",
+            "Qore::KeyValueInfo<int> ",
+            "Qore::KeyValueInfo<int>text",
+            "Qore::KeyValueInfo<int><int>",
+            "<int>",
+            # malformed names
+            "Qore::KeyValueInfo<int",
+            "Qore::KeyValueInfo<int>, int",
+            "Qore::KeyValueInfo<<int>",
+            "Qore::KeyValueInfo<<int>>",
+        )) {
+            hash<SerializationInfo> wrong = withName(info, name);
+            assertThrows("DESERIALIZATION-ERROR", \Serializable::deserialize(), (wrong,), "index: " + name);
+            assertThrows("DESERIALIZATION-ERROR", \Serializable::deserialize(), (inPlace(wrong),),
+                "in place: " + name);
+        }
+
+        # the names of types have a limit for the nesting of type arguments; the error shows the start of the name
+        string deep = "Qore::KeyValueInfo<" + strmul("list<", 200) + "int" + strmul(">", 201);
+        assertThrows("DESERIALIZATION-ERROR", "KeyValueInfo<list<.*\\.\\.\\.'.*nested", \Serializable::deserialize(),
+            (withName(info, deep),), "nested type arguments");
+        # a name without type arguments has no such reason
+        assertThrows("DESERIALIZATION-ERROR", "'NoSuchHashdecl' .*Program object$", \Serializable::deserialize(),
+            (withName(info, "NoSuchHashdecl"),), "ordinary name");
+        # nothing is left in the Program that a later parse would report
+        Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+        p.parse("auto sub test(auto v) { return Serializable::deserialize(v); } int sub one() { return 1; }", "read");
+        assertThrows("DESERIALIZATION-ERROR", \p.callFunction(),
+            ("test", withName(info, "Qore::KeyValueInfo<<int>>")), "in another Program");
+        p.parse("int sub two() { return 2; }", "later");
+        assertEq((1, 2), (p.callFunction("one"), p.callFunction("two")));
+
+        # the names in the binary form keep their length
+        string hex = Serializable::serialize(cast<hash<KeyValueInfo<int>>>({"key": "k", "value": 1})).toHex();
+        foreach hash<auto> i in ((
+            {"from": "KeyValueInfo<int>", "to": "NoSuchRecord<int>"},
+            {"from": "KeyValueInfo<int>", "to": "KeyValueInfo<Int>"},
+            {"from": "KeyValueInfo<int>", "to": "KeyValueInfo<int<"},
+        )) {
+            string from = binary(i.from).toHex();
+            assertTrue(hex.find(from) >= 0, "binary: the name is in the data");
+            binary wrong = parse_hex_string(replace(hex, from, binary(i.to).toHex()));
+            assertThrows("DESERIALIZATION-ERROR", \Serializable::deserialize(), (wrong,), "binary: " + i.to);
+        }
+    }
+
+    private wrongMemberTest() {
+        hash<SerializationInfo> info = Serializable::serializeToData(
+            cast<hash<KeyValueInfo<string>>>({"key": "k", "value": "x"}));
+        hash<SerializationInfo> wrong = withName(info, "Qore::KeyValueInfo<int>");
+        assertThrows("RUNTIME-TYPE-ERROR", \Serializable::deserialize(), (wrong,), "index");
+        assertThrows("RUNTIME-TYPE-ERROR", \Serializable::deserialize(), (inPlace(wrong),), "in place");
+    }
+
+    private levelsTest() {
+        # the type of the hash has two levels around those of the class, and six in all can be read
+        object nest = new Nest<int>();
+        for (int levels = 3; levels <= 8; ++levels) {
+            auto value = nest.getHash();
+            if (levels <= 6) {
+                check(value, levels + " levels");
+            } else {
+                assertThrows("SERIALIZATION-ERROR", "a hash of type.*at most 6 levels",
+                    \Serializable::serializeToData(), (value,), levels + " levels: data");
+                assertThrows("SERIALIZATION-ERROR", "a hash of type.*at most 6 levels",
+                    \Serializable::serialize(), (value,), levels + " levels: binary");
+            }
+            nest = nest.next();
+        }
+    }
+}

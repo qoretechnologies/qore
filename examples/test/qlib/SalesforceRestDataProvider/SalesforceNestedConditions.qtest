@@ -92,15 +92,7 @@ class ContactProvider inherits SalesforceRestObjectDataProvider {
     }) {
     }
 
-    #! These call the implementation without the checks and conversions of the public calls
-    int callUpdate(hash<auto> set, *hash<auto> where_cond) {
-        return updateRecordsImpl(set, where_cond);
-    }
-
-    int callDelete(*hash<auto> where_cond) {
-        return deleteRecordsImpl(where_cond);
-    }
-
+    #! Calls the implementation without the checks and conversions of the public call
     string callUpsert(hash<auto> rec, *hash<auto> upsert_options) {
         return upsertRecordImpl(rec, upsert_options);
     }
@@ -409,13 +401,18 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
                 }
             }
         }
-        # the same conditions with a date, and an empty text for a text field
+        # the same conditions with a date; an empty text for a text field can be searched, but changes no records
+        hash<auto> either = soql_wop_or({"Day": 2024-01-02}, {"Name": ""});
+        hash<auto> other = {"Name": soql_op_not(soql_op_eq(""))};
         foreach string how in ("update", "delete") {
-            assertEq("(Day = 2024-01-02 or Name = '')",
-                getCallText(how, soql_wop_or({"Day": 2024-01-02}, {"Name": ""})));
+            assertEq("(Day = 2024-01-02 or Name = 'x')",
+                getCallText(how, soql_wop_or({"Day": 2024-01-02}, {"Name": "x"})));
             assertEq("(not Day = 2024-01-02)", getCallText(how, {"Day": soql_op_not(soql_op_eq(2024-01-02))}));
-            assertEq("(not Name = '')", getCallText(how, {"Name": soql_op_not(soql_op_eq(""))}));
+            assertRefused("-RECORDS-ERROR", sub () { getCallText(how, either); }, how + ", or");
+            assertRefused("-RECORDS-ERROR", sub () { getCallText(how, other); }, how + ", not");
         }
+        assertEq("(Day = 2024-01-02 or Name = '')", getCallText("search", either));
+        assertEq("(not Name = '')", getCallText("search", other));
     }
 
     #! An ID or the value of an external ID never adds a segment or an argument to the path of a request
@@ -436,11 +433,6 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
             }), "upsert " + i.key);
             assertEq(NOTHING, handler.bodies[0].ExtId);
             assertEq("n", handler.bodies[0].Name);
-            assertEq(("PATCH " + path,), getRequests(sub () {
-                contact.callUpdate({"Name": "n"}, {"Id": i.key});
-            }), "update " + i.key);
-            assertEq(("DELETE " + path,), getRequests(sub () { contact.callDelete({"Id": i.key}); }),
-                "delete " + i.key);
             # the ID comes from the service
             handler.records = ({"Id": i.key},);
             assertEq("PATCH " + path, getRequests(sub () { contact.updateRecords({"Name": "n"}, {"Name": "a"}); })[1]);
@@ -450,9 +442,6 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
             assertRefused("PATH-ERROR", sub () {
                 contact.upsertRecord({"ExtId": value, "Name": "n"}, {"extidfield": "ExtId"});
             }, "upsert " + value);
-            assertRefused("PATH-ERROR", sub () { contact.callUpdate({"Name": "n"}, {"Id": value}); },
-                "update " + value);
-            assertRefused("PATH-ERROR", sub () { contact.callDelete({"Id": value}); }, "delete " + value);
         }
         foreach auto value in ("", NOTHING) {
             assertRefused("UPSERT-ERROR", sub () {
@@ -461,11 +450,8 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
         }
         # the name of an object
         SalesforceRestTablesDataProvider tables(rest);
-        assertEq("GET sobjects/a%2Fb%3Fc", getRequests(sub () {
-            # the server does not describe an object with this name
-            try { tables.getChildProvider("a/b?c"); } catch (hash<ExceptionInfo> ex) { }
-        })[0]);
-        foreach string value in ("", ".", "..") {
+        assertEq("GET sobjects/Contact", getRequests(sub () { assertTrue(exists tables.getChildProvider("Contact")); })[0]);
+        foreach string value in ("", ".", "..", "a/b?c", "a b", "1a") {
             assertEq((), getRequests(sub () { assertNothing(tables.getChildProvider(value)); }), "object " + value);
         }
         # the external ID field is a field of the object

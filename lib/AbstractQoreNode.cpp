@@ -47,6 +47,7 @@
 #include "qore/intern/QoreCastOperatorNode.h"
 #include "qore/intern/SelfVarrefNode.h"
 #include "qore/intern/QoreMiscMembersOps.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <cassert>
 #include <cstdio>
@@ -57,6 +58,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
+#include <mutex>
 
 #define TRACK_REFS 0
 
@@ -1542,6 +1544,10 @@ void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreN
                 if (qore_list_private::isRegistryReached(*static_cast<const QoreListNode*>(orig))) {
                     qore_list_private::markRegistryReached(*static_cast<const QoreListNode*>(copy));
                 }
+                // and so it does in a member of a lent object (qore#9701)
+                if (qore_list_private::isLentReached(*static_cast<const QoreListNode*>(orig))) {
+                    qore_list_private::markLentReached(*static_cast<const QoreListNode*>(copy));
+                }
             }
             break;
         case NT_HASH:
@@ -1555,6 +1561,10 @@ void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const AbstractQoreN
                 }
                 if (qore_hash_private::isRegistryReached(*static_cast<const QoreHashNode*>(orig))) {
                     qore_hash_private::markRegistryReached(*static_cast<const QoreHashNode*>(copy));
+                }
+                // and so it does in a member of a lent object (qore#9701)
+                if (qore_hash_private::isLentReached(*static_cast<const QoreHashNode*>(orig))) {
+                    qore_hash_private::markLentReached(*static_cast<const QoreHashNode*>(copy));
                 }
             }
             break;
@@ -1743,8 +1753,36 @@ struct QoreWeakDetachState {
     std::unordered_map<uintptr_t, QoreValue> memo;
     // the containers visited, for the cancellation check
     size_t visited = 0;
+    // what the walk gives up, which the caller releases with no lock held: a list or a hash that a weak reference
+    // designates is read with the lock of the changes through weak references, so that the copy can hold the last
+    // reference to a value that another thread replaced meanwhile (qore#9701)
+    QoreWeakTargetHolder& held;
+    // for a value that is stored in a public member of a lent object: no weak reference to a list or a hash is left in
+    // the result (each one is replaced with a copy of what it designates) (qore#9701)
+    const bool lent;
+    // the containers on the path to the current one, by the original (only for a lent object): weak references can
+    // form a cycle, which cannot be copied
+    std::unordered_set<const AbstractQoreNode*> path;
 
-    DLLLOCAL QoreWeakDetachState(ExceptionSink* xs) : xsink(xs) {
+    DLLLOCAL QoreWeakDetachState(ExceptionSink* xs, QoreWeakTargetHolder& held, bool lent) : xsink(xs), held(held),
+            lent(lent) {
+    }
+
+    //! gives up the results of a walk that ended without an exception: its value holds each of them
+    DLLLOCAL void done() {
+        for (auto& i : memo) {
+            i.second.discard(xsink);
+        }
+        memo.clear();
+    }
+
+    //! gives up a value
+    DLLLOCAL void release(QoreValue v) {
+        if (v.hasNode()) {
+            held.keep(v);
+        } else {
+            v.discard(xsink);
+        }
     }
 
     //! the key of the container \a n held through \a v (nodes are aligned: the low bit is free)
@@ -1753,35 +1791,135 @@ struct QoreWeakDetachState {
         return reinterpret_cast<uintptr_t>(n) | (v.isOpaque() ? 1 : 0);
     }
 
-    // the results share the containers of the value being detached (a copy holds the elements of its original), and
-    // the caller holds the value until the walk ends, so that releasing the results does not free an element
-    // here, with the lock of the registered graph held, whatever the outcome of the walk
+    // the results are given up like the other values, whatever the outcome of the walk: the lock of the registered
+    // graph can be held here
     DLLLOCAL ~QoreWeakDetachState() {
         for (auto& i : memo) {
-            i.second.discard(xsink);
+            release(i.second);
         }
     }
 };
+
+//! an owned value of a walk that qore_weak_detach_value() makes, given up as the walk gives up values
+class QoreWeakDetachHolder {
+public:
+    DLLLOCAL QoreWeakDetachHolder(QoreWeakDetachState& st, QoreValue v = QoreValue()) : st(st), v(v) {
+    }
+
+    DLLLOCAL ~QoreWeakDetachHolder() {
+        st.release(v);
+    }
+
+    QoreWeakDetachHolder(const QoreWeakDetachHolder&) = delete;
+    QoreWeakDetachHolder& operator=(const QoreWeakDetachHolder&) = delete;
+
+    DLLLOCAL void set(QoreValue n) {
+        assert(!v.hasNode());
+        v = n;
+    }
+
+    DLLLOCAL QoreValue release() {
+        QoreValue rv = v;
+        v = QoreValue();
+        return rv;
+    }
+
+    DLLLOCAL explicit operator bool() const {
+        return v.hasNode();
+    }
+
+    DLLLOCAL QoreValue& operator*() {
+        return v;
+    }
+
+    DLLLOCAL QoreValue* operator->() {
+        return &v;
+    }
+
+private:
+    QoreWeakDetachState& st;
+    QoreValue v;
+};
+
+//! the container on the path of a walk for a lent object
+class QoreWeakDetachPath {
+public:
+    DLLLOCAL QoreWeakDetachPath(QoreWeakDetachState& st, const AbstractQoreNode* n) : st(st), n(n) {
+        if (st.lent) {
+            ok = st.path.insert(n).second;
+        }
+    }
+
+    DLLLOCAL ~QoreWeakDetachPath() {
+        if (st.lent && ok) {
+            st.path.erase(n);
+        }
+    }
+
+    QoreWeakDetachPath(const QoreWeakDetachPath&) = delete;
+    QoreWeakDetachPath& operator=(const QoreWeakDetachPath&) = delete;
+
+    //! false if the container is on the path already
+    bool ok = true;
+
+private:
+    QoreWeakDetachState& st;
+    const AbstractQoreNode* n;
+};
+
+QoreValue qore_weak_designated_snapshot(const AbstractQoreNode* n, bool mark, ExceptionSink* xsink) {
+    std::unique_lock<std::recursive_mutex> l;
+    if (!qore_weak_write_lock_to_read(n, l)) {
+        xsink->raiseException("LOCK-ERROR", "a %s cannot be read, as another thread changes it, or another one, "
+            "through a weak reference while this thread also makes such a change; try again",
+            n->getType() == NT_LIST ? "list" : "hash");
+        return QoreValue();
+    }
+    // a change that starts later sees the mark, as it is tested with this lock held
+    if (mark) {
+        qore_container_mark_lent(n);
+    }
+    // the copy takes references only: nothing is released with the lock held
+    return n->getType() == NT_LIST ? QoreValue(static_cast<const QoreListNode*>(n)->copy())
+        : QoreValue(static_cast<const QoreHashNode*>(n)->copy());
+}
 
 // returns a value that holds no container that a weak reference designates: such a container is copied, and so is
 // each container on the path to it, which another holder may share; the value is returned with a reference of its own,
 // and unchanged if nothing is designated below it
 static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, QoreWeakDetachState& st) {
     qore_type_t t = v.getType();
+    if (st.lent && (t == NT_WEAKREF_LIST || t == NT_WEAKREF_HASH)) {
+        QoreWeakDetachHolder target(st, qore_weak_container_target(v));
+        if (!target) {
+            // freed: as it is read through the weak reference, an empty one
+            return t == NT_WEAKREF_LIST ? QoreValue(v.get<const WeakListReferenceNode>()->lock())
+                : QoreValue(v.get<const WeakHashReferenceNode>()->lock());
+        }
+        return qore_weak_detach_value(*target, depth, st);
+    }
     if (t != NT_LIST && t != NT_HASH) {
         return v.refSelf();
     }
     ExceptionSink* xsink = st.xsink;
     if (depth > QORE_WEAK_DETACH_MAX_DEPTH) {
         xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "a value nested more than %d levels deep cannot be "
-            "stored in a registered graph while a weak reference designates a container that it holds",
-            QORE_WEAK_DETACH_MAX_DEPTH);
+            "stored in %s while a weak reference designates a container that it holds",
+            QORE_WEAK_DETACH_MAX_DEPTH, st.lent ? "an object that only its owner can give code or objects to"
+            : "a registered graph");
         return QoreValue();
     }
     const AbstractQoreNode* n = v.getInternalNode();
     // the walk runs with the write lock of the registered graph held: it stops when the thread is cancelled, a
     // sandbox limit passes or the program is interrupted; every container reached counts, the ones already detached too
     if (!(++st.visited % 100) && qore_check_cancel(xsink, "weak reference detach")) {
+        return QoreValue();
+    }
+    QoreWeakDetachPath path(st, n);
+    if (!path.ok) {
+        xsink->raiseException("SANDBOX-REGISTRATION-ERROR", "a %s that holds a weak reference to itself, also through "
+            "other values, cannot be stored in an object that only its owner can give code or objects to: weak "
+            "references to lists and hashes are stored as copies there", t == NT_LIST ? "list" : "hash");
         return QoreValue();
     }
     // a container that another holder shares is detached once, whatever the number of paths to it
@@ -1795,11 +1933,19 @@ static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, Qore
     }
     bool designated = qore_weak_designated_container(n);
     // the contents first: the copy is made only if the container itself is designated or something below it changed
-    ValueHolder copy(xsink);
+    QoreWeakDetachHolder copy(st);
+    if (designated) {
+        // the copy is made first and its elements are walked: the original can change
+        copy.set(qore_weak_designated_snapshot(n, false, xsink));
+        if (!copy) {
+            return QoreValue();
+        }
+        n = copy->getInternalNode();
+    }
     if (t == NT_LIST) {
         const QoreListNode* l = static_cast<const QoreListNode*>(n);
         for (size_t i = 0; i < l->size(); ++i) {
-            ValueHolder e(qore_weak_detach_value(l->retrieveEntry(i), depth + 1, st), xsink);
+            QoreWeakDetachHolder e(st, qore_weak_detach_value(l->retrieveEntry(i), depth + 1, st));
             if (*xsink) {
                 return QoreValue();
             }
@@ -1807,8 +1953,9 @@ static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, Qore
                 continue;
             }
             if (!copy) {
-                copy = l->copy();
+                copy.set(l->copy());
             }
+            st.held.keep(l->retrieveEntry(i).refSelf());
             if (copy->get<QoreListNode>()->setEntry(i, e.release(), xsink)) {
                 return QoreValue();
             }
@@ -1817,7 +1964,7 @@ static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, Qore
         const QoreHashNode* h = static_cast<const QoreHashNode*>(n);
         const qore_hash_private* hp = qore_hash_private::get(*h);
         for (const HashMember* m : hp->member_list) {
-            ValueHolder e(qore_weak_detach_value(m->val, depth + 1, st), xsink);
+            QoreWeakDetachHolder e(st, qore_weak_detach_value(m->val, depth + 1, st));
             if (*xsink) {
                 return QoreValue();
             }
@@ -1825,30 +1972,29 @@ static QoreValue qore_weak_detach_value(const QoreValue& v, unsigned depth, Qore
                 continue;
             }
             if (!copy) {
-                copy = h->copy();
+                copy.set(h->copy());
             }
+            st.held.keep(m->val.refSelf());
             if (copy->get<QoreHashNode>()->setKeyValue(m->key.c_str(), e.release(), xsink)) {
                 return QoreValue();
             }
         }
     }
-    if (!copy && designated) {
-        copy = t == NT_LIST ? QoreValue(static_cast<const QoreListNode*>(n)->copy())
-            : QoreValue(static_cast<const QoreHashNode*>(n)->copy());
-    }
     QoreValue rv = copy ? copy.release() : v.refSelf();
     if (shared) {
         try {
-            st.memo.emplace(memo_key, rv.refSelf());
+            // the entry first, so that a failed allocation leaves no reference behind
+            QoreValue& entry = st.memo[memo_key];
+            entry = rv.refSelf();
         } catch (...) {
-            rv.discard(xsink);
+            st.release(rv);
             throw;
         }
     }
     return rv;
 }
 
-int qore_weak_target_detach(QoreValue& v, ExceptionSink* xsink) {
+int qore_weak_target_detach(QoreValue& v, QoreWeakTargetHolder& held, ExceptionSink* xsink) {
     // no weak reference designates a container in the process: nothing to detach
     if (!qore_weak_container_holders.load(std::memory_order_relaxed)) [[likely]] {
         return 0;
@@ -1861,16 +2007,199 @@ int qore_weak_target_detach(QoreValue& v, ExceptionSink* xsink) {
         if (!qore_weak_graph_designated(v)) {
             return 0;
         }
-        QoreWeakDetachState st(xsink);
-        ValueHolder nv(qore_weak_detach_value(v, 0, st), xsink);
+        QoreWeakDetachState st(xsink, held, false);
+        QoreValue nv = qore_weak_detach_value(v, 0, st);
         if (*xsink) {
+            st.release(nv);
             return -1;
         }
-        ValueHolder old(v, xsink);
-        v = nv.release();
+        st.done();
+        st.release(v);
+        v = nv;
         return 0;
     } catch (std::bad_alloc&) {
-        xsink->outOfMemory();
+        qore_raise_allocation_failure(xsink, "the copy of a value for a registered object");
+        return -1;
+    }
+}
+
+AbstractQoreNode* qore_weak_container_target(const QoreValue& v) {
+    AbstractQoreNode* n;
+    const AbstractQoreNode* target;
+    if (v.getType() == NT_WEAKREF_HASH) {
+        const WeakHashReferenceNode* w = v.get<const WeakHashReferenceNode>();
+        n = w->lock();
+        target = w->borrow();
+    } else {
+        assert(v.getType() == NT_WEAKREF_LIST);
+        const WeakListReferenceNode* w = v.get<const WeakListReferenceNode>();
+        n = w->lock();
+        target = w->borrow();
+    }
+    if (n != target) {
+        ExceptionSink xs;
+        n->deref(&xs);
+        xs.clear();
+        return nullptr;
+    }
+    return n;
+}
+
+//! what a walk of a value for an object with the rule of lent objects found (qore#9701)
+struct QoreLentWeakScan {
+    //! a weak reference designates a list or a hash of the value
+    bool designated = false;
+    //! the value holds a weak reference to a list or a hash
+    bool holds_weak = false;
+};
+
+//! looks for lists and hashes that weak references designate, and for weak references to such, in \a v, without its
+//! objects; may throw std::bad_alloc
+/** A designated one is not read, as another thread can change it: the walk stops there unless \a held is given, which
+    gets a copy of it, and then marks it (qore_container_mark_lent()), as it marks the ones that the weak
+    references in the value designate, which it then walks too
+*/
+static int qore_lent_weak_scan(const QoreValue& v, QoreLentWeakScan& found, QoreWeakTargetHolder* held,
+        ExceptionSink* xsink) {
+    std::vector<const AbstractQoreNode*> work;
+    std::unordered_set<const AbstractQoreNode*> seen;
+    size_t count = 0;
+    // false if the walk ends
+    auto visit = [&](const QoreValue& e) -> bool {
+        const AbstractQoreNode* n;
+        switch (e.getType()) {
+            case NT_LIST:
+            case NT_HASH:
+                n = e.getInternalNode();
+                break;
+            case NT_WEAKREF_LIST:
+            case NT_WEAKREF_HASH: {
+                found.holds_weak = true;
+                if (!held) {
+                    return false;
+                }
+                // the entry first, so that a failed allocation leaves no reference behind
+                QoreValue& entry = held->add();
+                n = qore_weak_container_target(e);
+                if (!n) {
+                    held->values.pop_back();
+                    return true;
+                }
+                entry = QoreValue(const_cast<AbstractQoreNode*>(n));
+                break;
+            }
+            default:
+                return true;
+        }
+        const bool designated = qore_weak_designated_container(n);
+        // one that is held once is reached once, except through weak references
+        if ((designated || n->reference_count() > 1) && !seen.insert(n).second) {
+            return true;
+        }
+        if (designated) {
+            found.designated = true;
+            if (!held) {
+                return false;
+            }
+            QoreValue& entry = held->add();
+            entry = qore_weak_designated_snapshot(n, true, xsink);
+            if (*xsink) {
+                return false;
+            }
+            n = entry.getInternalNode();
+        }
+        work.push_back(n);
+        return true;
+    };
+    if (!visit(v)) {
+        return *xsink ? -1 : 0;
+    }
+    while (!work.empty()) {
+        const AbstractQoreNode* n = work.back();
+        work.pop_back();
+        if (n->getType() == NT_LIST) {
+            const qore_list_private* lp = qore_list_private::get(*static_cast<const QoreListNode*>(n));
+            for (size_t i = 0; i < lp->length; ++i) {
+                if (!(++count % 100) && qore_check_cancel(xsink, "weak reference check")) {
+                    return -1;
+                }
+                if (!visit(lp->entry[i])) {
+                    return *xsink ? -1 : 0;
+                }
+            }
+        } else {
+            const qore_hash_private* hp = qore_hash_private::get(*static_cast<const QoreHashNode*>(n));
+            for (const HashMember* m : hp->member_list) {
+                if (!(++count % 100) && qore_check_cancel(xsink, "weak reference check")) {
+                    return -1;
+                }
+                if (!visit(m->val)) {
+                    return *xsink ? -1 : 0;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+int qore_lent_value_prepare(QoreValue& v, QoreWeakTargetHolder& held, ExceptionSink* xsink) {
+    // no weak reference designates a container in the process: nothing to do
+    if (!qore_weak_container_holders.load(std::memory_order_relaxed)) [[likely]] {
+        return 0;
+    }
+    try {
+        QoreLentWeakScan found;
+        if (qore_lent_weak_scan(v, found, nullptr, xsink)) {
+            return -1;
+        }
+        if (!found.designated && !found.holds_weak) {
+            return 0;
+        }
+        QoreWeakDetachState st(xsink, held, true);
+        QoreValue nv = qore_weak_detach_value(v, 0, st);
+        if (*xsink) {
+            st.release(nv);
+            return -1;
+        }
+        st.done();
+        st.release(v);
+        v = nv;
+        return 0;
+    } catch (std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the copy of a value for a lent object");
+        return -1;
+    }
+}
+
+int qore_lent_member_prepare(QoreValue& v, QoreWeakTargetHolder& held, ExceptionSink* xsink) {
+    if (!qore_weak_container_holders.load(std::memory_order_seq_cst)) [[likely]] {
+        return 0;
+    }
+    try {
+        // marked in place, so that the weak references of the object's own code to it stay valid
+        QoreLentWeakScan found;
+        if (qore_lent_weak_scan(v, found, &held, xsink)) {
+            return -1;
+        }
+        // a weak reference inside the value of the member can designate what other code holds and changes, and the
+        // walk cannot tell whose it is: the value is stored as a later store stores it; one that is the member's value
+        // was assigned as such by the code of the object
+        if (found.holds_weak && (v.getType() == NT_LIST || v.getType() == NT_HASH)) {
+            return qore_lent_value_prepare(v, held, xsink);
+        }
+        return 0;
+    } catch (std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the check of a member of a lent object");
+        return -1;
+    }
+}
+
+int qore_lent_weak_targets_mark(const QoreValue& v, QoreWeakTargetHolder& held, ExceptionSink* xsink) {
+    try {
+        QoreLentWeakScan found;
+        return qore_lent_weak_scan(v, found, &held, xsink);
+    } catch (std::bad_alloc&) {
+        qore_raise_allocation_failure(xsink, "the check of a value for a lent object");
         return -1;
     }
 }
@@ -1928,6 +2257,30 @@ bool qore_container_is_registered(const AbstractQoreNode* n) {
             return qore_list_private::isRegistryReached(*static_cast<const QoreListNode*>(n));
         case NT_HASH:
             return qore_hash_private::isRegistryReached(*static_cast<const QoreHashNode*>(n));
+        default:
+            return false;
+    }
+}
+
+void qore_container_mark_lent(const AbstractQoreNode* n) {
+    switch (get_node_type(n)) {
+        case NT_LIST:
+            qore_list_private::markLentReached(*static_cast<const QoreListNode*>(n));
+            break;
+        case NT_HASH:
+            qore_hash_private::markLentReached(*static_cast<const QoreHashNode*>(n));
+            break;
+        default:
+            break;
+    }
+}
+
+bool qore_container_is_lent(const AbstractQoreNode* n) {
+    switch (get_node_type(n)) {
+        case NT_LIST:
+            return qore_list_private::isLentReached(*static_cast<const QoreListNode*>(n));
+        case NT_HASH:
+            return qore_hash_private::isLentReached(*static_cast<const QoreHashNode*>(n));
         default:
             return false;
     }

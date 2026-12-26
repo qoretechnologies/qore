@@ -229,6 +229,11 @@ public class Http2StreamContext inherits AbstractStreamContext {
         # first wait
         int rate_check_ms = -1;
         bool rate_check_read;
+        # True once the send has been refused: it counts as one that waits for the client until it ends
+        bool waiting;
+        on_exit if (waiting) {
+            endSendWait();
+        }
         on_error if (rate_wait) {
             abandonRateWait();
         }
@@ -238,8 +243,15 @@ public class Http2StreamContext inherits AbstractStreamContext {
                 break;
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "HTTP2-FLOW-CONTROL") {
+                    if (waiting) {
+                        checkSendWaitsEnded(ex.err);
+                    }
                     rethrow;
                 }
+            }
+            if (!waiting) {
+                beginSendWait();
+                waiting = True;
             }
             # the data already queued must be sent before the stream can drain
             if (wake_callback) {
@@ -293,7 +305,7 @@ public class Http2StreamContext inherits AbstractStreamContext {
             }
             # 0: drained, 1: timed out, -1: the stream has no data buffered any more (sent or closed); the send is
             # made again in each case; a stream that has ended and still refuses it will never take it
-            if (waitForDrain(wait_ms) >= 0) {
+            if (waitForRoom(wait_ms) >= 0) {
                 ended_waits = 0;
             } else if (++ended_waits > 1) {
                 throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/2 stream %d: the stream ended with its send buffer full; "
@@ -334,13 +346,20 @@ public class Http2StreamContext inherits AbstractStreamContext {
 
         @throw HTTP2-STREAM-CLOSED the stream's connection is closed
     */
-    private:internal int waitForDrain(int wait_ms) {
+    private int waitForDrain(int wait_ms) {
         try {
             return sock.waitForHttp2StreamDrain(stream_id, wait_ms);
         } catch (hash<ExceptionInfo> ex) {
             checkConnectionEnded(ex);
             rethrow;
         }
+    }
+
+    #! Ends the waits of @ref waitForDrain() in progress
+    /** @since AsyncSocketIo 3.5
+    */
+    private wakeSendWaits() {
+        sock.endHttp2StreamDrainWaits(stream_id);
     }
 
     #! Raises \c HTTP2-STREAM-CLOSED if the error is that the stream or its session is gone
@@ -380,6 +399,23 @@ public class Http2StreamContext inherits AbstractStreamContext {
     */
     private int getConnectionSendRateCheckInterval() {
         return sock.getHttp2SendRateCheckInterval();
+    }
+
+    #! Returns the bytes of the stream's buffered data that the connection has sent, or -1 if that is not known
+    /** @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+        @since AsyncSocketIo 3.5
+    */
+    int getPeerTakenBytes() {
+        try {
+            return getTakenBytes();
+        } catch (hash<ExceptionInfo> ex) {
+            # the session has ended, or the handler closed the socket of its request
+            if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR" || ex.err == "THREAD-CANCELLED") {
+                rethrow;
+            }
+            return -1;
+        }
     }
 
     #! Returns the bytes of the stream's buffered data that the connection has taken, or -1 if that is not known
@@ -541,6 +577,10 @@ public class Http2StreamContext inherits AbstractStreamContext {
                 wake_callback();
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED") {
+                # the stream may not have been reset: another thread can do it
+                reset = False;
+            }
         }
     }
 }

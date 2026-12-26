@@ -25,7 +25,7 @@
 # minimum qore version
 %requires qore >= 2.0
 %requires yaml
-%requires Util >= 3.0
+%requires Util >= 3.13
 %requires Logger
 %requires HttpClientIo
 %requires(reexport) ConnectionProvider >= 3.2
@@ -33,7 +33,7 @@
 %modern
 
 module YamlRpcClientIo {
-    version = "1.4";
+    version = "1.5";
     desc = "Pure-Qore YAML-RPC client module with async I/O via HttpClientIo";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -110,6 +110,10 @@ client.close();
     @endcode
 
     @section yamlrpcclientio_relnotes Release History
+
+    @subsection yamlrpcclientio_v1_5 YamlRpcClientIo v1.5
+    - URLs in HTTP error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection yamlrpcclientio_v1_4 YamlRpcClientIo v1.4
     - YAML-RPC responses are read with the limits for aliases, nesting depth and number exponents that

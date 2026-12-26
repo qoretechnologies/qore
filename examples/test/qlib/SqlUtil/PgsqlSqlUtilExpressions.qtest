@@ -542,14 +542,14 @@ class PgsqlExpressionTest inherits QUnit::Test {
     testDpFuncSubstr() {
         if (!table) { testSkip("%s", skip_reason ?? "no DB connection"); }
 
-        # substring from position (1-based) with length
+        # DPQL takes a zero-based position
         *hash<auto> row = selectExprRow("result",
-            expr(DP_FUNC_SUBSTR, (fref("name"), 1, 5)), 1);
+            expr(DP_FUNC_SUBSTR, (fref("name"), 0, 5)), 1);
         assertEq("Hello", row.result);
 
         # substring without length (rest of string)
         row = selectExprRow("result",
-            expr(DP_FUNC_SUBSTR, (fref("name"), 7)), 1);
+            expr(DP_FUNC_SUBSTR, (fref("name"), 6)), 1);
         assertEq("World", row.result);
     }
 

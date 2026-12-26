@@ -1505,9 +1505,19 @@ static QoreValue f_dbitest_take_committed(const QoreListNode* args, RuntimeConfi
     return rv.release();
 }
 
+//! Qore::DbiTest::concat_numeric(auto v): formats \a v with DBI_concat_numeric() for tests (issue #10157)
+static QoreValue f_dbitest_concat_numeric(const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    QoreValue v = get_param_value(args, 0);
+    SimpleRefHolder<QoreStringNode> rv(new QoreStringNode);
+    DBI_concat_numeric(*rv, v);
+    return rv.release();
+}
+
 static void dbitest_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink) {
     DbiTestNS.addBuiltinVariant("get_call_stats", f_dbitest_get_call_stats, QCF_NO_FLAGS, QDOM_DATABASE,
         hashTypeInfo);
+    DbiTestNS.addBuiltinVariant("concat_numeric", f_dbitest_concat_numeric, QCF_NO_FLAGS, QDOM_DATABASE,
+        stringTypeInfo, 1, autoTypeInfo, QORE_PARAM_NO_ARG, "val");
     DbiTestNS.addBuiltinVariant("report_at_exit", f_dbitest_report_at_exit, QCF_NO_FLAGS, QDOM_DATABASE,
         nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "fd");
     DbiTestNS.addBuiltinVariant("block_next_open", f_dbitest_block_next_open, QCF_NO_FLAGS, QDOM_DATABASE,

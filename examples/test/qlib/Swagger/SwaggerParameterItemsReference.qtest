@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%allow-weak-references
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Swagger
+%requires json
+
+%exec-class SwaggerParameterItemsReference
+
+#! The items of an array parameter can refer to a definition of the document
+class SwaggerParameterItemsReference inherits QUnit::Test {
+    private {
+        const Form = "application/x-www-form-urlencoded";
+
+        #! The definitions that the items refer to
+        const Definitions = {
+            "Kind": {"type": "string", "enum": ("small", "large")},
+            "Count": {"type": "integer", "format": "int32"},
+            "Pair": {"type": "array", "items": {"type": "integer"}},
+            "Kinds": {"type": "array", "items": {"$ref": "#/definitions/Kind"}},
+            "Holder": {"type": "object", "required": ("kind",), "properties": {
+                "kind": {"$ref": "#/definitions/Kind"},
+                "kinds": {"type": "array", "items": {"$ref": "#/definitions/Kind"}},
+            }},
+        };
+    }
+
+    constructor() : Test("SwaggerParameterItemsReference", "1.0", \ARGV) {
+        addTestCase("the OpenAI document", \openAiTest());
+        foreach string location in ("formData", "query") {
+            addTestCase("text with an enumeration, " + location, \enumTest(), (location,));
+            addTestCase("integers, " + location, \integerTest(), (location,));
+            addTestCase("arrays, " + location, \arrayTest(), (location,));
+            addTestCase("the type of the items, " + location, \typeTest(), (location,));
+        }
+        addTestCase("the definition is unchanged", \definitionTest());
+        addTestCase("the items do not keep the document", \documentTest());
+        set_return_value(main());
+    }
+
+    private string document(string location, string definition) {
+        return make_json({
+            "swagger": "2.0", "info": {"title": "Items", "version": "1"}, "host": "example.com",
+            "schemes": ("https",), "definitions": Definitions, "paths": {"/items": {
+                "post": {
+                    "consumes": (Form,),
+                    "parameters": ({"name": "ids", "in": location, "type": "array", "collectionFormat": "multi",
+                        "items": {"$ref": "#/definitions/" + definition}},),
+                    "responses": {"200": {"description": "OK"}},
+                },
+                "put": {
+                    "consumes": ("application/json",), "produces": ("application/json",),
+                    "parameters": ({"name": "body", "in": "body", "schema": {"$ref": "#/definitions/Holder"}},),
+                    "responses": {"200": {"description": "OK"}},
+                },
+            }},
+        });
+    }
+
+    private object parameter(object doc, string location) {
+        object op = doc.paths.match("/items").getOperation("post", "/items");
+        return location == "formData" ? op.formData.ids : op.parameters.ids;
+    }
+
+    #! The values of the parameter after they are written in a request and read again
+    private auto sendAndRead(object doc, string location, auto ids) {
+        if (location == "formData") {
+            string body = doc.processRequest("POST", "/items", {"ids": ids}).body;
+            hash<auto> hdr = {"content-type": Form};
+            return doc.parseRequest("POST", "/items", body, \hdr).body.ids;
+        }
+        string path = doc.processRequest("POST", "/items?" + (foldl $1 + "&" + $2, (map "ids=" + $1, ids))).uri_path;
+        hash<auto> hdr = {};
+        return doc.parseRequest("POST", path, NOTHING, \hdr).query.ids;
+    }
+
+    #! The expected values are those of the document's text
+    /** The document has query parameters of type "object", which Swagger 2.0 allows only in a body
+    */
+    private openAiTest() {
+        object doc = Swagger::SwaggerLoader::fromFile(get_script_dir()
+            + "/../../../../qlib/OpenAiDataProvider/openai-swagger-2.0.yaml", {"parse_flags": LM_ACCEPT_QUERY_OBJECTS});
+        object op = doc.paths.match("/audio/transcriptions").getOperation("post", "/audio/transcriptions");
+        # its items refer to the definition TranscriptionInclude
+        object include = op.formData."include[]";
+        assertEq("array", include.type);
+        assertEq("string", include.items.type);
+        assertEq(("logprobs",), keys include.items.enumValues);
+        # its items are described in place
+        object granularities = op.formData."timestamp_granularities[]";
+        assertEq("array", granularities.type);
+        assertEq("string", granularities.items.type);
+        assertEq(("segment", "word"), sort(keys granularities.items.enumValues));
+        assertEq(include.items.className(), granularities.items.className());
+    }
+
+    private enumTest(string location) {
+        object doc = Swagger::SwaggerLoader::fromString(document(location, "Kind"));
+        object param = parameter(doc, location);
+        assertEq("string", param.items.type);
+        assertEq(("large", "small"), sort(keys param.items.enumValues));
+        assertEq(("large", "small"), sendAndRead(doc, location, ("large", "small")));
+        assertThrows("SCHEMA-VALIDATION-ERROR", \sendAndRead(), (doc, location, ("large", "other")));
+    }
+
+    private integerTest(string location) {
+        object doc = Swagger::SwaggerLoader::fromString(document(location, "Count"));
+        object param = parameter(doc, location);
+        assertEq("integer", param.items.type);
+        assertEq("int32", param.items.format);
+        assertEq((3, 5), sendAndRead(doc, location, (3, 5)));
+        assertThrows("SCHEMA-VALIDATION-ERROR", \sendAndRead(), (doc, location, (3, "x")));
+    }
+
+    private arrayTest(string location) {
+        object doc = Swagger::SwaggerLoader::fromString(document(location, "Pair"));
+        object param = parameter(doc, location);
+        assertEq("array", param.items.type);
+        assertEq("integer", param.items.items.type);
+    }
+
+    #! The items build their type with the document, also from a definition that refers to another one
+    private typeTest(string location) {
+        object doc = Swagger::SwaggerLoader::fromString(document(location, "Kinds"));
+        object items = parameter(doc, location).items;
+        object type = items.getSchemaType("/ids", items.type, items.format, items.items, True);
+        assertEq(NT_LIST, type.getBaseTypeCode());
+        assertEq(NT_STRING, type.getElementType().getBaseTypeCode());
+        assertEq(("large", "small"), type.acceptsValue(("large", "small")));
+        assertFalse(items.isTypeBuildSchemaDestroyed());
+    }
+
+    #! Other uses of the definition do not change
+    private definitionTest() {
+        object doc = Swagger::SwaggerLoader::fromString(document("formData", "Kind"));
+        object without = Swagger::SwaggerLoader::fromString(document("formData", "Count"));
+        foreach object d in ((doc, without)) {
+            hash<auto> value = {"kind": "small", "kinds": ("large", "small")};
+            string body = d.processRequest("PUT", "/items", value).body;
+            assertEq(value, parse_json(body));
+            assertThrows("SCHEMA-VALIDATION-ERROR", \d.processRequest(), ("PUT", "/items", {"kind": "other"}));
+            assertThrows("SCHEMA-VALIDATION-ERROR", \d.processRequest(), ("PUT", "/items", {"kinds": ("small",)}));
+        }
+    }
+
+    #! The items refer to the document weakly, as every schema does: the document is destroyed with its last user
+    private documentTest() {
+        object doc = Swagger::SwaggerLoader::fromString(document("formData", "Kind"));
+        object items = parameter(doc, "formData").items;
+        object weak := doc;
+        assertEq("post", weak.paths.match("/items").getOperation("post", "/items").method.lwr());
+        remove doc;
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { weak.processRequest("POST", "/items", {"ids": ("small",)}); });
+        assertEq(("large", "small"), sort(keys items.enumValues));
+    }
+}

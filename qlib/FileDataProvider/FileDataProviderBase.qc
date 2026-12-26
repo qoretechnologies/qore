@@ -115,6 +115,9 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
         #! The description of an error of the root directory for code that the directory is not shown to
         const RootNotResolved = "the root directory of the data provider cannot be used";
 
+        #! The description of a cancellation or an interruption while the root directory is resolved, for the same code
+        const RootCancelled = "the request was cancelled while the root directory of the data provider was resolved";
+
         #! The characters of paths, which an encoding that is compatible with ASCII gives their ASCII bytes
         const PathChars = "/.-_~+0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     }
@@ -186,7 +189,7 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
             if (mayShowRoot()) {
                 rethrow;
             }
-            throw ex.err, RootNotResolved;
+            FileDataProviderBase::throwWithoutRoot(ex);
         }
         # a deserialized provider has none of the transient flags (which are then not set)
         child.root_expanded = root_expanded ? True : False;
@@ -522,14 +525,15 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
                     real_root = FileDataProviderBase::getRealPath(getRootDir() ?? "") ?? "";
                 } catch (hash<ExceptionInfo> ex0) {
                     # the error can name the real path of the root directory, which is not known here
-                    throw ex.err, RootNotResolved;
+                    FileDataProviderBase::throwWithoutRoot(FileDataProviderBase::isCancelled(ex0) ? ex0 : ex);
                 }
             }
             # hideRootValue() raises no error: the error is always raised again
             auto err = hideRootValue(ex.err, real_root);
             auto desc = hideRootValue(ex.desc, real_root);
             auto arg = hideRootValue(ex.arg, real_root);
-            # the chained exceptions, rewritten; raised again only if one of them names the root directory
+            # the chained exceptions, rewritten; raised again only if one of them names the root directory; the loop
+            # also raises a pending cancellation, which hideRootValue() does not raise
             list<hash<auto>> chain = ();
             bool chain_changed;
             *hash<auto> next = ex.next;
@@ -858,8 +862,27 @@ public class FileDataProviderBase inherits DataProvider::AbstractDataProvider {
             if (mayShowRoot()) {
                 rethrow;
             }
-            throw ex.err, RootNotResolved;
+            FileDataProviderBase::throwWithoutRoot(ex);
         }
+    }
+
+    #! Raises the error of the root directory again with a description that names no directory
+    /** A cancellation, or an interruption of the program, gets a description of its own, and its argument is given:
+        that of a cancellation holds the cancellation request (for @ref Qore::cancel_thread() "cancel_thread()", with the
+        reason given there), and the code that made the request recognizes the exception by it (see
+        @ref Qore::Thread::CancellationScope::isOwn() "CancellationScope::isOwn()"); an interruption has none.
+        Nothing else of the exception is given, neither its description nor the exceptions chained to it.
+    */
+    private:internal static throwWithoutRoot(hash<ExceptionInfo> ex) {
+        if (FileDataProviderBase::isCancelled(ex)) {
+            throw ex.err, RootCancelled, ex.arg;
+        }
+        throw ex.err, RootNotResolved;
+    }
+
+    #! Returns @ref True if the exception ends the thread's work: a cancellation or an interruption of its program
+    private:internal static bool isCancelled(hash<ExceptionInfo> ex) {
+        return ex.err === "THREAD-CANCELLED" || ex.err === "PROGRAM-INTERRUPTED";
     }
 
     #! Returns the real path of the root directory

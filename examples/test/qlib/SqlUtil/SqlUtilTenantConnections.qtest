@@ -364,7 +364,13 @@ hash<string, string> sub use_ds(AbstractDatasource ds) {
 
 # every use of a connection that the host lent
 hash<string, string> sub use_conn(AbstractConnection c) {
-    return use_ds(cast<AbstractDatasource>(c.get())) + {
+    AbstractDatasource ds = cast<AbstractDatasource>(c.get());
+    if (ds.getDriverName() == \"pgsql\") {
+        # opened for this code, the connection takes no value from the environment of the process: the run's schema
+        ds.exec(\"set search_path to @schema@\");
+        ds.commit();
+    }
+    return use_ds(ds) + {
         \"connection sql search\": r(auto sub () { return map $1.id, c.getDataProvider().searchRecords(NOTHING,
             {\"sql\": Sql}); }),
     };
@@ -648,7 +654,12 @@ hash<string, string> sub use_name(string name) {
         Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
         map p.loadModule($1), (DriverModules{name}, "Sqlite3SqlUtil", "TableMapper", "BulkSqlUtil",
             "DbDataProvider");
-        p.parse(Source, "code");
+        string source = replace(Source, "@schema@", PgsqlRunSchema::getName() ?? "public");
+        if (name == "pgsql") {
+            # a connection that the code opens for one statement does not search the run's schema
+            source = replace(source, "from t_data", "from " + PgsqlRunSchema::getTablePrefix() + "t_data");
+        }
+        p.parse(source, "code");
         if (sm) {
             p.setSandboxManager(sm);
         }
@@ -658,7 +669,9 @@ hash<string, string> sub use_name(string name) {
     #! a new datasource that the tenant opens itself, on the database of the test (SQLite: a file of its own with the
     #! table, PostgreSQL: the run's schema, whose table the host created)
     private Datasource tenantDatasource(Program p, string name) {
-        return p.callFunction("open", connstr(name), name == "sqlite");
+        Datasource ds = p.callFunction("open", connstr(name), name == "sqlite");
+        PgsqlRunSchema::useSchema(ds);
+        return ds;
     }
 
     #! the mappers, the bulk operation, the schema and the reversed object of the host on the given datasource
@@ -1184,6 +1197,8 @@ hash<string, string> sub use_name(string name) {
                 return d;
             };
             Datasource tds = p.callFunction("invoke", provision);
+            # opened while the host served the tenant
+            PgsqlRunSchema::useSchema(tds);
             on_exit tds.rollback();
             # the host builds objects on it and lends them: the connection is the tenant's
             assertEq(allowed(DbUses), p.callFunction("use_db", AbstractDatabase::getDatabase(tds)),

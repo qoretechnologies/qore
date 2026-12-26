@@ -301,6 +301,14 @@ DLLLOCAL QoreHashNode* qore_thread_cancel_info();
 DLLLOCAL bool qore_cancel_scope_exception_is_own(const qore_cancel_scope* scope, const QoreValue err,
         const QoreValue arg);
 
+//! Returns the argument for an exception that replaces the given one of the current thread, or nullptr for none
+/** If the exception is one of the request of a scope of the thread, the argument is the one without the reason and the
+    ID, by which the owner of the scope still recognizes the request; see qore_cancel_scope::getArg()
+
+    @return a new reference
+*/
+DLLLOCAL QoreHashNode* qore_cancel_scope_redacted_arg(const QoreValue err, const QoreValue arg);
+
 //! Makes the forking thread's requests again in a child created with fork()
 /** A request that the parent's watchdog (a scope's deadline, a call budget's limit) or another thread won before the
     fork but had not published yet would never set the thread's bit in the child, where that thread does not exist:

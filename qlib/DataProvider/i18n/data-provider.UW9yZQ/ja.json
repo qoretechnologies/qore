@@ -2780,8 +2780,8 @@
           "message": "部分文字列を返します"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.desc": {
-          "source": "Returns a substring from a string",
-          "message": "文字列の部分文字列を返します"
+          "source": "Returns a substring, or no value if any supplied argument has no value",
+          "message": "部分文字列を返します。指定された引数のいずれかに値がない場合は、値を返しません"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.arg.0.display_name": {
           "source": "String value",

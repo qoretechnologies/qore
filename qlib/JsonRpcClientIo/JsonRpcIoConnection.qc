@@ -29,6 +29,7 @@ public namespace JsonRpcClientIo {
 /** supports the following options:
     - \c "connect_timeout": connection timeout to use in milliseconds (default: 45000)
     - \c "timeout": transfer timeout to use in milliseconds (default: 45000)
+    - \c "proxy": the URL of an HTTP proxy, ex: \c "http://user:pass@proxy:8080"; all connections are made through it
     - \c "version": JSON-RPC protocol version (\c "1.0", \c "1.1", or \c "2.0"; default: \c "2.0")
 
     @see @ref JsonRpcClientIo::JsonRpcClientIo "JsonRpcClientIo::constructor()" for more information

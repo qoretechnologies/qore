@@ -1505,6 +1505,29 @@ WebSocketCloseRecordRef qore_socket_object_get_quic_ws_close_record(QoreSocketOb
     return session ? session->getWebSocketCloseRecord(stream_id) : WebSocketCloseRecordRef();
 }
 
+void qore_socket_object_end_h2_drain_waits(QoreSocketObject* s, int32_t stream_id) {
+    WebSocketCloseRecordRef rec = qore_socket_object_get_h2_ws_close_record(s, stream_id);
+    if (!rec) {
+        return;
+    }
+    // the flag is set before the waiters are woken: a wait that begins meanwhile finds it
+    rec->endDrainWaits();
+    if (Http2SessionPtr h2 = qore_socket_object_get_h2_session(s)) {
+        h2->notifyStreamDrain();
+    }
+}
+
+void qore_socket_object_end_quic_drain_waits(QoreSocketObject* s, int64_t session_id, int64_t stream_id) {
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(s, session_id);
+    if (!session) {
+        return;
+    }
+    if (WebSocketCloseRecordRef rec = session->getWebSocketCloseRecord(stream_id)) {
+        rec->endDrainWaits();
+        session->notifyStreamDrain();
+    }
+}
+
 //! Enqueues HTTP/2 DATA directly on the session from the async I/O execution path
 /** Called only when the caller already runs on the async I/O controller's I/O thread or in a
     controller-owned continuePoll worker; see qore_socket_object_submit_http2_request() for the

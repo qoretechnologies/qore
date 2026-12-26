@@ -35,6 +35,7 @@
 #include <qore/AbstractPrivateData.h>
 
 #include <atomic>
+#include <memory>
 #include <utility>
 
 //! The record that a close frame was sent on the stream of a WebSocket connection over HTTP/2 or HTTP/3 (#6077)
@@ -62,6 +63,34 @@ public:
         return close_sent.load(std::memory_order_acquire);
     }
 
+    //! The flag that the peer has ended the connection, held apart from the record
+    using PeerEndedFlag = std::shared_ptr<std::atomic<bool>>;
+
+    //! Returns the flag that is set (with release semantics) when the peer has ended the connection: its close frame,
+    //! an error in its frames, or its end of the stream was received
+    /** For the code that reads the peer's frames, which must not hold a reference to the record: a QUIC session takes
+        each one for that of a connection which can still send (QuicSession::isCloseRecordInUse())
+    */
+    DLLLOCAL const PeerEndedFlag& getPeerEndedFlag() const {
+        return peer_ended;
+    }
+
+    //! Returns true if the peer has ended the connection
+    DLLLOCAL bool isPeerEnded() const {
+        return peer_ended->load(std::memory_order_acquire);
+    }
+
+    //! Records that no send waits for the peer any more, as the server ends the connection
+    DLLLOCAL void endDrainWaits() {
+        drain_waits_ended.store(true, std::memory_order_release);
+    }
+
+    //! Returns true if a send does not wait for room in the stream's send buffer: the peer has ended the connection,
+    //! or endDrainWaits() was called
+    DLLLOCAL bool areDrainWaitsEnded() const {
+        return isPeerEnded() || drain_waits_ended.load(std::memory_order_acquire);
+    }
+
     //! Records that the connection has ended its stream, so that it sends nothing more on it (#9740)
     DLLLOCAL void setHandlerDone() {
         handler_done.store(true, std::memory_order_release);
@@ -84,6 +113,8 @@ public:
 
 private:
     std::atomic<bool> close_sent{false};
+    const PeerEndedFlag peer_ended = std::make_shared<std::atomic<bool>>(false);
+    std::atomic<bool> drain_waits_ended{false};
     std::atomic<bool> handler_done{false};
     std::atomic<bool> stream_released{false};
 };
@@ -168,5 +199,15 @@ DLLLOCAL WebSocketCloseRecordRef qore_socket_object_get_h2_ws_close_record(QoreS
 */
 DLLLOCAL WebSocketCloseRecordRef qore_socket_object_get_quic_ws_close_record(QoreSocketObject* s,
         int64_t session_id, int64_t stream_id);
+
+//! Ends the waits for room in the send buffer of the stream of a server's WebSocket connection over HTTP/2
+/** The waits in progress end now, and later ones at once.  Has no effect if the stream has no close record.
+*/
+DLLLOCAL void qore_socket_object_end_h2_drain_waits(QoreSocketObject* s, int32_t stream_id);
+
+//! Ends the waits for room in the send buffer of the stream of a server's WebSocket connection over HTTP/3
+/** As qore_socket_object_end_h2_drain_waits()
+*/
+DLLLOCAL void qore_socket_object_end_quic_drain_waits(QoreSocketObject* s, int64_t session_id, int64_t stream_id);
 
 #endif

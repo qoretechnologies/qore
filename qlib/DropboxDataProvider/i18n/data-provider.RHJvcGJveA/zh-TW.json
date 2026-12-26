@@ -1808,12 +1808,12 @@
           "message": "取得預覽"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.short_desc": {
-          "source": "Get a PDF preview of a document",
-          "message": "取得文件的 PDF 預覽"
+          "source": "Get a preview of a document",
+          "message": "取得文件的預覽"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.desc": {
-          "source": "Returns a PDF preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read - a Word file, a spreadsheet, a presentation - can still be shown or archived as a PDF.",
-          "message": "傳回文件的 PDF 預覽。\n\n由 Dropbox 進行算繪，因此即使此系統無法讀取該格式的文件（例如 Word 檔案、試算表、簡報），仍可以 PDF 形式顯示或封存。"
+          "source": "Returns a preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read can still be shown or archived. The preview of a spreadsheet is an HTML page; the preview of a Word file or a presentation is a PDF.",
+          "message": "傳回文件的預覽。\n\n由 Dropbox 進行算繪，因此即使此系統無法讀取該格式的文件，仍可顯示或封存。試算表的預覽是 HTML 頁面；Word 檔案或簡報的預覽是 PDF。"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
           "source": "File path",
@@ -1824,8 +1824,8 @@
           "message": "檔案路徑"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.desc": {
-          "source": "The path of the document to render as a PDF preview",
-          "message": "要算繪為 PDF 預覽的文件路徑"
+          "source": "The path of the document to render as a preview",
+          "message": "要算繪為預覽的文件路徑"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.display_name": {
           "source": "Share file with people",

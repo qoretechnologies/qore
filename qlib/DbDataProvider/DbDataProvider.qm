@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.44
+%requires(reexport) DataProvider >= 3.46
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.30
@@ -46,7 +46,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.15";
+    version = "2.18";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -549,6 +549,30 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_18 DbDataProvider v2.18
+    - an update or a delete in a table refuses the options that select rows in a search before anything is changed:
+      \c limit, \c offset, \c groupby, \c having, \c recursive and \c partition.  They had no effect, so that all
+      matching records of the table were changed.  An offset of 0 and an empty \c groupby or \c having are accepted.
+      The options are not offered for update and delete actions any more; see
+      @ref DbDataProvider::DbTableDataProvider::SearchOptions "DbTableDataProvider::SearchOptions".  \c max_records does
+      something else than a limit: it does not choose records, but rolls the change back if more records match
+
+    @subsection dbdataprovider_v2_17 DbDataProvider v2.17
+    - SQLite table reads convert declared date and boolean fields before evaluating client conditions, including
+      bulk reads and wildcard projections. Aliases and computed columns retain the driver's values.
+      ISO calendar dates and timestamps without offsets use UTC. Booleans accept integers
+      and the text true, false, 1 or 0. Other values, including Unix times and Julian days, stay as
+      stored. Client predicates, including OR and NOT, evaluate these values as SQL NULL without
+      changing the record returned.
+
+    @subsection dbdataprovider_v2_16 DbDataProvider v2.16
+    - in the condition of an update or delete, an empty or blank text for a column that does not take text is now also
+      an error (\c FIELD-VALUE-ERROR) as the value of a comparison operator, also in the conditions of
+      @ref SqlUtil::wop_or() "wop_or()", @ref SqlUtil::op_not() "op_not()", and
+      @ref SqlUtil::op_trunc_date() "op_trunc_date()", in the where clause of the subquery of
+      @ref SqlUtil::op_in_select() "op_in_select()", and in conditions given as text or as an expression; before, the
+      text was passed to the database, and other records could be changed; requires DataProvider 3.46
 
     @subsection dbdataprovider_v2_15 DbDataProvider v2.15
     - a number that is compared with an integer column selects no row with another integer: a database can read

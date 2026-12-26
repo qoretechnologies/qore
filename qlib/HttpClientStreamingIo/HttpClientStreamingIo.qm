@@ -22,14 +22,14 @@
 */
 
 %modern
-%requires HttpClientIo
+%requires HttpClientIo >= 1.31
 %requires DataProvider
 %requires AsyncSocketIo
 %requires AsyncApi >= 1.0
 %requires json
 
 module HttpClientStreamingIo {
-    version = "1.4";
+    version = "1.7";
     desc = "Application-level streaming utilities for HttpClientIo: SSE event reading, "
         "SSE observable, and stream decompression across HTTP/1.x, HTTP/2, and HTTP/3";
     author = "Qore Technologies, s.r.o.";
@@ -54,6 +54,28 @@ module HttpClientStreamingIo {
     @ref HttpClientStreamingIo::SseObservable::constructor() "SseObservable::constructor()").
 
     @section httpclientstreamingioreleasenotes Release Notes
+
+    @subsection httpclientstreamingio_v1_7 HttpClientStreamingIo v1.7
+    - the idle timeout of an @ref HttpClientStreamingIo::SseObservable "SseObservable" counts the data of an event that
+      is still arriving as activity
+      (<a href="https://github.com/qoretechnologies/qore/issues/10188">issue 10188</a>)
+
+    @subsection httpclientstreamingio_v1_6 HttpClientStreamingIo v1.6
+    - added @ref HttpClientStreamingIo::SseStreamReader::waitForResponse() "SseStreamReader::waitForResponse()", which
+      returns the HTTP status of the response before events are read
+      (<a href="https://github.com/qoretechnologies/qore/issues/9770">issue 9770</a>)
+    - added @ref HttpClientStreamingIo::SseStreamReader::readBody() "SseStreamReader::readBody()", which returns the
+      body of a response that is no event stream
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+
+    @subsection httpclientstreamingio_v1_5 HttpClientStreamingIo v1.5
+    - @ref HttpClientStreamingIo::SseObservable "SseObservable" sends the login of its URL with every request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - the activation of an @ref HttpClientStreamingIo::SseObservable "SseObservable" raises no exception if its stream
+      ends at once (<a href="https://github.com/qoretechnologies/qore/issues/9841">issue 9841</a>)
+    - the request of an @ref HttpClientStreamingIo::SseObservable "SseObservable" is ended if its start fails after it
+      was sent
+    - an observer can start the stream again in the closed event: the end of a start does not touch the next one
 
     @subsection httpclientstreamingio_v1_4 HttpClientStreamingIo v1.4
     - the cleanup of an event stream also runs completely in a cancelled thread

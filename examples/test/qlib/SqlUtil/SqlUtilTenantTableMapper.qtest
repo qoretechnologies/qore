@@ -397,6 +397,7 @@ hash<string, string> sub own_db_record_types(Datasource ds) {
             }
             Program p = tenant(name, "q9189-own-" + kind + "-" + name, strict);
             Datasource own = p.callFunction("open", connstr(name), name == "sqlite");
+            PgsqlRunSchema::useSchema(own);
             on_exit own.rollback();
             assertEq("[\"id\", \"name\", \"price\", \"ts\"]", p.callFunction("own_mapper", own, 1), kind);
             assertEq(1, own.selectRow("select count(*) c from t_map").c, kind);

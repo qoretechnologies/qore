@@ -246,6 +246,18 @@ public class DbTableDataProvider inherits DbDataProviderBase {
               <a href="../../SqlUtil/html/sql_operations.html#select_option_partition">SqlUtil select option
               partition</a> for more information on this argument; the table's \c supportsPartitionRead() API must
               return @ref True
+
+            An update or a delete changes all rows of the table that match the condition.  It refuses \c limit,
+            \c offset, \c groupby, \c having, \c recursive and \c partition, which select rows in a search, before
+            anything is changed; an offset of 0 and an empty \c groupby or \c having are accepted.
+
+            updateRecords() and deleteRecords() carry out \c requires_result and \c max_records.  updateSingleRecord()
+            changes at most one record in any case, and returns @ref False if no record matches, also with
+            \c requires_result.
+
+            An update or a delete accepts \c columns, \c orderby, \c forupdate and \c allow_client_side_filter, but
+            they have no effect there: \c forupdate locks no rows before the change, and \c orderby gives the change
+            no order.
         */
         const SearchOptions = GenericRecordSearchOptions{"requires_result", "max_records"} + {
             "columns": <DataProviderOptionInfo>{
@@ -341,6 +353,25 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     }
 
     private:internal {
+        # the search options that an update or a delete accepts; every other one is refused, also one that is added
+        # later: updateRecords() and deleteRecords() carry out "requires_result" and "max_records", and the others have
+        # no influence on the rows that are changed
+        const MutationOptions = {
+            "requires_result": True,
+            "max_records": True,
+            "columns": True,
+            "orderby": True,
+            "forupdate": True,
+            "allow_client_side_filter": True,
+        };
+
+        # the options whose empty value (0, no elements) selects nothing in a search either
+        const EmptyOptions = {
+            "offset": True,
+            "groupby": True,
+            "having": True,
+        };
+
         # the table; private:internal, as a subclass that put a table that it was lent in place of a table of a class of
         # its own would have the library act on the lent table's connection with what the class of its own gives it,
         # such as the template that alignTable() gives getAlignSql() (qore#8977)
@@ -516,8 +547,9 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     /** A where hash with a SqlUtil operator (see @ref sql_op_funcs "SqlUtil operator functions", such as
         @ref SqlUtil::op_gt() "op_gt()", and @ref SqlUtil::wop_or() "wop_or()") is a SqlUtil where clause: it is
         evaluated by SqlUtil, with SqlUtil's semantics, such as @ref SqlUtil::op_ne() "op_ne()" matching null values
-        too; only its plain values are converted to the types of their fields.  Any other search condition is
-        processed as by any data provider.
+        too; only its plain values are converted to the types of their fields, also those in a
+        @ref SqlUtil::wop_or() "wop_or()" operator inside another one.  Any other search condition is processed as by
+        any data provider.
 
         @param where_cond the search condition
         @param search_options the search options
@@ -547,10 +579,24 @@ public class DbTableDataProvider inherits DbDataProviderBase {
     private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
         if (DbTableReadHelper::isSqlUtilWhere(where_cond)) {
             DbTableReadHelper::checkSqlUtilMutationWhere(
-                DbTableReadHelper::getSearchRecordType(table, search_options), where_cond);
+                DbTableReadHelper::getSearchRecordType(table, search_options), where_cond, table);
             return;
         }
         AbstractDataProvider::checkMutationCondition(where_cond, search_options);
+    }
+
+    #! Rejects comparisons of non-text fields with empty or blank strings in the expression of an update or delete
+    /** The where clauses of \c in_select operators are checked too
+
+        @param exp the condition of the update or delete
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+    */
+    private checkMutationExpression(hash<DataProviderExpression> exp, *hash<auto> search_options) {
+        if (*hash<string, AbstractDataField> rec = getRecordTypeImpl(search_options)) {
+            DbTableReadHelper::checkMutationExpression(rec, exp, table);
+        }
     }
 
     #! Returns the description of the record type, if any
@@ -943,17 +989,56 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
         return DbTableReadHelper::getTableExpressionInfo(table);
     }
 
+    #! Refuses each search option that an update or a delete does not carry out, before anything is changed
+    /** An update or a delete changes all rows of the table that match the condition.  A search option is refused unless
+        it is in @ref MutationOptions, so that an option that would select other rows is never left out silently.  An
+        option without a value is not given; an offset of 0, and an empty \c groupby or \c having, select nothing
+    */
+    private:internal checkMutationOptions(string what, *hash<auto> search_options) {
+        foreach hash<auto> i in (search_options.pairIterator()) {
+            if (MutationOptions{i.key} || i.value === NOTHING || i.value === NULL
+                    || (EmptyOptions{i.key} && !i.value)) {
+                continue;
+            }
+            throw "SEARCH-OPTION-ERROR", sprintf("%s in table %y does not support the search option %y; it would "
+                "change all matching records without regard to the option; use \"max_records\" to refuse a change of "
+                "too many records", what, table.getName(), i.key);
+        }
+    }
+
+    #! Returns the options that an update or a delete refuses
+    private:internal list<string> getRefusedMutationOptions() {
+        return keys (getSearchOptions() - keys MutationOptions);
+    }
+
+    #! Returns the options of an update action; the search options that an update refuses are not among them
+    private *hash<string, hash<ActionOptionInfo>> tryGetActionOptionsForUpdateWithOptionsImpl(
+            hash<DataProviderActionInfo> action, *hash<auto> options) {
+        return AbstractDataProvider::tryGetActionOptionsForUpdateWithOptionsImpl(action, options)
+            - getRefusedMutationOptions();
+    }
+
+    #! Returns the options of a delete action; the search options that a delete refuses are not among them
+    private *hash<string, hash<ActionOptionInfo>> tryGetActionOptionsForDeleteWithOptionsImpl(
+            hash<DataProviderActionInfo> action, *hash<auto> options) {
+        return AbstractDataProvider::tryGetActionOptionsForDeleteWithOptionsImpl(action, options)
+            - getRefusedMutationOptions();
+    }
+
     #! Updates a single record matching the search options
     /** @param set the hash of field data to set
         @param where_cond a hash for identifying the record to be update
         @param search_options the search options (see @ref SearchOptions) after processing by validateSearchOptions()
 
         @throw UPDATE-SINGLE-RECORD-ERROR if the update would update more than one record
+        @throw SEARCH-OPTION-ERROR an option that selects records was given (see @ref SearchOptions); no record
+        is changed
 
         @note this API will commit the row to the database unless the datasource was already in a transaction before
         this call
     */
     private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        checkMutationOptions("an update", search_options);
         where_cond = getMutationCondition(where_cond);
         DbOperationTransactionHelper trans(table);
         AbstractSavepointHelper sp = table.getSavepointHelper();
@@ -979,10 +1064,14 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
 
         @return the number of records updated
 
+        @throw SEARCH-OPTION-ERROR an option that selects records was given (see @ref SearchOptions); no record
+        is changed
+
         @note this API will commit the row to the database unless the datasource was already in a transaction before
         this call
     */
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        checkMutationOptions("an update", search_options);
         where_cond = getMutationCondition(where_cond);
         *int max_records = search_options.max_records;
         if (max_records > 0) {
@@ -1014,11 +1103,14 @@ column = DbTableDataProvider::getColumnReference(<DataProviderFieldReference>{"f
         @return the number of records deleted
 
         @throw INVALID-OPERATION the data provider does not support record updating
+        @throw SEARCH-OPTION-ERROR an option that selects records was given (see @ref SearchOptions); no record
+        is changed
 
         @note this API will commit the row to the database unless the datasource was already in a transaction before
         this call
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        checkMutationOptions("a delete", search_options);
         where_cond = getMutationCondition(where_cond);
         *int max_records = search_options.max_records;
         if (max_records > 0) {

@@ -1,0 +1,171 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - socket options and TLS verification modes set in the system's and OpenSSL's integer types
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class SocketIntegerRangesTest
+
+#! A TLS verification mode or a socket option is used as given, or refused with nothing changed
+/** Qore integers have 64 bits, those of OpenSSL and of the socket options 32.
+*/
+class SocketIntegerRangesTest inherits QUnit::Test {
+    public {
+        #! bounds a wait for an event that must happen
+        const HangGuard = 60s;
+
+        #! values that are no verification mode; the lower 32 bits of the first ones are SSL_VERIFY_NONE
+        const InvalidModes = (1 << 32, 1 << 33, -(1 << 32), (1 << 32) + SSL_VERIFY_PEER, 1 << 31, -1, -2, 16, 17,
+            0x7fffffff, 0xffffffff, 0x7fffffffffffffff);
+
+        #! values that do not fit in 32 bits
+        const LargeValues = (1 << 31, 1 << 32, (1 << 32) + 5000, 0x7fffffffffffffff, -(1 << 31) - 1, -(1 << 32));
+    }
+
+    constructor() : Test("SocketIntegerRanges", "1.0") {
+        addTestCase("the valid TLS verification modes", \validModesTest());
+        addTestCase("an invalid TLS verification mode is refused and changes nothing", \invalidModesTest());
+        addTestCase("a server keeps its verification of clients", \serverTest());
+        addTestCase("the verification flags of an HTTP accept operation", \acceptOperationTest());
+        addTestCase("the timeout options of a socket", \timeoutTest());
+        addTestCase("the backlog of a listening socket", \backlogTest());
+        set_return_value(main());
+    }
+
+    validModesTest() {
+        # every combination of the flags, with that of OpenSSL for certificates requested after the handshake
+        for (int mode = 0; mode < 16; ++mode) {
+            Socket s();
+            s.setSslVerifyMode(mode);
+            assertEq(mode, s.getSslVerifyMode(), sprintf("mode %d", mode));
+            assertTrue(s.isSslVerifyModeSet(), sprintf("mode %d is set", mode));
+        }
+    }
+
+    invalidModesTest() {
+        Socket unset();
+        Socket s();
+        s.setSslVerifyMode(SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
+        foreach int mode in (InvalidModes) {
+            string label = sprintf("mode %d", mode);
+            assertThrows("SOCKET-SSL-ERROR", sprintf("invalid SSL verification mode %d;", mode),
+                \unset.setSslVerifyMode(), mode, label);
+            assertFalse(unset.isSslVerifyModeSet(), label + ": not set");
+            assertThrows("SOCKET-SSL-ERROR", "invalid SSL verification mode", \s.setSslVerifyMode(), mode, label);
+            assertEq(SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, s.getSslVerifyMode(), label + ": unchanged");
+        }
+    }
+
+    #! returns the error of the TLS handshake of a server for a client without a certificate, or "accepted"
+    private string handshake(Socket listener) {
+        int port = listener.getSocketInfo().port;
+        Queue q();
+        background sub () {
+            try {
+                Socket peer = listener.acceptSSL(HangGuard);
+                on_exit peer.close();
+                q.push("accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        try {
+            Socket client();
+            on_exit client.close();
+            client.setSslVerifyMode(SSL_VERIFY_NONE);
+            client.connectSSL("127.0.0.1:" + port, HangGuard);
+            # with TLS 1.3 the client learns only from a read that the server refused it
+            client.recv(1, HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            # the server's result counts
+        }
+        return q.get(HangGuard);
+    }
+
+    serverTest() {
+        SSLPrivateKey key = SSLPrivateKey::generate();
+        SSLCertificate cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{
+            "subject": {"CN": "127.0.0.1"},
+        });
+        Socket listener();
+        on_exit listener.close();
+        listener.setCertificate(cert);
+        listener.setPrivateKey(key);
+        listener.bindINET("127.0.0.1", "0");
+        assertEq(0, listener.listen());
+        assertEq("accepted", handshake(listener), "no verification");
+        listener.setSslVerifyMode(SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT);
+        assertEq("SOCKET-SSL-ERROR", handshake(listener), "a client certificate is required");
+        foreach int mode in (InvalidModes) {
+            assertThrows("SOCKET-SSL-ERROR", "invalid SSL verification mode", \listener.setSslVerifyMode(), mode);
+        }
+        assertEq("SOCKET-SSL-ERROR", handshake(listener), "still required");
+    }
+
+    acceptOperationTest() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        code make = object sub (int flags) {
+            return new HttpAcceptPollOperationBase(listener, listener.startPollAccept(), False, NOTHING, NOTHING, flags,
+                False, "1.1", False);
+        };
+        foreach int mode in (InvalidModes) {
+            assertThrows("HTTPACCEPTPOLLOPERATIONBASE-ERROR", sprintf("invalid SSL verification mode %d;", mode), make,
+                mode, sprintf("flags %d", mode));
+        }
+        foreach int mode in ((SSL_VERIFY_NONE, SSL_VERIFY_PEER, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT
+            | SSL_VERIFY_CLIENT_ONCE)) {
+            HttpAcceptPollOperationBase op = cast<HttpAcceptPollOperationBase>(make(mode));
+            assertEq("http_accept", op.getGoal(), sprintf("flags %d", mode));
+            op.abort();
+        }
+    }
+
+    timeoutTest() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bindINET("127.0.0.1", "0");
+        listener.listen();
+        Socket s();
+        on_exit s.close();
+        s.connect("127.0.0.1:" + listener.getSocketInfo().port, HangGuard);
+        hash<string, hash<auto>> options = {
+            "send": {"set": \s.setSendTimeout(), "get": \s.getSendTimeout()},
+            "receive": {"set": \s.setRecvTimeout(), "get": \s.getRecvTimeout()},
+            "user": {"set": \s.setUserTimeout(), "get": \s.getUserTimeout()},
+        };
+        foreach hash<auto> i in (options.pairIterator()) {
+            code set = i.value."set";
+            code get = i.value."get";
+            assertEq(0, set(5000), i.key);
+            assertEq(5000, get(), i.key + ": set");
+            foreach int value in (LargeValues) {
+                string label = sprintf("%s %d", i.key, value);
+                assertEq(-1, set(value), label);
+                assertEq(EINVAL, errno(), label + ": error");
+                assertEq(5000, get(), label + ": unchanged");
+            }
+        }
+    }
+
+    backlogTest() {
+        Socket s();
+        on_exit s.close();
+        s.bindINET("127.0.0.1", "0");
+        foreach int value in (LargeValues) {
+            assertEq(-1, s.listen(value), sprintf("backlog %d", value));
+            assertEq(EINVAL, errno(), sprintf("backlog %d: error", value));
+        }
+        Socket client();
+        assertEq(0, s.listen(0x7fffffff), "the largest backlog");
+        client.connect("127.0.0.1:" + s.getSocketInfo().port, HangGuard);
+        client.close();
+    }
+}

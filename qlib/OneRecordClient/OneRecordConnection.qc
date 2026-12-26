@@ -29,6 +29,7 @@ public namespace OneRecordClient {
 /** supports the following options:
     - \c "connect_timeout": connection timeout to use in milliseconds (default: 30000)
     - \c "timeout": transfer timeout to use in milliseconds (default: 60000)
+    - \c "proxy": the URL of an HTTP proxy, ex: \c "http://user:pass@proxy:8080"; all connections are made through it
     - the TLS client options of @ref ConnectionProvider::HttpConnection "HttpConnection" (the CA certificates, the
       trust store, the pinned certificate, the client certificate and key, and the verification settings), which the
       client takes for the origin of the connection's URL (qore#9130)

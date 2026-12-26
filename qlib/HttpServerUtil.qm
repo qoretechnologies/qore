@@ -24,7 +24,7 @@
 
 %requires qore >= 1.0
 %requires Mime >= 1.0
-%requires(reexport) Util >= 3.1
+%requires(reexport) Util >= 3.13
 %requires Logger >= 1.8
 %requires FileLocationHandler
 %requires(reexport) HttpUtil
@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.21";
+    version = "1.22";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -518,9 +518,14 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
+    @section httputil1_22 HttpServerUtil 1.22
+    - SSL certificate and private key location error messages in @ref HttpServer::http_get_ssl_objects()
+      "http_get_ssl_objects()" mask URLs with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
+
     @section httputil1_21 HttpServerUtil 1.21
-    - corrected the documentation of @ref HttpServer::HttpResponseInfo "HttpResponseInfo": if both \c body and
-      \c chunked_body are set, \c chunked_body is sent
+    - corrected the documentation of @ref HttpServer::HttpResponseInfo "HttpResponseInfo": if several of
+      \c send_callback, \c chunked_body and \c body are set, the first of them in this order is sent
       (<a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
 
     @section httputil1_20 HttpServerUtil 1.20
@@ -1457,8 +1462,9 @@ public hashdecl HttpResponseInfo {
         streaming/chunked responses. When set to an @ref Qore::InputStream, the response is automatically sent using
         chunked transfer encoding.
 
-        @note if both \a body and \a chunked_body are set, then \a chunked_body takes precedence and \a body is
-        ignored
+        @note only one of the members that give the message body is sent: \a send_callback if it is set, or else
+        \a chunked_body, or else \a body; the others are ignored. An event stream of an \a sse_source sends none of
+        them
 
         @see chunked_body for an alternative that only accepts @ref Qore::InputStream and makes the chunked intent
         explicit
@@ -1471,8 +1477,9 @@ public hashdecl HttpResponseInfo {
         Use this field when you want to stream response data from an @ref Qore::InputStream using chunked transfer
         encoding.
 
-        @note if both \a body and \a chunked_body are set, then \a chunked_body takes precedence and \a body is
-        ignored
+        @note only one of the members that give the message body is sent: \a send_callback if it is set, or else
+        \a chunked_body, or else \a body; the others are ignored. An event stream of an \a sse_source sends none of
+        them
 
         @see body for the primary response body field that also accepts string and binary data
     */
@@ -1534,6 +1541,8 @@ public hashdecl HttpResponseInfo {
         A response to an HTTP/1.0 request cannot use chunked transfer encoding (RFC 9112 section 6.1): unless a
         \c Content-Length header is given, the data is sent as-is and the connection is closed after the message
         body (see @ref HttpServer::http_send_streamed_response() "http_send_streamed_response()").
+
+        If it is set, \a chunked_body and \a body are ignored.
 
         @since HttpServerUtil 1.6
 
@@ -1690,6 +1699,8 @@ public hashdecl HttpHandlerResponseInfo {
         A response to an HTTP/1.0 request cannot use chunked transfer encoding (RFC 9112 section 6.1): unless a
         \c Content-Length header is given, the data is sent as-is and the connection is closed after the message
         body (see @ref HttpServer::http_send_streamed_response() "http_send_streamed_response()").
+
+        If it is set, \a body is ignored.
 
         @since HttpServerUtil 1.6
 
@@ -3750,17 +3761,17 @@ public hash<HttpCertInfo> sub http_get_ssl_objects(string cert_loc, *string key_
             : FileLocationHandler::getTextFileFromLocation(cert_loc);
         if (cert_data.size() > MaxSslFileLen) {
             throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("certificate file %y is %d bytes, exceeding the maximum "
-                "length of %d bytes", get_masked_url(cert_loc), cert_data.size(), MaxSslFileLen);
+                "length of %d bytes", mask_diagnostic_url(cert_loc), cert_data.size(), MaxSslFileLen);
         } else if (!cert_data.size()) {
             throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("certificate file %y is empty; cannot setup X.509 "
-                "certificate from empty file", get_masked_url(cert_loc));
+                "certificate from empty file", mask_diagnostic_url(cert_loc));
         }
         # create certificate object
         cert = new SSLCertificate(cert_data);
     } catch (hash<ExceptionInfo> ex) {
-        # rethrow user-friendly exception; the location is given with any password masked (qore#9022)
+        # rethrow user-friendly exception; the location and inner description are masked (qore#9022, qore#9104)
         throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("cannot setup X.509 certificate from location %y: %s: %s",
-            get_masked_url(cert_loc), ex.err, ex.desc);
+            mask_diagnostic_url(cert_loc), ex.err, log_mask_url(ex.desc));
     }
 
     SSLPrivateKey key;
@@ -3774,10 +3785,10 @@ public hash<HttpCertInfo> sub http_get_ssl_objects(string cert_loc, *string key_
                 : FileLocationHandler::getTextFileFromLocation(key_loc);
             if (key_data.size() > MaxSslFileLen) {
                 throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("private key file %y is %d bytes, exceeding the "
-                    "maximum length of %d bytes", get_masked_url(key_loc), key_data.size(), MaxSslFileLen);
+                    "maximum length of %d bytes", mask_diagnostic_url(key_loc), key_data.size(), MaxSslFileLen);
             } else if (!key_data.size()) {
                 throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("private key file %y is empty; cannot setup private "
-                    "key from empty file", get_masked_url(key_loc));
+                    "key from empty file", mask_diagnostic_url(key_loc));
             }
             # create private key
             key = der ? new SSLPrivateKey(key_data) : new SSLPrivateKey(key_data, pwd);
@@ -3785,9 +3796,9 @@ public hash<HttpCertInfo> sub http_get_ssl_objects(string cert_loc, *string key_
             key = new SSLPrivateKey(cert_data, pwd);
         }
     } catch (hash<ExceptionInfo> ex) {
-        # rethrow user-friendly exception; the location is given with any password masked (qore#9022)
+        # rethrow user-friendly exception; the location and inner description are masked (qore#9022, qore#9104)
         throw "HTTPSERVER-SSL-SETUP-ERROR", sprintf("cannot setup private key from location %y: %s: %s",
-            get_masked_url(key_loc.val() ? key_loc : cert_loc), ex.err, ex.desc);
+            mask_diagnostic_url(key_loc.val() ? key_loc : cert_loc), ex.err, log_mask_url(ex.desc));
     }
 
     return <HttpCertInfo>{

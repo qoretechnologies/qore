@@ -557,9 +557,9 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
             assertEq(("Basic dXNlcjpwYXNz", "Basic dXNlcjpwYXNz"), (map $1.authorization, peer_a.getRequests()));
         }
         assertEq(binary("/api/rest/other"), handler.getBinaryFile("rest", "rest/other"));
-        # the data-only APIs return the deserialized body
-        assertThrows("REST-DATA-ERROR", "returned data of type \"hash", \handler.getBinaryFile(),
-            ("rest", "rest/json"));
+        # the data-only APIs return the same data
+        assertEq(binary("{\"b\": 2}"), handler.getBinaryFile("rest", "rest/json"));
+        assertEq("{\"b\": 2}", handler.getTextFile("rest", "rest/json"));
         # an object without a REST request API cannot be used
         handler = FileLocationHandler::getRestHandlerForClient(new Mutex());
         assertThrows("UNIMPLEMENTED", "does not provide the asynchronous request API", \handler.getBinaryFile(),
@@ -676,8 +676,8 @@ public class FileLocationHandlerResourceTest inherits QUnit::Test {
         list<list<string>> secret_cases = (
             ("file://" + ui + "otherhost/x", "names a host", "file://" + user + ":<masked>@otherhost/x"),
             ("file://" + ui + "otherhost:1x/x", "names a host", "<masked>"),
-            # user information makes an authority other than "localhost"
-            ("file://" + ui + lh + "/a?q", "names a host", "file://" + user + ":<masked>@" + lh + "/a?q"),
+            # user information makes an authority other than "localhost"; diagnostic URI also masks the query
+            ("file://" + ui + lh + "/a?q", "names a host", "file://" + user + ":<masked>@" + lh + "/a?<masked>"),
             ("file://" + ui + lh + ":1x/a", "names a host", "<masked>"),
             # without "//", parse_url() reads the scheme as the user name and the rest up to the '@' as the password
             ("file:" + ui + "x", "does not have an absolute path", "file:<masked>@x"),

@@ -160,6 +160,19 @@ public:
         return expired.load(std::memory_order_acquire);
     }
 
+    //! Records that the code that ran under this budget ended with the time of another budget of the same sandbox, so
+    //! that no other code of the sandbox runs under this one (qore#9751)
+    /** Belongs to the budget, as several deletions can share it.  The code that runs under it already is not stopped
+    */
+    DLLLOCAL void setUsedUp() {
+        used_up.store(true, std::memory_order_relaxed);
+    }
+
+    //! Returns true if the budget has expired or is used up (see setUsedUp())
+    DLLLOCAL bool isOver() const {
+        return isExpired() || used_up.load(std::memory_order_relaxed);
+    }
+
     //! References the budget for the watchdog; see QoreTimedEvent
     DLLLOCAL bool tryRefEvent() override {
         return tryRef();
@@ -206,6 +219,8 @@ private:
     std::atomic<bool> expired{false};
     //! the limit that expired the budget (@ref QSB_LIMIT_WALL_TIME or @ref QSB_LIMIT_CPU_TIME); set before expired
     unsigned expired_kind = 0;
+    //! true once the budget is used up without having expired (see setUsedUp()); other threads can hold the budget
+    std::atomic<bool> used_up{false};
     //! true for the budget that carries the charge of an entry into a sandbox in a trusted build (see
     //! QoreSandboxBudgetStack::enterInBuild()); set before the budget is shared
     bool carrier = false;
@@ -422,6 +437,43 @@ public:
     */
     DLLLOCAL void capture(QoreSandboxBudgetList& out) const;
 
+    //! Adds a reference to each budget of the frames that \a owner pushed to \a out (the budget that marks a call
+    //! whose limits cannot be enforced if \a owner's call is one); may throw std::bad_alloc
+    /** For budgets that are attached to the thread later, by entries that governed code makes in the call of
+        \a owner (QoreProgramDeletionBudgetScope, qore#9751)
+    */
+    DLLLOCAL void captureOwner(const void* owner, QoreSandboxBudgetList& out) const;
+
+    //! Returns true if a budget in \a in that belongs to \a own or \a creator (or to one of their constituents) is over
+    //! (QoreSandboxCallBudget::isOver(), qore#9751)
+    DLLLOCAL static bool overFor(const QoreSandboxBudgetList& in, const QoreSandboxManager* own,
+            const QoreSandboxManager* creator);
+
+    //! Returns true if a budget of the thread's frames that belongs to \a own or \a creator (or to one of their
+    //! constituents) has expired: the budget of a call of the sandbox in which a deletion runs, for example (qore#9751)
+    /** A budget that is used up without having expired does not count: the thread can continue a call that another
+        thread runs in a deletion, and only that deletion ends with it (see overFor())
+    */
+    DLLLOCAL bool frameExpiredFor(const QoreSandboxManager* own, const QoreSandboxManager* creator) const;
+
+    //! Records for the frames of \a owner that another budget of the same sandbox on the thread had expired already
+    //! when they were attached (qore#9751)
+    /** The code that runs under them then is stopped by the time that other code used up: it uses up nothing itself
+        (see markUsedUp())
+    */
+    DLLLOCAL void noteExpiredBefore(const void* owner);
+
+    //! Marks each budget in \a in that \a owner attached as used up if another budget of the same sandbox on the
+    //! thread's frames expired while the code of \a owner ran under it (qore#9751)
+    /** See QoreProgramDeletionBudgetScope::governedEnd()
+    */
+    DLLLOCAL void markUsedUp(const void* owner, const QoreSandboxBudgetList& in) const;
+
+    //! Adds a reference to each budget of \a in that \a own or \a creator (or one of their constituents) has to
+    //! \a out, unless the thread has the budget already or \a out has one of its sandbox; may throw std::bad_alloc
+    DLLLOCAL void selectFor(const QoreSandboxBudgetList& in, const QoreSandboxManager* own,
+            const QoreSandboxManager* creator, QoreSandboxBudgetList& out) const;
+
     //! Starts the memory accounting of a trusted build (SandboxManager::createTrustedBuildCall())
     /** The memory that the build's own code allocates is shared state, charged to no call: the thread's charge is
         suspended.  Code that a sandbox governs and that the build runs is charged to the sandboxes that govern it, and
@@ -542,8 +594,12 @@ private:
         QoreSandboxCharge* saved_charge;
         //! true if the frame made its budget's charge the thread's charge
         bool charge_set;
+        //! true if another budget of the same sandbox had expired when the frame was attached (noteExpiredBefore())
+        bool expired_before;
     };
     std::vector<Frame> frames;
+    //! Returns true if another budget of the sandbox of \a budget on the thread's frames has expired (qore#9751)
+    DLLLOCAL bool otherExpired(const QoreSandboxCallBudget* budget) const;
     //! a trusted build that the thread runs (see suspendCharge())
     struct BuildFloor {
         //! the number of frames when the build started

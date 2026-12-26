@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+
+%exec-class MaskDiagnosticUrlTest
+
+class MaskDiagnosticUrlTest inherits QUnit::Test {
+    constructor() : Test("MaskDiagnosticUrlTest", "1.0") {
+        addTestCase("mask_diagnostic_url rules", \testMaskDiagnosticUrl());
+        addTestCase("Util URL retrieval errors mask query and token", \testUtilRetrievalErrors());
+        set_return_value(main());
+    }
+
+    testMaskDiagnosticUrl() {
+        # Empty string
+        assertEq("", mask_diagnostic_url(""));
+
+        # Password + query + fragment + path parameter
+        assertEq("https://user:<masked>@example.com/p;jsessionid=<masked>&page=<masked>#frag=<masked>",
+            mask_diagnostic_url("https://user:pass@example.com/p;jsessionid=S1?token=T1&page=2#frag=F1"));
+
+        # User-name-only token (with and without empty password)
+        assertEq("https://<masked>@example.com/p?k=<masked>",
+            mask_diagnostic_url("https://SECRET_TOKEN@example.com/p?k=SECRET_VAL"));
+        assertEq("https://<masked>@example.com/p?k=<masked>",
+            mask_diagnostic_url("https://SECRET_TOKEN:@example.com/p?k=SECRET_VAL"));
+        assertEq("//<masked>@example.com/p?k=<masked>",
+            mask_diagnostic_url("//SECRET_TOKEN@example.com/p?k=SECRET_VAL"));
+        assertEq("<masked>@example.com:25",
+            mask_diagnostic_url("SECRET_TOKEN@example.com:25"));
+
+        # mask_userinfo = True hides even username paired with password
+        assertEq("https://<masked>@example.com/p?k=<masked>",
+            mask_diagnostic_url("https://api_key:dummy@example.com/p?k=SECRET_VAL", True));
+        assertEq("<masked>@example.com:25",
+            mask_diagnostic_url("api_key:dummy@example.com:25", True));
+
+        # Spaces and quotes in query/fragment values are masked whole
+        assertEq("https://example.com/api?token=<masked>&page=<masked>#frag=<masked>",
+            mask_diagnostic_url("https://example.com/api?token=Bearer SECRET_VALUE&page=2#frag=my secret"));
+
+        # Empty values, valueless params, and idempotency
+        assertEq("https://example.com/p?empty=&<masked>&k=<masked>",
+            mask_diagnostic_url("https://example.com/p?empty=&SECRET_FLAG&k=SECRET_VAL"));
+        string once = mask_diagnostic_url("https://user:pass@example.com/p;jsessionid=S1?k=V#f=1");
+        assertEq(once, mask_diagnostic_url(once));
+
+        # Path parameters in the middle of a path mask subsequent segments/queries
+        assertEq("https://example.com/p;matrix=<masked>#f=<masked>",
+            mask_diagnostic_url("https://example.com/p;matrix=SECRET/next?a=1#f=2"));
+        assertEq("/api/v1/items;jsessionid=<masked>&page=<masked>#frag=<masked>",
+            mask_diagnostic_url("/api/v1/items;jsessionid=S1?token=T1&page=2#frag=F1"));
+
+        # Relative path with @ sign (not userinfo)
+        assertEq("/users/alice@example.com?token=<masked>",
+            mask_diagnostic_url("/users/alice@example.com?token=SECRET"));
+
+        # Password with whitespace / @ / special chars
+        assertEq("https://user:<masked>@example.com/p?k=<masked>",
+            mask_diagnostic_url("https://user:p@ss word@example.com/p?k=SECRET"));
+
+        # User-name-only tokens containing space, double quote, '<', or '>' (mask_userinfo = False)
+        assertEq("https://<masked>@h.example/", mask_diagnostic_url("https://SEKRIT x@h.example/"));
+        assertEq("https://<masked>@h.example/", mask_diagnostic_url("https://SEKRIT\"x@h.example/"));
+        assertEq("https://<masked>@h.example/", mask_diagnostic_url("https://SEKRIT<x@h.example/"));
+        assertEq("https://<masked>@h.example/", mask_diagnostic_url("https://SEKRIT>x@h.example/"));
+        assertEq("<masked>@h.example", mask_diagnostic_url(" SEKRIT@h.example"));
+
+        # Percent-encoded separators in path segments stay path text; nested encoded URL userinfo is masked
+        assertEq("https://example.com/p%3Ft=V", mask_diagnostic_url("https://example.com/p%3Ft=V"));
+        assertEq("https://example.com/p%3Bs=V", mask_diagnostic_url("https://example.com/p%3Bs=V"));
+        assertEq("https://example.com/p%23t=V", mask_diagnostic_url("https://example.com/p%23t=V"));
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>%40b",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2Fa%3AV%40b"));
+        assertEq("https://example.com/r/https%3A%2F%2F<masked>%40b",
+            mask_diagnostic_url("https://example.com/r/https%3A%2F%2FTOKEN%40b"));
+
+        # Malformed URL / host that can hold credentials / NUL / invalid UTF-8 -> "<masked>"
+        assertEq("<masked>", mask_diagnostic_url("http://user:password:3128/path?k=SECRET"));
+        assertEq("<masked>", mask_diagnostic_url("https://example.com/p\0?k=SECRET"));
+        string bad_utf8 = binary("https://example.com/?k=" + "\xff\xfe").toString("UTF-8");
+        assertEq("<masked>", mask_diagnostic_url(bad_utf8));
+    }
+
+    testUtilRetrievalErrors() {
+        string secret = "SUPER_SECRET_UTIL_TOKEN_9104";
+        try {
+            get_file_from_url("unknownscheme://TOKEN_USER@example.com/path;jsessionid=JSESS?api_key=" + secret);
+            assertEq(True, False, "expected GET-FILE-FROM-URL-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("GET-FILE-FROM-URL-ERROR", ex.err);
+            assertEq(False, ex.desc.find(secret) >= 0, "query secret must not appear: " + ex.desc);
+            assertEq(False, ex.desc.find("TOKEN_USER") >= 0, "user-only token must not appear: " + ex.desc);
+            assertEq(False, ex.desc.find("JSESS") >= 0, "path param must not appear: " + ex.desc);
+        }
+
+        try {
+            get_file_from_ftp("ftp://TOKEN_USER@127.0.0.1/?token=" + secret, "");
+            assertEq(True, False, "expected GET-FILE-FROM-URL-ERROR for missing ftp file name");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("GET-FILE-FROM-URL-ERROR", ex.err);
+            assertEq(False, ex.desc.find(secret) >= 0, "ftp query secret must not appear: " + ex.desc);
+            assertEq(False, ex.desc.find("TOKEN_USER") >= 0, "ftp token user must not appear: " + ex.desc);
+        }
+
+        try {
+            get_file_from_sftp("sftp://TOKEN_USER@127.0.0.1/?token=" + secret, "");
+            assertEq(True, False, "expected GET-FILE-FROM-URL-ERROR for missing sftp file name");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("GET-FILE-FROM-URL-ERROR", ex.err);
+            assertEq(False, ex.desc.find(secret) >= 0, "sftp query secret must not appear: " + ex.desc);
+            assertEq(False, ex.desc.find("TOKEN_USER") >= 0, "sftp token user must not appear: " + ex.desc);
+        }
+
+        try {
+            get_file_from_url("ftp://TOKEN_USER@127.0.0.1");
+            assertEq(True, False, "expected GET-FILE-FROM-URL-ERROR for missing ftp path");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("GET-FILE-FROM-URL-ERROR", ex.err);
+            assertEq(False, ex.desc.find("TOKEN_USER") >= 0, "ftp url token user must not appear: " + ex.desc);
+        }
+    }
+}

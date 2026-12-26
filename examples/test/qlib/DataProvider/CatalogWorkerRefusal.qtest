@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - system thread startup and condition wakeups of catalog readers
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires DataProvider
+%requires reflection
+%exec-class CatalogWorkerRefusalTest
+
+#! A reader that queued work before the worker registered must also hear of a refusal (qore#10027)
+class CatalogWorkerRefusalTest inherits QUnit::Test {
+    private {
+        const Deadline = 20s;
+        Class catalog = Class::forName("DataProviderActionCatalog");
+    }
+
+    constructor() : Test("CatalogWorkerRefusal", "1.0") {
+        addTestCase("a refused start releases the reservation and the reader", \refusalTest());
+        set_return_value(main());
+    }
+
+    refusalTest() {
+        string app = "RefusedWorker";
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app, "display_name": app, "short_desc": app, "desc": app,
+            "groups": (AppGroup::DataTransformation,), "logo": "data",
+            "logo_mime_type": MimeTypeSvg, "logo_file_name": "test.svg", "dynamic": True,
+        });
+        int runs = 0;
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () { ++runs; });
+        Program reader(PO_NEW_STYLE, True);
+        reader.parse("%requires DataProvider\nstring sub read(string app) {
+            try {
+                DataProviderActionCatalog::getActions(app, False);
+                return \"ok\";
+            } catch (hash<ExceptionInfo> ex) {
+                return ex.err;
+            }
+        }", "reader");
+        SandboxManager sm();
+        reader.setSandboxManager(sm);
+        StaticMember starter = catalog.getStaticMember("lazy_worker_start");
+        code original = starter.getValue();
+        StaticMember limit = catalog.getStaticMember("max_lazy_workers");
+        int saved = limit.getValue();
+        foreach string reason in ("governed", "limit", "exception", "no thread", "zero", "negative") {
+            on_exit starter.setValue(original);
+            on_exit limit.setValue(saved);
+            Queue ended();
+            Program owner(PO_NEW_STYLE, True);
+            bool launched = reason == "governed" || reason == "limit";
+            if (launched) {
+                owner.parse("%requires DataProvider\n%requires reflection\nsub run() {
+                    Class::forName(\"DataProviderActionCatalog\").getStaticMethod(\"lazyWorkerMain\").call();
+                }", "worker-owner");
+                if (reason == "governed") {
+                    SandboxManager mgr();
+                    mgr.setUncontrolledApiPolicy(True);
+                    owner.setSandboxManager(mgr);
+                } else {
+                    # Model a full pool with no worker left to take this job.
+                    limit.setValue(0);
+                }
+                # Give the starter a real TID. Its thread enters the worker only once the reader reserves it.
+                Queue start();
+                int tid = background sub () {
+                    on_exit ended.push(True);
+                    start.get(Deadline);
+                    owner.callFunction("run");
+                }();
+                starter.setValue(int sub () {
+                    start.push(True);
+                    return tid;
+                });
+            } else {
+                starter.setValue(*int sub () {
+                    on_exit ended.push(True);
+                    if (reason == "exception") {
+                        throw "THREAD-CREATION-FAILURE", "test";
+                    }
+                    return reason == "no thread" ? NOTHING : (reason == "zero" ? 0 : -1);
+                });
+            }
+            Counter done(1);
+            string result;
+            background sub () {
+                on_exit done.dec();
+                result = reader.callFunction("read", app);
+            }();
+            on_exit {
+                sm.requestInterrupt();
+                done.waitForZero(Deadline);
+                sm.clearInterrupt();
+            }
+            assertTrue(ended.get(Deadline), reason);
+            # The worker has ended. A pending job here has no worker left to wake its reader.
+            if (launched) {
+                assertEq(0, catalog.getStaticMember("lazy_pending").getValue(), reason);
+            }
+            assertEq(0, done.waitForZero(Deadline), reason);
+            assertEq(0, catalog.getStaticMember("lazy_workers_starting").getValue(), reason);
+            assertEq(0, catalog.getStaticMember("lazy_confirmed_starts").getValue().size(), reason);
+            assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", result, reason);
+            assertEq(0, runs, reason);
+        }
+        # Request delivery while the reader has reserved a start, before the starter reports failure.
+        {
+            int attempts = 0;
+            Queue reserved();
+            Queue proceed();
+            Queue result();
+            on_exit starter.setValue(original);
+            starter.setValue(int sub () {
+                if (++attempts == 1) {
+                    reserved.push(True);
+                    proceed.get(Deadline);
+                }
+                return 0;
+            });
+            background result.push(reader.callFunction("read", app));
+            {
+                on_exit proceed.push(True);
+                assertTrue(reserved.get(Deadline));
+                catalog.getStaticMethod("queueDelivery").call();
+                assertEq(1, catalog.getStaticMember("lazy_delivery_requests").getValue());
+            }
+            assertEq("DATA-PROVIDER-LAZY-INIT-ERROR", result.get(Deadline));
+            assertEq(1, attempts);
+            for (int i = 0; i < 3; ++i) {
+                catalog.getStaticMethod("queueDelivery").call();
+            }
+            assertEq(4, attempts, "delivery after a failed reader start");
+        }
+        # A delivery has an anonymous reservation and no reader to report the failure to.
+        foreach string failure in ("launch", "registration") {
+            int attempts = 0;
+            on_exit starter.setValue(original);
+            on_exit limit.setValue(saved);
+            limit.setValue(0);
+            starter.setValue(int sub () {
+                ++attempts;
+                return failure == "launch" ? 0 : gettid();
+            });
+            for (int i = 0; i < 3; ++i) {
+                catalog.getStaticMethod("queueDelivery").call();
+                if (failure == "registration") {
+                    # This thread takes the anonymous reservation and the pool limit refuses it.
+                    catalog.getStaticMethod("lazyWorkerMain").call();
+                }
+            }
+            assertEq(3, attempts, failure);
+            assertEq(0, catalog.getStaticMember("lazy_workers_starting").getValue(), failure);
+        }
+        assertEq("ok", reader.callFunction("read", app));
+        assertEq(1, runs);
+    }
+}

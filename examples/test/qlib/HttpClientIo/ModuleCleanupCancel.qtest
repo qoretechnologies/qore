@@ -276,6 +276,15 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
         }
         foreach string mode in (ExecModes) {
             string m = mode;
+            addTestCase(sprintf("%s: an HTTP/3 listener refused a new operation at the end of the process ends quietly",
+                mode), sub () { runH3ServersCase(m, "once"); });
+            addTestCase(sprintf("%s: an HTTP/3 listener refused its retry timer at the end of the process ends quietly",
+                mode), sub () { runH3ServersCase(m, "again"); });
+            addTestCase(sprintf("%s: an HTTP/3 listener whose last error was another one is refused its retry timer "
+                "quietly", mode), sub () { runH3ServersCase(m, "receive-error"); });
+        }
+        foreach string mode in (ExecModes) {
+            string m = mode;
             addTestCase(sprintf("%s: a task that work of the module cleanup posts to an asynchronous LLM call runs as "
                 "that work, and the cleanup waits for it", mode), sub () { runLlmPostCase(m); });
             addTestCase(sprintf("%s: the completion of a WebSocketClient connection that the module cleanup canceled "
@@ -417,6 +426,44 @@ class ModuleCleanupCancelTest inherits QUnit::Test {
             "connection is work that the cleanup waits for: " + out);
         assertNRegex("notification of the frame was not held", out, "the frame is processed after the deadline: "
             + out);
+        assertNRegex("unhandled [^\n]*exception|(^|\n)ASYNC-IO-SHUTDOWN-ERROR", out, "nothing is reported: " + out);
+    }
+
+    #! the operation of an HTTP/3 listener is canceled in the module cleanup, which takes no new one and no timer: the
+    #! refusal is no failure of the listener, and is reported at the debug level only
+    /** @param mode the execution mode
+        @param variant "once" if the listener's first operation is canceled in the cleanup, "again" if an operation was
+        canceled before, so that the next one comes with a delay, "receive-error" if one failed with another error
+        before
+    */
+    private runH3ServersCase(string mode, string variant) {
+        if (variant == "receive-error" && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the error of the socket is made with a test hook of a debug build");
+        }
+        bool again = variant != "once";
+        int status;
+        string out = backquote(sprintf(ZeroDeadline + " QORE_MODULE_DIR=%s %s --exec-mode=%s %s %s 2>&1",
+            shellQuote(module_dir), shellQuote(qore_bin), mode, shellQuote(get_script_dir() + DirSep
+            + "ModuleCleanupCancel" + DirSep + "h3-servers-client.qr"), variant), \status);
+        assertEq(0, status, out);
+        assertRegex("(^|\n)server started\n", out, "the server is started: " + out);
+        assertRegex("(^|\n)" + (again ? "canceled in the cleanup: 1\n"
+            : sprintf(DeadlineWarning, 0) + "[^\n]* Http3ServerPollOperation"), out,
+            "the listener's operation is canceled: " + out);
+        assertRegex("(^|\n)server log: DEBUG HTTP/3 listener [^\n]*no new operation at the end of the process: "
+            "ASYNC-IO-SHUTDOWN-ERROR: AsyncIoController::" + (again ? "(addTimerDelay|submit)" : "submit"), out,
+            "the refusal is logged at the debug level: " + out);
+        # (on a host where seconds pass before the cleanup, the listener's series of errors has ended, and it submits
+        # its next operation without a delay)
+        # the failure before the cleanup is logged as one
+        *list<string> errors = (out =~ x/server log: (ERROR [^\n]*)/g);
+        assertEq(again ? 1 : 0, errors.size(), "no error is logged for the end of the process: " + out);
+        if (again) {
+            assertRegex("the operation failed: " + (variant == "again" ? "HTTP3-OPERATION-CANCELED"
+                : "QUIC-RECV-ERROR"), errors[0], "the failure before the cleanup is logged: " + out);
+        }
+        # the server's stop, which AcKeeper's deletion runs, knows that the operation has ended
+        assertNRegex("did not finish in the drain timeout", out, "the stop does not wait for the operation: " + out);
         assertNRegex("unhandled [^\n]*exception|(^|\n)ASYNC-IO-SHUTDOWN-ERROR", out, "nothing is reported: " + out);
     }
 

@@ -1,0 +1,238 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The request of a server-streaming method has one message, which the record that ends the stream can follow.  The
+    method does not run for a request with more data, with an incomplete record, or with a record over the maximum size.
+    A client-streaming or bidirectional method gets any number of messages; it does not run if anything follows the
+    record that ends the stream.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires HttpServer
+%requires HttpClientIo
+%requires Connect
+
+%exec-class ConnectServerStreamRequestTest
+
+#! The longest wait for an answer; only a failing test waits so long
+const HangGuard = 60s;
+
+#! The maximum message size of the handler
+const Limit = 1000;
+
+#! The head of a message that declares 1 GiB
+const LargeHead = <0040000000>;
+
+#! Records the protocol of the last request
+class RecordingHandler inherits ConnectHandler {
+    public {
+        string protocol = "";
+        #! the calls of parseStreamMessages()
+        int parsed = 0;
+    }
+
+    constructor() : ConnectHandler(NOTHING, new JsonConnectCodec()) {
+    }
+
+    # the handler reads the messages of client-streaming and bidirectional requests with this method
+    private list<auto> parseStreamMessages(*data body, AbstractConnectCodec codec, *string recv_encoding) {
+        ++parsed;
+        return ConnectHandler::parseStreamMessages(body, codec, recv_encoding);
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        protocol = cx."header-info".http3 ? "h3" : (cx."header-info".http2 ? "h2" : "h1");
+        return ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+    }
+}
+
+class ConnectServerStreamRequestTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingHandler handler();
+        string url;
+        #! the requests that the method got
+        list<auto> requests();
+        #! if a client-streaming or bidirectional method ran
+        bool called;
+    }
+
+    constructor() : QUnit::Test("ConnectServerStreamRequest", "1.0", \ARGV) {
+        handler.setMaxMessageSize(Limit);
+        handler.registerServerStream("Test", "Watch",
+            sub (auto request, ConnectServerStream stream, hash<auto> metadata) {
+                push requests, request;
+                stream.write({"got": request});
+            });
+        code read_all = nothing sub (ConnectServerStream stream) {
+            while (exists (auto msg = stream.read())) {
+                push requests, msg;
+            }
+        };
+        handler.registerClientStream("Test", "Upload", auto sub (ConnectServerStream stream, hash<auto> metadata) {
+            called = True;
+            read_all(stream);
+            return {"got": requests.size()};
+        });
+        handler.registerBidiStream("Test", "Chat", sub (ConnectServerStream stream, hash<auto> metadata) {
+            called = True;
+            read_all(stream);
+            stream.write({"got": requests.size()});
+        });
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("connect", handler);
+        string dir = get_script_dir() + "/../ConnectionProvider/";
+        # a TLS listener: HTTP/2 is negotiated with ALPN
+        url = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1",
+            "service": 0, "cert": new SSLCertificate(File::readTextFile(dir + "mycert.pem")),
+            "key": new SSLPrivateKey(File::readTextFile(dir + "mykey.pem"), "password"),
+            "enable_h3": True}).port);
+        server.waitForAsyncIo();
+
+        foreach string protocol in ("h2", "h3") {
+            addTestCase("accepted requests, " + protocol, \acceptedTest(), protocol);
+            addTestCase("refused requests, " + protocol, \refusedTest(), protocol);
+            foreach string method in ("Upload", "Chat") {
+                addTestCase(sprintf("requests with many messages, %s, %s", method, protocol), \messagesTest(),
+                    (protocol, method));
+            }
+        }
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private hash<auto> send(string protocol, *binary body, *string encoding, string method = "Watch") {
+        requests = ();
+        called = False;
+        handler.parsed = 0;
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit mgr.closeAll();
+        hash<auto> hdr = {"Content-Type": "application/connect+json", "Connect-Protocol-Version": "1"};
+        if (encoding) {
+            hdr."Connect-Content-Encoding" = encoding;
+        }
+        hash<auto> resp = mgr.request(url, "POST", "/Test/" + method, hdr, body);
+        assertEq(protocol, handler.protocol, "protocol of the request");
+        return resp;
+    }
+
+    private static binary message(auto value) {
+        return ConnectHelper::frameMessage(binary(make_json(value)));
+    }
+
+    acceptedTest(string protocol) {
+        hash<auto> value = {"a": 1};
+        binary end = ConnectHelper::frameEndStream();
+        # a message whose size is the maximum
+        string longest = strmul("x", Limit - 2);
+        foreach hash<auto> i in ((
+            {"name": "a message", "body": message(value), "request": value},
+            {"name": "a message and the end record", "body": message(value) + end, "request": value},
+            {"name": "a compressed message and the end record", "body": ConnectHelper::frameMessage(
+                ConnectCompression::compress(binary(make_json(value)), "gzip"), CONNECT_FLAG_COMPRESSED) + end,
+                "request": value, "encoding": "gzip"},
+            {"name": "a message of the maximum size and the end record", "body": message(longest) + end,
+                "request": longest},
+            {"name": "only the end record", "body": end},
+            {"name": "no body"},
+        )) {
+            hash<auto> resp = send(protocol, i."body", i.encoding);
+            assertEq(200, resp.status_code, i.name + ": status");
+            assertEq((i.request,), requests, i.name + ": the request of the method");
+            list<hash<ConnectFrameInfo>> frames = ConnectHelper::unframeMessages(resp."body");
+            assertEq(2, frames.size(), i.name + ": records of the answer");
+            assertEq({"got": i.request}, parse_json(frames[0].data.toString("utf-8")), i.name + ": answer");
+            assertNothing(ConnectHelper::parseEndStream(frames[1].data).error, i.name + ": error");
+        }
+    }
+
+    refusedTest(string protocol) {
+        binary msg = message({"a": 1});
+        binary end = ConnectHelper::frameEndStream();
+        foreach hash<auto> i in ((
+            {"name": "a second message", "body": msg + msg, "code": 400, "text": "more than one message"},
+            {"name": "a second message and the end record", "body": msg + msg + end, "code": 400,
+                "text": "more than one message"},
+            {"name": "a message after the end record", "body": msg + end + msg, "code": 400,
+                "text": "after the end of its stream"},
+            {"name": "a second end record", "body": msg + end + end, "code": 400,
+                "text": "after the end of its stream"},
+            {"name": "a message after an end record without a message", "body": end + msg, "code": 400},
+            {"name": "two end records without a message", "body": end + end, "code": 400,
+                "text": "after the end of its stream"},
+            {"name": "one byte after the message", "body": msg + binary("x"), "code": 400},
+            {"name": "one byte after the end record", "body": msg + end + binary("x"), "code": 400},
+            {"name": "a message without its last byte", "body": msg.substr(0, msg.size() - 1), "code": 400},
+            {"name": "an end record without its last byte", "body": msg + end.substr(0, end.size() - 1), "code": 400},
+            {"name": "the head of a message without its last byte", "body": msg.substr(0, 4), "code": 400},
+            {"name": "a message over the maximum", "body": message(strmul("x", Limit - 1)), "code": 413},
+            # the size is only declared, no such data is sent
+            {"name": "a message that declares 1 GiB", "body": LargeHead + binary("{}"), "code": 413},
+            {"name": "a second message that declares 1 GiB", "body": msg + LargeHead, "code": 413},
+        )) {
+            hash<auto> resp = send(protocol, i."body");
+            assertEq(i.code, resp.status_code, i.name + ": status");
+            assertEq((), requests, i.name + ": the method does not run");
+            string text = resp."body".typeCode() == NT_BINARY ? resp."body".toString("utf-8") : resp."body";
+            hash<auto> error = parse_json(text);
+            assertEq(i.code == 413 ? CONNECT_ERROR_RESOURCE_EXHAUSTED : CONNECT_ERROR_INVALID_ARGUMENT, error.code,
+                i.name + ": error code");
+            if (i.text) {
+                assertRegex("method Test/Watch: .*" + i.text, error.message, i.name + ": error message");
+            }
+        }
+    }
+
+    messagesTest(string protocol, string method) {
+        binary msg = message({"a": 1});
+        binary end = ConnectHelper::frameEndStream();
+        foreach hash<auto> i in ((
+            {"name": "two messages", "body": msg + msg, "messages": 2},
+            {"name": "two messages and the end record", "body": msg + msg + end, "messages": 2},
+            {"name": "only the end record", "body": end, "messages": 0},
+            {"name": "no body", "messages": 0},
+        )) {
+            hash<auto> resp = send(protocol, i."body", NOTHING, method);
+            assertEq(200, resp.status_code, i.name + ": status");
+            assertEq(i.messages, requests.size(), i.name + ": messages of the method");
+            assertEq(1, handler.parsed, i.name + ": calls of parseStreamMessages() of the subclass");
+            list<hash<ConnectFrameInfo>> frames = ConnectHelper::unframeMessages(resp."body");
+            assertEq({"got": i.messages}, parse_json(frames[0].data.toString("utf-8")), i.name + ": answer");
+        }
+        # a compressed message that cannot be decompressed: the refusal comes before any message is decoded
+        binary broken = ConnectHelper::frameMessage(binary("x"), CONNECT_FLAG_COMPRESSED);
+        foreach hash<auto> i in ((
+            {"name": "a message after the end record", "body": msg + end + msg},
+            {"name": "a second end record", "body": msg + end + end},
+            {"name": "a message after an end record without a message", "body": end + msg},
+            {"name": "two end records without a message", "body": end + end},
+            {"name": "a broken message before the end record and a message after it", "body": broken + end + msg,
+                "encoding": "gzip"},
+        )) {
+            hash<auto> resp = send(protocol, i."body", i.encoding, method);
+            assertEq(400, resp.status_code, i.name + ": status");
+            assertFalse(called, i.name + ": the method does not run");
+            assertEq(1, handler.parsed, i.name + ": calls of parseStreamMessages() of the subclass");
+            string text = resp."body".typeCode() == NT_BINARY ? resp."body".toString("utf-8") : resp."body";
+            hash<auto> error = parse_json(text);
+            assertEq(CONNECT_ERROR_INVALID_ARGUMENT, error.code, i.name + ": error code");
+            assertRegex(sprintf("method Test/%s: the request has more records after the end of its stream", method),
+                error.message, i.name + ": error message");
+        }
+    }
+}

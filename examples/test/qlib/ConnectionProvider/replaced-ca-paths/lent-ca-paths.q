@@ -3,10 +3,12 @@
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# Run by the ReplacedCaPaths-*.qtest tests: code of a Program that was lent a connection creates the connection's clients itself, in
-# each way that a connection offers, and uses them with a server on the loopback interface; prints one
-# "caller|connection|locations|method|error|error with the paths written out" line for each pair of calls.  TEST_CA_DIR
-# is an empty directory, where the program creates the certificates
+# Run by the ReplacedCaPaths-*.qtest tests: code of a Program that was lent a connection creates the connection's
+# clients itself, in each way that a connection offers, and uses them with a server on the loopback interface; prints
+# one "caller|connection|locations|method|error|error with the paths written out" line for each pair of calls.
+# TEST_CA_DIR is an empty directory, where the program creates the certificates.  The argument gives the calls:
+# "governed" and "other" for every connection and location with the callers with and without a sandbox, "selected" for
+# the callers, connections and locations in Selected
 
 %modern
 %no-child-restrictions
@@ -209,7 +211,26 @@ const Callers = {
     "sandbox without files, no files or network": PO_NO_FILESYSTEM | PO_NO_NETWORK,
 };
 
+#! the calls for "selected": each kind of restriction, connection class and location that is read in another way
+const Selected = {
+    "callers": ("sandbox", "sandbox without files", "restricted", "no files", "no network", "sandbox, no network"),
+    "connections": ("https", "http", "rests", "wss", "sses", "chromas", "unstructuredhttp", "unstructuredhttp, pinned",
+        "http, TLS proxy, not verified", "rests, signer", "jsonrpcs", "yamlrpcs"),
+    "locations": ("file", "directory", "missing file", "file URL", "missing file URL", "file and data",
+        "missing file and trust store", "file and trust store of another issuer"),
+    # the connections for the locations that the options or a URL give in another way
+    "other_locations": ("https", "rests", "unstructuredhttp"),
+};
+
+our string calls = shift ARGV ?? "";
+if (!inlist(calls, ("governed", "other", "selected"))) {
+    throw "ARGUMENT-ERROR", sprintf("unknown calls %y", calls);
+}
+
 foreach string caller in (keys Callers) {
+    if (calls == "selected" ? !inlist(caller, Selected.callers) : (caller =~ /^sandbox/) != (calls == "governed")) {
+        continue;
+    }
     int po = PO_NEW_STYLE | PO_NO_EXTERNAL_INFO | Callers{caller};
     Program p(po);
     if (caller =~ /^sandbox/) {
@@ -223,6 +244,9 @@ foreach string caller in (keys Callers) {
     # code without network access may not wait on a socket itself
     p.callFunction("init", \wait_for_socket(), pki.localhost_cert);
     foreach hash<auto> c in (connections.pairIterator()) {
+        if (calls == "selected" && !inlist(c.key, Selected.connections)) {
+            continue;
+        }
         string scheme = c.key.split(",")[0];
         list<string> methods = scheme == "unstructuredhttp" ? ("platform", "platform, own pin")
             : ("get", "copy", "later", "async", "poll");
@@ -238,6 +262,10 @@ foreach string caller in (keys Callers) {
         }
         foreach hash<auto> l in (locations.pairIterator()) {
             if (caller =~ /, no / && l.key =~ /URL| and /) {
+                continue;
+            }
+            if (calls == "selected" && (!inlist(l.key, Selected.locations)
+                || (l.key =~ /URL| and / && !inlist(c.key, Selected.other_locations)))) {
                 continue;
             }
             foreach string method in (methods) {

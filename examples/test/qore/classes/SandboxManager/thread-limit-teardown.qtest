@@ -1,0 +1,184 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the thread limit of a sandbox at the end of background and call_async threads
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class ThreadLimitTeardownTest
+
+#! an object of the test's own Program whose destructor waits: a thread that runs it is not in the Program of the case
+class HostBlocker {
+    private {
+        Counter started;
+        Counter release;
+    }
+
+    constructor(Counter started, Counter release) {
+        self.started = started;
+        self.release = release;
+    }
+
+    destructor() {
+        started.dec();
+        release.waitForZero();
+    }
+}
+
+#! A thread counts against the thread limit of its sandbox until its data has been released (qore#9751)
+/** The destructors of a thread's data run when its work has ended.  The thread keeps its slot in the limit until its
+    data has been released, and frees it before it publishes its
+    FINISHED event.  Program::waitForThreads() still returns when the thread has left the Program; while a destructor of
+    a class of the Program runs, the thread is in the Program again.
+*/
+class ThreadLimitTeardownTest inherits QUnit::Test {
+    public {
+        #! the code of the sandboxed Program
+        const Code = "
+class Blocker {
+    private {
+        Counter started;
+        Counter release;
+    }
+    constructor(Counter started, Counter release) {
+        self.started = started;
+        self.release = release;
+    }
+    destructor() {
+        started.dec();
+        release.waitForZero();
+    }
+}
+sub save(object value) {
+    save_thread_data(\"blocker\", value);
+}
+int sub start(object value) {
+    return background save(value);
+}
+Future sub start_async(Counter started, Counter release) {
+    return call_async(sub () { save_thread_data(\"blocker\", new Blocker(started, release)); });
+}
+class Starter {
+    private {
+        Queue result;
+    }
+    constructor(Queue result) {
+        self.result = result;
+    }
+    destructor() {
+        try {
+            background sub () {}();
+            result.push(\"started\");
+        } catch (hash<ExceptionInfo> ex) {
+            result.push(sprintf(\"%s: %s\", ex.err, ex.desc));
+        }
+    }
+}
+int sub start_starter(Queue result) {
+    return background sub () { save_thread_data(\"starter\", new Starter(result)); }();
+}
+auto sub try_start() {
+    try {
+        return background sub () {}();
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+";
+
+        #! the failure to start a thread at the limit
+        const LimitReached = "THREAD-CREATION-FAILURE: cannot start a thread: sandbox thread limit of 1 reached";
+
+        #! the time to wait for an event that is due
+        const EventTimeout = 60s;
+
+        #! the time after which a start that does not return is let go: it only limits a failed test
+        const StartTimeout = 20s;
+    }
+
+    constructor() : QUnit::Test("thread limit at the end of a thread", "1.0", \ARGV) {
+        addTestCase("a background thread keeps its slot until its data is released", \backgroundTest());
+        addTestCase("a call_async thread keeps its slot until its data is released", \callAsyncTest());
+        addTestCase("a destructor at the end of a thread starts no thread at the limit", \destructorStartTest());
+        set_return_value(main());
+    }
+
+    #! returns a sandboxed Program with a thread limit of 1
+    private Program make() {
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse(Code, "sandboxed");
+        return p;
+    }
+
+    #! starts a thread while the destructor of a thread's data runs, and lets the destructor go on afterwards
+    /** The destructor goes on when the start has returned, and also when it has not returned in time, so that a start
+        that waits for the data to be released ends as well; it then gives no error
+    */
+    private auto startAtLimit(Program p, Counter release) {
+        Counter returned(1);
+        background sub () {
+            returned.waitForZero(StartTimeout);
+            release.dec();
+        }();
+        on_exit returned.dec();
+        return p.callFunction("try_start");
+    }
+
+    backgroundTest() {
+        Program p = make();
+        Queue q();
+        p.subscribeThreadEvents(q);
+        Counter started(1);
+        Counter release(1);
+        bool released = False;
+        on_exit if (!released) {
+            release.dec();
+        }
+        int tid = p.callFunction("start", new HostBlocker(started, release));
+        # the destructor of the thread's data runs: the thread has left the Program, and still has its slot; the
+        # destructor is code of this Program, as a destructor of the Program's own code would enter it again
+        started.waitForZero();
+        assertTrue(p.waitForThreads(-1), "the thread has left the Program");
+        released = True;
+        assertEq(LimitReached, startAtLimit(p, release), "a start at the limit while a thread's data is released");
+        # the slot is free before FINISHED
+        while (True) {
+            hash<ProgramThreadEvent> ev = q.get(EventTimeout);
+            if (ev.event == "FINISHED" && ev.tid == tid) {
+                break;
+            }
+        }
+        assertEq(NT_INT, p.callFunction("try_start").typeCode(), "a thread starts once the slot is free");
+    }
+
+    callAsyncTest() {
+        Program p = make();
+        Counter started(1);
+        Counter release(1);
+        bool released = False;
+        on_exit if (!released) {
+            release.dec();
+        }
+        Future f = p.callFunction("start_async", started, release);
+        # the function of the thread has returned, and the destructor of its data runs
+        f.get(EventTimeout);
+        started.waitForZero();
+        assertFalse(p.waitForThreads(-1), "the thread runs the destructor of a class of the Program");
+        released = True;
+        assertEq(LimitReached, startAtLimit(p, release), "a start at the limit while a thread's data is released");
+    }
+
+    destructorStartTest() {
+        Program p = make();
+        Queue result();
+        p.callFunction("start_starter", result);
+        # the destructor of the thread's data runs while the thread still counts against the limit of 1
+        assertEq(LimitReached, result.get(EventTimeout));
+    }
+}

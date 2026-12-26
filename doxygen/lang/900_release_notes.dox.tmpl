@@ -110,9 +110,20 @@
     external references of a document; give the directory of relative references with the \c def_path option (see
     @ref openapi3_1_9 and @ref swagger_2_17).
 
+    @par TLS Verification Modes and Socket Options Are Checked
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" accepts only
+    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" and combinations of the other @ref ssl_mode_constants, and
+    @ref Qore::Socket::listen() "Socket::listen()" and the timeout options of a socket fail with \c EINVAL for a value
+    that does not fit in 32 bits.
+
+    @par Every Certificate of a PEM Text Must Be Valid
+    @ref Qore::SSLCertificate::constructor() "SSLCertificate::constructor(string)" raises
+    \c SSLCERTIFICATE-CONSTRUCTOR-ERROR also when a certificate after the first one cannot be parsed.
+
     @par API Documents from a Server Read Local Files Only Below def_path
     The external references of an OpenAPI or Swagger document that comes from a location other than a local file read
-    files only below the directory in the \c def_path option (see @ref openapi3_1_11 and @ref swagger_2_19).
+    files only below the directory in the \c def_path option (see @ref openapi3_1_11 and @ref swagger_2_19).  REST
+    clients and data providers that take a location have no such option: build the schema with it and give it to them.
 
     @par Swagger Validates Declared Properties When Only allOf or additionalProperties: true Is Set
     @ref Swagger::SchemaObject "Swagger::SchemaObject" now converts and validates declared properties even with only
@@ -1782,6 +1793,12 @@
     they ignored them (<a href="https://github.com/qoretechnologies/qore/issues/757">issue 757</a>); see
     @ref sqlutilv3_11_0.
 
+    @par Updates and Deletes Refuse an Empty Text for a Field That Does Not Take Text
+    An empty text for such a field in the condition of an update or delete is an error, also as the value of a
+    comparison operator and in conditions given as text or as an expression; before, it was taken as 0, false or
+    1 January 1970, or passed to the database, and other records could be changed; see
+    @ref DataProvider::AbstractDataProvider::updateRecords() "AbstractDataProvider::updateRecords()".
+
     @par SqlUtil Refuses a List as a Compared Value
     @parblock
     In @ref sqlutilintro "SqlUtil", a list as a compared value, as in <tt>{"id": ids}</tt> or <tt>op_gt(ids)</tt>,
@@ -2046,6 +2063,18 @@
     @ref False "False", and another value raises an error, also an empty string, which was @ref False "False" for some
     options; see @ref httpclient_bool_strings (issue #9045).
 
+    @par The Swagger Option for Lax Parsing Takes an Integer as Parse Option Flags
+    The \c swagger_lax_parsing option of \c RestClient and \c RestClientIo takes an integer as parse option flags (see
+    @ref RestClient::rest_schema_loader_options() "rest_schema_loader_options()"): \c 1 is a single flag, where it
+    stood for all errors in %Qore 2.2.1, and an integer with a bit that is no flag is refused; @ref True "True" and
+    \c -1 stand for all errors (issue #10153).
+
+    @par A Content-Encoding Header of a RestClient Request Is Kept
+    @ref restclientintro "RestClient" sends a request with a \c Content-Encoding header, given with the request or in the
+    client's default headers, as given: code that sets this header but passes a body that is not compressed must
+    compress the body or leave out the header
+    (<a href="https://github.com/qoretechnologies/qore/issues/10182">issue 10182</a>).
+
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
     The \c ssl_verify_cert option of @ref Qore::HTTPClient "HTTPClient" and of the clients that give it to one
@@ -2167,6 +2196,12 @@
     A @ref fixedlengthutilintro "FixedLengthUtil" \c "int", \c "float" or \c "number" field value that is not a number
     of its type (ex: \c "12abc", read as \c 12 before) raises an exception when read or written; see
     @ref fixedlengthnumericvalues (<a href="https://github.com/qoretechnologies/qore/issues/300">issue 300</a>).
+
+    @par A Thread Resource Set Again by Its Cleanup Routine Is Cleaned Up in the Same Call
+    If a cleanup routine sets its @ref thread_resources "thread resource" again each time, the same cleanup runs it again,
+    not the next call; after 100 passes, setting it raises \c THREAD-RESOURCE-ERROR, and it is not set afterwards.  Set
+    it again after the call of the cleanup function, not in the routine (see @ref thread_resource_cleanup_changes;
+    <a href="https://github.com/qoretechnologies/qore/issues/9751">issue 9751</a>).
 
     @par Exceptions at the End of a Thread Are Reported Separately
     An unhandled exception of a thread's code and an exception raised when the thread's resources and data are released
@@ -3502,6 +3537,11 @@
     with @ref Qore::SandboxManager::transferObjectToCaller(); see @ref sandbox_object_ownership
     (<a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>).
 
+    @par Sandboxed Code Stores No Code in Connections That It Was Lent
+    Sandboxed code changes the public members of a connection that its sandbox did not create only with data, and
+    classes get the same rule with @ref Qore::SandboxManager::restrictBorrowedMemberChanges(); see
+    @ref sandbox_lent_members (<a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>).
+
     @par The Host Hands Objects to a Sandboxed Program
     @ref Qore::SandboxManager::transferObjectToProgram() hands an object that the host created to the code of a
     sandboxed %Program, such as a datasource provisioned for a tenant, which then owns it (see
@@ -3759,6 +3799,12 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref filelocationhandlerintro "FileLocationHandler" 3.14 gives the effective location of a local file only to code
+      that may receive the values of the host if variables were replaced in the location or a connection gave the path
+      (see @ref filelocationhandler_v3_14)
+    - @ref datastreamrequesthandlerintro "DataStreamRequestHandler" 1.5 refuses a request with HTTP 413 if one of its
+      records is larger than a decompressed request body may be (128 MiB by default), also without compression (see
+      @ref datastreamrequesthandlermsgsize).
     - @ref connectionproviderintro "ConnectionProvider" 3.26 gives code that may not receive the values of the host an
       error of a file of a connection's option with the path as the option was written, and reads the CA certificates of
       such options when it creates a client for sandboxed code (see @ref connectionprovider_3_26)
@@ -3783,6 +3829,9 @@
     - @ref restschemadataproviderintro "RestSchemaDataProvider" 2.10 encodes schema query parameters once, rejects
       dot-segment path traversal, and omits empty \c multi / exploded query lists (see @ref restschemamdataprovider_v2_10;
       <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref openapi3intro "OpenApi3" 1.12 and @ref swaggerintro "Swagger" 2.20 find the operation of a request also if
+      another path of the document fits the start of its URI path or has no operation for its HTTP method (see
+      @ref openapi3_1_12 and @ref swagger_2_20)
     - @ref swaggerintro "Swagger" 2.17 refuses a parameter that is not an object also with lax parsing
       (see @ref swagger_2_17)
     - @ref connectintro "Connect" 1.10 gives an error from
@@ -3817,7 +3866,7 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/5573">issue 5573</a>)
       - see @ref astparser_3_0 for all changes
 
-    - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.4)
+    - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.5)
       - runs its operations in the native @ref Qore::AsyncIoController "AsyncIoController"; \c submit() requires an
         \c owner and \c exec() is removed (see @ref qore_3_0_0_compatibility)
       - in debug builds, @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "waitForNotifier()" logs
@@ -3936,10 +3985,14 @@
         @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
+      - @ref dataprovider_v3_47 "DPQL substr()" returns no value for a null argument as in SQL
       - a failed module load no longer removes the registrations of the modules that the failed module requires and that
         were initialized (see @ref DataProvider::ImplicitModuleTransaction::rollback()
         "ImplicitModuleTransaction::rollback()";
         <a href="https://github.com/qoretechnologies/qore/issues/10144">issue 10144</a>)
+      - @ref DataProvider::HashDataType "HashDataType" refuses an unsupported option whose value is a field or a field
+        description, as given by a hash of fields that matched its constructor for options (see
+        @ref dataprovider_v3_45; <a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
       - the process-wide type cache refuses a type, or the information of its entry, that reaches an object that is
         not frozen, as every caller of the cache would share it (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
@@ -4047,6 +4100,8 @@
       - see @ref datasourceprovider_1_3 and @ref datasourceprovider_1_2 for all changes
 
     - @ref dbdataproviderintro "DbDataProvider" module
+      - @ref dbdataprovider_v2_17 "SQLite table reads" return dates and booleans in their declared types
+        and use those values in client-side conditions
       - the \c datasource option of the data providers is declared sensitive, as a connection string holds the
         password of the database (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - the @ref DbDataProvider::DatasourceConnection "DatasourceConnection" class for \c db:// connections
@@ -4446,6 +4501,7 @@
       - see @ref mime_1_11, @ref mime_1_10 and @ref mime_1_9 for all changes
 
     - @ref mssqlsqlutilbaseintro "MssqlSqlUtilBase" module
+      - @ref MssqlSqlUtilBasev16 "DPQL substr()" counts trailing spaces and takes the full suffix
       - the static SQL helpers check the SQL text of their caller, and \c getSqlName() of the table class is final
         (see @ref MssqlSqlUtilBasev12; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
@@ -4760,6 +4816,7 @@
       - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
 
     - @ref sqlite3sqlutilintro "Sqlite3SqlUtil" module
+      - @ref sqlite3sqlutilv18 "DPQL substr()" accepts expressions for its start and length
       - a column's \c NOT \c NULL constraint can be set or dropped with SQLite 3.53.0 and later (see
         @ref sqlite3_column_changes)
       - fixed primary keys, which were not created with their tables and not reported, so that \c upsert() always
@@ -4773,6 +4830,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref sqlutilintro "SqlUtil" module
+      - @ref sqlutilv3_31_0 "DPQL substr()" counts from zero in SQL and supports offsets from the end
       - @ref SqlUtil::AbstractTable::getSetLoggingSql() "table logging controls" support Oracle redo logging and
         PostgreSQL logged and unlogged tables (issue #2975)
       - @ref sqlutil_identity_columns "identity columns" round-trip through schema descriptions and use the target
@@ -5411,9 +5469,12 @@
     - a @ref context "context statement" stops at the first exception in its \c where expression; the expression was
       still evaluated for the other rows, so its calls and assignments ran and its exceptions were added to the first
       (<a href="https://github.com/qoretechnologies/qore/issues/9905">issue 9905</a>)
-    - the default value of a parameter has the parse options of the file that declares it, also in a file with
-      @ref push-parse-options "%push-parse-options"; it had those of the @ref Qore::Program "Program"
-      (<a href="https://github.com/qoretechnologies/qore/issues/10053">issue 10053</a>)
+    - parameter defaults and hashdecl member initializers use the parse options of their declaring file, including
+      @ref push-parse-options "%push-parse-options" settings for strict arguments and negative offsets
+      (<a href="https://github.com/qoretechnologies/qore/issues/10053">issue 10053</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/10066">issue 10066</a>)
+    - a deserialized @ref Qore::Reflection::Class "Reflection::Class" supports the same methods as the original
+      (<a href="https://github.com/qoretechnologies/qore/issues/10002">issue 10002</a>)
     - @ref summarize now groups rows with equal keys and @ref subcontext visits each row in the group
       (<a href="https://github.com/qoretechnologies/qore/issues/9923">issue 9923</a>)
     - an object in a cycle of references is destroyed also after a module replaced one of its members through the C++
@@ -5445,6 +5506,10 @@
       and the options of @ref Qore::SSLCertificate "SSLCertificate" accept @ref weak_assignment_operator "weak references"
       in lists and hashes, which crashed the process before, as did an object without its class name in serialized data
       (<a href="https://github.com/qoretechnologies/qore/issues/9759">issue 9759</a>)
+    - the number of @ref thread_release_passes "passes" in which the code that the release of values at the end of a
+      thread or at the deletion of a %Program runs can store new values is counted for each %Program, and the thread
+      resources that such code sets are released, while the code of other Programs goes on
+      (<a href="https://github.com/qoretechnologies/qore/issues/9751">issue 9751</a>)
     - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
       no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
       error, which keeps its code and names the option
@@ -6273,6 +6338,9 @@
     - the @ref plus_equals_operator "+= operator" merges only the members of an object that the merging code may read
       into another object, where it gave code outside the class the source object's private members
       (<a href="https://github.com/qoretechnologies/qore/issues/7657">issue 7657</a>)
+    - a @ref signal_handling "signal handler" no longer finds the values of @ref thread_local variables of the handler
+      that ran before it, nor the thread-local data that the cleanup of that handler's @ref thread_resources
+      "thread resources" saved; use a global variable for a value that handlers share
     - an object that a signal handler deletes is marked as being destroyed, so that a second deletion while its
       destructor runs is refused with \c DOUBLE-DELETE-EXCEPTION instead of running the destructor again
       (@ref signal_handler_object_deletion; <a href="https://github.com/qoretechnologies/qore/issues/7509">issue

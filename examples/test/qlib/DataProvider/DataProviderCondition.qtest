@@ -572,11 +572,12 @@ public class DataProviderConditionTest inherits QUnit::Test {
         foreach hash<auto> i in ((
             {"r": bad, "c": {"name": dp_op_regex("M")}},
             {"r": "M", "c": {"name": dp_op_regex(bad)}},
-            {"r": "M", "c": {"count": dp_op_eq(bad)}},
-            {"r": "M", "c": {"due": dp_op_eq(bad)}},
+            # refused by the check for empty text, before the condition is prepared
+            {"r": "M", "c": {"count": dp_op_eq(bad)}, "error": "INVALID-ENCODING"},
+            {"r": "M", "c": {"due": dp_op_eq(bad)}, "error": "INVALID-ENCODING"},
         )) {
             MemoryProvider bp((Row + {"name": i.r},));
-            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field", sub () { bp.deleteRecords(i.c); });
+            assertThrows("DELETE-RECORDS-ERROR", i.error ?? "WHERE-ERROR: field", sub () { bp.deleteRecords(i.c); });
         }
     }
 
@@ -780,7 +781,8 @@ public class DataProviderConditionTest inherits QUnit::Test {
         assertEq(1, p.deleteRecords({"active": dp_op_ne("false")}));
         assertEq(0, p.deleteRecords({"active": dp_op_in("false",)}));
         foreach auto v in (("True", "TRUE", "yes", "1", "0", "", " true", "true\n", 1, 0)) {
-            assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR: field \"active\"", sub () {
+            string error = v === "" ? "FIELD-VALUE-ERROR: missing value for field" : "WHERE-ERROR: field";
+            assertThrows("DELETE-RECORDS-ERROR", error + " \"active\"", sub () {
                 p.deleteRecords({"active": dp_op_eq(v)});
             }, NOTHING, sprintf("%y", v));
         }

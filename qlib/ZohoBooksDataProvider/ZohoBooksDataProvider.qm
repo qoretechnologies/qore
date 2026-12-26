@@ -38,7 +38,7 @@
 module ZohoBooksDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "User module providing a data provider API for Zoho Books accounting and invoicing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -2200,6 +2200,12 @@ map printf("Invoice: %s - %s\n", $1.invoice_number, $1.total),
     @endcode
 
     @section zohobooksdataproviderrelnotes Release Notes
+
+    @subsection zohobooksdataproviderv1_5 ZohoBooksDataProvider v1.5
+    - the types of the replies accept fields that they do not name, in nested records as well, as the service can add
+      a field to a reply at any time; before, a whole reply was refused (\c TYPE-VALUE-ERROR); the request types still
+      refuse such fields
+      (<a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
 
     @subsection zohobooksdataproviderv1_4 ZohoBooksDataProvider v1.4
     - fixed the actions \c delete-invoice, \c email-invoice, and \c get-invoice: their request and response types have

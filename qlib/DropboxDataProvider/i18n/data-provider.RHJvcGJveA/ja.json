@@ -1808,12 +1808,12 @@
           "message": "プレビューの取得"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.short_desc": {
-          "source": "Get a PDF preview of a document",
-          "message": "ドキュメントのPDFプレビューを取得"
+          "source": "Get a preview of a document",
+          "message": "ドキュメントのプレビューを取得"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.desc": {
-          "source": "Returns a PDF preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read - a Word file, a spreadsheet, a presentation - can still be shown or archived as a PDF.",
-          "message": "ドキュメントのPDFプレビューを返します。\n\nDropboxがレンダリングするため、このシステムで読み取れない形式のドキュメント（Wordファイル、スプレッドシート、プレゼンテーションなど）でも、PDFとして表示またはアーカイブできます。"
+          "source": "Returns a preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read can still be shown or archived. The preview of a spreadsheet is an HTML page; the preview of a Word file or a presentation is a PDF.",
+          "message": "ドキュメントのプレビューを返します。\n\nDropboxがレンダリングするため、このシステムで読み取れない形式のドキュメントでも表示またはアーカイブできます。スプレッドシートのプレビューはHTMLページ、WordファイルやプレゼンテーションのプレビューはPDFです。"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
           "source": "File path",
@@ -1824,8 +1824,8 @@
           "message": "ファイルのパス"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.desc": {
-          "source": "The path of the document to render as a PDF preview",
-          "message": "PDFプレビューとしてレンダリングするドキュメントのパス"
+          "source": "The path of the document to render as a preview",
+          "message": "プレビューとしてレンダリングするドキュメントのパス"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.display_name": {
           "source": "Share file with people",

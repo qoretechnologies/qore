@@ -105,6 +105,7 @@ int WebSocketStreamFrameState::feedData(const void* data, size_t len) {
         return 0;
     }
     if (data && len) {
+        last_data_us.store(q_get_monotonic_us(), std::memory_order_relaxed);
         decoder.appendData(data, len);
         pending_bytes += len;
     }
@@ -247,6 +248,7 @@ void WebSocketStreamFrameState::handleFrame(WsFrame& frame, size_t max_message_s
                 close_reason = reason;
                 peer_closed = true;
                 pushMessage(MessageKind::Close, nullptr, /* rsv */ 0, code, reason.c_str());
+                notifyPeerEnd();
                 break;
             }
 
@@ -407,6 +409,7 @@ void WebSocketStreamFrameState::setError(const std::string& msg, uint16_t wire_c
     }
     // Notify the handler
     pushMessage(MessageKind::Error, nullptr, /* rsv */ 0, wire_code, msg.c_str());
+    notifyPeerEnd();
 }
 
 void WebSocketStreamFrameState::sendText(const char* text, size_t len) {
@@ -474,4 +477,5 @@ void WebSocketStreamFrameState::pushCloseSentinel() {
     msg_queue->pushAndTakeRef(QoreValue());
     ++messages_pushed;
     xs.clear();
+    notifyPeerEnd();
 }

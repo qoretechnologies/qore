@@ -59,7 +59,7 @@ public class ZohoInvoiceDeleteRecurringExpenseDataProvider inherits ZohoInvoiceD
         });
 
         #! Response type
-        const ResponseType = new HashDataType("DeleteRecurringExpenseResponse").addQoreFields({
+        const ResponseType = new ZohoInvoiceReplyDataType("DeleteRecurringExpenseResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

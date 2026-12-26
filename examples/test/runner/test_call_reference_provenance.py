@@ -6,15 +6,19 @@ An object or call reference records the sandbox and the functional-domain restri
 QoreSandboxProvenanceHelper applies them while its code runs.  A dispatch method that does not construct the helper
 runs the code without them: for the functional-domain checks, a library registry that a library module's
 initialization fires would run what restricted code put there without its restrictions.  This test requires the
-helper in every dispatchValue(), dispatchNamed(), dispatchLexicalValue() and execValueTmpArgs() implementation of the
-call reference and closure classes, and in the direct closure paths of the IR interpreter and the JIT runtime, except
-for the implementations named in EXEMPT, each with its reason.  An implementation that delegates to other methods of
-its class (a wrapper that sends some references to a path of their own, as the references that a Program object
-lends, qore#7678) is covered when each of those methods is: every return of its code that runs code returns a call of
-a method of its class whose name starts with the invocation method's name (dispatchValueImpl(), dispatchValueLent()),
-with plain arguments, and every such method constructs the helper or is covered in turn.  A return of the record of a
+helper in every dispatchValue(), dispatchNamed(), dispatchLexicalValue(), dispatchStep() and execValueTmpArgs()
+implementation of the call reference and closure classes, and in the direct closure paths of the IR interpreter and
+the JIT runtime, except for the implementations named in EXEMPT, each with its reason.  An implementation that
+delegates to other methods of its class (a wrapper that sends some references to a path of their own, as the
+references that a Program object lends, qore#7678) is covered when each of those methods is: every return of its code
+that runs code returns a call of a method of its class whose name starts with the invocation method's name
+(dispatchValueImpl(), dispatchValueLent()), with plain arguments, and every such method constructs the helper or is
+covered in turn.  A return of the record of a
 lent Program call around the call (qore_call_reference_lent_dispatch(), qore#8690), with the helper's own arguments
-and a lambda whose body is only such a return, delegates to that method.
+and a lambda whose body is only such a return, delegates to that method.  An implementation whose every return that
+runs code returns a call of another virtual invocation method of the object (FORWARD) with plain arguments, and that
+calls no invocation or evaluation method elsewhere, is covered by the implementations of that method, which are all
+checked themselves.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -35,7 +39,10 @@ CLASS_SOURCES = (
 )
 
 #! the invocation methods that run the code of a call reference
-METHODS = ("dispatchValue", "dispatchNamed", "dispatchLexicalValue", "execValueTmpArgs")
+METHODS = ("dispatchValue", "dispatchNamed", "dispatchLexicalValue", "dispatchStep", "execValueTmpArgs")
+
+#! the virtual methods of the same object that an implementation can forward to; for execValue(), see EXEMPT
+FORWARD = ("dispatchValue", "dispatchStep", "execValue")
 
 #! implementations that need no helper: "Class::method" -> reason
 EXEMPT = {
@@ -139,6 +146,16 @@ def delegates(cls, body):
     return targets or None
 
 
+def forwards(name, body):
+    """True if every return of the body that runs code returns a call of another method of FORWARD with plain
+    arguments, and no other statement calls a method that runs code"""
+    methods = "|".join(m for m in FORWARD if m != name.split("::")[1])
+    calls = [r.strip() for r in re.findall(r"\breturn\b([^;]*);", body) if r.strip() not in ("QoreValue()", "")]
+    rest = re.sub(r"\breturn\b[^;]*;", "", body)
+    return (bool(calls) and all(re.fullmatch(r"(?:%s)\([^;()]*\)" % methods, r, re.S) for r in calls)
+            and not re.search(r"\b(?:run|exec|eval|dispatch|call)(?:[A-Z_]\w*)?\s*\(", rest))
+
+
 def covered(name, impls, path=()):
     """True if the implementation constructs the helper, or delegates only to implementations that are covered; a
     delegation that comes back to a method on its own path is not"""
@@ -167,7 +184,7 @@ class CallReferenceProvenanceTest(unittest.TestCase):
                 if name in EXEMPT:
                     continue
                 # a body that only forwards to another invocation method of the same object is covered by that one
-                if re.fullmatch(r"\{\s*return\s+(dispatchValue|execValue)\(args,\s*xsink\);\s*\}", body.strip()):
+                if forwards(name, body):
                     continue
                 if not covered(name, impls):
                     missing.append("%s (%s)" % (name, path))
@@ -207,6 +224,34 @@ class CallReferenceProvenanceTest(unittest.TestCase):
         impls["H::dispatchValue"] = "{ return dispatchValueImpl(args, xsink) + pgm->run(args); }"
         impls["H::dispatchValueImpl"] = helper
         self.assertFalse(covered("H::dispatchValue", impls))
+
+    def test_forwarding(self):
+        """A body forwards only when each of its returns that run code is a call of another virtual method alone"""
+        for body in (
+            "{ return dispatchValue(args, xsink); }",
+            "{ if (policy.hasCallStep()) { return dispatchStep(args, nullptr, policy, xsink); } "
+                "return dispatchValue(args, xsink); }",
+            "{ if (policy.convertsArgsOnly()) { note(); return QoreValue(); } return dispatchValue(args, xsink); }",
+        ):
+            self.assertTrue(forwards("C::dispatchLexicalValue", body), body)
+        for body in (
+            # a return that runs code itself, alone, beside a call that is forwarded or after it
+            "{ return pgm->run(args); }",
+            "{ if (lent) { return pgm->run(args); } return dispatchValue(args, xsink); }",
+            "{ return dispatchValue(args, xsink) + pgm->run(args); }",
+            "{ ValueHolder rv(pgm->run(args), xsink); return dispatchValue(args, xsink); }",
+            "{ if (lent) { execValueImpl(args, xsink); } return dispatchValue(args, xsink); }",
+            # a call of another object, one with code in its arguments, and one of a method that is not checked
+            "{ return ref->dispatchValue(args, xsink); }",
+            "{ return dispatchValue(pgm->run(args), xsink); }",
+            "{ return dispatchOther(args, xsink); }",
+            # nothing is forwarded
+            "{ return QoreValue(); }",
+            "{ pgm->run(args); }",
+        ):
+            self.assertFalse(forwards("C::dispatchLexicalValue", body), body)
+        # a method does not forward to itself
+        self.assertFalse(forwards("C::dispatchStep", "{ return dispatchStep(args, arg_names, policy, xsink); }"))
 
     def test_lent_dispatch_delegation(self):
         """The lambda of the record of a lent Program call delegates only when it returns a covered call alone and the

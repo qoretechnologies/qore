@@ -139,8 +139,8 @@ hashdecl M<T> { *hash<A> a; *list<union<int, C>> l; *T v; }
     levelsTest() {
         # the type of the declaration A is at the level given, with code types above it, as a container type has 64 levels
         # at most; the numbers of types read show how deep the walk goes: A is found at any depth, as it is in the base
-        # set of each code type
-        foreach int n in (64, 65, 100, 128) {
+        # set of each code type; the type of the variable has three more levels, and a type can have 128 levels
+        foreach int n in (64, 65, 100, 125) {
             string type = "G<" + strmul("code<", n) + "hash<A>" + strmul("()>", n) + ">";
             hash<auto> h = names(type);
             assertEq("A G", str(h.kept), sprintf("%d levels: kept", n));

@@ -4875,7 +4875,8 @@ const AbstractQoreFunctionVariant* qore_root_ns_private::runtimeFindCall(const c
             const QoreTypeInfo* ti = qore_get_type_from_string_intern(tname->c_str());
             if (!ti) {
                 xsink->raiseException("FIND-CALL-ERROR", "call \"%s()\" parameter %lu \"%s\" cannot be " \
-                    "resolved to a known type", name, li.index() + 1, tname->c_str());
+                    "resolved to a known type%s", name, li.index() + 1, qore_get_type_text_shown(tname->c_str()).c_str(),
+                    qore_get_type_text_reason(tname->c_str()).c_str());
                 return nullptr;
             }
             tvec.push_back(ti);
@@ -5443,7 +5444,7 @@ static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& 
         bool kept) {
     // a constant whose initializer runs when the parse is committed has no value yet; its initializer must not run
     // here, as it can have side effects (it is not run at all if the redeclaration is refused)
-    if (ce.delayed_eval) {
+    if (ce.hasDelayedInit()) {
         return false;
     }
     if (!ce.val.needsEval()) {
@@ -5793,12 +5794,9 @@ int qore_ns_private::parseCheckTypedefRedeclarations() {
 
 int qore_ns_private::parseInitTypedefs() {
     int err = 0;
-    size_t count = 0;
+    // every typedef is resolved, or a type that is not known could be accepted (qore#9787); the time is
+    // proportional to the number of typedefs
     for (const std::string& tdname : pending_typedef_names) {
-        if (count && !(count % 100) && qore_check_cancel(nullptr, "typedef resolution")) {
-            return -1;
-        }
-        ++count;
         typedef_map_t::iterator i = typedefMap.find(tdname);
         if (i == typedefMap.end()) {
             continue;
@@ -6352,6 +6350,11 @@ const QoreTypeInfo* TypedefEntry::parseResolve(const char* name, int& err) {
     }
     if (resolving) {
         parse_error(loc ? *loc : get_runtime_location_safe(), "typedef '%s' refers to itself", name);
+        err = -1;
+        return autoTypeInfo;
+    }
+    // a typedef can name another one, whose type is then resolved in this call
+    if (parse_check_stack(loc ? loc : &get_runtime_location_safe())) {
         err = -1;
         return autoTypeInfo;
     }

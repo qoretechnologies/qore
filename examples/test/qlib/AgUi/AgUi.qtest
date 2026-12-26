@@ -28,9 +28,20 @@
 %requires QUnit
 %requires json
 %requires ConnectionProvider
+%requires HttpServer
+%requires Logger
+%requires Mime
 %requires AgUi
 
 %exec-class AgUiTest
+
+#! An event-stream handler that answers with a 200 text/event-stream response that carries no events, so a run ends
+#! before a RUN_FINISHED or RUN_ERROR event arrives (for the run-error URL masking test)
+class EmptySseHandler inherits AbstractHttpRequestHandler {
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse({"Content-Type": MimeTypeSse}, 200, binary());
+    }
+}
 
 public class AgUiTest inherits QUnit::Test {
     private {
@@ -63,6 +74,7 @@ public class AgUiTest inherits QUnit::Test {
         addTestCase("run input renames ctx to context", \testRunAgentInputWire());
         addTestCase("reference SDK fixtures round trip", \testReferenceFixtures());
         addTestCase("connection provider integration", \testConnection());
+        addTestCase("run error masks the endpoint URL", \testRunErrorUrlMasking());
         set_return_value(main());
     }
 
@@ -574,5 +586,42 @@ public class AgUiTest inherits QUnit::Test {
 
         # a URL with no path still posts somewhere valid
         assertEq("http://x", (new AgUiHttpAgent("http://x")).getUrl());
+    }
+
+    #! qore#9841: the AGUI-RUN-ERROR for a stream that ends early must not leak the endpoint's login or query values
+    /** When the event stream ends before the run finishes, the error names the endpoint URL; the URL is masked, so
+        neither the password of its login nor any of its query parameter values appears in the message.
+    */
+    testRunErrorUrlMasking() {
+        Logger logger("agui-test", LoggerLevel::getLevelInfo());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        EmptySseHandler handler();
+        HttpServer local_http(<HttpServerOptionInfo>{"logger": logger});
+        on_exit {
+            local_http.stop();
+            delete local_http;
+        }
+        local_http.setDefaultHandler("agui", handler);
+        int port = local_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        # the endpoint URL carries a login (with a password) and a query parameter value, both of which must be
+        # masked out of the error message
+        string password = "s3cr3tPW9841";
+        string query_value = "s3cr3tQUERY9841";
+        string url = sprintf("http://aguiuser:%s@127.0.0.1:%d/api?token=%s", password, port, query_value);
+        AgUiHttpAgent agent(url);
+
+        *hash<ExceptionInfo> ex;
+        try {
+            agent.run(<AgUiRunAgentInput>{"threadId": "t1", "runId": "r1"});
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertEq("AGUI-RUN-ERROR", ex.err, "a stream that ends before the run finishes raises AGUI-RUN-ERROR");
+        assertRegex("ended before", ex.desc ?? "", "the error reports that the stream ended before the run did");
+        assertNRegex(password, ex.desc ?? "", "the endpoint login password must not appear in the run error");
+        assertNRegex(query_value, ex.desc ?? "", "the endpoint query value must not appear in the run error");
     }
 }

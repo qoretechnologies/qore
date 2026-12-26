@@ -211,7 +211,8 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
 
         @return the string of the file's contents, if it can be retrieved
 
-        @throw REST-DATA-ERROR The REST call returned a data type that cannot be converted to a string
+        @throw REST-DATA-ERROR the response to a \c rest(s):// location was deserialized to a data type that cannot be
+        converted to a string; a handler bound to a client returns the response as received
 
         @note This method can throw any exception related to making a REST call as well
     */
@@ -228,7 +229,8 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
 
         @return the text and the way that it came
 
-        @throw REST-DATA-ERROR The REST call returned a data type that cannot be converted to a string
+        @throw REST-DATA-ERROR the response to a \c rest(s):// location was deserialized to a data type that cannot be
+        converted to a string; a handler bound to a client returns the response as received
 
         @note This method can throw any exception related to making a REST call
 
@@ -256,6 +258,16 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
 
     #! Returns the text of a response
     private string getResponseText(string scheme, string location, *hash<auto> opts, hash<auto> resp) {
+        if (bound_client) {
+            # the response is a file, whose octets are decoded as those of an HTTP location; the client can come from
+            # another Program, so the module is loaded here
+            load_module("HttpClientIo");
+            string assumed = opts.encoding ?? bound_rest.getAssumedEncoding();
+            resp = call_static_method("HttpClientIo::HttpClientStreamHandle", "decodeResponseText", resp, assumed,
+                "keep");
+            return AbstractFileLocationHandler::checkTextEncoding(HttpIoSupport::getStringBody(resp, assumed),
+                opts.encoding_errors, AbstractFileLocationHandler::getRequestedLocation(scheme, location));
+        }
         auto val = resp.body;
         if (!exists val) {
             return "";
@@ -276,7 +288,8 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
         @param location the location string without the scheme
         @param opts read options
 
-        @throw REST-DATA-ERROR The REST call returned a data type that cannot be converted to a binary
+        @throw REST-DATA-ERROR the response to a \c rest(s):// location was deserialized to a data type that cannot be
+        converted to a binary; a handler bound to a client returns the response as received
 
         @note This method can throw any exception related to making a REST call as well
     */
@@ -378,7 +391,8 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
 
         @return a stream reader for the file's contents, if it can be retrieved
 
-        @throw REST-DATA-ERROR The REST call returned a data type that cannot be converted to a binary
+        @throw REST-DATA-ERROR the response to a \c rest(s):// location was deserialized to a data type that cannot be
+        converted to a binary; a handler bound to a client returns the response as received
 
         @note This method can throw any exception related to making a REST call as well
     */
@@ -393,7 +407,8 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
 
         @return an input stream of the file's contents, if it can be retrieved
 
-        @throw REST-DATA-ERROR The REST call returned a data type that cannot be converted to a binary
+        @throw REST-DATA-ERROR the response to a \c rest(s):// location was deserialized to a data type that cannot be
+        converted to a binary; a handler bound to a client returns the response as received
 
         @note This method can throw any exception related to making a REST call as well
     */
@@ -498,21 +513,22 @@ class FileLocationHandlerRest inherits AbstractFileLocationHandler {
             HttpIoSupport::checkBoundHeaders(scheme, opts.headers);
             string path = HttpIoSupport::encodeRequestTarget(AbstractFileLocationHandler::getUriPath(location));
             # the client follows redirects with its own options
-            return new RestIoRequestPollOperation(bound_rest, method, path, body, opts.headers, False);
+            # and the response is a file, whose content type says nothing about the API: it is not deserialized
+            return new RestIoRequestPollOperation(bound_rest, method, path, body, opts.headers, False, False, True);
         }
 
         string url = (scheme == "rests" ? "https" : "http") + "://" + location;
         hash<UrlInfo> url_info = parse_url(url);
         if (!url_info.path) {
             throw "LOCATION-ERROR", sprintf("REST location %y missing URI path",
-                AbstractFileLocationHandler::removeUserInfo(url));
+                mask_diagnostic_url(AbstractFileLocationHandler::removeUserInfo(url)));
         }
         # the request path is everything after the authority, including any query; the origin, the path and the user
         # information come from one reading of the URL (qore#8827)
         *hash<HttpUrlReading> r = get_http_url_reading(url);
         if (!r) {
             throw "LOCATION-ERROR", sprintf("REST location %y has no host",
-                AbstractFileLocationHandler::removeUserInfo(url));
+                mask_diagnostic_url(AbstractFileLocationHandler::removeUserInfo(url)));
         }
         string path = HttpIoSupport::encodeRequestTarget(r.target);
         hash<auto> client_opts = opts - ("method", "error_passthru", "encoding_errors") + {
@@ -646,16 +662,19 @@ class RestIoRequestPollOperation inherits Qore::AbstractPollOperation<auto> {
         @param raw if @ref True, the body is sent as-is
         @param error_passthru if @ref True, error responses are returned by the handler instead of raising an
         exception
+        @param raw_response if @ref True, the body of a successful response is returned as received, without
+        deserialization
     */
     constructor(object rest, string method, string path, auto body, *hash<auto> hdr, bool raw,
-            bool error_passthru = False) {
+            bool error_passthru = False, bool raw_response = False) {
         self.rest = rest;
         self.method = method;
         self.error_passthru = error_passthru;
         origin = RestIoSupport::getOrigin(rest.getUrl());
+        *hash<auto> call_opts = raw_response ? {"raw_response": True} : NOTHING;
         op = raw || !exists body
-            ? rest.startPollRawRequest(method, path, body, hdr)
-            : rest.startPollRequest(method, path, body, hdr);
+            ? rest.startPollRawRequestWithOptions(method, path, body, hdr, call_opts)
+            : rest.startPollRequestWithOptions(method, path, body, hdr, call_opts);
     }
 
     #! Returns @ref True if error responses are returned instead of raising an exception

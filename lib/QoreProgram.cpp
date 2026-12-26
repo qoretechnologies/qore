@@ -1417,6 +1417,7 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
             // the Program's code is sandboxed, and can be restricted, from now on (qore#7303)
             QoreRestrictionChangeHelper rch;
             setSandboxedFlag();
+            release_creator_key = qore_release_creator_key();
             // the Program keeps the sandbox of the code that creates it, which governs its code wherever it runs,
             // also when trusted code calls it without the Program object (see creator_sandbox_manager); before the
             // Program is registered
@@ -1865,6 +1866,7 @@ qore_program_private::~qore_program_private() {
         delete i.second;
     }
     aot_closure_debug_blocks.clear();
+    aot_debug_statements.clear();
     reverseStatementIds.clear();
     statementByLabelIndex.clear();
 
@@ -3808,6 +3810,15 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
         clr = true;
     }
 
+    // the release of the Program's values has one bound, whose passes all of its loops count: the code of a Program
+    // that stores new values in too many passes of the deletion cannot store more (see QoreReleaseBound,
+    // qore#9751); and all the governed code that the deletion runs shares one budget of each limit of the Program's
+    // sandboxes, so that a deletion that runs many destructors, each of them within the limit, ends in time as well;
+    // the code of other Programs that it runs is not under it (see QoreProgramDeletionBudgetScope)
+    QoreReleaseBound release_bound(QoreReleaseBound::RB_PROGRAM_DELETION);
+    QoreReleaseBoundScope release_bound_scope(clr ? &release_bound : nullptr);
+    QoreProgramDeletionBudgetScope deletion_budget(clr ? this : nullptr);
+
     if (clr) {
         // only this thread can run code in the Program now, and its code, its constants and its variables are intact:
         // the objects of the Program's own classes that its constants hold are deleted now, so that their destructors
@@ -4661,14 +4672,14 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             }
 
             // merge pending namespace additions and run namespace-level runtime init
-            parse_commit_in_progress = true;
+            ++parse_commit_in_progress;
             try {
                 qore_root_ns_private::parseCommit(*RootNS);
             } catch (...) {
-                parse_commit_in_progress = false;
+                --parse_commit_in_progress;
                 throw;
             }
-            parse_commit_in_progress = false;
+            --parse_commit_in_progress;
 
             // the top-level local variables that are committed can be instantiated by threads now (issue #6462)
             sb.setLocalVarsCommitted();
@@ -6129,6 +6140,17 @@ StatementBlock* qore_program_private::getAOTClosureDebugBlock(const QoreProgramL
     StatementBlock* rv = b.release();
     registerStatement(pgm, rv, false);
     return rv;
+}
+
+void qore_program_private::addAOTDebugStatement(const QoreProgramLocation* loc) {
+    std::unique_ptr<StatementBlock> b(new StatementBlock(this, loc));
+    StatementBlock* stmt = b.get();
+    {
+        // fork() waits for the change (see recordLock())
+        std::lock_guard<std::mutex> rl(threadContainerLock());
+        aot_debug_statements.push_back(std::move(b));
+    }
+    registerStatement(pgm, stmt, true);
 }
 
 void qore_program_private::registerStatement(QoreProgram *pgm, AbstractStatement *statement, bool addToIndex) {
@@ -8274,10 +8296,16 @@ void qore_program_private::clearThreadData(ExceptionSink* xsink) {
 }
 
 void qore_program_private::freeFamilyThreadData(bool final, ExceptionSink* xsink) {
-    while (true) {
+    // each pass frees the data that the threads had when it started; the data saved meanwhile is freed by the next one
+    // (qore#9751)
+    QoreReleaseBoundScope bound_scope;
+    for (bool first = true; ; first = false) {
         std::vector<ThreadProgramData*> threads;
         {
             AutoLocker al(tld_lock);
+            if (!first && !tld_registry.empty()) {
+                bound_scope.nextPass();
+            }
             if (tld_registry.empty()) {
                 if (final && !tld_final) {
                     tld_final = true;

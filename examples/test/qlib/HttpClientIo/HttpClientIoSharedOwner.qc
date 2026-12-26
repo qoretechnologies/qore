@@ -325,6 +325,7 @@ public class HttpClientIoSharedOwnerBase inherits QUnit::Test {
         SharedOwnerHandler handler();
         list<HttpClientConnectionManager> managers = ();
         list<Relay> relays = ();
+        list<RefusedQuicPort::RefusedUdpPort> udp_guards = ();
         #! the port of the plain listener and of the TLS listener, which also receives HTTP/3
         int http_port;
         int tls_port;
@@ -412,6 +413,7 @@ public class HttpClientIoSharedOwnerBase inherits QUnit::Test {
         handler.stop();
         map $1.stop(), relays;
         map $1.closeAll(), managers;
+        map $1.close(), udp_guards;
         if (server) {
             server.stop();
         }
@@ -776,17 +778,24 @@ public class HttpClientIoSharedOwnerBase inherits QUnit::Test {
         }
     }
 
-    #! A race whose HTTP/3 candidate does not settle: HTTP/3 needs the UDP socket of the port, which never answers
-    private hash<auto> getRace(int target_port, *hash<auto> opts) {
+    #! A race whose HTTP/3 candidate either stays silent (default) or is refused immediately via Version Negotiation
+    #! while holding the UDP port so no other process can take it (qore#9971)
+    private hash<auto> getRace(int target_port, *hash<auto> opts, bool refuse_udp = False) {
         Relay relay;
-        Socket udp;
+        *Socket udp;
+        *RefusedQuicPort::RefusedUdpPort udp_guard;
         # another process can have the UDP port with the number of the TCP port that the relay got
         for (int i = 0; ; ++i) {
             relay = new Relay(target_port);
             relays += relay;
-            udp = new Socket();
             try {
-                udp.bindINET("127.0.0.1", relay.getPort(), False, AF_INET, SOCK_DGRAM);
+                if (refuse_udp) {
+                    udp_guard = new RefusedQuicPort::RefusedUdpPort("127.0.0.1", relay.getPort(), AF_INET);
+                    udp_guards += udp_guard;
+                } else {
+                    udp = new Socket();
+                    udp.bindINET("127.0.0.1", relay.getPort(), False, AF_INET, SOCK_DGRAM);
+                }
                 break;
             } catch (hash<ExceptionInfo> ex) {
                 if (i == 20) {
@@ -798,6 +807,7 @@ public class HttpClientIoSharedOwnerBase inherits QUnit::Test {
             "mgr": getManager("auto", opts),
             "relay": relay,
             "udp": udp,
+            "udp_guard": udp_guard,
             "url": getUrl("auto", relay.getPort()),
         };
     }
@@ -869,7 +879,12 @@ public class HttpClientIoSharedOwnerBase inherits QUnit::Test {
                 {"call": \SharedRequests::request(), "build": True},
                 {"call": \SharedRequests::async(), "build": True})) {
             code call = i.call;
-            hash<auto> race = getRace(tls_port, {"connect_timeout": PolicyConnectMs});
+            # use TimeoutMs so the owner's TCP/TLS handshake below cannot time out under load, and hold the UDP port
+            # with RefusedUdpPort so HTTP/3 settles immediately via Version Negotiation without waiting on a timer
+            # and without releasing the UDP port (qore#9971)
+            hash<auto> race = getRace(tls_port, NOTHING, True);
+            on_exit race.mgr.closeAll();
+            on_exit race.udp_guard.close();
             string path = nextPath("now");
             SandboxManager manager();
             manager.setNetworkDefaultPolicy(False);
@@ -929,8 +944,12 @@ public class HttpClientIoSharedOwnerBase inherits QUnit::Test {
             GatedHttp1Server http1(TimeoutMs);
             on_exit http1.stop();
             http1.open();
-            hash<auto> race = getRace(parse_url(http1.getUrl()).port, {"connect_timeout": PolicyConnectMs});
+            # use the full TimeoutMs so a slow TLS handshake after openGate() cannot time out before HTTP/2 is
+            # refused via ALPN and HTTP/1.1 starts (qore#9971); RefusedUdpPort holds the UDP port continuously and
+            # answers QUIC with Version Negotiation immediately instead of waiting for TimeoutMs or releasing the port
+            hash<auto> race = getRace(parse_url(http1.getUrl()).port, NOTHING, True);
             on_exit race.mgr.closeAll();
+            on_exit race.udp_guard.close();
             race.relay.closeGate();
             on_exit race.relay.openGate();
             string path = nextPath("now");

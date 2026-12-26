@@ -4808,9 +4808,14 @@ int Http2Session::waitForStreamDrain(int32_t stream_id, int timeout_ms) {
     if (lit != stream_send_limits.end()) {
         auto rit = stream_refused_len.find(stream_id);
         size_t refused = rit == stream_refused_len.end() ? 0 : rit->second;
-        return (!pending || pending + refused <= lit->second) ? 0 : 1;
+        if (!pending || pending + refused <= lit->second) {
+            return 0;
+        }
+    } else if (pending <= MAX_STREAM_BUFFER) {
+        return 0;
     }
-    return pending <= MAX_STREAM_BUFFER ? 0 : 1;
+    // the connection of a WebSocket stream ends: nothing waits for its client to take more data
+    return areWebSocketDrainWaitsEnded(stream_id) ? -1 : 1;
 }
 
 int64_t Http2Session::streamTakenBytes(int32_t stream_id) {

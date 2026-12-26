@@ -68,7 +68,7 @@ public class ZohoInvoiceMarkProjectDataProvider inherits ZohoInvoiceDataProvider
         });
 
         #! Response type
-        const ResponseType = new HashDataType("MarkProjectResponse").addQoreFields({
+        const ResponseType = new ZohoInvoiceReplyDataType("MarkProjectResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

@@ -48,6 +48,7 @@ set(LOGGER_CPP_SRC
     src/QoreLoggerAppenderWithLayout.cpp
     src/QoreLoggerAppenderFile.cpp
     src/QoreLogger.cpp
+    src/QoreLoggerMasking.cpp
 )
 
 # we need copy header files to avoid doxygen warning about duplicate files *.cpp
@@ -62,6 +63,7 @@ set(LOGGER_H_SRC
     src/QoreLoggerAppenderFile.h
     src/QoreLoggerInterface.h
     src/QoreLogger.h
+    src/QoreLoggerMasking.h
     src/QC_LoggerLevel.h
     src/QC_LoggerPattern.h
     src/QC_LoggerEvent.h

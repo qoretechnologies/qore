@@ -2780,8 +2780,8 @@
           "message": "Vráti podreťazec"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.desc": {
-          "source": "Returns a substring from a string",
-          "message": "Vráti podreťazec z reťazca"
+          "source": "Returns a substring, or no value if any supplied argument has no value",
+          "message": "Vráti podreťazec alebo žiadnu hodnotu, ak niektorý zo zadaných argumentov nemá hodnotu"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.arg.0.display_name": {
           "source": "String value",

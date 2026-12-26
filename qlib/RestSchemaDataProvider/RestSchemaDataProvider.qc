@@ -356,7 +356,7 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
             *Swagger::PathItemObject pio;
             SwaggerSchema swagger = cast<SwaggerSchema>(schema);
             if (swagger.paths) {
-                pio = swagger.paths.tryMatch(uri_path);
+                pio = swagger.paths.tryMatch(uri_path, name);
             }
             if (pio) {
                 try {
@@ -372,7 +372,7 @@ public class RestSchemaDataProvider inherits RestSchemaDataProviderCommon {
             *OpenApi3::PathItemObject pio;
             OpenApi3Schema openapi3 = cast<OpenApi3Schema>(schema);
             if (openapi3.paths) {
-                pio = openapi3.paths.tryMatch(uri_path);
+                pio = openapi3.paths.tryMatch(uri_path, name);
             }
             if (pio) {
                 try {

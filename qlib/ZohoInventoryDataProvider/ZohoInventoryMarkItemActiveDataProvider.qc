@@ -66,7 +66,7 @@ public class ZohoInventoryMarkItemActiveDataProvider inherits ZohoInventoryDataP
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryMarkItemActiveResponse").addQoreFields({
+        const ResponseType = new ZohoInventoryReplyDataType("ZohoInventoryMarkItemActiveResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

@@ -30,10 +30,10 @@
 # assume local var scope, do not use "$" for vars, members, and method calls
 %modern
 
-%requires(reexport) ConnectionProvider >= 3.1
+%requires(reexport) ConnectionProvider >= 3.27
 
 module TelnetClient {
-    version = "1.9";
+    version = "1.10";
     desc = "allows connections to a Telnet server, to remotely execute commands and read their output";
     author = "Pavol Potancok <ppotancok@gmail.com>";
     url = "http://qore.org";
@@ -67,6 +67,10 @@ module TelnetClient {
     - @ref TelnetOptionCodes "TelnetOptionCodes": telnet protocol option codes and a lookup map
 
     @section telnetclient_relnotes TelnetClient Module Release Notes
+
+    @subsection telnetclient_v1_10 TelnetClient v1.10
+    - target URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection telnetclient_v1_9 TelnetClient v1.9
     - a host that can hold credentials (see @ref Qore::get_masked_host() "get_masked_host()") is masked in the
@@ -414,12 +418,12 @@ public class TelnetClient {
             hash h = parse_url(connect);
             if (h.protocol != "telnet") {
                 throw "INVALID-TARGET", sprintf("URL %y contains invalid scheme %y; expecting \"telnet\"",
-                    get_masked_url(connect), get_masked_url_scheme(h.protocol));
+                    mask_diagnostic_url(connect), get_masked_url_scheme(h.protocol));
             }
             foreach string key in ("username", "password", "path") {
                 if (h{key})
                     # the URL is given without its password
-                    throw "INVALID-TARGET", sprintf("URL %y contains a value for the %s which is not supported, remove this value from the URL and try again", get_masked_url(connect), key);
+                    throw "INVALID-TARGET", sprintf("URL %y contains a value for the %s which is not supported, remove this value from the URL and try again", mask_diagnostic_url(connect), key);
             }
             connect = h.host;
             # if there is no port and the host is not a path for a UNIX domain socket, then add the default telnet port

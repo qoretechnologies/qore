@@ -41,6 +41,15 @@ public hashdecl ConnectClientOptions {
     *hash<auto> ssl;
     #! Maximum message size in bytes (0 = no limit)
     *int max_message_size;
+    #! Maximum cumulative decompressed bytes of compressed frames across a client stream; default \c 0 (no limit)
+    /** Client streams read one message at a time without accumulating messages in memory, so no
+        cumulative limit is enforced by default.  Set to a positive byte count to bound total
+        decompressed bytes over a stream's lifetime.  Uncompressed frames are not counted toward
+        this limit.
+
+        @since Connect 1.14
+    */
+    *int max_decompressed_body_size;
     #! Accept all server certificates without verifying them; default @ref False "False" (qore#9131)
     /** see @ref Connect::ConnectClient "ConnectClient" for the verification of the server
     */
@@ -100,7 +109,7 @@ client.shutdown();
     @code{.py}
 ConnectClientStream stream = client.serverStream("Events", "Subscribe",
     {"topic": "news"});
-while (*auto msg = stream.read()) {
+while (exists (*auto msg = stream.read())) {
     printf("Event: %y\n", msg);
 }
     @endcode
@@ -117,8 +126,15 @@ public class ConnectClient {
         int m_max_message_size;
     }
 
+    private:internal {
+        #! Maximum cumulative decompressed bytes of compressed frames per stream (0 = no limit)
+        int m_max_decompressed_body_size;
+    }
+
     #! Create a Connect client
-    /** @param url base URL (e.g., \c "https://example.com:8080")
+    /** @param url base URL (e.g., \c "https://example.com:8080"); a login in it is sent with every call as HTTP basic
+        authentication, unless the \c metadata option of the call has an \c Authorization field, in any case (since
+        Connect 1.14)
         @param codec serialization codec (default: @ref YamlConnectCodec)
         @param opts connection options
         @note The client creates its @ref HttpClientIo::HttpClientConnectionManager "connection manager" when it is
@@ -137,6 +153,7 @@ public class ConnectClient {
         }
         m_codec = codec;
         m_max_message_size = opts.max_message_size ?? CONNECT_DEFAULT_MAX_MESSAGE_SIZE;
+        m_max_decompressed_body_size = opts.max_decompressed_body_size ?? 0;
 
         hash<HttpClientIo::HttpClientConnectionManagerOptions> mgr_opts();
         # the TLS options of the ssl option, which were ignored (qore#9124)
@@ -247,8 +264,8 @@ public class ConnectClient {
         binary payload = m_codec.serialize(request);
 
         # Build headers
-        hash<string, string> headers = ConnectHelper::buildUnaryRequestHeaders(m_codec.name(),
-            opts);
+        hash<auto> headers = addLogin(ConnectHelper::buildUnaryRequestHeaders(m_codec.name(),
+            opts));
 
         # Make request
         string path = "/" + service + "/" + method;
@@ -338,8 +355,8 @@ public class ConnectClient {
         binary framed = ConnectHelper::frameMessage(encoded, flags);
 
         # Build streaming headers
-        hash<string, string> headers = ConnectHelper::buildStreamRequestHeaders(
-            m_codec.name(), opts);
+        hash<auto> headers = addLogin(ConnectHelper::buildStreamRequestHeaders(
+            m_codec.name(), opts));
 
         # Start streaming
         string path = "/" + service + "/" + method;
@@ -350,7 +367,7 @@ public class ConnectClient {
 
         # Writes are done; recv_encoding is the same encoding we advertised
         return new ConnectClientStream(stream, m_codec, True, m_max_message_size,
-            NOTHING, opts.encoding);
+            NOTHING, opts.encoding, m_max_decompressed_body_size);
     }
 
     #! Client streaming: stream of requests, single response
@@ -363,8 +380,8 @@ public class ConnectClient {
     ConnectClientStream clientStream(string service, string method,
             *hash<ConnectCallOptions> opts) {
         # Build streaming headers
-        hash<string, string> headers = ConnectHelper::buildStreamRequestHeaders(
-            m_codec.name(), opts);
+        hash<auto> headers = addLogin(ConnectHelper::buildStreamRequestHeaders(
+            m_codec.name(), opts));
 
         # Start streaming with the request body stream open (no request body yet); messages are sent with
         # ConnectClientStream::write(), and ConnectClientStream::writesDone() ends the request
@@ -374,7 +391,27 @@ public class ConnectClient {
         stream.startStreaming("POST", path, headers, True);
 
         return new ConnectClientStream(stream, m_codec, False, m_max_message_size,
-            opts.encoding, opts.encoding);
+            opts.encoding, opts.encoding, m_max_decompressed_body_size);
+    }
+
+    #! Set the maximum cumulative decompressed bytes of compressed frames per stream
+    /** Uncompressed frames are not counted toward this limit.
+
+        @param size maximum cumulative decompressed bytes; 0 means no limit (the default for client streams)
+
+        @since Connect 1.14
+    */
+    setMaxDecompressedBodySize(int size) {
+        m_max_decompressed_body_size = size;
+    }
+
+    #! Get the maximum cumulative decompressed bytes of compressed frames per stream
+    /** @return the limit in bytes; 0 means no limit
+
+        @since Connect 1.14
+    */
+    int getMaxDecompressedBodySize() {
+        return m_max_decompressed_body_size;
     }
 
     #! Bidirectional streaming: stream of requests and responses
@@ -416,8 +453,8 @@ client.sendDatagram("Telemetry", "Report", {"cpu": 42.5, "mem": 1024});
     nothing sendDatagram(string service, string method, auto message,
             *hash<ConnectCallOptions> opts) {
         # Build headers for datagram channel setup
-        hash<string, string> headers = ConnectHelper::buildDatagramRequestHeaders(
-            m_codec.name(), opts);
+        hash<auto> headers = addLogin(ConnectHelper::buildDatagramRequestHeaders(
+            m_codec.name(), opts));
 
         # Acquire a stream and establish the datagram anchor
         string path = "/" + service + "/" + method;
@@ -500,8 +537,8 @@ if (exists reply) {
     ConnectDatagramStream datagramBidi(string service, string method,
             *hash<ConnectCallOptions> opts) {
         # Build headers for datagram channel setup
-        hash<string, string> headers = ConnectHelper::buildDatagramRequestHeaders(
-            m_codec.name(), opts);
+        hash<auto> headers = addLogin(ConnectHelper::buildDatagramRequestHeaders(
+            m_codec.name(), opts));
 
         # Acquire a stream and establish the datagram anchor
         string path = "/" + service + "/" + method;
@@ -539,6 +576,11 @@ if (exists reply) {
                 rethrow;
             }
         }
+    }
+
+    #! Returns the headers of a call with the login of the URL, if any (qore#9841)
+    private hash<auto> addLogin(hash<string, string> headers) {
+        return HttpClientIo::HttpClientConnectionManager::addUrlLogin(m_url, headers);
     }
 
     #! Ensure the HTTP connection is ready for streaming

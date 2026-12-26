@@ -386,6 +386,31 @@ sub at_once() {
     }));
 }
 
+#! a longer function with a foreach, called twice
+sub long_function() {
+    out("long function", in_thread(string sub () {
+        int x = 3;
+        code f = string sub () {
+            try {
+                x = x * 3 + x % 7 + x * 5 + x % 11 + x * 13 + x % 17 + x * 19 + x % 23 + x * 29 + x % 31 + x * 37;
+                x = x % 41 + x * 3 + x % 43 + x * 5 + x % 47 + x * 7 + x % 53 + x * 11 + x % 59 + x * 13 + x % 61;
+                x = x % 67 + x * 3 + x % 71 + x * 5 + x % 73 + x * 7 + x % 79 + x * 11 + x % 83 + x * 13 + x % 89;
+                foreach int i in ((1, 2, 3)) {
+                    x += i;
+                }
+                return "none";
+            } catch (hash<ExceptionInfo> ex) {
+                return describe(ex);
+            }
+        };
+        CancellationScope s();
+        s.cancel("long");
+        string r = f();
+        s.release();
+        return r + "," + f();
+    }));
+}
+
 #! the deadline as the watchdog fires it; the first request wins
 sub deadline_fire() {
     if (!Counted) {
@@ -1093,6 +1118,7 @@ sub fork_tid_release() {
 basic();
 generic();
 at_once();
+long_function();
 deadline_fire();
 real_deadline();
 overlaps();

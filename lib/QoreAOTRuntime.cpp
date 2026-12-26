@@ -299,6 +299,33 @@ static bool aotLocalTypeMatches(const LocalVar* lv, const char* type_path,
             || QoreTypeInfo::isOutputIdentical(lv->getTypeInfoForLValue(), resolved_ti));
 }
 
+//! the error of code with a type that could not be made within the stack
+static constexpr const char* AOT_TYPE_STACK_ERROR = "there is not enough stack left in this thread for the types of "
+    "the code";
+
+//! releases \a ir and sets the error if a type could not be made within the stack since \a refusals was read
+/** The next call makes it again; the code would keep a type that accepts no value otherwise
+*/
+static void qore_aot_check_stack_refusals(std::unique_ptr<QoreIRFunction>& ir, unsigned refusals, std::string& error) {
+    if (ir && refusals != qore_get_type_stack_refusals()) {
+        ir.reset();
+        error = AOT_TYPE_STACK_ERROR;
+    }
+}
+
+#ifdef DEBUG
+//! Test hook: true for the function whose context is treated as if a type of it could not be made within the stack
+/** Set with \c QORE_AOT_TEST_REFUSE_CONTEXT; \c "_toplevel" names the top-level code
+*/
+static bool aotTestRefuseContext(const char* name) {
+    static constinit QoreLazyValue<QoreEnvironmentValue> name_setting([]() -> QoreEnvironmentValue {
+        return QoreEnvironmentValue("QORE_AOT_TEST_REFUSE_CONTEXT");
+    });
+    const char* refused = name_setting.get().c_str();
+    return refused && *refused && name && !strcmp(refused, name);
+}
+#endif
+
 static bool isGenericAOTTypePath(const std::string& path) {
     std::string npath = normalizeAOTTypePathForMatch(path.c_str());
     return npath.empty() || npath == "auto" || npath == "*auto" || npath == "any" || npath == "*any";
@@ -2147,6 +2174,21 @@ static uint64_t resolveCastExprSlot(AOTExprKind kind, const char* ref1, bool or_
                 auto* node = new QoreClassCastOperatorNode(&loc_builtin, nullptr, QoreValue(), or_nothing);
                 return toBitsNB(QoreValue(node));
             }
+            std::string type_path;
+            ref1 = qore_aot_split_class_cast(ref1, type_path);
+            const QoreTypeInfo* cast_type = nullptr;
+            if (!type_path.empty()) {
+                std::string type_error;
+                QoreAOTTypeResolver type_resolver(pgm);
+                // a type parameter of the code's function is resolved as that function's (qore#6261)
+                cast_type = type_resolver.resolveForSignature(type_path.c_str(), type_error,
+                    qore_aot_get_type_param_owner());
+                if (!cast_type) {
+                    printd(0, "AOT v2: cannot resolve type '%s' for class cast: %s\n", type_path.c_str(),
+                        type_error.c_str());
+                    return 0;
+                }
+            }
             const QoreClass* qc = qore_aot_resolve_class_ref(pgm, ref1, false);
             if (!qc) {
                 std::string class_desc = describeAOTClassRef(ref1);
@@ -2154,7 +2196,7 @@ static uint64_t resolveCastExprSlot(AOTExprKind kind, const char* ref1, bool or_
                     class_desc.c_str());
                 return 0;
             }
-            auto* node = new QoreClassCastOperatorNode(&loc_builtin, qc, QoreValue(), or_nothing);
+            auto* node = new QoreClassCastOperatorNode(&loc_builtin, qc, QoreValue(), or_nothing, cast_type);
             return toBitsNB(QoreValue(node));
         }
         case AOTExprKind::CAST_ENUM: {
@@ -3692,7 +3734,11 @@ std::unique_ptr<QoreIRFunction> QoreAOTContext::materializeDebugIR(
 
     const uint8_t* debug_ir_start = section_data + debug_ir_offset;
     const uint8_t* debug_ir_end = debug_ir_start + debug_ir_size;
-    return deserializeDebugIRForContext(reader, debug_ir_start, debug_ir_end, this, name, error);
+    const unsigned refusals = qore_get_type_stack_refusals();
+    std::unique_ptr<QoreIRFunction> rv = deserializeDebugIRForContext(reader, debug_ir_start, debug_ir_end, this,
+        name, error);
+    qore_aot_check_stack_refusals(rv, refusals, error);
+    return rv;
 }
 
 struct AOTClosureRuntimeBinding {
@@ -3763,6 +3809,7 @@ static QoreAOTContext* buildContextFromSlotMap(
     QoreAOTTypeParamOwnerHelper type_param_owner_helper(uvb ? uvb->getUserSignature()->getTypeParamOwner() : nullptr);
     // The slot-map roots are reconstructed here, outside the scopes used to read their nested expressions.
     LexicalParsePolicyHelper semantic_scope{LexicalSemanticPolicy()};
+    const unsigned type_refusals = qore_get_type_stack_refusals();
     const uint8_t* entry_payload_start = ptr;
     // the first expression slot whose expression could not be read, with the cause (qore#6121)
     std::string slot_read_error;
@@ -7421,6 +7468,17 @@ static QoreAOTContext* buildContextFromSlotMap(
         return nullptr;
     }
 
+    // the context would keep a type that accepts no value; no type is made after this
+    bool types_refused = type_refusals != qore_get_type_stack_refusals();
+#ifdef DEBUG
+    types_refused = types_refused || aotTestRefuseContext(name);
+#endif
+    if (types_refused) {
+        setBuildError(AOT_TYPE_STACK_ERROR);
+        ctx_owner.reset();
+        return nullptr;
+    }
+
     // the statement location table follows, read only if there's data remaining in the entry; before
     // QORE_AOT_NO_LOCATION_TABLE_VERSION, a location table that nothing reads any more precedes it and is skipped
     const uint8_t* loc_boundary = entry_end ? entry_end : end;
@@ -7496,9 +7554,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                     continue;
                 }
                 const QoreProgramLocation* loc = pp->getRuntimeLocation(tmp, start_line, end_line);
-                StatementBlock* stmt = new StatementBlock(pp, loc);
-                qore_program_private::registerStatement(pgm, stmt, true);
-                ctx->owned_debug_statements.push_back(stmt);
+                pp->addAOTDebugStatement(loc);
             }
         } else {
             ptr += num_stmt_locs * entry_size;
@@ -8000,6 +8056,7 @@ static const std::vector<QoreIROpcode>* qore_aot_ir_handle_definers(QoreIROpcode
     switch (opcode) {
         case QoreIROpcode::IteratorNext:
         case QoreIROpcode::IteratorNextSelectors:
+        case QoreIROpcode::IteratorElementType:
         case QoreIROpcode::IteratorRelease:
             return &iterators;
         case QoreIROpcode::SelectorIteratorPending:
@@ -9184,6 +9241,7 @@ std::unique_ptr<QoreIRFunction> qore_aot_materialize_lazy_closure_ir(
     const uint8_t* end = ptr + lazy_ir.ir_size;
     LocalVar** parent_locals = lazy_ir.parent_locals.empty()
         ? nullptr : const_cast<LocalVar**>(lazy_ir.parent_locals.data());
+    const unsigned refusals = qore_get_type_stack_refusals();
     // The IR is built on the closure's first call, which can come from any code the closure was passed to; the
     // variants resolved while building it are checked against the closure's own parse options, as the parser checks
     // them for the same source, never against those of the caller (#5556)
@@ -9195,6 +9253,7 @@ std::unique_ptr<QoreIRFunction> qore_aot_materialize_lazy_closure_ir(
         // IR is bounded by the closure's code (issue #5641)
         &closure_locals, false, &lazy_ir.body_locals, lazy_ir.local_owner_pgm,
         false, nullptr);
+    qore_aot_check_stack_refusals(ir, refusals, error);
     if (!ir) {
         return nullptr;
     }
@@ -9756,6 +9815,7 @@ static void registerAOTFunctionsFromSlotMaps(
             return;
         }
         const uint8_t* entry_end = ptr + entry_size;
+        const unsigned refusals = qore_get_type_stack_refusals();
 
         // Peek at function name (comes after size prefix)
         const char* func_name = reader.readStringRef(ptr);
@@ -10232,6 +10292,15 @@ static void registerAOTFunctionsFromSlotMaps(
                 ptr = entry_end;
                 continue;
             }
+        }
+
+        // the variant was looked for with a type that could not be made: another variant may have been found, or none
+        if (refusals != qore_get_type_stack_refusals()) {
+            if (registration_errors) {
+                registration_errors->push_back(std::string("there is not enough stack left in this thread for the "
+                    "types of the signature of '") + func_name + "'");
+            }
+            return;
         }
 
         // If the variant already has a cached AOT context (e.g., registered during
@@ -12937,8 +13006,10 @@ static int qore_aot_run_program(
                                     ++registered;
                                     toplevel_registered = true;
                                     printd(2, "AOT v3: registered _toplevel from slot map\n");
-                                } else if (!build_error.empty()) {
-                                    registration_errors.push_back(std::move(build_error));
+                                } else {
+                                    registration_errors.push_back(build_error.empty()
+                                        ? std::string("the context of the top-level code could not be built")
+                                        : std::move(build_error));
                                 }
                                 break;
                             }
@@ -12947,6 +13018,17 @@ static int qore_aot_run_program(
                         }
                     }
                 }
+            }
+
+            // the closures of a top-level context that was not built are gone, and native_closure_bindings still names
+            // them
+            if (!registration_errors.empty()) {
+                std::string msg = makeAOTRegistrationFailureMessage(label, registered, num_functions,
+                    &func_map, &registration_errors);
+                xsink.raiseException("AOT-ERROR", "%s", msg.c_str());
+                xsink.handleExceptions();
+                rc = 2;
+                break;
             }
 
             // Use slot maps from the binary metadata to build contexts
@@ -13049,8 +13131,10 @@ static int qore_aot_run_program(
                                     ++registered;
                                     toplevel_registered = true;
                                     printd(2, "AOT v3: registered _toplevel from slot map\n");
-                                } else if (!build_error.empty()) {
-                                    registration_errors.push_back(std::move(build_error));
+                                } else {
+                                    registration_errors.push_back(build_error.empty()
+                                        ? std::string("the context of the top-level code could not be built")
+                                        : std::move(build_error));
                                 }
                                 break;
                             } else {
@@ -13070,7 +13154,7 @@ static int qore_aot_run_program(
 
             printd(2, "AOT v3: registered %d/%d pre-compiled functions\n", registered, num_functions);
 
-            if (registered < num_functions) {
+            if (registered < num_functions || !registration_errors.empty()) {
                 std::string msg = makeAOTRegistrationFailureMessage(label, registered, num_functions,
                     &func_map, &registration_errors);
                 xsink.raiseException("AOT-ERROR", "%s", msg.c_str());
@@ -14514,6 +14598,25 @@ static void aotFindInitConstantEntries(const AOTInitFuncDescriptor& desc, QorePr
     shadow_ce = find_ns_constant(shadow_pp);
 }
 
+//! Converts the result of a constant init function to the declared type of the constant
+/** Called in the context that the init function runs in, as the conversion is a part of the initialization: an error in
+    it is handled as one of the init function.
+
+    @param raw_result the bits of the value; those of NOTHING if an exception was raised
+*/
+static void aotConvertConstantInitResult(const AOTInitFuncDescriptor& desc, uint64_t& raw_result, QoreProgram* pgm,
+        QoreProgram* shadow_pgm, ExceptionSink* xsink) {
+    ConstantEntry* target_ce = nullptr;
+    ConstantEntry* shadow_ce = nullptr;
+    aotFindInitConstantEntries(desc, pgm, shadow_pgm, target_ce, shadow_ce);
+    if (const ConstantEntry* ce = shadow_ce ? shadow_ce : target_ce) {
+        QoreValue value;
+        memcpy(&value, &raw_result, sizeof(uint64_t));
+        ce->convertRuntimeValue(value, xsink);
+        memcpy(&raw_result, &value, sizeof(uint64_t));
+    }
+}
+
 //! Stores the result of a constant init function in the target and shadow ConstantEntry
 /** Shared by the module-load init loop and by lazy initialization from the first read of a
     still-pending constant, so both paths apply identical store, shadow, and ownership rules.
@@ -14544,14 +14647,14 @@ static int aotStoreConstantInitResult(const AOTInitFuncDescriptor& desc, QoreVal
     // refSelf() each time because setRuntimeValue takes ownership.
     if (target_ce && (!target_ce->hasValue() || target_ce->aot_shell_pending)) {
         target_ce->setRuntimeValue(result.refSelf(), &xsink);
-        if (remember) {
+        if (remember && target_ce->hasValue()) {
             remember(target_ce);
         }
     }
     if (write_shadow && shadow_ce && shadow_ce != target_ce
             && (!shadow_ce->hasValue() || shadow_ce->aot_shell_pending)) {
         shadow_ce->setRuntimeValue(result.refSelf(), &xsink);
-        if (remember) {
+        if (remember && shadow_ce->hasValue()) {
             remember(shadow_ce);
         }
     }
@@ -14590,8 +14693,9 @@ struct AOTPendingConstantInit {
     /** A module Program lives for the process, so a record can name it and adopt its value.  A script Program
         cannot be named: `qore_aot_script_register()` is a host API that may be given a Program the host later
         destroys, and the record outlives this call.  A script record therefore keeps no Program pointer at all —
-        the first read already runs in the Program that owns the entry, which is the only Program its initializer
-        may touch — and its retained context is owned by that Program (see AotScriptPendingConstantState).
+        the constant has the ID of the Program that owns it, which is the only Program its initializer may touch
+        (ConstantInitProgramHelper) — and its retained context is owned by that Program (see
+        AotScriptPendingConstantState).
     */
     QoreProgram* pgm = nullptr;
     //! the module's own Program, or nullptr for a script load; see @ref pgm
@@ -14679,6 +14783,10 @@ static AOTPendingConstantInit* aotRegisterPendingConstantInit(std::unique_ptr<AO
     }
     if (target_ce) {
         target_ce->aot_pending_init = raw;
+        if (!raw->pgm) {
+            // the Program that a script is loaded into declares its constants
+            target_ce->declaring_pgm_id = lookup_pgm->getProgramId();
+        }
     }
     if (shadow_ce && shadow_ce != target_ce) {
         shadow_ce->aot_pending_init = raw;
@@ -14968,8 +15076,8 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
             rec->mod_name.c_str(), rec->desc.ns_path.c_str(), rec->desc.item_name.c_str());
     }
 
-    // A script record names no Program (see AOTPendingConstantInit::pgm): the read that got here already runs in
-    // the Program that owns the entry, which is the only Program the initializer may touch.
+    // A script record names no Program (see AOTPendingConstantInit::pgm): the initializer runs in the Program that the
+    // script was loaded into, also if a child Program that inherited the constant reads it first
     auto* eager_programs = aotEagerConstantInitPrograms_tls::getIfExists();
     QoreProgram* eager_init_pgm = nullptr;
     if (eager_programs) {
@@ -14979,6 +15087,10 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
         }
     }
     bool eager_init = eager_init_pgm != nullptr;
+    ConstantInitProgramHelper declaring_pgm(xsink);
+    if (!eager_init && !rec->pgm && declaring_pgm.enter(*ce, true)) {
+        return -1;
+    }
     QoreProgram* init_pgm = eager_init ? eager_init_pgm : (rec->pgm ? rec->pgm : ::getProgram());
     if (!init_pgm) {
         return 0;
@@ -15041,6 +15153,9 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
                 parse_ctx.reset(new QoreParseClassHelper(nullptr, ns));
             }
         }
+        // the private access of the class that declares the constant, and none outside a class, also for the reads that
+        // take the class from the RuntimeConfig, as in ConstantEntry::parseCommitRuntimeInit()
+        ClassOnlySubstitutionHelper class_helper(parse_ctx ? runtime_get_class() : nullptr);
 
         const char* old_name = set_module_context_name(rec->mod_name.empty() ? nullptr : rec->mod_name.c_str());
         const char* old_path = set_module_context_path(rec->mod_path.empty() ? nullptr : rec->mod_path.c_str());
@@ -15055,6 +15170,9 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
         } catch (const std::bad_alloc&) {
             // native frames were left without their cleanup: the process ends (qore#7466)
             qore_native_allocation_failure();
+        }
+        if (!init_xsink) {
+            aotConvertConstantInitResult(rec->desc, raw_result, init_pgm, rec->shadow_pgm, &init_xsink);
         }
         set_module_context_path(old_path);
         set_module_context_name(old_name);
@@ -15075,7 +15193,9 @@ int qore_aot_run_pending_constant_init(ConstantEntry* ce, ExceptionSink* xsink) 
     // name (the same AOT module imported into several Programs each get their own entry).
     if (!ce->hasValue() || ce->aot_shell_pending) {
         ce->setRuntimeValue(result.refSelf(), &store_xsink);
-        initialized.push_back(ce);
+        if (ce->hasValue()) {
+            initialized.push_back(ce);
+        }
     }
     // then the module's own entry, so compiled module code resolving against the shadow Program sees it too; a
     // script record names no Program, and the entry read above is the only one there is
@@ -15534,6 +15654,14 @@ static int executeInitFunctions(
                 }
             }
             std::unique_ptr<QoreParseClassHelper> parse_ctx_helper = make_parse_context(desc, init_ctx_helper != nullptr);
+            // the initializer of a constant has the private access of the class that declares it, and none outside a
+            // class, also for the reads that take the class from the RuntimeConfig, as in
+            // ConstantEntry::parseCommitRuntimeInit(); not that of the code that loads the module
+            std::optional<ClassOnlySubstitutionHelper> class_helper;
+            if (desc.target_type == AOTCompiledInitFunc::NS_CONSTANT
+                    || desc.target_type == AOTCompiledInitFunc::CLASS_CONSTANT) {
+                class_helper.emplace(parse_ctx_helper ? runtime_get_class() : nullptr);
+            }
             const char* init_mod_name = is_module_init && !desc.ns_path.empty()
                 ? desc.ns_path.c_str() : mod_name;
             const char* init_mod_path = is_module_init && !desc.item_name.empty()
@@ -15590,6 +15718,10 @@ static int executeInitFunctions(
                 } catch (const std::bad_alloc&) {
                     // native frames were left without their cleanup: the process ends (qore#7466)
                     qore_native_allocation_failure();
+                }
+                if (!xsink && (desc.target_type == AOTCompiledInitFunc::NS_CONSTANT
+                        || desc.target_type == AOTCompiledInitFunc::CLASS_CONSTANT)) {
+                    aotConvertConstantInitResult(desc, raw_result, pgm, shadow_pgm, &xsink);
                 }
             }
         }  // end shadow-context scope (init_ctx_helper destroyed here)
@@ -15658,6 +15790,16 @@ static int executeInitFunctions(
         QoreValue result;
         memcpy(&result, &raw_result, sizeof(uint64_t));
 
+        auto record_store_error = [&]() {
+            QoreValue err_val = xsink.getExceptionErr();
+            QoreValue desc_val = xsink.getExceptionDesc();
+            QoreStringValueHelper err_str(err_val);
+            QoreStringValueHelper desc_str(desc_val);
+            last_error[di] = err_val.getType() == NT_STRING ? err_str->c_str() : "?";
+            last_desc[di] = desc_val.getType() == NT_STRING ? desc_str->c_str() : "?";
+            last_error_pending[di] = qore_is_deferred_runtime_init_exception(&xsink);
+        };
+
         // Store the result in the target constant or static var
         switch (desc.target_type) {
             case AOTCompiledInitFunc::NS_CONSTANT:
@@ -15671,6 +15813,15 @@ static int executeInitFunctions(
                         remember_initialized_constant, xsink)) {
                     result.discard(&xsink);
                     ++failed;
+                    break;
+                }
+                if (xsink) {
+                    // not stored: it stays pending, and its first read tries again and raises the error
+                    record_store_error();
+                    xsink.clear();
+                    result.discard(&xsink);
+                    desc_done[di] = false;
+                    --this_round_executed;
                     break;
                 }
                 result.discard(&xsink);
@@ -15760,13 +15911,7 @@ static int executeInitFunctions(
                     // error is recorded like the call path above, so that the sink does not report it again when
                     // it is destroyed
                     if (xsink.isException()) {
-                        QoreValue err_val = xsink.getExceptionErr();
-                        QoreValue desc_val = xsink.getExceptionDesc();
-                        QoreStringValueHelper err_str(err_val);
-                        QoreStringValueHelper desc_str(desc_val);
-                        last_error[di] = err_val.getType() == NT_STRING ? err_str->c_str() : "?";
-                        last_desc[di] = desc_val.getType() == NT_STRING ? desc_str->c_str() : "?";
-                        last_error_pending[di] = qore_is_deferred_runtime_init_exception(&xsink);
+                        record_store_error();
                         if (failure_sink && !*failure_sink && run_module_init) {
                             failure_sink->raiseException(last_error[di].c_str(), "%s", last_desc[di].c_str());
                         }

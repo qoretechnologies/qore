@@ -506,6 +506,14 @@ static QoreValue f_dbg_rt_box_unsafe(const QoreListNode* params, RuntimeConfig& 
     return QoreTypeInfo::isUnsafeReceiver(ti);
 }
 
+#ifdef DEBUG
+//! the next union type that is made lies at an address whose low 16 bits are 0 (True), or no more (False); returns the
+//! number of types that were still to be placed so: 0 if the last one asked for was made
+static QoreValue f_dbg_place_union_type(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_place_union_types.exchange(HARD_QORE_VALUE_BOOL(params, 0) ? 1 : 0);
+}
+#endif
+
 //! Returns True if a marking event of the current Program's root namespace did not complete (qore#7540)
 static QoreValue f_dbg_runtime_refresh_pending(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     RootQoreNamespace* root = getProgram()->getRootNS();
@@ -47524,10 +47532,11 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         uint32_t dep_msg_ref = a_cf.ref("use replacement");
         UT_ASSERT(c, a_cf.finish(), "AOT closure flags: v57 craft image opens");
 
-        // the headers of the batches before the format floor are refused: v56 (AOT5) and v57 (AOT6, whose closure
-        // records have no implicit-arguments bit, qore#8613)
-        for (uint16_t old_version : {QORE_AOT_BATCH_AOT5_VERSION, QORE_AOT_BATCH_AOT6_VERSION}) {
-            static_assert(QORE_AOT_BATCH_AOT6_VERSION < QORE_AOT_BINARY_MIN_VERSION,
+        // the headers of the batches before the format floor are refused: v56 (AOT5), v57 (AOT6, whose closure
+        // records have no implicit-arguments bit, qore#8613) and v58 (AOT7)
+        for (uint16_t old_version : {QORE_AOT_BATCH_AOT5_VERSION, QORE_AOT_BATCH_AOT6_VERSION,
+                QORE_AOT_BATCH_AOT7_VERSION}) {
+            static_assert(QORE_AOT_BATCH_AOT7_VERSION < QORE_AOT_BINARY_MIN_VERSION,
                 "the old versions of the case are below the format floor");
             QoreAOTBinaryWriter w_old;
             uint32_t sec_old = w_old.beginSection(QoreAOTSectionType::TYPEDEFS);
@@ -49643,7 +49652,7 @@ static void ut_quic_send_batch_paths(UnitTestCounters& c) {
     int calls = 0;
     int fail_call = 0;
     int fail_error = 0;
-    qore_quic_test_set_send_hook([sfd, &calls, &fail_call, &fail_error] (int fd) -> int {
+    qore_quic_test_set_send_hook([sfd, &calls, &fail_call, &fail_error] (int fd, const struct sockaddr*) -> int {
         return fd == sfd && ++calls == fail_call ? fail_error : 0;
     });
     auto fail_at = [&calls, &fail_call, &fail_error](int call, int err) {
@@ -49860,7 +49869,7 @@ static void ut_quic_send_batch_take_back(UnitTestCounters& c) {
     int fail_call = 0;
     // called when the send fails, before sendQuicPacketsBatch() returns
     std::function<void()> on_fail;
-    qore_quic_test_set_send_hook([sfd, &calls, &fail_call, &on_fail] (int fd) -> int {
+    qore_quic_test_set_send_hook([sfd, &calls, &fail_call, &on_fail] (int fd, const struct sockaddr*) -> int {
         if (fd != sfd || ++calls != fail_call) {
             return 0;
         }
@@ -50024,7 +50033,7 @@ static void ut_quic_send_keeping_unsent(UnitTestCounters& c) {
     int calls = 0;
     std::set<int> fail;
     int fail_error = ENOBUFS;
-    qore_quic_test_set_send_hook([sfd, &calls, &fail, &fail_error] (int fd) -> int {
+    qore_quic_test_set_send_hook([sfd, &calls, &fail, &fail_error] (int fd, const struct sockaddr*) -> int {
         if (fd != sfd) {
             return 0;
         }
@@ -60735,6 +60744,8 @@ struct DbgQuicFailSends {
     std::set<int64_t> fail;
     //! the error that they fail with
     int err = 0;
+    //! the port of the address whose datagrams all fail, or 0 (dbg_quic_fail_sends_to())
+    int to_port = 0;
     //! the datagrams counted
     int64_t seen = 0;
     //! the datagrams that failed
@@ -60802,7 +60813,7 @@ static QoreValue f_dbg_quic_fail_sends(const QoreListNode* params, RuntimeConfig
         dbg_quic_fail_sends_state.fail = std::move(fail);
         dbg_quic_fail_sends_state.err = static_cast<int>(err);
     }
-    qore_quic_test_set_send_hook([] (int fd) -> int {
+    qore_quic_test_set_send_hook([] (int fd, const struct sockaddr*) -> int {
         std::lock_guard<std::mutex> g(dbg_quic_fail_sends_m);
         DbgQuicFailSends& st = dbg_quic_fail_sends_state;
         if (!st.port || (st.flush_only && !qore_quic_test_flush_sending())
@@ -60818,9 +60829,61 @@ static QoreValue f_dbg_quic_fail_sends(const QoreListNode* params, RuntimeConfig
     return QoreValue();
 }
 
-//! ends dbg_quic_fail_sends(); returns a hash with the datagrams counted (\c datagrams) and failed (\c failed)
+//! makes every QUIC datagram that is sent to an address with the given port fail, until dbg_quic_fail_sends_end()
+/** The datagrams that a server sends to one client, given its port; those to other addresses are sent, and are not
+    counted.  The last parameter divides the time after which the server ends the session (see
+    qore_quic_test_set_send_limit_divisor())
+*/
+static QoreValue f_dbg_quic_fail_sends_to(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    int64_t port = get_param_value(params, 0).getAsBigInt();
+    int64_t err = get_param_value(params, 1).getAsBigInt();
+    int64_t divisor = get_param_value(params, 2).getAsBigInt();
+    if (port <= 0 || port > 65535 || err <= 0 || divisor <= 0 || divisor > 1000) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_quic_fail_sends_to(): invalid port %lld, error %lld or "
+            "divisor %lld", (long long)port, (long long)err, (long long)divisor);
+        return QoreValue();
+    }
+    qore_quic_test_set_send_limit_divisor(static_cast<int>(divisor));
+    {
+        std::lock_guard<std::mutex> g(dbg_quic_fail_sends_m);
+        dbg_quic_fail_sends_state = DbgQuicFailSends();
+        dbg_quic_fail_sends_state.to_port = static_cast<int>(port);
+        dbg_quic_fail_sends_state.err = static_cast<int>(err);
+    }
+    qore_quic_test_set_send_hook([] (int, const struct sockaddr* addr) -> int {
+        int to = -1;
+        if (addr && addr->sa_family == AF_INET) {
+            to = ntohs(reinterpret_cast<const struct sockaddr_in*>(addr)->sin_port);
+        } else if (addr && addr->sa_family == AF_INET6) {
+            to = ntohs(reinterpret_cast<const struct sockaddr_in6*>(addr)->sin6_port);
+        }
+        std::lock_guard<std::mutex> g(dbg_quic_fail_sends_m);
+        DbgQuicFailSends& st = dbg_quic_fail_sends_state;
+        if (!st.to_port || to != st.to_port) {
+            return 0;
+        }
+        ++st.seen;
+        ++st.failed;
+        return st.err;
+    });
+    return QoreValue();
+}
+
+//! makes a session or the receive calls of an HTTP/3 server fail; see qore_quic_test_set_server_errors()
+static QoreValue f_dbg_quic_fail_server(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_quic_test_set_server_errors(static_cast<int>(get_param_value(params, 0).getAsBigInt()),
+        static_cast<int>(get_param_value(params, 1).getAsBigInt()),
+        static_cast<int>(get_param_value(params, 2).getAsBigInt()),
+        static_cast<int>(get_param_value(params, 3).getAsBigInt()));
+    return QoreValue();
+}
+
+//! ends dbg_quic_fail_sends() and dbg_quic_fail_sends_to()
+/** Returns a hash with the datagrams counted (\c datagrams) and failed (\c failed)
+*/
 static QoreValue f_dbg_quic_fail_sends_end(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     qore_quic_test_set_send_hook({});
+    qore_quic_test_set_send_limit_divisor(1);
     int64_t seen, failed;
     {
         std::lock_guard<std::mutex> g(dbg_quic_fail_sends_m);
@@ -64416,6 +64479,131 @@ static QoreValue f_dbg_type_owner_batch_failed(const QoreListNode* params, Runti
     return qore_dbg_type_owner_batch_failed();
 }
 
+//! Makes the next checks of the stack for a type in this thread, the given number of them, find that it is used
+/** Returns the number of checks that an earlier call left
+*/
+static QoreValue f_dbg_refuse_type_stack(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_dbg_refuse_type_stack(get_param_value(params, 0).getAsBigInt());
+}
+
+//! Sets if the type of the next captured variable whose type has a type parameter is refused in this thread
+static QoreValue f_dbg_refuse_captured_type(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_refuse_captured_type(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Returns the type that stands for a type beyond the limits, or nullptr if a text with too many levels is accepted
+static const QoreTypeInfo* dbg_get_type_beyond_limit(std::string& text) {
+    text.clear();
+    for (int i = 0; i < 200; ++i) {
+        text += "list<";
+    }
+    text += "int" + std::string(200, '>');
+    // only the text is checked
+    return qore_accept_type_text(text.c_str()) ? nullptr : qore_get_refused_type_of_text();
+}
+
+//! Has two variants, one with a parameter whose type was refused before the call: a call raises TYPE-LIMIT-ERROR
+static QoreValue f_dbg_call_with_refused_variant(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return true;
+}
+
+//! Returns the refused types that accept a value, which none does; an empty list if all types are right
+/** The types are made of the types that stand for a refused type, so that no limit is reached
+*/
+static QoreValue f_dbg_refused_types_that_accept(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stringTypeInfo), xsink);
+    ReferenceHolder<QoreListNode> values(new QoreListNode(autoTypeInfo), xsink);
+    values->push(QoreValue(), xsink);
+    values->push(QoreValue(&Null), xsink);
+    values->push(QoreValue(1), xsink);
+    values->push(QoreValue(1.5), xsink);
+    values->push(QoreValue(true), xsink);
+    values->push(new QoreStringNode("text"), xsink);
+    values->push(new BinaryNode, xsink);
+    values->push(DateTimeNode::makeRelative(0, 0, 1, 0, 0, 0), xsink);
+    values->push(new QoreHashNode(autoTypeInfo), xsink);
+    values->push(new QoreHashNode(bigIntTypeInfo), xsink);
+    values->push(new QoreListNode(autoTypeInfo), xsink);
+    values->push(new QoreListNode(bigIntTypeInfo), xsink);
+    values->push(new QoreHashNode(hashdeclKeyValueInfo->getParameterizedHashDecl(type_vec_t {bigIntTypeInfo}),
+        xsink), xsink);
+
+    const QoreTypeInfo* stack = qore_get_type_beyond_stack();
+    std::string text;
+    const QoreTypeInfo* limit = dbg_get_type_beyond_limit(text);
+    if (!limit || limit == stack) {
+        rv->push(new QoreStringNode("limit"), xsink);
+        return rv.release();
+    }
+    // a text that is refused inside another one, then an unknown name and a type: each text has its own result
+    if (qore_get_type_from_string_intern(("NoSuchTypeName<" + text + ">").c_str())
+            || qore_get_refused_type_of_text() != limit) {
+        rv->push(new QoreStringNode("nested text"), xsink);
+    }
+    if (qore_get_type_from_string_intern("NoSuchTypeName") || qore_get_refused_type_of_text()) {
+        rv->push(new QoreStringNode("unknown text"), xsink);
+    }
+    if (qore_get_type_from_string_intern("list<int>") != qore_get_complex_list_type(bigIntTypeInfo)
+            || qore_get_refused_type_of_text()) {
+        rv->push(new QoreStringNode("text"), xsink);
+    }
+    const std::pair<const char*, const QoreTypeInfo*> refused[] = {
+        {"stack", stack},
+        {"limit", limit},
+    };
+    for (const auto& [name, ti] : refused) {
+        const std::pair<const char*, const QoreTypeInfo*> types[] = {
+            {"type", ti},
+            {"or nothing", qore_get_or_nothing_type(ti)},
+            {"list", qore_get_complex_list_type(ti)},
+            {"list or nothing", qore_get_complex_list_or_nothing_type(ti)},
+            {"list of lists", qore_get_complex_list_type(qore_get_complex_list_type(ti))},
+            {"softlist", qore_get_complex_softlist_type(ti)},
+            {"hash", qore_get_complex_hash_type(ti)},
+            {"hash or nothing", qore_get_complex_hash_or_nothing_type(ti)},
+            {"reference", qore_get_complex_reference_type(ti)},
+            {"code", qore_get_complex_code_type(ti, type_vec_t {bigIntTypeInfo})},
+            {"code with parameter", qore_get_complex_code_type(bigIntTypeInfo, type_vec_t {ti})},
+            {"or nothing of list or nothing", get_or_nothing_type(qore_get_complex_list_or_nothing_type(ti))},
+            {"or nothing of hash or nothing", get_or_nothing_type(qore_get_complex_hash_or_nothing_type(ti))},
+            {"or nothing of reference", get_or_nothing_type(qore_get_complex_reference_type(ti))},
+            {"or nothing of hashdecl or nothing",
+                get_or_nothing_type(hashdeclKeyValueInfo->getTypeInfo(type_vec_t {ti}, true))},
+            {"union", qore_get_union_type(type_vec_t {bigIntTypeInfo, ti})},
+            {"union or nothing", qore_get_union_type(type_vec_t {ti, stringTypeInfo}, true)},
+            {"class", QC_HASHITERATOR->getTypeInfo(type_vec_t {ti})},
+            {"class or nothing", QC_HASHITERATOR->getTypeInfo(type_vec_t {ti}, true)},
+            {"hashdecl", hashdeclKeyValueInfo->getTypeInfo(type_vec_t {ti})},
+            {"hashdecl or nothing", hashdeclKeyValueInfo->getTypeInfo(type_vec_t {ti}, true)},
+        };
+        for (const auto& [form, t] : types) {
+            bool ok = QoreTypeInfo::isRefused(t) && !QoreTypeInfo::acceptsInputUnchecked(t, t)
+                && !QoreTypeInfo::superSetOf(t, t);
+            for (qore_size_t i = 0; ok && i < values->size(); ++i) {
+                const QoreValue v = values->retrieveEntry(i);
+                if (QoreTypeInfo::runtimeAcceptsValue(t, v) != QTI_NOT_EQUAL) {
+                    ok = false;
+                    break;
+                }
+                ExceptionSink sink;
+                ValueHolder val(v.refSelf(), &sink);
+                QoreTypeInfo::acceptAssignment(t, "<value>", *val, &sink);
+                QoreValue err = sink.getExceptionErr();
+                ok = sink && err.getType() == NT_STRING && !strcmp(QoreStringValueHelper(err)->c_str(),
+                    "TYPE-LIMIT-ERROR");
+                sink.clear();
+            }
+            if (!ok) {
+                rv->push(new QoreStringNodeMaker("%s: %s", name, form), xsink);
+            }
+        }
+    }
+    return rv.release();
+}
+
 //! Makes the given allocation of a string's or a list's storage of at least the given size that follows in the current
 //! thread fail with std::bad_alloc; 0 disarms it (qore#7466)
 static QoreValue f_dbg_fail_allocation(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
@@ -67497,6 +67685,10 @@ void init_debug_functions(QoreNamespace& qns) {
     dbg_rt_box->addTypeParameter("T");
     qns.addSystemClass(dbg_rt_box);
     qns.addBuiltinVariant("dbg_rt_box_unsafe", f_dbg_rt_box_unsafe, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo);
+#ifdef DEBUG
+    qns.addBuiltinVariant("dbg_place_union_type", f_dbg_place_union_type, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "place");
+#endif
     qns.addBuiltinVariant("dbg_runtime_refresh_pending", f_dbg_runtime_refresh_pending, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo);
     qns.addBuiltinVariant("dbg_runtime_variant_refreshes", f_dbg_runtime_variant_refreshes, QCF_NO_FLAGS,
@@ -67699,6 +67891,19 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_thread_start", f_dbg_release_thread_start, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_refuse_type_stack", f_dbg_refuse_type_stack, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
+    qns.addBuiltinVariant("dbg_refuse_captured_type", f_dbg_refuse_captured_type, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "refuse");
+    {
+        std::string text;
+        qns.addBuiltinVariant("dbg_call_with_refused_variant", f_dbg_call_with_refused_variant, QCF_NO_FLAGS,
+            QDOM_DEBUG_HOOK, boolTypeInfo, 1, autoTypeInfo, QORE_PARAM_NO_ARG, "value");
+        qns.addBuiltinVariant("dbg_call_with_refused_variant", f_dbg_call_with_refused_variant, QCF_NO_FLAGS,
+            QDOM_DEBUG_HOOK, boolTypeInfo, 1, dbg_get_type_beyond_limit(text), QORE_PARAM_NO_ARG, "value");
+    }
+    qns.addBuiltinVariant("dbg_refused_types_that_accept", f_dbg_refused_types_that_accept, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, qore_get_complex_list_type(stringTypeInfo));
     qns.addBuiltinVariant("dbg_fail_allocation", f_dbg_fail_allocation,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo, QoreValue((int64)0), "min_size");
@@ -69186,6 +69391,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QoreValue(false), "flush_only");
     qns.addBuiltinVariant("dbg_quic_client_stream_calls", f_dbg_quic_client_stream_calls, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, listTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "on");
+    qns.addBuiltinVariant("dbg_quic_fail_sends_to", f_dbg_quic_fail_sends_to, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 3, bigIntTypeInfo, QORE_PARAM_NO_ARG, "port", bigIntTypeInfo, QORE_PARAM_NO_ARG, "err",
+        bigIntTypeInfo, QoreValue(1), "limit_divisor");
+    qns.addBuiltinVariant("dbg_quic_fail_server", f_dbg_quic_fail_server, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "client_port", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        "server_port", bigIntTypeInfo, QORE_PARAM_NO_ARG, "receives", bigIntTypeInfo, QORE_PARAM_NO_ARG, "err");
     qns.addBuiltinVariant("dbg_quic_fail_sends_end", f_dbg_quic_fail_sends_end, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo);
     qns.addBuiltinVariant("dbg_quic_server_session_packets", f_dbg_quic_server_session_packets, QCF_NO_FLAGS,

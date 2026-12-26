@@ -30,11 +30,11 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires(reexport) RestSchemaDataProvider
-%requires(reexport) OpenApi3 >= 1.11
+%requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClient >= 2.32
 %requires RestClientIo >= 1.19
 %requires FileLocationHandler
-%requires Util >= 3.10
+%requires Util >= 3.13
 
 %requires json
 %requires yaml
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -437,6 +437,16 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_5 RestSchemaActions v1.5
+    - @ref RestSchemaActions::RestSchemaImporter::import() "RestSchemaImporter::import()" checks the pruned document
+      before it is written, also with the \c dry_run option: after an error there is no output file, and an existing one
+      stays as it was
+    - a document of a source that is not a local file is refused with \c PERMISSION-DENIED if the pruned document has an
+      external reference, also in a discriminator mapping and also if the \c validate option is @ref False
+    - source and server URLs in importer error messages and reports are masked with
+      @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @section restschemaactionsv1_4 RestSchemaActions v1.4
     - the check of an imported document reads no local files for external references of a source that is not a local

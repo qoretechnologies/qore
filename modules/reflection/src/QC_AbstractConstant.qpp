@@ -266,7 +266,8 @@ Type AbstractConstant::getType() [flags=RET_VALUE_ONLY] {
 auto v = con.getValue();
     @endcode
 
-    @return the value for the constant
+    @return the value for the constant; @ref nothing if its initializer raised an exception, which only reading the
+    constant in code raises again
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the constant has been destroyed
     @throw REFLECTION-ACCESS-ERROR the reflection object belongs to another Program whose values the calling code may not read or write, or the applicable restrictions do not allow the constant or its class (see @ref reflection_caller_privilege)

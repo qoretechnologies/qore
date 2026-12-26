@@ -1,0 +1,140 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires Swagger
+%requires OpenApi3
+%requires AsyncApi
+%requires RestSchemaValidator
+%requires RestSchemaActions
+%requires CdsRestClient
+%requires ConfluenceRestClient
+%requires GitLabRestClient
+%requires QoreRagUtils
+%requires PineconeRestClient
+%requires SalesforceRestClient
+
+%exec-class SchemaAndServiceClientsMaskDiagnosticUrlTest
+
+class SchemaAndServiceClientsMaskDiagnosticUrlTest inherits QUnit::Test {
+    private {
+        const Secret = "SECRET_SCHEMA_9104_VAL";
+        const TokenUser = "TOKEN_SCHEMA_9104";
+        const Jsess = "JSESS_SCHEMA_9104";
+    }
+
+    constructor() : Test("SchemaAndServiceClientsMaskDiagnosticUrlTest", "1.0") {
+        addTestCase("SwaggerLoader::fromUrl masks query, path param, and user token", \testSwagger());
+        addTestCase("OpenApi3Loader::fromUrl masks query, path param, and user token", \testOpenApi3());
+        addTestCase("AsyncApi3Loader::fromUrl masks query, path param, and user token", \testAsyncApi());
+        addTestCase("RestSchemaLoader::fromUrl masks query, path param, and user token", \testRestSchemaValidator());
+        addTestCase("RestSchemaImporter::getReport masks source URL", \testRestSchemaActions());
+        addTestCase("GitLabRestClient hostname error masks query, path param, and user token", \testGitLabRestClient());
+        addTestCase("PineconeVectorStore invalid host masks query, path param, and user token", \testPineconeRestClient());
+        set_return_value(main());
+    }
+
+    private assertNoSecrets(string msg, string label) {
+        assertEq(False, msg.find(Secret) >= 0, label + ": query secret leaked in: " + msg);
+        assertEq(False, msg.find(TokenUser) >= 0, label + ": user-only token leaked in: " + msg);
+        assertEq(False, msg.find(Jsess) >= 0, label + ": path param leaked in: " + msg);
+    }
+
+    testSwagger() {
+        string bad_url = sprintf("badscheme://%s@example.com/swagger.json;jsessionid=%s?api_key=%s",
+            TokenUser, Jsess, Secret);
+        try {
+            SwaggerLoader::fromUrl(bad_url);
+            assertEq(True, False, "expected error from SwaggerLoader::fromUrl");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "SwaggerLoader::fromUrl");
+        }
+    }
+
+    testOpenApi3() {
+        string bad_url = sprintf("badscheme://%s@example.com/openapi.json;jsessionid=%s?api_key=%s",
+            TokenUser, Jsess, Secret);
+        try {
+            OpenApi3Loader::fromUrl(bad_url);
+            assertEq(True, False, "expected error from OpenApi3Loader::fromUrl");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "OpenApi3Loader::fromUrl");
+        }
+    }
+
+    testAsyncApi() {
+        string bad_url = sprintf("badscheme://%s@example.com/asyncapi.json;jsessionid=%s?api_key=%s",
+            TokenUser, Jsess, Secret);
+        try {
+            AsyncApi3Loader::fromUrl(bad_url);
+            assertEq(True, False, "expected error from AsyncApi3Loader::fromUrl");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "AsyncApi3Loader::fromUrl");
+        }
+    }
+
+    testRestSchemaValidator() {
+        string bad_url = sprintf("badscheme://%s@example.com/schema.json;jsessionid=%s?api_key=%s",
+            TokenUser, Jsess, Secret);
+        try {
+            RestSchemaLoader::fromUrl(bad_url);
+            assertEq(True, False, "expected error from RestSchemaLoader::fromUrl");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "RestSchemaLoader::fromUrl");
+        }
+    }
+
+    testRestSchemaActions() {
+        hash<RestSchemaImportResultInfo> info = <RestSchemaImportResultInfo>{
+            "name": "svc",
+            "source": sprintf("https://%s@example.com/spec.yaml;jsessionid=%s?token=%s", TokenUser, Jsess, Secret),
+            "source_size": 100,
+            "source_paths": 1,
+            "source_operations": 1,
+            "source_schemas": 1,
+            "source_webhooks": 0,
+            "source_sha256": "abc",
+            "output_size": 50,
+            "paths_kept": 1,
+            "operations_kept": 1,
+            "refs_kept": 0,
+            "normalized_operations": 0,
+        };
+        string report = RestSchemaImporter::getReport((info,));
+        assertNoSecrets(report, "RestSchemaImporter::getReport");
+    }
+
+    testGitLabRestClient() {
+        string bad_host = sprintf("ftp://%s@gitlab.example.com/p;jsessionid=%s?private_token=%s",
+            TokenUser, Jsess, Secret);
+        try {
+            new GitLabRestClient({"hostname": bad_host, "token": "t"});
+            assertEq(True, False, "expected GITLAB-HOSTNAME-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("GITLAB-HOSTNAME-ERROR", ex.err);
+            assertNoSecrets(ex.desc, "GitLabRestClient");
+        }
+    }
+
+    testPineconeRestClient() {
+        string bad_host = sprintf("https://%s:pw@idx.pinecone.io/p;jsessionid=%s?api_key=%s",
+            TokenUser, Jsess, Secret);
+        try {
+            new PineconeVectorStore(<VectorStoreConfig>{
+                "backend": "pinecone",
+                "options": {
+                    "api_key": "k",
+                    "index_host": bad_host,
+                },
+            });
+            assertEq(True, False, "expected PINECONE-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "PineconeVectorStore");
+        }
+    }
+}

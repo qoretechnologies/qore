@@ -59,7 +59,7 @@ public class ZohoInvoiceDeletePaymentDataProvider inherits ZohoInvoiceDataProvid
         });
 
         #! Response type
-        const ResponseType = new HashDataType("DeletePaymentResponse").addQoreFields({
+        const ResponseType = new ZohoInvoiceReplyDataType("DeletePaymentResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

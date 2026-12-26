@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires AwsRestClient
+%requires AzureAuth
+%requires GcpAuth
+%requires FhirRestClient
+%requires JsonLd
+%requires UnstructuredRestClient
+
+%exec-class ClientModulesMaskDiagnosticUrlTest
+
+class ClientModulesMaskDiagnosticUrlTest inherits QUnit::Test {
+    private {
+        const Secret = "SECRET_QUERY_9104_VAL";
+        const TokenUser = "TOKEN_USER_9104";
+        const Jsess = "JSESS_9104_VAL";
+    }
+
+    constructor() : Test("ClientModulesMaskDiagnosticUrlTest", "1.0") {
+        addTestCase("AwsRestClient masks query, path param, and user token", \testAwsRestClient());
+        addTestCase("AzureAuth masks query and user token", \testAzureAuth());
+        addTestCase("GcpAuth masks query and user token", \testGcpAuth());
+        addTestCase("FhirRestClient masks query, path param, and user token", \testFhirRestClient());
+        addTestCase("JsonLd masks query, path param, and user token", \testJsonLd());
+        addTestCase("UnstructuredRestClient masks query, path param, and user token", \testUnstructuredRestClient());
+        set_return_value(main());
+    }
+
+    private assertNoSecrets(string msg, string label) {
+        assertEq(False, msg.find(Secret) >= 0, label + ": query secret leaked in: " + msg);
+        assertEq(False, msg.find(TokenUser) >= 0, label + ": user-only token leaked in: " + msg);
+        assertEq(False, msg.find(Jsess) >= 0, label + ": path param leaked in: " + msg);
+    }
+
+    testAwsRestClient() {
+        string bad_url = sprintf("https://%s:pw@s3.us-east-1.amazonaws.com/bucket;jsessionid=%s?X-Amz-Signature=%s",
+            TokenUser, Jsess, Secret);
+        try {
+            new AwsRestClient({
+                "url": bad_url,
+                "aws_service": "s3",
+                "aws_region": "us-east-1",
+                "aws_keyid": "k",
+                "aws_secret": "s",
+            });
+            assertEq(True, False, "expected AWSRESTCLIENT-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("AWSRESTCLIENT-ERROR", ex.err);
+            assertEq(False, ex.desc.find(Secret) >= 0, "AwsRestClient query secret leaked: " + ex.desc);
+            assertEq(False, ex.desc.find(Jsess) >= 0, "AwsRestClient path param leaked: " + ex.desc);
+            assertEq(False, ex.desc.find(":pw@") >= 0, "AwsRestClient password leaked: " + ex.desc);
+        }
+
+        string token_url = sprintf("https://%s@s3.us-east-1.amazonaws.com/bucket;jsessionid=%s",
+            TokenUser, Jsess);
+        try {
+            new AwsRestClientIo({
+                "url": token_url,
+                "aws_service": "s3",
+                "aws_region": "us-east-1",
+                "aws_keyid": "k",
+                "aws_secret": "s",
+            });
+            assertEq(True, False, "expected AWSRESTCLIENT-ERROR from AwsRestClientIo");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("AWSRESTCLIENT-ERROR", ex.err);
+            assertEq(False, ex.desc.find(TokenUser) >= 0, "AwsRestClientIo user token leaked: " + ex.desc);
+            assertEq(False, ex.desc.find(Jsess) >= 0, "AwsRestClientIo path param leaked: " + ex.desc);
+        }
+    }
+
+    testAzureAuth() {
+        # Verify AzureAuth rejects a hostless token endpoint without leaking query or path param
+        try {
+            AzureAuth::getEntraTokenClientCredentials("t", "c", "s", "https://graph.microsoft.com/.default", {
+                "base_url": sprintf("/relative;jsessionid=%s?api_key=%s", Jsess, Secret),
+            });
+            assertEq(True, False, "expected AZURE-AUTH-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("AZURE-AUTH-ERROR", ex.err);
+            assertEq(False, ex.desc.find(Secret) >= 0, "AzureAuth query secret leaked: " + ex.desc);
+            assertEq(False, ex.desc.find(Jsess) >= 0, "AzureAuth path param leaked: " + ex.desc);
+        }
+    }
+
+    testGcpAuth() {
+        TmpDir td("gcp-mask-9104-");
+        string sa_path = td.path + "/sa.json";
+        File f();
+        f.open2(sa_path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("{\"token_uri\": \"/relative;jsessionid=%s?api_key=%s\"}", Jsess, Secret));
+        f.close();
+        try {
+            GcpAuth::getAccessTokenFromServiceAccountFile(sa_path,
+                ("https://www.googleapis.com/auth/cloud-platform",));
+            assertEq(True, False, "expected GCP-AUTH-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("GCP-AUTH-ERROR", ex.err);
+            assertEq(False, ex.desc.find(Secret) >= 0, "GcpAuth query secret leaked: " + ex.desc);
+            assertEq(False, ex.desc.find(Jsess) >= 0, "GcpAuth path param leaked: " + ex.desc);
+        }
+    }
+
+    testFhirRestClient() {
+        string bad_path = sprintf("https://%s@fhir.example.com/r4/Patient;jsessionid=%s?api_key=%s",
+            TokenUser, Jsess, Secret);
+        try {
+            FhirRestClientBase::validateRelativePath(bad_path);
+            assertEq(True, False, "expected FHIR-PATH-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("FHIR-PATH-ERROR", ex.err);
+            assertNoSecrets(ex.desc, "FhirRestClient::validateRelativePath");
+        }
+    }
+
+    testJsonLd() {
+        string bad_url = sprintf("ftp://%s@example.com/ctx.jsonld;jsessionid=%s?token=%s",
+            TokenUser, Jsess, Secret);
+        try {
+            HttpJsonLdDocumentLoader ldr();
+            ldr.loadDocument(bad_url);
+            assertEq(True, False, "expected JSONLD-ERROR");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "HttpJsonLdDocumentLoader");
+        }
+
+        string bad_file = sprintf("file:///nonexistent_9104_dir/doc.jsonld;jsessionid=%s?token=%s",
+            Jsess, Secret);
+        try {
+            FileJsonLdDocumentLoader fldr();
+            fldr.loadDocument(bad_file);
+            assertEq(True, False, "expected JSONLD-ERROR from FileJsonLdDocumentLoader");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(False, ex.desc.find(Secret) >= 0, "FileJsonLdDocumentLoader query secret leaked: " + ex.desc);
+            assertEq(False, ex.desc.find(Jsess) >= 0, "FileJsonLdDocumentLoader path param leaked: " + ex.desc);
+        }
+    }
+
+    testUnstructuredRestClient() {
+        # UnstructuredRestClient::normalize_endpoint_url / getUrlOrigin via constructor invalid URL
+        string bad_url = sprintf("https://%s@api.unstructured.io/p;jsessionid=%s?api_key=%s",
+            TokenUser, Jsess, Secret);
+        try {
+            new UnstructuredRestClient({
+                "url": bad_url,
+                "apikey": "dummy-key",
+            });
+            assertEq(True, False, "expected error for userinfo in UnstructuredRestClient URL");
+        } catch (hash<ExceptionInfo> ex) {
+            assertNoSecrets(ex.desc, "UnstructuredRestClient");
+        }
+    }
+}

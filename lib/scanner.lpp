@@ -1421,20 +1421,21 @@ static int finish_char_literal(const QoreStringNode& str, YYLTYPE* yylloc, int64
     return 0;
 }
 
-static bool angle_balanced(const char* p) {
-    //printd(5, "angle_balanced() '%s'\n", p);
-    int ob = 0;
-    int cb = 0;
-    while (*p) {
-        switch (*p) {
-            case '<': ++ob; break;
-            case '>': ++cb; break;
+//! Returns the number of '<' in the string less the number of '>'
+static int angle_depth(const char* p) {
+    int depth = 0;
+    for (; *p; ++p) {
+        if (*p == '<') {
+            ++depth;
+        } else if (*p == '>') {
+            --depth;
         }
-        ++p;
     }
-    //printd(5, "angle_balanced() %d == %d\n", ob, cb);
+    return depth;
+}
 
-    return ob == cb;
+static bool angle_balanced(const char* p) {
+    return !angle_depth(p);
 }
 
 //! Returns the position after the '>' that closes the '<' at \a p, or nullptr if it is not closed
@@ -3935,8 +3936,8 @@ P{D2}:{D2}(:{D2}(\.{US})?)?             yylval->datetime = makeIso8601Duration(y
 (::{WORD})+                             yylval->string = strdup(yytext); return SCOPED_REF;
 ({WORD}::)+\${WORD}                     yylval->string = make_scoped_vref(yytext); return SCOPED_VREF;
 (::{WORD})?::\${WORD}                   yylval->string = make_scoped_vref(yytext); return SCOPED_VREF;
-cast<{WS}*({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_cast(yytext); return QORE_CAST;
-cast<\*{WS}*({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_cast(yytext + 1); return QORE_OR_NOTHING_CAST;
+cast<{WS}*(::)?({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_cast(yytext); return QORE_CAST;
+cast<\*{WS}*(::)?({WORD}::)*{WORD}!?{WS}*(<[a-zA-Z<>:_0-9 \t,\*!=?]*>)?{WS}*> yylval->string = make_cast(yytext + 1); return QORE_OR_NOTHING_CAST;
 ({WORD}::)+\$\.{WORD}                   yylval->nscope = new NamedScope(strdup(yytext)); yylval->nscope->fixBCCall(); return BASE_CLASS_CALL;
 @[Nn][Aa][Nn]@                          {
 #ifdef NAN
@@ -4100,7 +4101,8 @@ hash\<{WORD}\>\{                        {
                                            return SCOPED_REF;
                                         }
 ({WORD}::)+{WORD}{TYPE_ARGS} {
-                                           if (angle_balanced(yytext)) {
+                                           yyextra->open_angles = angle_depth(yytext);
+                                           if (!yyextra->open_angles) {
                                                yylval->string = strdup(yytext);
                                                return ANGLE_IDENTIFIER;
                                            }
@@ -4110,7 +4112,8 @@ hash\<{WORD}\>\{                        {
                                            BEGIN(angle_state);
 }
 (::{WORD})+{TYPE_ARGS}  {
-                                           if (angle_balanced(yytext)) {
+                                           yyextra->open_angles = angle_depth(yytext);
+                                           if (!yyextra->open_angles) {
                                                yylval->string = strdup(yytext);
                                                return ANGLE_IDENTIFIER;
                                            }
@@ -4120,7 +4123,8 @@ hash\<{WORD}\>\{                        {
                                            BEGIN(angle_state);
 }
 {WORD}{TYPE_ARGS}       {
-                                           if (angle_balanced(yytext)) {
+                                           yyextra->open_angles = angle_depth(yytext);
+                                           if (!yyextra->open_angles) {
                                                yylval->string = strdup(yytext);
                                                return ANGLE_IDENTIFIER;
                                            }
@@ -4132,7 +4136,7 @@ hash\<{WORD}\>\{                        {
 <angle_state>{
       >                                 {
                                            yylval->String->concat('>');
-                                           if (angle_balanced(yylval->String->c_str())) {
+                                           if (!--yyextra->open_angles) {
                                               char* str = yylval->String->giveBuffer();
                                               yylval->String->deref();
                                               yylval->string = str;
@@ -4148,7 +4152,7 @@ hash\<{WORD}\>\{                        {
                                                "missing closing '>' before '%c'",
                                                yylval->String->c_str(), yytext[0]);
                                            // Add missing closing brackets and return what we have
-                                           while (!angle_balanced(yylval->String->c_str())) {
+                                           for (; yyextra->open_angles > 0; --yyextra->open_angles) {
                                                yylval->String->concat('>');
                                            }
                                            char* str = yylval->String->giveBuffer();
@@ -4158,6 +4162,10 @@ hash\<{WORD}\>\{                        {
                                            unput(yytext[0]);
                                            BEGIN(INITIAL);
                                            return ANGLE_IDENTIFIER;
+                                        }
+      "<"                               {
+                                           yylval->String->concat('<');
+                                           ++yyextra->open_angles;
                                         }
       [^>]                              yylval->String->concat(yytext);
       <<EOF>>                           {

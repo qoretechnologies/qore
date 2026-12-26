@@ -8,6 +8,9 @@
 
     The types in the following table can be used as well as any class name or \c '*classname' (i.e. an asterix followed by the class name), meaning either the given class or @ref nothing (no value).
 
+    Type arguments can be nested in at most 128 levels, and the name of a type can have at most 16384 characters; types
+    that are written in code or named by a string have further limits; see @ref type_limits.
+
     <b>Data Type Declaration Names</b>
     |!Name|!Accepts %Qore Type(s)|!Returns %Qore Type(s)|!Description
     |@ref int_type "int"|@ref integer|@ref integer|Restricts values @ref integer values
@@ -529,7 +532,8 @@ printf("%y\n", l1.fullType());
     @note Complex list, @ref softlist_complex_type "softlist", @ref hash_complex_type "hash" and
     @ref reference_complex_type "reference" types can be nested up to 64 levels deep.  A type that would be nested
     more deeply, whether declared or derived from the values of deeply nested data, has \c auto as its value type
-    instead; for example, a list nested 65 levels deep has the type <tt>list&lt;auto&gt;</tt>.
+    instead; for example, a list nested 65 levels deep has the type <tt>list&lt;auto&gt;</tt>.  All types also have the
+    limits in @ref type_limits.
 
     @see
     - @ref new
@@ -965,6 +969,61 @@ RawConstructs<int> typed_constructs(1);
     annotations a general wildcard type for new APIs.
 
     <hr>
+    @section type_limits Limits of Types
+
+    Type arguments can be nested in at most 128 levels (<tt>list&lt;list&lt;int&gt;&gt;</tt> has two), and the name of
+    a type, with the names of its type arguments, can have at most 16384 characters.  The limits apply to all types,
+    also to types that a @ref typedef_keyword "typedef" names, that a class or @ref hashdecl "hashdecl" inherits or has
+    as the type of a member, and that a generic declaration makes from its type arguments:
+    - a type beyond a limit in parsed code raises a \c PARSE-TYPE-ERROR
+    - a generic function, method or class that needs such a type when it is called or when an object is made raises a
+      \c TYPE-LIMIT-ERROR exception, for example a generic function that calls itself with a longer type argument each
+      time
+    - a type that is named by a string at run time, for example the argument of the @ref Qore::Reflection::Type "Type"
+      constructor or a type in serialized data, is not known if it is beyond a limit; such a string can have at most
+      65536 bytes, as it can have white space and the namespaces of each type
+
+    A class, union, code or wildcard type that is made of a type beyond a limit, and every type that is made of such a
+    type, accepts no value, also not @ref nothing: a check, conversion, variable, argument, return value, reference,
+    call reference or new value (also an empty list or hash) that needs it in a generic declaration raises
+    \c TYPE-LIMIT-ERROR, as does a call that is resolved at run time if a variant of the function has such a parameter,
+    instead of calling another variant. The same exception is raised if the thread does not have enough stack left for
+    the type; the code can be used again when more stack is available. In code compiled with \c qcc, the call of a
+    function raises \c AOT-CONTEXT-ERROR instead if the types of its own code are made at that call and there is not
+    enough stack left for them. Only a variable that a closure captures, declared without enough stack for its type,
+    keeps the refused type as long as it exists. A new value raises \c TYPE-LIMIT-ERROR. The value that it holds can
+    be read, changed in place (\c ++, \c +=, \c push, an element) and deleted; an operation that puts a new value in
+    its place, such as \c s///, raises too, also when the result would be right.
+
+    In a generic declaration, a type that is beyond a limit only by its own level accepts the values that its name says.
+    For a class, union or code type, this means that all its type arguments, or its return and parameter types, are
+    within the limits. For a list, hash, @ref hashdecl "hashdecl" or reference type, it means that the types that it is
+    made of are within the limits or beyond them only by their own level. No object of a class whose type is beyond a
+    limit can be made: this raises \c TYPE-LIMIT-ERROR.
+
+    Types that are written in code or named by a string have two further limits, as each level of the following kinds
+    makes the comparison of two types longer:
+    - @ref softlist_type "softlist" and @ref reference_type "reference" types can be nested in at most 6 levels
+      together, with any other types between them; in the name of a type with a generic class, all type arguments can be
+      nested in at most 6 levels
+    - the types without type arguments in the name of a type can have a total of at most 256; each counts as 1, doubled
+      for each level around it that the first limit counts, so that a union in two soft lists can have 64 of them
+
+    For example, a soft list in 6 levels (<tt>softlist&lt;softlist&lt;...&gt;&gt;</tt>) and a union of 100 types can be
+    used.  These two limits do not apply to the types that values and the instantiations of generic declarations get.
+    Serialized data names the types of objects, of the elements of lists and of the values of hashes, and the type of a
+    hash with a generic @ref hashdecl "hashdecl", such as <tt>hash&lt;KeyValueInfo&lt;int&gt;&gt;</tt>, which has two
+    levels. All limits for a type that is named by a string, these two included, apply to each of these names, both when
+    a value is serialized and when it is restored. For example, a list cannot be serialized (\c SERIALIZATION-ERROR) if
+    the type of its elements has more than 6 levels and a generic class in its name, as the list could not be restored.
+    The types that nested lists and hashes of simple values get have no generic class, soft list or reference in their
+    names, so such data can have more than 6 levels.
+
+    The error shows the start of a long name only, and the @ref Qore::Program "Program" can be used afterwards.
+
+    Complex list, softlist, hash and reference types have a lower limit of their own, which is not an error: a type
+    that is nested in more than 64 levels has \c auto as its value type; see @ref list_complex_type.
+
     @section null_type null
 
     <b>null Type Restriction</b>

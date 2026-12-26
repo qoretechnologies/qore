@@ -50,7 +50,16 @@ bool qore_ir_visit_value_operands(const QoreIRInstruction& inst, const QoreIRVal
 DLLLOCAL bool qore_ir_collect_insensitive_read_params(const QoreIRFunction& func,
         std::unordered_set<const void*>& params);
 
+//! Returns the work of the passes of a lowered function, in the units of QorePendingRequestHold
+/** The instructions, the blocks and the locals (with the parameters) of the function and of the functions of its
+    on_block_exit handlers: the time of the passes depends on all of them.
+
+    @param limit the count ends once it is over this value, so that it takes little time for a large function
+*/
+DLLLOCAL size_t qore_ir_get_pass_work(const QoreIRFunction& func, size_t limit);
+
 //! Marks a sole-consumer load, generic += and store back to the same auto local (qore#6279).
+//! The marks are always made in the whole function (qore#9787).
 DLLLOCAL void qore_ir_mark_auto_string_appends(QoreIRFunction& func);
 
 //! Visit every normal control-flow successor exactly once.

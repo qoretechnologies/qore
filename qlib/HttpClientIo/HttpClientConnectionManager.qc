@@ -2493,6 +2493,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         @ref request(), @ref acquireAndStartStreaming(), or
         @ref HttpClientStreamHandle::request() "stream.request()".
 
+        The requests of the stream are sent with the header fields as given: a login in the URL is not added; use
+        @ref addUrlLogin() to add it.
+
         @param url the target URL (e.g., \c "https://example.com"); only the scheme,
         host, and port are used for connection management
         @param non_blocking retained plumbing only — superseded by the dedicated
@@ -2728,6 +2731,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     /** If the server closed the connection between acquisition and streaming start
         (a race inherent in pooled HTTP/1.1 connections), this method retries with a
         fresh connection up to \c HttpClientConnectionManagerOptions::max_request_retries times.
+
+        The request is sent with the header fields as given: a login in the URL is not added; use @ref addUrlLogin() to
+        add it.
 
         @param url the target URL; only scheme, host, and port are used for connection
         management — the URL's path is \b not prepended to \c path
@@ -3106,6 +3112,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     #! Submits an async request and returns a Future for the response
     /** The request is sent once, on the returned stream; a redirect response is returned and not followed.  Use
         @ref requestAsync() to follow redirects.
+
+        The request is sent with the header fields as given: a login in the URL is not added; use @ref addUrlLogin() to
+        add it.
 
         @param url the target URL; only scheme, host, and port are used for connection
         management — the URL's path is \b not prepended to \c path
@@ -3803,8 +3812,45 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         return proxy_info + {"authorization": authorization};
     }
 
+    #! Returns the header fields with the login in the user information of a URL added, if there is one
+    /** For the requests that are sent with the header fields as given: those of @ref acquireStream(),
+        @ref acquireAndStartStreaming() and @ref submitRequestAsync().  @ref request(), @ref requestAsync() and
+        @ref openStream() add the same login themselves.
+
+        A field \c Authorization with the user name and the password of the URL, percent-decoded, in the \c Basic
+        scheme is added, unless the header fields have an \c Authorization field, in any case.  A URL with only a user
+        name gives a login with an empty password, and one with only a password gives none, as with @ref request().
+
+        Returns the header fields with the login of the URL for a request to that URL.
+
+        @par Example:
+        @code{.py}
+HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/events",
+    HttpClientConnectionManager::addUrlLogin(url, {"Accept": MimeTypeSse}));
+        @endcode
+
+        @param url the URL of the request
+        @param headers the header fields of the request
+
+        @return the header fields to send
+
+        @throw HTTP-CLIENT-URL-ERROR the user name or the password of the URL cannot be decoded (see
+        @ref Util::decode_url_userinfo() "decode_url_userinfo()")
+
+        @since HttpClientIo 1.29
+    */
+    static hash<auto> addUrlLogin(string url, *hash<auto> headers) {
+        # the caller's header fields may be narrowed to one value type
+        hash<auto!> rv = headers ?? {};
+        if (!(select keys rv, $1.lwr() == "authorization")
+                && (*hash<HttpClientCredentials> login = getUrlCredentials(url))) {
+            rv.Authorization = HttpAuthenticator::getBasicAuthorization(login.username, login.password);
+        }
+        return rv;
+    }
+
     #! Returns the credentials in the user information of a URL, if any
-    private *hash<HttpClientCredentials> getUrlCredentials(string url) {
+    private static *hash<HttpClientCredentials> getUrlCredentials(string url) {
         hash<UrlInfo> info;
         try {
             info = parse_url(url);
@@ -7477,6 +7523,11 @@ printf("%d connection(s) migrated\n", migrated);
                 continue;
             }
             if (heSettled(h3conn) && heSettled(h2conn) && (!h1conn || heSettled(h1conn))) {
+                # a state can have changed after it was read above: a candidate that became ready is the winner, and
+                # HTTP/1.1 is started if the server refused HTTP/2 via ALPN since then
+                if (hePickReady(h3conn, h2conn, h1conn) || (!h1conn && heH2RefusedViaAlpn(h2conn))) {
+                    continue;
+                }
                 return;
             }
             int now = clock_get_monotonic_us();
@@ -7795,6 +7846,10 @@ printf("%d connection(s) migrated\n", migrated);
                     continue;
                 }
                 if (heSettled(h3conn) && heSettled(h2conn) && (!h1conn || heSettled(h1conn))) {
+                    # as in heRunRace(): a state can have changed after it was read above
+                    if (hePickReady(h3conn, h2conn, h1conn) || (!h1conn && heH2RefusedViaAlpn(h2conn))) {
+                        continue;
+                    }
                     break;
                 }
                 if (clock_get_monotonic_us() >= race_deadline) {

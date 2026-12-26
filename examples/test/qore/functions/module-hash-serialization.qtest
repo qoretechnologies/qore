@@ -1,0 +1,79 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+
+%exec-class ModuleHashSerializationTest
+
+#! The listings of the loaded modules have the types that they are declared with and can be read back from serialized
+#! data
+public class ModuleHashSerializationTest inherits QUnit::Test {
+    constructor() : Test("ModuleHashSerializationTest", "1.0", \ARGV) {
+        addTestCase("the module hash", \moduleHashTest());
+        addTestCase("the module list", \moduleListTest());
+        addTestCase("a module hash inside other data", \nestedTest());
+        addTestCase("the listings of a sandboxed Program", \sandboxedTest());
+
+        set_return_value(main());
+    }
+
+    moduleHashTest() {
+        auto h = get_module_hash();
+        assertEq("hash<string, hash<auto>>", h.fullType());
+        assertEq("hash<auto>", h.QUnit.fullType());
+
+        auto copy = Serializable::deserialize(Serializable::serialize(h));
+        assertEq("hash<string, hash<auto>>", copy.fullType());
+        assertEq(h, copy);
+        assertEq("QUnit", copy.QUnit.name);
+    }
+
+    moduleListTest() {
+        auto l = get_module_list();
+        assertEq("list<hash<auto>>", l.fullType());
+        assertEq("hash<auto>", l[0].fullType());
+
+        auto copy = Serializable::deserialize(Serializable::serialize(l));
+        assertEq("list<hash<auto>>", copy.fullType());
+        assertEq(l, copy);
+    }
+
+    nestedTest() {
+        # as the only member and beside another one; the type of the variable must not matter either
+        hash<auto> alone = {"modules": get_module_hash()};
+        hash<auto> info = {
+            "pid": getpid(),
+            "modules": get_module_hash(),
+        };
+        list<auto> l = (get_module_hash(), 1);
+        foreach auto data in ((alone, info, l)) {
+            auto copy = Serializable::deserialize(Serializable::serialize(data));
+            assertEq(data, copy);
+            auto modules = data.typeCode() == NT_LIST ? copy[0] : copy.modules;
+            assertEq("hash<string, hash<auto>>", modules.fullType());
+        }
+    }
+
+    # the listings that a sandboxed Program gets have the declared types too
+    sandboxedTest() {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(new SandboxManager());
+        p.loadModule("Util");
+        p.parse("
+            auto sub modules() { return get_module_hash(); }
+            auto sub module_list() { return get_module_list(); }", "sandboxed");
+        auto h = p.callFunction("modules");
+        assertEq("hash<string, hash<auto>>", h.fullType());
+        assertEq("Util", h.Util.name);
+        assertEq(h, Serializable::deserialize(Serializable::serialize(h)));
+
+        auto l = p.callFunction("module_list");
+        assertEq("list<hash<auto>>", l.fullType());
+        assertEq(True, l.size() > 0);
+        assertEq(l, Serializable::deserialize(Serializable::serialize(l)));
+    }
+}

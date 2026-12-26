@@ -3,9 +3,10 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 /** @file HttpServerBodyRule.qtest
-    A response with both a body and a chunked_body: chunked_body is the one that counts, for the message body that is
-    sent, for its Content-Type and Content-Encoding and for the log, over HTTP/1.1, HTTP/2 and HTTP/3; a response
-    without a message body sends neither (qore#10155)
+    A response with more than one of the members send_callback, chunked_body and body: the first of them in this order
+    is the one that counts, for the message body that is sent, for its Content-Type and Content-Encoding and for the
+    log, over HTTP/1.1, HTTP/2 and HTTP/3; a response without a message body sends none of them, and an event stream
+    of an sse_source sends only the events of the source (qore#10155)
 */
 
 %modern
@@ -18,6 +19,7 @@
 %requires HttpClientIo
 %requires HttpServerUtil
 %requires HttpServer
+%requires HttpServerAsyncIo
 %requires ../../TestCertificates.qm
 
 %exec-class HttpServerBodyRuleTest
@@ -47,7 +49,20 @@ class LineAppender inherits LoggerAppenderWithLayout {
     }
 }
 
-#! answers with a body and a chunked_body of different types; the path is /<kind>/<status code>
+#! sends one event
+class OneEventSource inherits HttpServerAsyncIo::AbstractSseEventSource {
+    start(HttpServerAsyncIo::AbstractSseConnection conn) {
+        conn.queueRawString("data: source\n\n");
+        conn.close();
+    }
+
+    stop() {
+    }
+}
+
+#! answers with more than one of the members that give the message body, of different types
+/** the path is /<kind>/<status code>
+*/
 class BothHandler inherits AbstractHttpRequestHandler {
     public {
         # "body" is not sent
@@ -98,10 +113,62 @@ class BothHandler inherits AbstractHttpRequestHandler {
                     "body": strmul("x", HttpServer::CompressionThreshold * 4),
                     "chunked_body": new BinaryInputStream(SentBinary),
                 };
+            # the data of a callback; its type is not known, whatever the members that are not sent have
+            case "callback-text":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "body": NotSent,
+                    "send_callback": getCallback(),
+                };
+            case "callback-stream":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "chunked_body": new StringInputStream(NotSent),
+                    "send_callback": getCallback(),
+                };
+            case "callback-both":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "body": <ffffffffff>,
+                    "chunked_body": new StringInputStream(NotSent),
+                    "send_callback": getCallback(),
+                };
+            case "callback-large":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "body": strmul("x", HttpServer::CompressionThreshold * 4),
+                    "send_callback": getCallback(),
+                };
+            # the callback's data has no known encoding: the Content-Type is sent as it is given
+            case "callback-type":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "hdr": {"Content-Type": MimeTypeText},
+                    "body": NotSent,
+                    "send_callback": getCallback(),
+                };
+            # an event source with an event stream type is used, with another type it is not
+            case "source-sse":
+            case "source-text":
+                return <HttpResponseInfo>{
+                    "code": code,
+                    "hdr": {"Content-Type": parts[0] == "source-sse" ? "text/event-stream" : MimeTypeText},
+                    "body": NotSent,
+                    "send_callback": getCallback(),
+                    "sse_source": new OneEventSource(),
+                };
             case "marker":
                 return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeText}, "body": "marker"};
         }
         return <HttpResponseInfo>{"code": 404, "hdr": {"Content-Type": MimeTypeText}, "body": "not found"};
+    }
+
+    #! returns a callback that gives the data in two parts
+    private static code getCallback() {
+        list<binary> parts = (SentBinary.substr(0, 1), SentBinary.substr(1));
+        return auto sub () {
+            return shift parts;
+        };
     }
 }
 
@@ -109,12 +176,15 @@ class HttpServerBodyRuleTest inherits QUnit::Test {
     private {
         const Timeout = 30s;
 
-        #! the kinds of responses: True if the data that is sent is text
+        #! the kinds of responses: the data that is sent is text, binary data, or the data of a callback
         const Kinds = {
-            "text-binary": False,
-            "binary-text": True,
-            "stream-stream": False,
-            "empty-binary": False,
+            "text-binary": "binary",
+            "binary-text": "text",
+            "stream-stream": "binary",
+            "empty-binary": "binary",
+            "callback-text": "callback",
+            "callback-stream": "callback",
+            "callback-both": "callback",
         };
 
         HttpServer server;
@@ -128,6 +198,8 @@ class HttpServerBodyRuleTest inherits QUnit::Test {
         addTestCase("Content-Encoding", \compressionTest());
         addTestCase("HEAD", \headTest());
         addTestCase("status codes without a message body", \noBodyTest());
+        addTestCase("a Content-Type given with a send_callback", \givenTypeTest());
+        addTestCase("an event source", \sourceTest());
         addTestCase("the log", \logTest());
         set_return_value(main());
     }
@@ -175,6 +247,20 @@ class HttpServerBodyRuleTest inherits QUnit::Test {
         });
     }
 
+    #! checks the default Content-Type for the data that is sent; the type of the data of a callback is not known
+    private checkContentType(string kind, hash<auto> hdr, string label) {
+        switch (kind) {
+            case "text":
+                assertRegex("^text/html;\\s*charset=", hdr."content-type", label);
+                break;
+            case "binary":
+                assertEq(MimeTypeOctetStream, hdr."content-type", label);
+                break;
+            default:
+                assertNothing(hdr."content-type", label);
+        }
+    }
+
     #! requests every kind of response with each status code from every listener
     private checkBodies(softlist<int> codes) {
         foreach hash<auto> i in (urls.pairIterator()) {
@@ -185,13 +271,12 @@ class HttpServerBodyRuleTest inherits QUnit::Test {
                     string label = sprintf("%s %s %d", i.key, k.key, code);
                     hash<auto> resp = mgr.request(i.value, "GET", sprintf("/%s/%d", k.key, code));
                     assertEq(code, resp.status_code, label);
-                    if (k.value) {
-                        assertRegex("^text/html;\\s*charset=", resp.headers."content-type", label);
+                    checkContentType(k.value, resp.headers, label);
+                    if (k.value == "text") {
                         assertEq(BothHandler::Sent, resp.body instanceof binary
                             ? binary_to_string(resp.body, "UTF-8") : resp.body, label);
                     } else {
-                        assertEq(MimeTypeOctetStream, resp.headers."content-type", label);
-                        assertEq(BothHandler::SentBinary, resp.body, label);
+                        assertEq(BothHandler::SentBinary, binary(resp.body), label);
                     }
                 }
             }
@@ -208,15 +293,19 @@ class HttpServerBodyRuleTest inherits QUnit::Test {
             HttpClientIo::HttpClientConnectionManager mgr = getClient(i.key);
             on_exit mgr.closeAll();
             foreach string method in ("GET", "HEAD") {
-                string label = i.key + " " + method;
-                hash<auto> resp = mgr.request(i.value, method, "/large-binary/200", {"Accept-Encoding": "gzip"});
-                assertEq(200, resp.status_code, label);
-                assertNothing(resp.headers."content-encoding", label);
-                assertEq(MimeTypeOctetStream, resp.headers."content-type", label);
-                if (method == "GET") {
-                    assertEq(BothHandler::SentBinary, resp.body, label);
-                } else {
-                    assertFalse(resp.body.val(), label);
+                foreach hash<auto> k in ({"large-binary": "binary", "callback-large": "callback"}.pairIterator()) {
+                    string label = sprintf("%s %s %s", i.key, method, k.key);
+                    hash<auto> resp = mgr.request(i.value, method, "/" + k.key + "/200",
+                        {"Accept-Encoding": "gzip"});
+                    assertEq(200, resp.status_code, label);
+                    assertNothing(resp.headers."content-encoding", label);
+                    checkContentType(k.value, resp.headers, label);
+                    if (method == "GET") {
+                        assertEq(BothHandler::SentBinary, binary(resp.body), label);
+                    } else {
+                        assertFalse(resp.body.val(), label);
+                        assertNothing(resp.headers."content-length", label);
+                    }
                 }
             }
         }
@@ -255,8 +344,7 @@ class HttpServerBodyRuleTest inherits QUnit::Test {
                 }
                 if (method == "HEAD") {
                     # the headers describe the data that a GET request gets
-                    assertRegex(k.value ? "^text/html;\\s*charset=" : "^" + MimeTypeOctetStream + "$",
-                        hdr."content-type", label);
+                    checkContentType(k.value, hdr, label);
                     assertNothing(hdr."content-length", label);
                 }
             }
@@ -271,6 +359,43 @@ class HttpServerBodyRuleTest inherits QUnit::Test {
     noBodyTest() {
         checkNoBody("GET", 204);
         checkNoBody("GET", 304);
+    }
+
+    #! the text of "body", which is not sent, adds no charset to the Content-Type of the handler
+    givenTypeTest() {
+        foreach hash<auto> i in (urls.pairIterator()) {
+            HttpClientIo::HttpClientConnectionManager mgr = getClient(i.key);
+            on_exit mgr.closeAll();
+            foreach string method in ("GET", "HEAD") {
+                foreach int code in (200, 400) {
+                    string label = sprintf("%s %s %d", i.key, method, code);
+                    hash<auto> resp = mgr.request(i.value, method, "/callback-type/" + code);
+                    assertEq(code, resp.status_code, label);
+                    assertEq(MimeTypeText, resp.headers."content-type", label);
+                    if (method == "GET") {
+                        assertEq(BothHandler::SentBinary, binary(resp.body), label);
+                    } else {
+                        assertFalse(resp.body.val(), label);
+                    }
+                }
+            }
+        }
+    }
+
+    #! an event source that is used takes the place of the send_callback; one that is not used does not count
+    sourceTest() {
+        foreach hash<auto> i in (urls.pairIterator()) {
+            HttpClientIo::HttpClientConnectionManager mgr = getClient(i.key);
+            on_exit mgr.closeAll();
+            hash<auto> resp = mgr.request(i.value, "GET", "/source-sse/200");
+            assertEq(200, resp.status_code, i.key);
+            assertRegex("^text/event-stream", resp.headers."content-type", i.key);
+            assertEq("data: source\n\n", binary_to_string(binary(resp.body), "UTF-8"), i.key);
+            resp = mgr.request(i.value, "GET", "/source-text/200");
+            assertEq(200, resp.status_code, i.key);
+            assertEq(MimeTypeText, resp.headers."content-type", i.key);
+            assertEq(BothHandler::SentBinary, binary(resp.body), i.key);
+        }
     }
 
     #! the size of "body", which is not sent, is not in the log

@@ -1,0 +1,367 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# A request is sent again in the DataStream protocol v1 only if the server does not answer in the Connect protocol
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires Logger
+%requires HttpServer
+%requires DataStreamUtil
+%requires DataStreamClient
+%requires DataStreamClientIo
+%requires Mime
+%requires yaml
+%requires QUnit
+
+%requires ../../TestCertificates.qm
+
+%exec-class DataStreamClientRepeatedRequestTest
+
+# the largest message in the responses that the clients accept after its decompression
+const Limit = 2000;
+
+class SmallClient inherits DataStreamClient {
+    constructor(hash<auto> opts) : DataStreamClient(opts) {
+    }
+
+    private int getMaxDecodedSize() {
+        return Limit;
+    }
+}
+
+class SmallClientIo inherits DataStreamClientIo {
+    constructor(hash<auto> opts) : DataStreamClientIo(opts) {
+    }
+
+    private int getMaxDecodedSize() {
+        return Limit;
+    }
+}
+
+# a message as a server sends it
+binary sub message(int n, *string text) {
+    return binary(make_yaml({"n": n, "text": text}));
+}
+
+binary sub frame(binary data, bool compressed = False) {
+    return connect_frame_message(compressed ? gzip(data) : data, compressed ? CONNECT_FLAG_COMPRESSED : 0);
+}
+
+binary sub endFrame() {
+    return connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
+}
+
+# gives an answer according to the path, and records each request
+class RequestHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        bool connect = exists hdr{ConnectProtocolVersionHdr.lwr()};
+        requests += {
+            "protocol": connect ? "connect" : "v1",
+            "rows": getRows(hdr."content-type" =~ /^application\/connect\+/, body),
+        };
+
+        hash<auto> connect_hdr = {
+            "Content-Type": ConnectStreamMimeTypeYaml,
+            ConnectContentEncodingHdr: "gzip",
+        };
+        binary first = frame(message(1));
+        switch (cx.raw_path =~ x/([a-z-]+)$/[0]) {
+            # responses in the Connect protocol
+            case "complete":
+                return makeResponse(200, first + frame(message(2), True) + endFrame(), connect_hdr);
+            case "too-large":
+                return makeResponse(200, first + frame(message(2, strmul("x", Limit)), True) + endFrame(),
+                    connect_hdr);
+            case "length":
+                # the length of the second message is over the maximum message size
+                return makeResponse(200, first + <00ffffffff> + message(2), connect_hdr);
+            case "not-compressed":
+                return makeResponse(200, first + connect_frame_message(message(2), CONNECT_FLAG_COMPRESSED),
+                    connect_hdr);
+            case "incomplete":
+                return makeResponse(200, first + frame(message(2)).substr(0, 9), connect_hdr);
+
+            # servers without the Connect protocol
+            case "refused":
+                if (connect) {
+                    return makeResponse(415, "not supported");
+                }
+                break;
+            # a server with the Connect protocol that refuses the request
+            case "refused-connect":
+                return makeResponse(415, endFrame(), connect_hdr);
+            case "refused-empty":
+                if (connect) {
+                    return makeResponse(415);
+                }
+                break;
+            # the error of a request with the status of another one
+            case "error":
+                return makeResponse(409, make_yaml({
+                    "err": "SERVER-ERROR",
+                    "desc": "a request of the server failed",
+                    "arg": {"status_code": 415},
+                }), {"Content-Type": DataStreamMimeTypeYaml});
+        }
+        return makeResponse(200, message(1), {
+            "Content-Type": MimeTypeOctetStream,
+            DataStreamContentType: DataStreamMimeTypeYaml,
+        });
+    }
+
+    # returns the number of the messages in the body of a request
+    private int getRows(bool framed, *data body) {
+        if (!framed || !body) {
+            return body ? 1 : 0;
+        }
+        binary buf = binary(body);
+        int rows = 0;
+        while (buf) {
+            hash<auto> msg = connect_unframe_message(buf);
+            if (!(msg.flags & CONNECT_FLAG_END_STREAM)) {
+                ++rows;
+            }
+            buf = buf.substr(5 + msg.data.size());
+        }
+        return rows;
+    }
+}
+
+class DataStreamClientRepeatedRequestTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RequestHandler handler;
+        int port;
+    }
+
+    constructor() : Test("DataStreamClientRepeatedRequest", "1.0") {
+        addTestCase("a response in the Connect protocol", \connectTest());
+        addTestCase("an exception of a callback", \callbackTest());
+        addTestCase("an exception of a source", \sourceTest());
+        addTestCase("an error of the server", \errorTest());
+        addTestCase("a server without the Connect protocol", \refusedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::FATAL)});
+        handler = new RequestHandler();
+        server.setHandler("test", "/", NOTHING, handler);
+        server.setDefaultHandler("test", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    # returns a new client in the automatic mode
+    private object getClient(bool io) {
+        hash<auto> opts = {"url": "https://127.0.0.1:" + port, "http_version": "auto"};
+        return io
+            ? new SmallClientIo(opts + {"accept_all_certs": True})
+            : new SmallClient(opts + {"ssl_verify_cert": False});
+    }
+
+    # makes a request with a new client and returns what the caller gets
+    private hash<auto> request(bool io, string method, string path, *code<nothing(auto)> recv_cb,
+            *code<nothing(*string)> eod_cb) {
+        return requestWith(getClient(io), method, path, recv_cb, eod_cb);
+    }
+
+    # makes a request with the given client and returns what the caller gets
+    private hash<auto> requestWith(object client, string method, string path, *code<nothing(auto)> recv_cb,
+            *code<nothing(*string)> eod_cb, *code<nothing()> send_cb) {
+        handler.requests = ();
+        list<auto> rows();
+        int ends = 0;
+        int sent = 0;
+        code send = auto sub () {
+            if (send_cb) {
+                send_cb();
+            }
+            if (sent < 2) {
+                return {"n": ++sent};
+            }
+        };
+        code recv = sub (auto data) {
+            push rows, data.n;
+            if (recv_cb) {
+                recv_cb(data);
+            }
+        };
+        code eod = sub (*string err) {
+            ++ends;
+            if (eod_cb) {
+                eod_cb(err);
+            }
+        };
+        *string err;
+        *string desc;
+        try {
+            switch (method) {
+                case "recvDataStream":
+                    client.recvDataStream(recv, eod, "POST", path, {"n": 1});
+                    break;
+                case "sendDataStream":
+                    client.sendDataStream(send, "POST", path);
+                    break;
+                case "sendRecvDataStream":
+                    client.sendRecvDataStream(send, recv, eod, "POST", path);
+                    break;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+            desc = ex.desc;
+        }
+        return {"err": err, "desc": desc, "rows": rows, "ends": ends, "requests": handler.requests};
+    }
+
+    connectTest() {
+        foreach bool io in ((False, True)) {
+            foreach string method in ("recvDataStream", "sendDataStream", "sendRecvDataStream") {
+                foreach hash<auto> i in ((
+                    {"path": "complete", "rows": (1, 2), "ends": 1},
+                    {"path": "too-large", "err": "CONNECT-MESSAGE-SIZE-ERROR"},
+                    {"path": "length", "err": "CONNECT-MESSAGE-SIZE-ERROR"},
+                    {"path": "not-compressed", "err": "ZLIB-ERROR"},
+                    # the end is reported with an error, and only sendDataStream() raises one
+                    {"path": "incomplete", "ends": 1, "err": method == "sendDataStream" ? "DATASTREAM-SEND-ERROR"
+                        : NOTHING},
+                )) {
+                    hash<auto> h = request(io, method, "/" + i.path);
+                    string desc = sprintf("%s.%s(): %s", io ? "DataStreamClientIo" : "DataStreamClient", method,
+                        i.path);
+                    # the server gets the request and its messages once
+                    assertEq(({"protocol": "connect", "rows": method == "recvDataStream" ? 1 : 2},), h.requests,
+                        desc + ": the requests");
+                    # the caller gets the messages before the error once, and the error
+                    if (method != "sendDataStream") {
+                        assertEq(i.rows ?? (1,), h.rows, desc + ": messages");
+                        assertEq(i.ends ?? 0, h.ends, desc + ": the end");
+                    }
+                    assertEq(i.err, h.err, desc + ": error");
+                }
+            }
+        }
+    }
+
+    callbackTest() {
+        # an exception of a callback of the caller is no answer of this server, whatever the exception says: it can come
+        # from another request
+        foreach hash<auto> i in ((
+            {"err": "TEST-ERROR", "arg": {"status_code": 415}},
+            {"err": "CONNECT-PROTOCOL-FALLBACK"},
+        )) {
+            code<nothing(auto)> recv = nothing sub (auto data) {
+                throw i.err, "the request of the callback failed", i.arg;
+            };
+            code<nothing(*string)> eod = nothing sub (*string err) {
+                throw i.err, "the request of the callback failed", i.arg;
+            };
+            foreach bool io in ((False, True)) {
+                foreach string method in ("recvDataStream", "sendRecvDataStream") {
+                    foreach bool at_end in ((False, True)) {
+                        object client = getClient(io);
+                        hash<auto> h = at_end
+                            ? requestWith(client, method, "/complete", NOTHING, eod)
+                            : requestWith(client, method, "/complete", recv);
+                        string desc = sprintf("%s.%s(), %s, %s", client.className(), method, i.err,
+                            at_end ? "the end" : "a message");
+                        assertEq(("connect",), (map $1.protocol, h.requests), desc + ": the requests");
+                        assertEq(at_end ? (1, 2) : (1,), h.rows, desc + ": messages");
+                        assertEq(i.err, h.err, desc + ": error");
+                        assertEq("the request of the callback failed", h.desc, desc + ": description");
+                        # the client does not change its protocol
+                        h = requestWith(client, method, "/complete");
+                        assertEq(("connect",), (map $1.protocol, h.requests), desc + ": the next request");
+                        assertEq((1, 2), h.rows, desc + ": the messages of the next request");
+                    }
+                }
+            }
+        }
+    }
+
+    sourceTest() {
+        # an exception of the source with the status of another request is no answer of this server either;
+        # DataStreamClient gives the exception to the server, and its caller gets the answer
+        code<nothing()> send = nothing sub () {
+            throw "TEST-ERROR", "the request of the source failed", {"status_code": 415};
+        };
+        foreach bool io in ((False, True)) {
+            foreach string method in ("sendDataStream", "sendRecvDataStream") {
+                object client = getClient(io);
+                hash<auto> h = requestWith(client, method, "/complete", NOTHING, NOTHING, send);
+                string desc = sprintf("%s.%s()", client.className(), method);
+                if (io) {
+                    assertEq("TEST-ERROR", h.err, desc + ": error");
+                    assertEq("the request of the source failed", h.desc, desc + ": description");
+                } else {
+                    assertEq(("connect",), (map $1.protocol, h.requests), desc + ": the requests");
+                }
+                h = requestWith(client, method, "/complete");
+                assertEq(("connect",), (map $1.protocol, h.requests), desc + ": the next request");
+                assertNothing(h.err, desc + ": no error of the next request");
+            }
+        }
+    }
+
+    errorTest() {
+        # the status of the answer counts, not the one in the error that the server gives
+        foreach bool io in ((False, True)) {
+            foreach string method in ("recvDataStream", "sendDataStream", "sendRecvDataStream") {
+                object client = getClient(io);
+                hash<auto> h = requestWith(client, method, "/error");
+                string desc = sprintf("%s.%s()", client.className(), method);
+                assertEq(("connect",), (map $1.protocol, h.requests), desc + ": the requests");
+                assertEq(io ? "SERVER-ERROR" : "CONNECT-HTTP-ERROR", h.err, desc + ": error");
+                assertFalse(h.desc =~ /data source has been used/, desc + ": description");
+                h = requestWith(client, method, "/complete");
+                assertEq(("connect",), (map $1.protocol, h.requests), desc + ": the next request");
+
+                # a refusal in the Connect protocol: the server supports it
+                h = requestWith(client, method, "/refused-connect");
+                assertEq(("connect",), (map $1.protocol, h.requests), desc + ": refused in the Connect protocol");
+            }
+        }
+    }
+
+    refusedTest() {
+        foreach bool io in ((False, True)) {
+            foreach string method in ("recvDataStream", "sendDataStream", "sendRecvDataStream") {
+                foreach string path in ("refused", "refused-empty", "ignored") {
+                    object client = getClient(io);
+                    hash<auto> h = requestWith(client, method, "/" + path);
+                    string desc = sprintf("%s.%s(): %s", client.className(), method, path);
+                    if (method == "recvDataStream") {
+                        assertEq(("connect", "v1"), (map $1.protocol, h.requests), desc + ": the requests");
+                        assertNothing(h.err, desc + ": no error");
+                        continue;
+                    }
+                    # the source has been used already: a second request would not have its data
+                    assertEq(({"protocol": "connect", "rows": 2},), h.requests, desc + ": the requests");
+                    assertRegex("^CONNECT-", h.err, desc + ": the error of the server");
+                    assertRegex("data source has been used already$", h.desc, desc + ": description");
+                    # the next request is made with the DataStream protocol
+                    h = requestWith(client, method, "/" + path);
+                    assertEq(("v1",), (map $1.protocol, h.requests), desc + ": the next request");
+                    assertNothing(h.err, desc + ": no error of the next request");
+                    assertEq(DataStreamProtocol::DataStream, client.getDetectedProtocol(), desc + ": protocol");
+                }
+            }
+        }
+    }
+}

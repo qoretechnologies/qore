@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.8";
+    version = "1.9";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -329,6 +329,14 @@ message: "Hello, Hello, World!!"
 */
 /** @page datastreamutilrelnotes Release Notes
 
+    @section datastreamutil_v1_9 DataStreamUtil v1.9
+    - added the \a max_record_size argument to @ref ds_get_recv() and
+      @ref DataStreamUtil::connect_get_recv() "connect_get_recv()": the maximum size of each message, compressed or not
+    - added the \a max_decoded_size argument to @ref ds_get_recv(),
+      @ref DataStreamUtil::connect_get_recv() "connect_get_recv()",
+      @ref DataStreamUtil::ds_get_content_decode() "ds_get_content_decode()", and
+      @ref DataStreamUtil::ds_decode_content_streams() "ds_decode_content_streams()": the maximum size of a decompressed
+      message (for the last one, of all messages of a call together), 128 MiB by default
 
     @section datastreamutil_v1_8 DataStreamUtil v1.8
     - added the \a remote_error_callback argument to @ref ds_get_recv(), which is called with the argument of an error
@@ -452,6 +460,14 @@ public namespace DataStreamUtil {
     */
     public const DataStreamResponseTypeList = "list";
 
+    #! The default maximum size of a decompressed message in bytes: 128 MiB
+    /** The same as the default maximum size of a decompressed request body
+        (@ref HttpServer::DefaultMaxDecodedBodySize "DefaultMaxDecodedBodySize")
+
+        @since DataStreamUtil 1.9
+    */
+    public const DataStreamDefaultMaxDecodedSize = 128 * 1024 * 1024;
+
     #! supported values for the DataStream-Accept-Encoding header
     public const DataStreamContentEncodingHash = {
         "gzip": True,
@@ -563,44 +579,64 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
     /** @par Example:
         @code{.py}
 # Content-Encoding is a list field: http_get_list_field() gives the values of several field lines joined
-*code decode = ds_get_content_decode(http_get_list_field(hdr, "content-encoding"));
+*code decode = ds_get_content_decode(http_get_list_field(hdr, "content-encoding"), max_size);
         @endcode
 
         The following \c "Content-Encoding" values are recognized (matched case-insensitively per RFC 9110 section 8.4.1):
-        - \c "deflate", \c "x-deflate": returns a call reference to @ref Qore::uncompress_to_string() "uncompress_to_string()"
-        - \c "gzip", \c "x-gzip": returns a call reference to @ref Qore::gunzip_to_string() "gunzip_to_string()"
-        - \c "bzip2", \c "x-bzip2": returns a call reference to @ref Qore::bunzip2_to_string() "bunzip2_to_string()"
-        - \c "br": returns a call reference to @ref Qore::unbrotli_to_string() "unbrotli_to_string()"
-        - \c "zstd": returns a call reference to @ref Qore::unzstd_to_string() "unzstd_to_string()"
+        - \c "deflate", \c "x-deflate": decodes with @ref Qore::uncompress_to_string() "uncompress_to_string()"
+        - \c "gzip", \c "x-gzip": decodes with @ref Qore::gunzip_to_string() "gunzip_to_string()"
+        - \c "bzip2", \c "x-bzip2": decodes with @ref Qore::bunzip2_to_string() "bunzip2_to_string()"
+        - \c "br": decodes with @ref Qore::unbrotli_to_string() "unbrotli_to_string()"
+        - \c "zstd": decodes with @ref Qore::unzstd_to_string() "unzstd_to_string()"
         - \c "identity", @ref nothing "nothing": returns @ref nothing
+
+        @param ce the value of the \c "Content-Encoding" header
+        @param max_decoded_size the maximum size in bytes of the data that one call returns; the decompression ends
+        when the data exceeds it; 0 or a negative value means no limit
 
         @return a @ref call_reference "call reference" (or @ref nothing) based on an optional \c "Content-Encoding" header value for decoding HTTP encoded data
 
         @throw DESERIALIZATION-ERROR this exception is thrown if the content encoding is not recognized
 
+        @note the code returned takes the binary data to decode and optionally the encoding of the string to return, and
+        throws \c DECOMPRESSION-LIMIT-EXCEEDED if the decoded data exceeds \a max_decoded_size
+
         @since DataStreamUtil 1.4 content coding names are matched case-insensitively
+        @since DataStreamUtil 1.9 the argument \a max_decoded_size
     */
-    public *code sub ds_get_content_decode(*string ce) {
+    public *code sub ds_get_content_decode(*string ce, int max_decoded_size = DataStreamDefaultMaxDecodedSize) {
+        code decode;
         # RFC 9110 section 8.4.1: content coding names are case-insensitive (qore#8826)
         switch (exists ce ? ce.lwr() : NOTHING) {
             case "deflate":
             case "x-deflate":
-                return \uncompress_to_string();
+                decode = \uncompress_to_string();
+                break;
             case "gzip":
             case "x-gzip":
-                return \gunzip_to_string();
+                decode = \gunzip_to_string();
+                break;
             case "bzip2":
             case "x-bzip2":
-                return \bunzip2_to_string();
+                decode = \bunzip2_to_string();
+                break;
             case "br":
-                return \unbrotli_to_string();
+                decode = \unbrotli_to_string();
+                break;
             case "zstd":
-                return \unzstd_to_string();
+                decode = \unzstd_to_string();
+                break;
             case "identity":
             case NOTHING:
                 return;
+            default:
+                throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize data stream request body; request "
+                    "includes unknown content-encoding %y", ce);
         }
-        throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize data stream request body; request includes unknown content-encoding %y", ce);
+        int max_size = max(max_decoded_size, 0);
+        return string sub (binary data, *string enc) {
+            return decode(data, enc, max_size);
+        };
     }
 
     #! Splits a concatenated stream of YAML documents into individual document strings
@@ -687,20 +723,44 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
         @param dce a decompressor call reference (from @ref ds_get_content_decode())
         @param data the possibly-concatenated compressed bytes
         @param enc the output string encoding (UTF-8 for DataStream)
+        @param max_decoded_size the maximum size in bytes of all decompressed streams together, as they are all
+        returned; 0 or a negative value means no limit
 
         @return one decompressed string per source stream, in wire order
 
+        @throw DECOMPRESSION-LIMIT-EXCEEDED the decompressed streams together exceed \a max_decoded_size
         @throw ZLIB-ERROR the buffer could not be split into decompressible
         streams (rethrown from the underlying decoder)
 
         @since DataStreamUtil 1.4
+        @since DataStreamUtil 1.9 the argument \a max_decoded_size
     */
-    public list<string> sub ds_decode_content_streams(code dce, binary data, string enc) {
+    public list<string> sub ds_decode_content_streams(code dce, binary data, string enc,
+            int max_decoded_size = DataStreamDefaultMaxDecodedSize) {
+        list<string> out = ();
+        int decoded_size = 0;
+        ds_scan_content_streams(dce, data, enc, sub (string str) {
+            decoded_size += str.size();
+            if (max_decoded_size > 0 && decoded_size > max_decoded_size) {
+                throw "DECOMPRESSION-LIMIT-EXCEEDED", sprintf("the size of all decompressed data exceeds the limit "
+                    "of %d bytes", max_decoded_size);
+            }
+            out += str;
+        });
+        return out;
+    }
+
+    #! Calls code with each concatenated compressed stream in the data as soon as it is decompressed
+    /** a helper of ds_decode_content_streams() and ds_get_recv(), not exported from the module; only one decompressed
+        stream is held at a time
+    */
+    nothing sub ds_scan_content_streams(code dce, binary data, string enc, code<nothing(string)> recv) {
+        *string str;
         # Fast path: buffer is a single compressed stream — succeeds on
         # HTTP/1.x chunked transfer and whenever the sender did not pack
         # multiple streams into one frame.
         try {
-            return (dce(data, enc),);
+            str = dce(data, enc);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "ZLIB-ERROR") {
                 # Other codecs (bzip2, brotli, zstd) raise codec-specific
@@ -710,11 +770,15 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
                 rethrow;
             }
         }
+        # outside the try block, so that an error of the code called is never taken for one of the decompression
+        if (exists str) {
+            recv(str);
+            return;
+        }
         # Boundary-scan slow path: the candidate splits after each stream are found one at a time, nearest first, and
         # the scan for the next one continues after the last one tried, so that the buffer is scanned once in all;
         # collecting every candidate up to the end of the buffer for each stream made a body of many streams take
         # time quadratic in its size (qore#7323)
-        list<string> out = ();
         int size = data.size();
         int pos = 0;
         while (pos < size) {
@@ -723,7 +787,7 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
             while (True) {
                 int c = ds_next_compressed_stream_start(data, p);
                 try {
-                    out += dce(data.substr(pos, c - pos), enc);
+                    str = dce(data.substr(pos, c - pos), enc);
                     pos = c;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
@@ -739,8 +803,8 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
                     p = c + 1;
                 }
             }
+            recv(str);
         }
-        return out;
     }
 
     #! Returns the offset of the next gzip or zlib (deflate) stream header at or after the given offset, or the size of the buffer if there is none
@@ -861,7 +925,7 @@ httpclient.sendWithSendCallback(ds_get_send(scb, enc_func), method, path, hdr, t
 
         @par Example:
         @code{.py}
-httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, hdr, timeout_ms, False, \info);
+httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING, NOTHING, max_size), body, method, path, hdr, timeout_ms, False, \info);
         @endcode
 
         @param recv_callback the data callback; this is called once for each deserialized chunked transfer from the
@@ -877,6 +941,14 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
         @param remote_error_callback an optional callback that is called with the argument of an error that the remote
         end returned in the message body, directly before the exception for it is raised with this argument (since
         DataStreamUtil 1.8)
+        @param max_decoded_size the maximum size in bytes of a decompressed message; the decompression ends when a
+        message exceeds it; 0 or a negative value means no limit; a message that is received in several buffers can
+        be refused up to 6 bytes below the maximum if the next message starts in the same buffer; the messages that
+        are known to be complete before one that is refused are delivered; messages that the sender compressed together
+        in one compressed stream are limited together, as the stream is decompressed before they are told apart
+        @param max_record_size the maximum size in bytes of each message, whether it is compressed or not; it applies
+        while a message is decompressed and while it arrives in several buffers; 0 or a negative value means no such
+        limit
 
         @return a @ref call_reference "call reference" useful for receiving HTTP chunked data with %Qore methods
         taking receive callbacks; when HTTP headers are received, the closure sets up content decoding by calling
@@ -890,13 +962,21 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
         - @ref Qore::Socket::readHTTPChunkedBodyBinaryWithCallback() "Socket::readHTTPChunkedBodyBinaryWithCallback()"
         - @ref Qore::Socket::readHTTPChunkedBodyWithCallback() "Socket::readHTTPChunkedBodyWithCallback()"
 
+        @note after an exception the callback returned here must not be given more data, only the end of the data,
+        which then delivers no message
+
         @note the callback returned here can throw a \c "DESERIALIZATION-ERROR" if the header's \c "Content-Type" or
         "DataStream-Content-Type" is not \c "text/yaml" or the \c "Content-Encoding" or
         \c "DataStream-Content-Encoding" headers give unrecognized content encodings.
+
+        @note a message that is larger than \a max_record_size raises \c DATASTREAM-RECORD-SIZE-ERROR
+
+        @since DataStreamUtil 1.9 the arguments \a max_decoded_size and \a max_record_size
     */
     public code<nothing(hash<auto>)> sub ds_get_recv(code<nothing(auto)> recv_callback, code<nothing(*string)> eod_callback,
             *code<nothing(string, string)> body_callback, *bool extern_decode,
-            *code<nothing(auto)> remote_error_callback) {
+            *code<nothing(auto)> remote_error_callback, int max_decoded_size = DataStreamDefaultMaxDecodedSize,
+            int max_record_size = 0) {
         # decode content encoding call reference
         *code dce;
         # "header parsed" flag
@@ -919,6 +999,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
         code deliver_items = sub (list<auto> items, hash<auto> ddc) {
             foreach auto item in (items) {
                 auto record;
+                DataStreamUtilPrivate::ds_check_record_size(item.size(), max_record_size);
                 if (body_callback) {
                     body_callback(item, ddc."code");
                 }
@@ -956,6 +1037,94 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
                 }
 
                 recv_callback(record);
+            }
+        };
+
+        # if the maximum of each message is not above that of a decompressed one, it also applies to these
+        bool record_limit = max_record_size > 0
+            && (max_decoded_size <= 0 || max_record_size <= max_decoded_size);
+
+        # checks the size of a message or of the start of one that was decompressed
+        code check_size = sub (string str) {
+            if (dce && !record_limit && max_decoded_size > 0 && str.size() > max_decoded_size) {
+                throw "DECOMPRESSION-LIMIT-EXCEEDED", sprintf("the size of a decompressed message exceeds the limit "
+                    "of %d bytes", max_decoded_size);
+            }
+        };
+
+        # splits decoded data into messages and delivers them
+        code process_items = sub (list<auto> items, bool is_final) {
+            *hash<auto> ddc = DataStreamDeserializationSupport{ct};
+            if (!ddc) {
+                # Fall back to the legacy single-buffer path: hand the
+                # first (only) decoded item to body_callback and raise.
+                auto buf = items.lsize() > 1 ? items.join("") : items[0];
+                DataStreamUtilPrivate::ds_check_record_size(buf.size(), max_record_size);
+                if (body_callback && ct) {
+                    body_callback(buf, ct);
+                }
+                if (status_code >= 400) {
+                    throw "DESERIALIZATION-ERROR", sprintf("HTTP server returned a \"%d %s\" response with "
+                        "non-deserializable Content-Type %y: %s", status_code, status_message, ct, buf);
+                }
+                throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize request body; content-type is: "
+                    "%y; types supported: %y", ct, DataStreamDeserializationSupport.keys());
+            }
+
+            # For YAML DataStream v1 payloads over multiplexed transports
+            # (H2/H3), DATA frames are arbitrary byte ranges: one frame can
+            # contain a partial YAML document or multiple documents. Buffer
+            # the trailing partial document and only parse complete records.
+            if (ddc."code" == "yaml" && datastream && !chunked) {
+                foreach auto item in (items) {
+                    yaml_doc_buf += item.typeCode() == NT_BINARY ? item.toString("utf-8")
+                        : item;
+                    # a message can be decompressed from several buffers, so its size is checked here as well
+                    foreach string doc in (ds_extract_yaml_documents(\yaml_doc_buf, is_final)) {
+                        check_size(doc);
+                        deliver_items((doc,), ddc);
+                    }
+                    # the start of the next message; its data can end with up to 5 bytes of the "%YAML " directive of
+                    # the message after it; deliver_items() checks the size of a complete message
+                    check_size(yaml_doc_buf);
+                    DataStreamUtilPrivate::ds_check_record_size(yaml_doc_buf.size() - 5, max_record_size);
+                }
+                return;
+            }
+
+            # For other YAML payloads, a single decompressed item may still
+            # carry multiple concatenated YAML documents if the sender
+            # batched records without per-record compression. Split on
+            # @c %YAML directive boundaries so each document can be
+            # deserialized individually.
+            if (ddc."code" == "yaml" && (datastream || (!chunked && !extern_decode))) {
+                list<auto> expanded = ();
+                foreach auto item in (items) {
+                    string s = item.typeCode() == NT_BINARY ? item.toString("utf-8")
+                        : item;
+                    if (s =~ /\n%YAML /) {
+                        expanded += ds_split_yaml_documents(s);
+                    } else {
+                        expanded += s;
+                    }
+                }
+                if (expanded) {
+                    items = expanded;
+                }
+            }
+
+            deliver_items(items, ddc);
+        };
+
+        # decodes a buffer with one or more compressed messages; each is delivered before the next one is decoded, so
+        # that a buffer or stream of any length holds only one decoded message at a time
+        code decode_streams = sub (binary data, bool is_final) {
+            if (DataStreamDeserializationSupport{ct}) {
+                ds_scan_content_streams(dce, data, "utf8", sub (string str) {
+                    process_items((str,), is_final);
+                });
+            } else {
+                process_items(ds_decode_content_streams(dce, data, "utf8", max_decoded_size), is_final);
             }
         };
 
@@ -1011,7 +1180,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
                 # NOTE: HTTP/2 and HTTP/3 don't use chunked transfer encoding
                 datastream = fields.hasKey(DataStreamContentType.lwr());
 
-                dce = ds_get_content_decode(ce);
+                dce = DataStreamUtilPrivate::ds_get_record_decode(ce, max_decoded_size, max_record_size);
 
                 if (h.send_aborted) {
                     send_aborted = True;
@@ -1022,6 +1191,8 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
                 # to check for data.
             }
             if (exists h."data") {
+                # nothing of a message that is refused is delivered at the end of the data
+                on_error yaml_doc_buf = "";
                 if (h.deserialized) {
                     # Caller already deserialized; just hand through.
                     recv_callback(h."data");
@@ -1038,7 +1209,8 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
                         # only decode chunked data; monolithic bodies are
                         # decoded by the Qore library automatically
                         if (dce && chunked) {
-                            items = ds_decode_content_streams(dce, binary(h."data"), "utf8");
+                            decode_streams(binary(h."data"), h.final ?? False);
+                            return;
                         } else {
                             if (h."data".encoding() != "UTF-8") {
                                 h."data" = force_encoding(h."data", "utf8");
@@ -1052,7 +1224,8 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
                     case NT_BINARY: {
                         if (dce) {
                             if (!chunked || datastream) {
-                                items = ds_decode_content_streams(dce, h."data", "utf8");
+                                decode_streams(h."data", h.final ?? False);
+                                return;
                             } else {
                                 # HTTP/1.x chunked without DataStream
                                 # negotiation — single chunk, single stream.
@@ -1068,62 +1241,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback), body, method, path, 
                             h."data".type());
                 }
 
-                *hash<auto> ddc = DataStreamDeserializationSupport{ct};
-                if (!ddc) {
-                    # Fall back to the legacy single-buffer path: hand the
-                    # first (only) decoded item to body_callback and raise.
-                    auto buf = items.lsize() > 1 ? items.join("") : items[0];
-                    if (body_callback && ct) {
-                        body_callback(buf, ct);
-                    }
-                    if (status_code >= 400) {
-                        throw "DESERIALIZATION-ERROR", sprintf("HTTP server returned a \"%d %s\" response with "
-                            "non-deserializable Content-Type %y: %s", status_code, status_message, ct, buf);
-                    }
-                    throw "DESERIALIZATION-ERROR", sprintf("cannot deserialize request body; content-type is: "
-                        "%y; types supported: %y", ct, DataStreamDeserializationSupport.keys());
-                }
-
-                # For YAML DataStream v1 payloads over multiplexed transports
-                # (H2/H3), DATA frames are arbitrary byte ranges: one frame can
-                # contain a partial YAML document or multiple documents. Buffer
-                # the trailing partial document and only parse complete records.
-                if (ddc."code" == "yaml" && datastream && !chunked) {
-                    list<auto> expanded = ();
-                    bool is_final = h.final ?? False;
-                    foreach auto item in (items) {
-                        yaml_doc_buf += item.typeCode() == NT_BINARY ? item.toString("utf-8")
-                            : item;
-                        expanded += ds_extract_yaml_documents(\yaml_doc_buf, is_final);
-                    }
-                    if (expanded) {
-                        deliver_items(expanded, ddc);
-                    }
-                    return;
-                }
-
-                # For other YAML payloads, a single decompressed item may still
-                # carry multiple concatenated YAML documents if the sender
-                # batched records without per-record compression. Split on
-                # @c %YAML directive boundaries so each document can be
-                # deserialized individually.
-                if (ddc."code" == "yaml" && (datastream || (!chunked && !extern_decode))) {
-                    list<auto> expanded = ();
-                    foreach auto item in (items) {
-                        string s = item.typeCode() == NT_BINARY ? item.toString("utf-8")
-                            : item;
-                        if (s =~ /\n%YAML /) {
-                            expanded += ds_split_yaml_documents(s);
-                        } else {
-                            expanded += s;
-                        }
-                    }
-                    if (expanded) {
-                        items = expanded;
-                    }
-                }
-
-                deliver_items(items, ddc);
+                process_items(items, h.final ?? False);
             }
         };
     }
@@ -1351,6 +1469,27 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         };
     }
 
+    #! Decompresses the payload of a Connect frame
+    /** @param dce the code to decode with (from @ref ds_get_content_decode())
+        @param payload the compressed payload
+
+        @return the decompressed payload
+
+        @throw CONNECT-MESSAGE-SIZE-ERROR if the decompressed payload exceeds the maximum size that \a dce was made with
+
+        @since DataStreamUtil 1.9
+    */
+    public binary sub connect_decode_payload(code dce, binary payload) {
+        try {
+            return binary(dce(payload, "utf8"));
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
+                throw "CONNECT-MESSAGE-SIZE-ERROR", ex.desc;
+            }
+            rethrow;
+        }
+    }
+
     #! Get the size of the next complete Connect frame in a buffer
     /** @param buf the buffer to check
         @return the total frame size (5 + payload), or -1 if the buffer does not contain a complete
@@ -1524,6 +1663,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
     */
     public const ConnectTruncatedError = "the stream ended within a message";
 
+    #! The error of a Connect stream that ends after an exception with a message or an end record that was not read
+    const ConnectUnreadError = "not all data received were read";
+
     #! The start of the error of a Connect stream whose end-of-stream record cannot be read
     /** @since DataStreamUtil 1.6
     */
@@ -1567,23 +1709,35 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @param extern_decode if True, non-Connect data is decoded externally
         @param max_message_size maximum message size in bytes; 0 means no limit;
         defaults to @ref CONNECT_DEFAULT_MAX_MESSAGE_SIZE
+        @param max_decoded_size the maximum size in bytes of a decompressed message; the decompression ends when a
+        message exceeds it; 0 or a negative value means no limit
+        @param max_record_size the maximum size in bytes of each message, whether it is compressed or not; 0 or a
+        negative value means no such limit
 
         The end of the data is reported once: at the last record of the stream (flag \c CONNECT_FLAG_END_STREAM) with any
         error that it gives, or, without such a record, at the end of the body, with the error
-        @ref ConnectTruncatedError if the body ends within a message
+        @ref ConnectTruncatedError if the body ends within a message; after an exception, the error also says if data
+        that were received have not been read
 
         @return a closure suitable for use with HTTP receive callback methods; accumulates binary
         data, parses 5-byte Connect frames, deserializes YAML payloads, and dispatches to the
         appropriate callback
 
-        @throw CONNECT-MESSAGE-SIZE-ERROR if a frame payload or buffer exceeds the maximum
+        @throw CONNECT-MESSAGE-SIZE-ERROR if a frame payload or a decompressed payload exceeds its maximum; the messages
+        before it are given to \a recv_cb first, and messages that arrive together are not added up
+        @throw DATASTREAM-RECORD-SIZE-ERROR if a message is larger than \a max_record_size
+        @throw CONNECT-HTTP-ERROR the server answered with an HTTP error status and a body in another content type; the
+        argument is a hash with the \c status_code and the \c content_type
 
         @since DataStreamUtil 1.3
+        @since DataStreamUtil 1.9 the arguments \a max_decoded_size and \a max_record_size
     */
     public code<nothing(hash<auto>)> sub connect_get_recv(code<nothing(auto)> recv_cb, code<nothing(*string)> eod_cb, *code<nothing(string, string)> body_cb,
-            *bool extern_decode, int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE) {
-        # binary buffer for accumulating frame data
+            *bool extern_decode, int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
+            int max_decoded_size = DataStreamDefaultMaxDecodedSize, int max_record_size = 0) {
+        # binary buffer for accumulating frame data, and the position of the next frame in it
         binary buf = binary();
+        int pos = 0;
         # header parsed flag
         bool hp;
         # the end of the stream has been reported
@@ -1600,8 +1754,9 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             if (h.hasKey("hdr")) {
                 if (hp) {
                     # Second header delivery = trailer (end of data); a stream that ends within a message is not
-                    # complete (qore#10016)
-                    eod_cb(buf ? ConnectTruncatedError : NOTHING);
+                    # complete (qore#10016); a complete message is left only if an exception ended the reading
+                    eod_cb(!buf ? NOTHING : (connect_next_frame_size(buf.substr(pos)) < 0
+                        ? ConnectTruncatedError : ConnectUnreadError));
                     done = True;
                     return;
                 }
@@ -1617,20 +1772,24 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 if (resp_status >= 400 && ct.val() && ct !~ /^application\/connect\+/i) {
                     throw "CONNECT-HTTP-ERROR",
                         sprintf("server returned HTTP %d with non-Connect content type %y",
-                            resp_status, ct);
+                            resp_status, ct), {"status_code": resp_status, "content_type": ct};
                 }
                 # Parse content encoding for compressed frames
                 # list fields: the values of several field lines are joined
                 *string ce = http_get_list_field(fields, ConnectContentEncodingHdr)
                     ?? http_get_list_field(fields, "content-encoding");
-                dce = ds_get_content_decode(ce);
+                dce = DataStreamUtilPrivate::ds_get_record_decode(ce, max_decoded_size, max_record_size);
                 # Do NOT return here — for non-chunked HTTP/2 responses, the body data may
                 # be delivered in the same callback invocation as the headers. Fall through
                 # to check for data.
             }
             # Data delivery
             if (exists h."data") {
-                # Accumulate data
+                # Accumulate data after the start of a message left in the buffer
+                if (pos) {
+                    buf = buf.substr(pos);
+                    pos = 0;
+                }
                 if (h."data".typeCode() == NT_BINARY) {
                     buf += h."data";
                 } else if (h."data".typeCode() == NT_STRING) {
@@ -1639,49 +1798,48 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                     # hash = HTTP/2 trailers or other non-data delivery; ignore
                     return;
                 }
-                # Validate buffer size to prevent unbounded accumulation
-                if (max_message_size > 0 && buf.size() > 5 + max_message_size) {
-                    throw "CONNECT-MESSAGE-SIZE-ERROR",
-                        sprintf("Connect recv buffer size %d exceeds maximum message size %d bytes",
-                            buf.size(), max_message_size);
-                }
 
-                # Parse complete frames
+                # Parse the complete frames; the rest of the buffer is not copied for each frame
                 while (True) {
-                    int frame_size = connect_next_frame_size(buf);
-                    if (frame_size < 0) {
-                        # Validate declared frame size before waiting for more data
-                        if (max_message_size > 0 && buf.size() >= 5) {
-                            int declared_len = (buf[1] << 24) | (buf[2] << 16)
-                                | (buf[3] << 8) | buf[4];
-                            if (declared_len > max_message_size) {
-                                throw "CONNECT-MESSAGE-SIZE-ERROR",
-                                    sprintf("Connect frame declares %d bytes, exceeds maximum %d",
-                                        declared_len, max_message_size);
-                            }
-                        }
+                    int available = buf.size() - pos - 5;
+                    if (available < 0) {
                         break;
                     }
-                    hash<auto> frame = connect_unframe_message(buf);
-                    # Advance buffer past consumed frame
-                    if (buf.size() > frame_size) {
-                        buf = buf.substr(frame_size);
+                    int flags = buf[pos];
+                    int len = (buf[pos + 1] << 24) | (buf[pos + 2] << 16) | (buf[pos + 3] << 8) | buf[pos + 4];
+                    # the limit is that of one message, however many arrive together; the size of a message is checked
+                    # before waiting for the rest of it
+                    if (max_message_size > 0 && len > max_message_size) {
+                        throw "CONNECT-MESSAGE-SIZE-ERROR",
+                            sprintf("Connect frame declares %d bytes, exceeds maximum %d", len, max_message_size);
+                    }
+                    bool compressed = (flags & CONNECT_FLAG_COMPRESSED) && dce;
+                    if (!compressed && !(flags & CONNECT_FLAG_END_STREAM)) {
+                        DataStreamUtilPrivate::ds_check_record_size(len, max_record_size);
+                    }
+                    if (available < len) {
+                        break;
+                    }
+                    binary payload = buf.substr(pos + 5, len);
+                    # skip the frame before its data are used: a callback can raise an exception
+                    if (available > len) {
+                        pos += 5 + len;
                     } else {
                         buf = binary();
+                        pos = 0;
                     }
 
                     # Check for EndStreamResponse
-                    if (frame.flags & CONNECT_FLAG_END_STREAM) {
-                        eod_cb(connect_get_end_error(frame.data));
+                    if (flags & CONNECT_FLAG_END_STREAM) {
+                        eod_cb(connect_get_end_error(payload));
                         # not after an exception: the end of the body then lets the callback finalize its work
                         done = True;
                         return;
                     }
 
                     # Regular data frame — decompress if needed
-                    binary payload = frame.data;
-                    if ((frame.flags & CONNECT_FLAG_COMPRESSED) && dce) {
-                        payload = binary(dce(payload, "utf8"));
+                    if (compressed) {
+                        payload = connect_decode_payload(dce, payload);
                     }
 
                     # Pass raw body to body callback if present
@@ -1764,6 +1922,43 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
 # private namespace for non-exported definitions
 namespace DataStreamUtilPrivate {
+    # private function
+    # raises an exception if the size of a message, or of the part of it that has arrived, exceeds the maximum
+    nothing sub ds_check_record_size(int size, int max_record_size) {
+        if (max_record_size > 0 && size > max_record_size) {
+            ds_record_size_error(max_record_size);
+        }
+    }
+
+    # private function
+    nothing sub ds_record_size_error(int max_record_size) {
+        throw "DATASTREAM-RECORD-SIZE-ERROR", sprintf("a record of the data stream exceeds the maximum of %d bytes",
+            max_record_size);
+    }
+
+    # private function
+    # returns the code of ds_get_content_decode() with the lower one of both limits; if this is the limit for a message,
+    # a larger one is refused with the error for it
+    *code sub ds_get_record_decode(*string ce, int max_decoded_size, int max_record_size) {
+        if (max_record_size <= 0 || (max_decoded_size > 0 && max_decoded_size < max_record_size)) {
+            return ds_get_content_decode(ce, max_decoded_size);
+        }
+        *code decode = ds_get_content_decode(ce, max_record_size);
+        if (!decode) {
+            return;
+        }
+        return string sub (binary data, *string enc) {
+            try {
+                return decode(data, enc);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "DECOMPRESSION-LIMIT-EXCEEDED") {
+                    ds_record_size_error(max_record_size);
+                }
+                rethrow;
+            }
+        };
+    }
+
     # private function
     # returns "err: desc" for the exception on one line: CR and LF are replaced by spaces; an error code or a
     # description that is not valid in its encoding (it can come from a peer) cannot be processed and is not given, so

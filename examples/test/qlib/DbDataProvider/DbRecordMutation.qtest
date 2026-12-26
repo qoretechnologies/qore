@@ -59,6 +59,36 @@ class DbRecordMutationTest inherits QUnit::Test {
         *DbTableDataProvider provider;
 
         const TableName = "db_record_mutation_test";
+
+        #! The search options that an update or a delete accepts
+        const AcceptedOptions = {
+            "requires_result": True,
+            "max_records": 5,
+            "columns": ("id",),
+            "orderby": ("id",),
+            "forupdate": True,
+            "allow_client_side_filter": True,
+        };
+
+        #! Values of the search options that an update or a delete refuses
+        const RefusedOptions = {
+            "limit": (0, 1, 10, -1),
+            "offset": (1, -1),
+            "groupby": (("group_name",),),
+            "having": ({"group_name": "a"},),
+            # a recursive query with the columns that the rows set and compare
+            "recursive": ({
+                "name": "r",
+                "columns": ("id", "group_name", "value"),
+                "anchor": {"columns": ("id", "group_name", "value"), "where": {"id": 1}},
+                "step": {
+                    "alias": "e",
+                    "columns": ("e.id", "e.group_name", "e.value"),
+                    "join": join_inner_recursive("t", {"value": "id"}),
+                },
+            },),
+            "partition": ("p1", ""),
+        };
     }
 
     constructor() : Test("DbRecordMutation", "1.0") {
@@ -76,6 +106,8 @@ class DbRecordMutationTest inherits QUnit::Test {
         addTestCase("bounded update rollback", \testBoundedUpdateRollback());
         addTestCase("bounded delete rollback", \testBoundedDeleteRollback());
         addTestCase("mutation affected row counts", \testMutationAffectedRowCounts());
+        addTestCase("options that select rows are refused before a change", \testSelectingOptionsRefused());
+        addTestCase("options that select rows are options of search actions only", \testSelectingActionOptions());
         addTestCase("caller transaction preservation", \testCallerTransactionPreservation());
         addTestCase("a duplicate row is DUPLICATE-RECORD in every create path", \testCreateDuplicateRecord());
         addTestCase("another constraint violation is CREATE-RECORD-ERROR in the bulk create paths",
@@ -126,6 +158,89 @@ class DbRecordMutationTest inherits QUnit::Test {
             ids += i.getValue().id;
         }
         return ids;
+    }
+
+    #! An update or delete changes all matching rows, so that an option that selects other rows is an error
+    private testSelectingOptionsRefused() {
+        requireSqlite();
+        resetRows();
+
+        # a new search option must be added here: does an update or a delete carry it out or refuse it?
+        assertEq(sort(keys DbTableDataProvider::SearchOptions), sort(keys (AcceptedOptions + RefusedOptions)));
+
+        foreach hash<auto> i in (RefusedOptions.pairIterator()) {
+            foreach auto value in (i.value) {
+                hash<auto> opts = {i.key: value};
+                string text = "SEARCH-OPTION-ERROR.*\"" + i.key + "\".*max_records";
+                foreach *hash<auto> cond in ({"group_name": "a"}, {"id": 1}, NOTHING) {
+                    assertThrows("UPDATE-RECORDS-ERROR", text, \provider.updateRecords(), ({"value": 99}, cond, opts));
+                    assertThrows("DELETE-RECORDS-ERROR", text, \provider.deleteRecords(), (cond, opts));
+                }
+                assertThrows("UPDATE-RECORDS-ERROR", text, \provider.updateSingleRecord(),
+                    ({"value": 99}, {"id": 1}, opts));
+                assertThrows("UPDATE-RECORDS-ERROR", text, \provider.updateRecords(),
+                    ({"value": 99}, {"id": 1}, AcceptedOptions + opts));
+                assertThrows("UPSERT-OPTION-ERROR", i.key, \provider.upsertRecord(),
+                    ({"id": 1, "group_name": "a", "value": 99}, opts));
+            }
+        }
+        # the error names the option that is refused, not one that is accepted beside it
+        foreach hash<auto> opts in (({"orderby": ("id",), "limit": 1}, {"limit": 1, "orderby": ("id",)})) {
+            try {
+                provider.updateRecords({"value": 99}, {"group_name": "a"}, opts);
+                fail("a limit with an order was accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq((True, False), (ex.desc =~ /option "limit"/, ex.desc =~ /option "orderby"/));
+            }
+        }
+        assertFalse(ds.currentThreadInTransaction());
+        assertEq((10, 20, 30), map $1.value, getRows());
+
+        # an option without a value is not given, an offset of 0 and an empty groupby or having select nothing, and the
+        # other options have no influence on the rows
+        list<hash<auto>> accepted = ({"offset": 0}, {"groupby": ()}, {"having": {}}, {"limit": NOTHING, "offset": 0},
+            AcceptedOptions);
+        foreach string option in (keys RefusedOptions) {
+            push accepted, {option: NOTHING};
+        }
+        foreach hash<auto> i in (AcceptedOptions.pairIterator()) {
+            push accepted, {i.key: i.value};
+        }
+        foreach hash<auto> opts in (accepted) {
+            string label = sprintf("%y", opts);
+            assertEq(2, provider.updateRecords({"value": 5 + $#}, {"group_name": "a"}, opts), label);
+            assertTrue(provider.updateSingleRecord({"value": 1}, {"id": 1}, opts), label);
+            assertEq((1, 5 + $#, 30), (map $1.value, getRows()), label);
+            assertEq(2, provider.deleteRecords({"group_name": "a"}, opts), label);
+            assertEq((3,), (map $1.id, getRows()), label);
+            resetRows();
+        }
+        # searches are as before
+        assertEq((1,), (map $1.id, provider.searchRecords(NOTHING, {"limit": 1, "orderby": "id"})));
+    }
+
+    private testSelectingActionOptions() {
+        requireSqlite();
+        code options = *hash<string, hash<ActionOptionInfo>> sub (int action_code) {
+            return provider.tryGetActionOptionsWithOptions(<DataProviderActionInfo>{
+                "app": "test",
+                "action": "test",
+                "display_name": "test",
+                "short_desc": "test",
+                "desc": "test",
+                "action_code": action_code,
+                "data_dependent_options": True,
+            });
+        };
+        hash<auto> search = options(DPAT_FIND);
+        hash<auto> update = options(DPAT_UPDATE);
+        hash<auto> del = options(DPAT_DELETE);
+        foreach string option in (keys RefusedOptions) {
+            assertEq((True, False, False), (search.hasKey(option), update.hasKey(option), del.hasKey(option)), option);
+        }
+        foreach string option in (keys AcceptedOptions + "where_cond") {
+            assertEq((True, True, True), (search.hasKey(option), update.hasKey(option), del.hasKey(option)), option);
+        }
     }
 
     private testSingleUpdateRollback() {

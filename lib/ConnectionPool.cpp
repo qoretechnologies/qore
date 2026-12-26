@@ -170,7 +170,7 @@ QoreObject* ConnectionPool::acquire(ExceptionSink* xsink) {
             sl.unlock();
             QORE_DBG_CONNECTION_POOL_UNLOCKED(QCPS_FREE);
 
-            set_thread_resource(this);
+            qore_set_owned_thread_resource(this);
 
             return resource;
         }
@@ -230,7 +230,7 @@ QoreObject* ConnectionPool::acquire(ExceptionSink* xsink) {
             sl.unlock();
             QORE_DBG_CONNECTION_POOL_UNLOCKED(QCPS_NEW);
 
-            set_thread_resource(this);
+            qore_set_owned_thread_resource(this);
 
             return resource;
         }

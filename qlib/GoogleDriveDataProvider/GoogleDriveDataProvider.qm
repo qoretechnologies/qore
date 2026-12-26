@@ -33,14 +33,14 @@
 %requires(reexport) DataProvider >= 3.27
 %requires GoogleRestClient
 %requires FileLocationHandler >= 3.10
-%requires RestClientIo
+%requires RestClientIo >= 1.25
 %requires json
 
 module GoogleDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for Google Drive";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -688,6 +688,10 @@ module GoogleDriveDataProvider {
     its own and needs the \c export_mime_type option to be read at all.
 
     @section googledrivedataprovider_relnotes Release Notes
+
+    @subsection googledrivedataprovider_v1_4 GoogleDriveDataProvider v1.4
+    - files are downloaded and exported as the bytes that Google Drive sends, whatever their content type is; a file or
+      an export with a content type such as \c text/csv raised \c GOOGLE-DRIVE-ERROR
 
     @subsection googledrivedataprovider_v1_3 GoogleDriveDataProvider v1.3
     - an output stream of a location of a connection that is cancelled, or destroyed without \c close(), does not store

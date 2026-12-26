@@ -225,7 +225,10 @@ class SchemaReferenceOriginTest inherits QUnit::Test {
                 "a..b/c.json#/Cat");
             fail("no error for a missing file");
         } catch (hash<ExceptionInfo> ex) {
-            assertNeq("PERMISSION-DENIED", ex.err, ex.desc);
+            assertEq("FILE-OPEN2-ERROR", ex.err, ex.desc);
+            # the file is named as the document names it, without the directory
+            assertNeq(-1, ex.desc.find("a..b/c.json"), ex.desc);
+            assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find(dir.path), ex.desc);
         }
         # a missing key: nothing of the file is given
         location = serve(format, "ext.json#/none");
@@ -236,6 +239,8 @@ class SchemaReferenceOriginTest inherits QUnit::Test {
         } catch (hash<ExceptionInfo> ex) {
             assertEq("INVALID-REFERENCE", ex.err, ex.desc);
             assertEq(-1, ex.desc.find("Cat"), ex.desc);
+            assertNeq(-1, ex.desc.find("\"ext.json\""), ex.desc);
+            assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find(dir.path), ex.desc);
         }
         # the references in a file below the directory have the same limits
         location = serve(format, "chain.json#/Cat");
@@ -257,7 +262,15 @@ class SchemaReferenceOriginTest inherits QUnit::Test {
         assertEq(("hidden",), SchemaReferenceOriginTest::load(object sub () {
             return format == "OpenApi3" ? OpenApi3Loader::fromFile(file) : SwaggerLoader::fromFile(file);
         }, ref), "fromFile()");
-        # the error of the code's own document has the keys of the file
+        # the errors of the code's own document have the path of the file, and its keys
+        foreach hash<auto> i in ({"ext.json#/none": "INVALID-REFERENCE", "none.json#/Cat": "FILE-OPEN2-ERROR"}
+                .pairIterator()) {
+            assertThrows(i.value, dir.path + "/" + i.key.split("#")[0], sub () {
+                SchemaReferenceOriginTest::load(object sub () {
+                    return fromString(format, doc(format, i.key), {"def_path": dir.path});
+                }, i.key);
+            });
+        }
         ref = other.path + "/private.json#/none";
         assertThrows("INVALID-REFERENCE", "private-key-name", sub () {
             SchemaReferenceOriginTest::load(object sub () { return fromString(format, doc(format, ref)); }, ref);
@@ -343,6 +356,26 @@ class SchemaReferenceOriginTest inherits QUnit::Test {
                 return make({key: location, "lax_parsing": True});
             });
         }
+        # they have no option for the directory: the schema that is built with it is given to them
+        ref = "ext.json#/Cat";
+        location = serve(format, ref);
+        assertThrows("PERMISSION-DENIED", "\"validator\" or to a data provider as \"schema\"", sub () {
+            SchemaReferenceOriginTest::load(object sub () {
+                return (new RestClientIo(opts + {option: location})).getValidator();
+            }, ref);
+        });
+        AbstractRestSchemaValidator schema = fromUrl(format, location, {"def_path": dir.path, "parse_flags": -1});
+        foreach hash<auto> i in ({
+            "RestClient": object sub () {
+                return (new RestClient({"url": url, "validator": schema}, True)).getValidator();
+            },
+            "RestClientIo": object sub () {
+                return (new RestClientIo({"url": url, "validator": schema})).getValidator();
+            },
+            "the data provider": object sub () { return make({"schema": schema}); },
+        }.pairIterator()) {
+            assertEq(("purrs",), SchemaReferenceOriginTest::load(i.value, ref), i.key);
+        }
     }
 
     #! Runs a poll operation to its end
@@ -382,22 +415,90 @@ class SchemaReferenceOriginTest inherits QUnit::Test {
         testSkip("the yaml module is not available");
 %else
         string ref = other.path + "/private.json#/Cat";
+        string output = dir.path + "/imported.json";
         hash<auto> document = parse_json(doc("OpenApi3", "#/components/schemas/Own"));
-        document.paths."/x".get.responses."200".content."application/json".schema = {"$ref": ref};
-        code<nothing(string)> run = sub (string source) {
-            RestSchemaImporter::import(<RestSchemaImportInfo>{
+        code<hash<auto>(hash<auto>)> getDocument = hash<auto> sub (hash<auto> schema) {
+            hash<auto> rv = document;
+            rv.paths."/x".get.responses."200".content."application/json".schema = schema;
+            return rv;
+        };
+        code<hash<RestSchemaImportResultInfo>(string, *hash<auto>)> run = hash<RestSchemaImportResultInfo>
+                sub (string source, *hash<auto> opts) {
+            return RestSchemaImporter::import(<RestSchemaImportInfo>{
                 "name": "made-up",
                 "source": source,
                 "operations": RestSchemaImporter::parseOperations(("GET /x",)),
-                "output": dir.path + "/imported.json",
-            });
+                "output": output,
+            }, opts);
         };
-        handler.documents."/import.json" = make_json(document);
-        assertThrows("PERMISSION-DENIED", "does not come from a local file", run, url + "/import.json");
-        # the same document from a file
-        writeFile(dir.path + "/source.json", document);
-        run(dir.path + "/source.json");
-        assertTrue(is_file(dir.path + "/imported.json"));
+        list<*hash<auto>> options = (NOTHING, {"dry_run": True}, {"validate": False},
+            {"validate": False, "dry_run": True});
+        # where an external reference can be
+        hash<string, hash<auto>> schemas = {
+            "reference": {"$ref": ref},
+            "relative": {"$ref": "private.json#/Cat"},
+            "list": {"allOf": ({"type": "object"}, {"$ref": ref})},
+            "mapping": {
+                "oneOf": ({"$ref": "#/components/schemas/Own"},),
+                "discriminator": {"propertyName": "kind", "mapping": {"cat": ref}},
+            },
+        };
+        foreach hash<auto> i in (schemas.pairIterator()) {
+            hash<auto> text = getDocument(i.value);
+            handler.documents."/import.json" = make_json(text);
+            foreach *hash<auto> opts in (options) {
+                string label = sprintf("%s: %y", i.key, opts);
+                assertThrows("PERMISSION-DENIED", "does not come from a local file", run, (url + "/import.json", opts),
+                    label);
+                assertFalse(is_file(output), label);
+            }
+        }
+
+        # a refusal leaves an existing file as it is
+        {
+            File f();
+            f.open2(output, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("kept");
+        }
+        map assertThrows("PERMISSION-DENIED", run, (url + "/import.json", $1)), options;
+        assertEq("kept", ReadOnlyFile::readTextFile(output));
+        unlink(output);
+
+        # a document that does not load is not written either, whatever its source
+        hash<auto> bad = getDocument({"$ref": "#/components/schemas/Own"});
+        bad.paths."/x".get.responses = "none";
+        writeFile(dir.path + "/bad.json", bad);
+        foreach *hash<auto> opts in ((NOTHING, {"dry_run": True})) {
+            assertThrows("INVALID-FIELD-TYPE", "was not written", run, (dir.path + "/bad.json", opts));
+            assertFalse(is_file(output));
+        }
+
+        # a document from the server that names no file, with a bare name in a mapping
+        handler.documents."/import.json" = make_json(getDocument({
+            "oneOf": ({"$ref": "#/components/schemas/Own"},),
+            "discriminator": {"propertyName": "kind", "mapping": {
+                "own": "Own",
+                "other": "#/components/schemas/Own",
+            }},
+        }));
+        foreach *hash<auto> opts in (options) {
+            string label = sprintf("%y", opts);
+            hash<RestSchemaImportResultInfo> res = run(url + "/import.json", opts);
+            assertEq(opts.dry_run ? NOTHING : output, res.output, label);
+            assertEq(!opts.dry_run, is_file(output), label);
+            if (!opts.dry_run) {
+                assertEq(res.output_size, ReadOnlyFile::readTextFile(output).strlen(), label);
+                unlink(output);
+            }
+        }
+
+        # a document with an external reference from a file
+        writeFile(dir.path + "/source.json", getDocument({"$ref": ref}));
+        foreach *hash<auto> opts in (options) {
+            run(dir.path + "/source.json", opts);
+            assertEq(!opts.dry_run, is_file(output), sprintf("%y", opts));
+            unlink(output);
+        }
 %endif
     }
 

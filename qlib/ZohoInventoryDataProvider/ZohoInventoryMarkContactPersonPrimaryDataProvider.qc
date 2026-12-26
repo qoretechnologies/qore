@@ -60,7 +60,7 @@ public class ZohoInventoryMarkContactPersonPrimaryDataProvider inherits ZohoInve
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryMarkContactPersonPrimaryResponse").addQoreFields({
+        const ResponseType = new ZohoInventoryReplyDataType("ZohoInventoryMarkContactPersonPrimaryResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

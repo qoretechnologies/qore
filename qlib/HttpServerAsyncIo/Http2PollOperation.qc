@@ -96,8 +96,15 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         which case the callback is not called
 
         @throw HTTP2-ERROR no HTTP/2 session is active on the socket; the callback is not called
+        @throw PERMISSION-DENIED \a callback was created by code that may not control threads, as it runs on another
+        thread (see @ref sandbox_thread_callables)
+
+        @note The HTTP server gives this operation to no request handler; a handler uses the \c watch_response_send
+        closure in \c header_info (see @ref HttpConnectionInfo) instead.
     */
     bool watchResponseSend(int stream_id, code<nothing(bool)> callback) {
+        # the callback runs on a controller worker
+        check_thread_callable(callback, "Http2PollOperation::watchResponseSend()");
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex slm_pin = stream_listener_mutex;
         # a callback that is replaced is released after the lock, as its release can run code that uses this operation

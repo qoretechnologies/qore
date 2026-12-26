@@ -1808,12 +1808,12 @@
           "message": "Obtener vista previa"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.short_desc": {
-          "source": "Get a PDF preview of a document",
-          "message": "Obtener una vista previa en PDF de un documento"
+          "source": "Get a preview of a document",
+          "message": "Obtener una vista previa de un documento"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.desc": {
-          "source": "Returns a PDF preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read - a Word file, a spreadsheet, a presentation - can still be shown or archived as a PDF.",
-          "message": "Devuelve una vista previa en PDF de un documento.\n\nDropbox lo procesa, por lo que un documento en un formato que este sistema no puede leer (un archivo de Word, una hoja de cálculo, una presentación) aún se puede mostrar o archivar como PDF."
+          "source": "Returns a preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read can still be shown or archived. The preview of a spreadsheet is an HTML page; the preview of a Word file or a presentation is a PDF.",
+          "message": "Devuelve una vista previa de un documento.\n\nDropbox lo procesa, por lo que un documento en un formato que este sistema no puede leer aún se puede mostrar o archivar. La vista previa de una hoja de cálculo es una página HTML; la de un archivo de Word o una presentación es un PDF."
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
           "source": "File path",
@@ -1824,8 +1824,8 @@
           "message": "La ruta del archivo"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.desc": {
-          "source": "The path of the document to render as a PDF preview",
-          "message": "La ruta del documento a procesar como vista previa en PDF"
+          "source": "The path of the document to render as a preview",
+          "message": "La ruta del documento a procesar como vista previa"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.display_name": {
           "source": "Share file with people",

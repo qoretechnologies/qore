@@ -74,6 +74,8 @@ public class ShipStationAddTagResponseDataType inherits HashDataType {
 
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: ShipStation can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

@@ -349,8 +349,9 @@ public class Http1ClientConnection inherits HttpClientConnection {
         \a timeout_ms (qore#7503).
 
         @param stream_id the stream ID returned by \c submitRequestStreaming
-            (kept for API parity with H2/H3 — H1 is single-stream and the
-            value is currently advisory)
+            or a negative value for the current request.  If the connection
+            carries another request, data are refused, and the end of the body
+            is ignored
         @param data the chunk (string or binary)
         @param end_stream if \c True, signal end-of-request-body — the
             poll op writes the final \c "0\\r\\n" terminator and any
@@ -359,8 +360,9 @@ public class Http1ClientConnection inherits HttpClientConnection {
             response; a negative value means no limit
 
         @throw HTTP1-STATE-ERROR if the connection is not READY
-        @throw HTTPCLIENT-STATE-ERROR data is given after the end of the request body, or after a \c 101 response
-            with which the request body was complete or could not be completed
+        @throw HTTPCLIENT-STATE-ERROR data is given after the end of the request body, after the request was
+            cancelled before it was sent, or after a \c 101 response with which the request body was complete or could
+            not be completed; the connection carries another request than \a stream_id
 
         @since %Qore 3.0
     */
@@ -378,10 +380,10 @@ public class Http1ClientConnection inherits HttpClientConnection {
         log(LoggerLevel::DEBUG,
             "sending data on H1 stream %d (end_stream=%y)", stream_id, end_stream);
         if (data.size() > 0) {
-            poll_op.pushSendData(data, timeout_ms);
+            poll_op.pushSendData(data, timeout_ms, stream_id);
         }
         if (end_stream) {
-            poll_op.pushSendData(NOTHING, timeout_ms);  # NOTHING = EOF sentinel
+            poll_op.pushSendData(NOTHING, timeout_ms, stream_id);  # NOTHING = EOF sentinel
         }
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
@@ -395,11 +397,17 @@ public class Http1ClientConnection inherits HttpClientConnection {
 
         @param trailers map of trailer header name to value; pass \c NOTHING
             to clear
+        @param stream_id the stream ID of the request that the trailers belong to; a negative value means the
+            current request
+
+        @note Trailers set before a request is submitted are not sent with it
+
+        @throw HTTPCLIENT-STATE-ERROR the connection carries another request than \a stream_id
 
         @since %Qore 3.0
     */
-    setTrailers(*hash<string, string> trailers) {
-        poll_op.setTrailers(trailers);
+    setTrailers(*hash<string, string> trailers, int stream_id = -1) {
+        poll_op.setTrailers(trailers, stream_id);
     }
 
     #! Installs an SSE parser on an existing streaming request
@@ -418,6 +426,11 @@ public class Http1ClientConnection inherits HttpClientConnection {
     installEventStreamState(int stream_id, Queue queue, *EventNotifier notifier,
             *data initial_body) {
         poll_op.installEventStreamState(stream_id, queue, notifier, initial_body);
+    }
+
+    #! Returns the monotonic timestamp (in microseconds) of the last non-empty data received on a stream, or 0
+    int getStreamLastDataUs(int stream_id) {
+        return poll_op.getStreamLastDataUs(stream_id);
     }
 
     #! Submits an SSE request with Queue-based parsed event delivery

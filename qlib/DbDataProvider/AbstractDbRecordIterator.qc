@@ -33,6 +33,9 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
     }
 
     private {
+        # SQLite table fields to convert on read, also when the iterator hands off its statement
+        *hash<string, int> sqlite_fields;
+        *hash<DataProviderExpression> sqlite_condition;
 
         #! release the transaction with a rollback in the destructor?
         bool release_transaction;
@@ -84,7 +87,16 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
         if (!stmt) {
             throw "INVALID-ITERATOR", "This object was invalidated when a bulk iterator was created from it";
         }
-        return stmt.getValue();
+        if (!sqlite_fields) {
+            return stmt.getValue();
+        }
+        hash<auto> row = stmt.getValue();
+        foreach string field in (keys sqlite_fields) {
+            if (exists row{field}) {
+                row{field} = DbTableReadHelper::sqliteValue(sqlite_fields{field}, row{field});
+            }
+        }
+        return row;
     }
 
     #! Ensures that no rollback is performed when the object is destroyed
@@ -112,7 +124,7 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
             throw "INVALID-BLOCK-SIZE", sprintf("block_size %d is invalid; the block size must be positive", block_size);
         }
         return new DbSelectBulkRecordInterface(block_size, remove release_transaction, remove stmt, requiresResult(),
-            getMaxRecords(), getLimit());
+            getMaxRecords(), getLimit(), sqlite_fields);
     }
 
     #! Increments the row pointer when retrieving rows from a select statement
@@ -131,6 +143,20 @@ public class AbstractDbRecordIterator inherits AbstractDataProviderRecordIterato
             return False;
         }
         bool result = stmt.next();
+        # Only the predicate sees NULL for an unrecognized SQLite value. The row returned by
+        # getValue() keeps the stored value, including when a different branch of an OR matches.
+        while (result && sqlite_condition) {
+            hash<auto> row = getValue();
+            foreach string field in (keys sqlite_fields) {
+                if (exists row{field} && row{field}.typeCode() != sqlite_fields{field}) {
+                    row{field} = NULL;
+                }
+            }
+            if (matchGeneric(row, sqlite_condition, NOTHING)) {
+                break;
+            }
+            result = stmt.next();
+        }
         if (!result) {
             done = True;
             if (release_transaction) {

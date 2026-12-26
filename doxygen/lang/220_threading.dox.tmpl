@@ -130,6 +130,12 @@ x=null@endverbatim
 
     Note that the second time the local variable is accessed in the background thread, it has no value.
 
+    A worker thread of a @ref Qore::Thread::ThreadPool "ThreadPool" or of the
+    @ref Qore::AsyncIoController "AsyncIoController" keeps its value of a top-level local variable that is not
+    referenced in a @ref closure "closure" between the tasks or callbacks that run in it, so a task or callback sets
+    such a variable before it uses it.  The time zone that a task or callback sets with
+    @ref Qore::set_thread_tz() "set_thread_tz()" stays set in the thread as well.
+
     Top-level local variables are declared by the parse that a %Program commits first; a parse that fails does not
     count, and the variables that it declared are rolled back.  A %Program can be parsed only once unless it has
     @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE", whose later parses can declare top-level local variables as
@@ -354,17 +360,67 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     exceptions of the thread's code and those raised by the cleanup are reported separately, not as one chained
     exception.
 
-    Thread resources that the code run at the end of a thread sets (cleanup routines, destructors) are cleaned up as
-    well, in further rounds.  The number of rounds is limited: after 100 rounds,
-    @ref Qore::set_thread_resource() "set_thread_resource()",
-    @ref Qore::Thread::AbstractConnectionPool::acquire() "AbstractConnectionPool::acquire()" and the methods of
-    @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" and
-    @ref Qore::SQL::SQLStatement "SQLStatement" objects that use a database connection raise a \c THREAD-RESOURCE-ERROR
-    exception in the thread, unless it holds the resource or the connection already, and
-    @ref Qore::save_thread_data() "save_thread_data()" saves nothing.  Statements and connections can still be closed.
-    The resources that are set then are cleaned up like all others.  The same limit applies when the resources are
-    released after a task of a @ref Qore::Thread::ThreadPool "ThreadPool", after a signal handler, and when a
-    @ref Qore::Program "Program" object is deleted; the thread can set resources again after that.
+    @anchor thread_release_passes
+    The values that the code run by a release stores again are released as well: at the end of a thread, between two
+    tasks of a thread pool, after a signal handler, when a %Program is deleted and when thread resources are cleaned up
+    explicitly, the
+    destructors and the cleanup routines that run can save thread-local data, set or mark thread resources, start a
+    transaction, acquire a pooled connection, or enter a %Program for the first time in the thread (which gives the
+    thread new data in that %Program).  The release therefore runs in passes: each pass releases what was stored
+    before it started, and the next pass what was stored meanwhile.  The code of one %Program can make regular stores (a
+    saved value or a thread resource) in 100 passes of one release, and can enter Programs for the first time in 256
+    passes of its own, counted apart (a first entry gives a %Program's data once and releases it, so a %Program that
+    enters many Programs runs on past the cap of its regular stores); after that, its stores of that kind are refused: a
+    thread resource or a first entry with an exception that names the number of passes, a save of thread-local data
+    silently.
+    The %Program objects with the same @ref Qore::SandboxManager "SandboxManager" are counted together, with the code
+    that they call and the %Program objects that they create, also with one of their own, as one owner.  Beyond these
+    per-owner caps, all owners are bounded by a ceiling of 1024 passes counted over the passes that introduce a new
+    owner (one not seen before in the release), governed or not, so that a release in which a fresh %Program --
+    unsandboxed, or with a fresh @ref Qore::SandboxManager "SandboxManager" -- appears in each pass still ends; an owner
+    already counted keeps its own per-owner caps and is never refused by this ceiling, so the legal teardown of a fixed
+    set of owners (any number of sandboxes reused across their passes) is not cut short.  When a
+    release runs another release (a destructor that deletes a %Program, for example), each of them counts the stores.
+    The passes are counted over all marks of thread resources that a release cleans up and over the cleanup functions
+    that its code calls.  The stores that are refused are:
+    - @ref Qore::set_thread_resource() "set_thread_resource()" raises a \c THREAD-RESOURCE-ERROR exception, and so
+      do @ref Qore::Thread::AbstractConnectionPool::acquire() "AbstractConnectionPool::acquire()" and the methods of
+      @ref Qore::SQL::Datasource "Datasource", @ref Qore::SQL::DatasourcePool "DatasourcePool" and
+      @ref Qore::SQL::SQLStatement "SQLStatement" objects that use a database connection, unless the thread holds the
+      resource or the connection already; statements and connections can still be closed, and a lock (such as a
+      @ref Qore::Thread::Mutex "Mutex") can still be acquired: it is released with the other resources.
+      @ref Qore::mark_thread_resources() "mark_thread_resources()" is never refused: it stores no value and releases
+      nothing, so it has nothing to count
+    - @ref Qore::save_thread_data() "save_thread_data()" saves nothing, without an exception; code can tell that a save
+      was dropped by reading the key back with @ref Qore::get_thread_data() "get_thread_data()".  While the values saved
+      during the clearing of the data are freed (between two tasks of a thread pool, for example), it raises a
+      \c DESTRUCTOR-ERROR exception, so that the clearing ends
+    - a call into the %Program that would enter it for the first time in the thread raises a \c PROGRAM-ERROR
+      exception, and its code does not run; the object of a destructor that is not run is freed without it, as for a
+      deleted %Program; the cleanup routine of a resource that is set still runs, unless its %Program has
+      been deleted
+
+    Each %Program object is bounded by its own count: a destructor of an object of another %Program that the release
+    runs still takes resources and saves data, and is refused only once that %Program has used up its own passes, not
+    because another has.  A first entry that a sandbox's code causes is counted for that sandbox, so a sandbox cannot
+    spend another owner's passes; a first entry into a %Program that no sandbox governs is counted for that %Program, so
+    the destructor of its object runs when host code releases it.  The destructor of an object of a %Program without a
+    @ref Qore::SandboxManager "SandboxManager" runs also when the code of a %Program with one releases the object, for
+    256 passes of first entries of that sandbox; what
+    it stores then is counted for the pair of that sandbox and the host %Program, bounded on its own, so that the
+    sandbox cannot spend the host's passes and two sandboxes acting through one host never draw from each other.  A
+    release is bounded all the same by the ceiling of 1024 passes that introduce a new owner, governed or not: after
+    it, a further new owner's first store is refused -- a refused first entry into a %Program skips the destructor whose
+    call would have entered it (its object is freed without it), while a refused save is dropped and a refused thread
+    resource raises, and the destructor runs on -- so that even a release which mints a fresh sandbox in each pass ends.
+    The values that exist are always released.
+
+    At the end of a thread, its thread-local data is there while the cleanup routines run, also for the resources that
+    they set.  When the code of a %Program has stored new values in the last pass in which it can, the thread-local data
+    is released before the resources that are left, so that its destructors can still use them.
+
+    The settings of a @ref Qore::SandboxManager "SandboxManager" apply to the code that a release runs as to any other
+    code, and to the deletion of a %Program as a whole (see @ref sandbox_program_deletion_limit).
 
     The thread-resource cleanup functions are:
     - @ref Qore::throw_thread_resource_exceptions() "throw_thread_resource_exceptions()": runs thread-resource cleanup
@@ -378,8 +434,9 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     A cleanup routine can use all the thread resource functions:
     - a resource that it removes is not cleaned up
     - a resource that it sets is cleaned up as well before the thread or the outermost cleanup function ends, also if
-      it sets its own resource again; a cleanup function that the program calls therefore never ends if a routine always
-      sets a resource, while the number of rounds is limited in all other cases (see @ref thread_resources)
+      it sets its own resource again, up to the limit of 100 @ref thread_release_passes "passes" of the cleanup in which
+      the code of one %Program can set resources: after that, setting a resource raises a \c THREAD-RESOURCE-ERROR
+      exception that names the limit, and the cleanup ends when the resources that are set have been cleaned up
     - a resource that is still set and not cleaned up yet is not set twice
     - a cleanup function that it calls cleans up the resources that are left; as the cleanup that runs the routine
       still uses the resources of its mark, that mark is not removed by the inner call, and
@@ -391,6 +448,20 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     These rules hold for the resources that are being cleaned up.  A resource that was set before the last call to
     @ref Qore::mark_thread_resources() "mark_thread_resources()" is not found, by a cleanup routine or by any other
     code, until the resources of its own mark are cleaned up.
+
+    To keep a resource set over calls of a cleanup function, set it again after each call and not in its cleanup routine:
+    @code{.py}
+{
+    # also if the cleanup raises an exception
+    on_exit {
+        set_thread_resource(\cleanup());
+    }
+    throw_thread_resource_exceptions();
+}
+    @endcode
+
+    With @ref Qore::throw_thread_resource_exceptions_to_mark(), which removes the mark, set it again after the next call of
+    @ref Qore::mark_thread_resources() instead.
 
     When a @ref Qore::Program "Program" object is deleted, the resources that its code set in the current thread are
     cleaned up in the same way; other resources that their cleanup routines set stay set.

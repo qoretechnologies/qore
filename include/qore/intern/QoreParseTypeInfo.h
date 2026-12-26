@@ -51,7 +51,10 @@ class QoreParseTypeInfo;
 typedef std::vector<QoreParseTypeInfo*> parse_type_vec_t;
 
 //! Parses a type string into parse-stage type metadata
-DLLLOCAL QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str);
+/** @param type_str the text of the type
+    @param nested true for a part of a text that was checked as a whole; see qore_get_type_text_state()
+*/
+DLLLOCAL QoreParseTypeInfo* qore_parse_type_string_to_pti(const char* type_str, bool nested = false);
 
 struct QoreGenericTypeParam {
     std::string name;
@@ -141,6 +144,8 @@ public:
     bool wildcard_type_arg = false;
     QoreWildcardKind wildcard_kind = QoreWildcardKind::Unbounded;
     QoreParseTypeInfo* wildcard_bound = nullptr;
+    //! why the text of the type was not read; the name is then the text as errors show it, and names no type
+    QoreTypeTextState text_state = QoreTypeTextState::Ok;
 
     DLLLOCAL QoreParseTypeInfo(char* n_cscope, bool n_or_nothing = false) : cscope(new NamedScope(n_cscope)),
             or_nothing(n_or_nothing) {
@@ -165,7 +170,7 @@ public:
 
     DLLLOCAL QoreParseTypeInfo(const QoreParseTypeInfo& old) : tname(old.tname), cscope(nullptr),
             or_nothing(old.or_nothing), has_explicit_subtypes(old.has_explicit_subtypes),
-            wildcard_type_arg(old.wildcard_type_arg), wildcard_kind(old.wildcard_kind) {
+            wildcard_type_arg(old.wildcard_type_arg), wildcard_kind(old.wildcard_kind), text_state(old.text_state) {
         // the destructor does not run if the constructor throws: the scope, the bound and the subtypes that it
         // copied, which the object holds as raw pointers, are deleted here (qore#9051)
         try {
@@ -198,6 +203,21 @@ public:
         for (auto& i : subtypes)
             delete i;
         delete wildcard_bound;
+    }
+
+    //! Returns the type or the first of its type arguments whose text was not read, or nullptr if all were read
+    /** To be called before the names of the type and of its type arguments are used
+    */
+    DLLLOCAL const QoreParseTypeInfo* getRefusedText() const {
+        if (text_state != QoreTypeTextState::Ok) {
+            return this;
+        }
+        for (const QoreParseTypeInfo* st : subtypes) {
+            if (st->text_state != QoreTypeTextState::Ok) {
+                return st;
+            }
+        }
+        return nullptr;
     }
 
     // static version of method, checking for null pointer

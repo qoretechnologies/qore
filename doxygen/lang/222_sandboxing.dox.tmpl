@@ -146,6 +146,38 @@ Program p(opts);
       the call stack, is compiled with the restrictions that the module gives it, so a module compiles such source
       within the caller's call, or in a %Program that it creates with the caller's restrictions when it takes the
       source
+    - <b>Calls inside module code (run-time vs. parse-time variant resolution)</b>: when a sandboxed %Program calls
+      module code, the module code runs with the caller's inherited parse-option restrictions in the runtime override
+      mask (@ref Qore::PO_LOCKDOWN "PO_LOCKDOWN", @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC",
+      @ref Qore::PO_NO_LOCALE_CONTROL "PO_NO_LOCALE_CONTROL", @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING", and the
+      opt-in options @ref Qore::PO_ALLOW_INJECTION "PO_ALLOW_INJECTION" and
+      @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER", which apply only when both the module and the sandboxed caller
+      have them), excluding @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" and
+      @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", which always come from the module's own %Program:
+      - <b>Call resolved at run time</b> (dynamic calls such as @ref Qore::call_function() "call_function()" and calls
+        whose overload is selected at run time): every inherited restriction in the override mask is checked at run
+        time against the composed options (subject to library-module declared-domain relief for the module's own code
+        and the @ref OWN_PROGRAM_STATE, @ref CURRENT_THREAD_ONLY and @ref MODULE_OWNED rules).
+      - <b>Call whose builtin variant was fixed at parse time</b>: the variant was checked at parse time against the
+        module %Program's own options.  At run time, the caller's inherited parse-option restrictions are not
+        re-checked for domains without builtin-level caller checks (such as thread control, thread classes, locale
+        control, debugging, or debugger builtins in a module parsed with
+        @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER"; the run-time debugger check for fixed variants applies only
+        to host-%Program code in a lent call, not to module code).  For fixed builtin variants inside module code:
+        - <b>External information</b> (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"): checked at run time
+          against the sandboxed caller's inherited restrictions (unless relieved by a library-module domain
+          declaration or a host grant).
+        - <b>Uncontrolled APIs</b>: the governing @ref Qore::SandboxManager "SandboxManager" uncontrolled-API policy
+          (and its restriction classes) is always checked at run time; the caller's inherited
+          @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" parse option is checked for a fixed variant
+          only while a system-policy capability runs (whereas a run-time-resolved call checks both the sandbox policy
+          and @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS").
+        - <b>Builtin-level policy checks</b>: filesystem, network, database, uncontrolled APIs, process control and
+          terminal I/O are checked in the builtin code against the governing sandbox and calling code (see
+          @ref sandbox_filesystem, @ref sandbox_process_control and @ref sandbox_uncontrolled_api).
+      - <b>Sandbox policies are always enforced</b>: the network, filesystem and SQL policies of the governing
+        @ref Qore::SandboxManager "SandboxManager" (as well as resource limits, interrupts and cancellation) are always
+        checked when an operation runs, whether the call's variant was fixed at parse time or resolved at run time.
     - <b>Code of other Programs</b>: only module code, the code of a %Program with
       @ref Qore::PO_IN_MODULE "PO_IN_MODULE" (the %Program of a user module), inherits the restrictions of a sandboxed
       caller.  The code of any other %Program that a sandboxed %Program calls, such as a function imported with
@@ -638,6 +670,16 @@ class Catalog {
     <a href="../../modules/HttpClientIo/html/index.html">HttpClientIo</a> module, which makes such a build for the code
     that created the object: an object of the class that is lent to sandboxed code then keeps working for its owner and
     for others after that code was stopped.
+
+    A lent object can also need a value for its requests that only its owner may get, such as an access token whose
+    credential file and token server the sandbox does not allow. The class gets it with
+    @ref HttpClientIo::AbstractOwnedObjects::getForOwner() "getForOwner()", which makes a system-policy call for the
+    owner of the object: the caller's limits and its interrupt still end it, an error does not tell the reason, and
+    the request that uses the value needs the caller's own permission. The object keeps the value until shortly before
+    it expires, so that its callers cannot make the owner's request with each call; the owner drops it with
+    @ref HttpClientIo::AbstractOwnedObjects::dropOwnedValues() "dropOwnedValues()". The class must fix what the call
+    uses when the object is created, take nothing from the caller for it, run no code of the caller while it has the
+    value, and give the value to nobody but the owner's server.
 
     A trusted build is for objects, not for threads that serve others later: a thread that it starts has no
     restrictions of the caller, but belongs to the caller's isolation domain for as long as it runs, so code of
@@ -2074,6 +2116,27 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
 
     @since %Qore 3.0
 
+    @subsubsection sandbox_lent_members Public Members of Lent Objects
+
+    Any code can change the public members of an object that it was given.  A class whose objects trusted code lends to
+    sandboxed code calls
+    @ref Qore::SandboxManager::restrictBorrowedMemberChanges() "SandboxManager::restrictBorrowedMemberChanges()" in its
+    constructor (and in \c deserializeMembers(), if it has one) so that no borrower stores code there that the
+    object's other users then run: once the object is constructed, code that is sandboxed or acts for sandboxed code
+    and does not own the object changes its public members only with data.  A change that would store code, a reference
+    or an object that the member did not hold before, also inside a list or a hash or as a weak reference, raises
+    \c SANDBOX-OBJECT-ACCESS-ERROR and leaves the member as it was (objects that every %Program has already, such as
+    @ref Qore::stdout "stdout", are accepted); so does a value that is nested too deeply or is too
+    large to be checked, and the merge of another object into the object.  Data can be stored and members can be
+    removed as before.  Data that any code stores in the object is stored without lists and hashes that other code
+    can change through a weak reference (they are copied, as are the ones that weak references in the data
+    designate).  A copy
+    keeps the rule, also one that a borrower makes: the borrower stores data in its copy, but
+    no code and no objects, as the copy has the state of the object that was lent.  All connections
+    (@ref ConnectionProvider::AbstractConnection "AbstractConnection") have this rule; code and objects for a lent
+    connection are set by the code that owns it, best before it lends the connection.  The rule does not cover what the
+    objects in the members hold, which need an owner check or this rule of their own.
+
     @subsection sandbox_host_code_application Host Code That Sandboxed Code Calls Acts for the Caller's Application
 
     The trusted code of the host (the code of a %Program that is not sandboxed and is not a module) that runs for
@@ -2179,11 +2242,16 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
       type.  If no sandbox governs that code, none governs the initializers, but the value given decides which members
       are missing and so which initializers run
 
-    At present, the conversion of the arguments of an elevated call to the types of its parameters is a part of the
-    elevated operation as well: the argument expressions are evaluated under the policy of the caller, but the
-    initializers that the conversion runs are not governed by it, and they run before the first statement of the
-    callback, also if the callback then refuses the arguments (see
-    <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>).
+    The arguments of such an elevated call are the caller's: they are evaluated and converted to the types of the
+    parameters under the policy of the caller, before the elevation, and only the code of the callback is elevated.  The
+    memory that the conversion allocates is charged to the caller, also for a trusted build, for as long as the values
+    exist.  An object that an initializer creates in this conversion stays under the sandbox of the caller as well, also
+    if the callback keeps it and the host uses it later: an elevated callback creates the objects that it keeps itself,
+    from validated arguments of simple types.
+
+    A default value of a parameter is code of the callback and is elevated: it is a fixed expression that sees no value
+    of the caller, but the caller decides if it is evaluated, as it can leave out the argument, so give a parameter of
+    an elevated callback only default values that any caller may have evaluated.
 
     Parse options alone do not govern the initializers: an initializer runs with the parse options of the %Program that
     declares the hashdecl, so only a @ref Qore::SandboxManager "SandboxManager" governs what it does.
@@ -2934,10 +3002,6 @@ SandboxManager::checkPublishedObjects({"entry": h});
       it uses can run for every reader, which sees their values (see @ref sandbox_hashdecl_initializers).
 
     Open gaps at the time of writing (the linked issue records the current state of each):
-    - The arguments of a system-policy capability, of a trusted callback called with the system policy and of a trusted
-      build are converted to the types of the parameters as a part of the elevated operation, not under the policy of
-      the caller (see @ref sandbox_hashdecl_initializers;
-      <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>).
     - Objects that a publication does not freeze and that a value reaches are still registered, not frozen, where a
       registry publishes without the strict check or the check of its values (a non-strict
       @ref Qore::SandboxManager::freezePublishedObjects() "freezePublishedObjects()" call, the commit of a lazily
@@ -3713,8 +3777,10 @@ SandboxManager::checkPublishedObjects({"entry": h});
     @subsection sandbox_lent_connections Connections That the Host Lends
 
     A connection object that the host creates and gives to restricted code is the host's: the code that it was lent
-    to uses the target that the host gave, not one of its own.  A connection object takes a proof of the code that
-    creates it (@ref HttpClientIo::HttpClientCreatorProof "HttpClientCreatorProof"), bound to its HTTP target (TLS or
+    to uses the target that the host gave, not one of its own, and sandboxed code that does not own the connection
+    stores only data in its public members (see @ref sandbox_lent_members).
+    A connection object takes a proof of the code that creates it
+    (@ref HttpClientIo::HttpClientCreatorProof "HttpClientCreatorProof"), bound to its HTTP target (TLS or
     not, host, port), its proxy and its CA certificate locations; the HTTP clients that it creates for code restricted
     from the \c NETWORK domain (its async client from
     @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()", the clients of the WebSocket, JSON-RPC,
@@ -5803,12 +5869,14 @@ sm.setMaxStackSize(1024 * 1024);
     or retries a connection only to an address that the sandbox allows.
     @ref Qore::SandboxManager::setMaxThreads() "SandboxManager::setMaxThreads()" limits the number of such threads
     running at once; starting another one raises \c THREAD-CREATION-FAILURE in the code that starts it, which is module
-    code when module code starts the thread for the sandboxed code.  A thread stops counting when its work ends; its
-    operating system thread, which %Qore joins shortly after that, counts until it has been joined, so that the
-    operating system threads of a sandbox also stay within the limit: a start at the limit that only threads not
-    joined yet fill waits for one of them to be joined, and one made by the teardown of an ending thread (for example
-    by the destructor of its thread-local data) raises \c THREAD-CREATION-FAILURE instead, as it would wait for its own
-    join.  Code that runs under a composition of sandboxes
+    code when module code starts the thread for the sandboxed code.  A thread stops counting when its data has been
+    released at its end (the threads of a @ref Qore::Thread::ThreadPool "ThreadPool" as described below); its
+    operating system thread, which %Qore joins shortly after that, counts until it has been joined, so that
+    the operating system threads of a sandbox also stay within the limit: a start at the limit that only threads not
+    joined yet fill waits for one of them to be joined.  A start made by the teardown of an ending thread (for example
+    by the destructor of its thread-local data) is refused at the limit like any other start, and raises
+    \c THREAD-CREATION-FAILURE also when the operating system threads not joined yet fill the limit, as it would wait
+    for the join of the thread that makes it.  Code that runs under a composition of sandboxes
     (@ref Qore::SandboxManager::callGovernedComposed() "SandboxManager::callGovernedComposed()") counts its threads
     against the limit of each of them.  This applies also to a %Program with @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL", whose code cannot
     start threads itself but can cause threads through module code (see @ref sandbox_po_threads).
@@ -5914,6 +5982,45 @@ try {
       as in @ref Qore::SandboxConfigInfo "SandboxConfigInfo" (\c wall_time_limit, \c cpu_time_limit,
       \c max_stack_size, \c memory_limit) with its
       value (no value for a thread that continues such a call, where it is not known).
+
+    @subsection sandbox_program_deletion_limit Time Limits of the Deletion of a Program
+
+    The deletion of a @ref Qore::Program "Program" that a sandbox governs (by @ref delete "delete", or when its last
+    reference is released) is one @ref sandbox_resource_limits "call" into the sandbox: all of the code of the sandbox
+    that the release of the Program's values runs (the destructors of the objects of its classes, of the values of its
+    constants, variables and thread-local data, and the cleanup of its @ref thread_resources "thread resources") shares
+    one budget of each limit of the sandbox: the @ref sandbox_resource_limits "wall time limit", whose time counts from
+    the start of the release, the @ref sandbox_cpu_limit "CPU time limit", which counts the time of the sandbox's code
+    only, and the stack and memory limits.  The code of other Programs that the release runs is not a part of that
+    call: the destructor of an object of the deleting code that the Program held runs to its end.  An object that the
+    sandbox's code created has two parts: the destructors of the classes of the sandbox, which run under the
+    deletion's budget, and the destructors of its host and builtin classes (with the release of the data of a builtin
+    class), which share limits of their own for the object, as outside of a deletion; the classes of the sandbox that
+    come after a host part in the hierarchy go on with what is left of the deletion's budget.  Code of the sandbox that
+    a host part calls is a part of the deletion's call again.  A deletion that runs within a call of the sandbox is a
+    part of that call instead.
+
+    When the budget is used up, the code of the sandbox that is running raises \c SANDBOX-TIMEOUT at its next check
+    point, and the rest of its code does not run; the destructors of the classes of the sandbox that the deletion
+    would run afterwards are skipped without an exception, so that the deletion reports the end of its time once,
+    also when it runs within a call of the sandbox; code of the sandbox that a host destructor calls after that
+    can raise \c SANDBOX-TIMEOUT, and the deletion reports it as well unless the host destructor handles it.  The
+    budget of the deletion is also used up when the code of the sandbox ends with the limit of a host part that runs
+    it.  A budget that is used up applies to the code of its own sandbox: when another sandbox governs the %Program as
+    well, the destructors of the classes that only that one governs run while its budget has time left.  The
+    native part of an object of a builtin class, the release of the members of every object and the destructors of
+    host classes always run.  The deletion itself goes on: every value is still released and every object freed, and
+    nothing that the Program holds is left behind.  The exception is raised in the code that deleted the Program,
+    which continues normally.
+
+    The limits of the host parts belong to each object: in a deletion and outside of one, the destructors of one object
+    have one limit for its classes of the sandbox and one for all of its other classes.  The
+    @ref thread_release_passes "passes" in which their code stores new values are counted as for any other code.  The
+    destructor of a host class can end with a limit of the sandbox when the sandbox's code created the object: cleanup
+    that must always be done belongs in an object that the host's code creates.
+
+    A deletion takes as long as the destructors that it runs, up to the time limits that are set (see also
+    @ref thread_release_passes).
 
     @subsection sandbox_cpu_limit CPU Time Limit
 

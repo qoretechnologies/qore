@@ -1,0 +1,810 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Every value and every name of a condition, an option or a path has its own place in the requests of the data
+    provider, and what cannot be written there is refused before a request is sent.  A server on the loopback address
+    records the requests.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires DataProvider
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+
+%exec-class SalesforceRestConditionsTest
+
+#! The fields of the object and their types
+const Fields = {
+    "Id": "id",
+    "Name": "string",
+    "Changed": "datetime",
+    "Day": "date",
+    "Count": "int",
+    "Amount": "currency",
+    "Rate": "percent",
+    "Size": "double",
+    "Active": "boolean",
+    "Kinds": "multipicklist",
+    "ExtId": "string",
+};
+
+#! Answers the requests of the API and records the requests for records
+class ApiHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests for records
+        list<string> requests = ();
+
+        #! the bodies of the requests for records
+        list<auto> bodies = ();
+
+        #! the records that a query gives
+        list<auto> records = ();
+
+        #! what else the answer to a query has
+        hash<auto> page = {"done": True};
+
+        #! the answers to the requests for further pages by the ID of the page
+        hash<auto> pages;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        # the path as the client sent it
+        string path = cx.raw_path;
+        path =~ s/^\///;
+        path =~ s/^services\/data\/?//;
+        if (!path.val()) {
+            return answer(({"version": "60.0", "url": "/services/data/v60.0", "label": "Test"},));
+        }
+        path =~ s/^v60\.0\///;
+        if (hdr.method == "GET" && path == "sobjects/Contact/describe") {
+            list<auto> fields = ();
+            foreach hash<auto> i in (Fields.pairIterator()) {
+                push fields, {"name": i.key, "label": i.key, "type": i.value, "nillable": True};
+            }
+            return answer({"fields": fields});
+        }
+        push requests, hdr.method + " " + path;
+        push bodies, body.val() ? parse_json(body.toString()) : NOTHING;
+        if (path =~ /^query\?/) {
+            return answer({"records": records} + page);
+        }
+        if (*string id = (path =~ x/^query\/(.*)$/)[0]) {
+            return pages{id} ? answer(pages{id}) : makeResponse(404, make_json(({"errorCode": "NOT_FOUND"},)),
+                {"Content-Type": MimeTypeJson});
+        }
+        if (hdr.method == "GET") {
+            return answer({"objectDescribe": {"queryable": True}});
+        }
+        return answer({"id": "003A", "success": True});
+    }
+
+    private hash<HttpResponseInfo> answer(auto data) {
+        return makeResponse(200, make_json(data), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! Makes iterators without the checks of searchRecords()
+class ContactProvider inherits SalesforceRestObjectDataProvider {
+    constructor(SalesforceRestClientIo rest) : SalesforceRestObjectDataProvider(rest, "Contact", {
+        "queryable": True, "createable": True, "updateable": True, "deletable": True, "mergeable": True,
+    }) {
+    }
+
+    makeIterator(*hash<auto> where_cond, *hash<auto> search_options, *string object) {
+        new SalesforceRestRecordIterator(getApiRest(), object ?? name, record_info, where_cond, search_options);
+    }
+}
+
+class SalesforceRestConditionsTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        ApiHandler handler();
+        SalesforceRestClientIo rest;
+        ContactProvider contact;
+
+        #! a text with the characters that have a meaning in a query
+        const Text = "it's a \\ mark";
+        const TextInQuery = "'it\\'s a \\\\ mark'";
+    }
+
+    constructor() : QUnit::Test("SalesforceRestConditions", "1.0") {
+        addTestCase("text values", \textTest());
+        addTestCase("patterns", \likeTest());
+        addTestCase("numbers", \numberTest());
+        addTestCase("dates and booleans", \dateTest());
+        addTestCase("a comparison with no value", \nullTest());
+        addTestCase("lists", \listTest());
+        addTestCase("logical expressions", \logicTest());
+        addTestCase("search options", \optionTest());
+        addTestCase("names", \nameTest());
+        addTestCase("operator hashes", \operatorTest());
+        addTestCase("date literals", \dateLiteralTest());
+        addTestCase("update and delete", \changeTest());
+        addTestCase("update and delete without a complete condition", \refusedChangeTest());
+        addTestCase("all records are checked before the first change", \checkedChangeTest());
+        addTestCase("no record is changed with an empty or blank text as a value", \emptyTextTest());
+        addTestCase("a search gives the records of all pages", \pagedSearchTest());
+        addTestCase("an update or a delete changes the records of all pages", \pagedChangeTest());
+        addTestCase("upsert and create", \upsertTest());
+        addTestCase("object names", \objectTest());
+
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setHandler("api", "/", MimeTypeJson, handler);
+        server.setDefaultHandler("api", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port;
+        on_exit delete server;
+
+        rest = new SalesforceRestClientIo({
+            "url": "http://127.0.0.1:" + port,
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_redirect_url": "http://127.0.0.1/callback",
+            "token": "token",
+        });
+        contact = new ContactProvider(rest);
+
+        set_return_value(main());
+    }
+
+    #! Returns the requests of the given call
+    private list<string> getRequests(code call) {
+        handler.requests = ();
+        handler.bodies = ();
+        call();
+        return handler.requests;
+    }
+
+    #! Returns the query of a search
+    private string getQuery(*hash<auto> where_cond, *hash<auto> search_options) {
+        list<string> l = getRequests(sub () {
+            map $1, contact.searchRecords(where_cond, {"columns": ("Id",)} + search_options);
+        });
+        return checkQuery(l);
+    }
+
+    #! Returns the query of an iterator that is made with the given condition as it is
+    private string getIteratorQuery(*hash<auto> where_cond, *hash<auto> search_options) {
+        list<string> l = getRequests(sub () {
+            contact.makeIterator(where_cond, {"columns": ("Id",)} + search_options);
+        });
+        return checkQuery(l);
+    }
+
+    private string checkQuery(list<string> l) {
+        assertEq(1, l.size(), "one request");
+        *string raw = (l[0] =~ x/^GET query\?q=([-A-Za-z0-9%._~()*!']+)$/)[0];
+        assertTrue(raw.val(), "the query is one value of the URI: " + l[0]);
+        return decode_url(raw);
+    }
+
+    #! Returns the condition of a search
+    private string getCondition(hash<auto> where_cond) {
+        return getText(getQuery(where_cond));
+    }
+
+    private string getText(string query) {
+        string start = "select Id from Contact where ";
+        assertTrue(query.equalPartial(start), query);
+        return query.substr(start.length());
+    }
+
+    #! Checks that a call raises the error and sends no request
+    private assertRefused(string err, code call, string label) {
+        *string got;
+        list<string> l = getRequests(sub () {
+            try {
+                call();
+            } catch (hash<ExceptionInfo> ex) {
+                got = ex.err + ": " + ex.desc;
+            }
+        });
+        assertTrue(got.val() && got.find(err) >= 0, sprintf("%s: %y", label, got));
+        assertEq((), l, label + ": no request");
+    }
+
+    private assertSearchRefused(string err, *hash<auto> where_cond, *hash<auto> search_options, string label) {
+        assertRefused(err, sub () { getQuery(where_cond, search_options); }, label);
+    }
+
+    private assertIteratorRefused(string err, *hash<auto> where_cond, *hash<auto> search_options, string label) {
+        assertRefused(err, sub () { getIteratorQuery(where_cond, search_options); }, label);
+    }
+
+    private static hash<DataProviderExpression> exp(string op, string field, *softlist<auto> args) {
+        return <DataProviderExpression>{
+            "exp": op,
+            "args": (<DataProviderFieldReference>{"field": field},) + (args ?? ()),
+        };
+    }
+
+    textTest() {
+        hash<string, string> texts = {
+            "word": "'word'",
+            "": "''",
+            "it's": "'it\\'s'",
+            "\\": "'\\\\'",
+            "\\'": "'\\\\\\''",
+            "a\\nb": "'a\\\\nb'",
+            "a\nb\rc\td": "'a\\nb\\rc\\td'",
+            "50% _": "'50% _'",
+            "\"q\"": "'\"q\"'",
+            "größe": "'größe'",
+            Text: TextInQuery,
+        };
+        foreach hash<auto> i in (texts.pairIterator()) {
+            assertEq("Name = " + i.value, getCondition({"Name": i.key}), "field");
+            assertEq("Name != " + i.value, getCondition(exp(DP_SEARCH_OP_NE, "Name", i.key)), "expression");
+            assertEq("Account.Name = " + i.value, getCondition(exp(DP_SEARCH_OP_EQ, "Account.Name", i.key)),
+                "field of a related object");
+            assertEq(i.value, "'" + soql_escape_string(i.key) + "'", "function");
+        }
+        assertEq("(Name = " + TextInQuery + " and ExtId = 'x')", getCondition({"Name": Text, "ExtId": "x"}));
+        # the text is written in the encoding of the query
+        foreach hash<auto> i in (getEncodedTexts()) {
+            assertEq("Name = " + i.expected, getCondition({"Name": i.text}), i.text.encoding() + " field");
+            assertEq("Name in (" + i.expected + ")", getCondition(exp(DP_SEARCH_OP_IN, "Name", (i.text,))),
+                i.text.encoding() + " list");
+            assertEq(i.expected, "'" + soql_escape_string(i.text) + "'", i.text.encoding() + " function");
+        }
+        foreach string c in ("\x00", "\x01", "\x7f") {
+            if (c.val()) {
+                assertThrows("WHERE-ERROR", "control character", \soql_escape_string(), "a" + c);
+                assertSearchRefused("WHERE-ERROR", {"Name": "a" + c}, NOTHING, "control character");
+            }
+        }
+    }
+
+    #! texts in other encodings, and how they are written in a query
+    private list<hash<auto>> getEncodedTexts() {
+        # code 0x5c of SHIFT_JIS is the yen sign for the iconv() of glibc and macOS, and the backslash for the one of musl
+        string sjis = binary_to_string(binary("a\\b"), "SHIFT_JIS");
+        string sjis_text = convert_encoding(sjis, "UTF-8");
+        assertTrue(sjis_text == "a¥b" || sjis_text == "a\\b", sjis_text);
+        return (
+            {"text": binary_to_string(binary("it's"), "SHIFT_JIS"), "expected": "'it\\'s'"},
+            {"text": sjis, "expected": sjis_text == "a¥b" ? "'a¥b'" : "'a\\\\b'"},
+            {"text": convert_encoding("it's", "UTF-16LE"), "expected": "'it\\'s'"},
+            {"text": convert_encoding("a\\b", "UTF-16LE"), "expected": "'a\\\\b'"},
+            {"text": convert_encoding("größe", "ISO-8859-1"), "expected": "'größe'"},
+        );
+    }
+
+    likeTest() {
+        foreach hash<auto> i in (getEncodedTexts()) {
+            assertEq("Name like " + i.expected, getCondition(exp(SOQL_OP_LIKE, "Name", i.text)),
+                i.text.encoding() + " expression");
+            assertEq("Name like " + i.expected, getText(getIteratorQuery({"Name": soql_op_like(i.text)})),
+                i.text.encoding() + " operator");
+        }
+        hash<string, string> patterns = {
+            "": "''",
+            "a%": "'a%'",
+            "a_b": "'a_b'",
+            "50\\%": "'50\\%'",
+            "a\\_b": "'a\\_b'",
+            "a\\\\%": "'a\\\\%'",
+            "a\\": "'a\\\\'",
+            "a\\b": "'a\\\\b'",
+            "it's": "'it\\'s'",
+            "\\'": "'\\\\\\''",
+            "a\nb": "'a\\nb'",
+        };
+        foreach hash<auto> i in (patterns.pairIterator()) {
+            assertEq("Name like " + i.value, getCondition(exp(SOQL_OP_LIKE, "Name", i.key)), "expression");
+            assertEq("Name like " + i.value, getText(getIteratorQuery({"Name": soql_op_like(i.key)})), "operator");
+        }
+        assertIteratorRefused("WHERE-ERROR", {"Name": {"op": SOQL_OP_LIKE, "arg": 1}}, NOTHING, "not a string");
+    }
+
+    numberTest() {
+        foreach hash<auto> i in ({
+            "1234567.5": 1234567.5,
+            "0.1": 0.1,
+            "-2.5": -2.5,
+            "123456789.12": 123456789.12,
+            "123456789012": 123456789012,
+            "0": 0,
+            "100000000000000000000": 1e20,
+            "0.000001234": 1.234e-6,
+            "12.25": 12.25n,
+        }.pairIterator()) {
+            assertEq("Size = " + i.key, getText(getIteratorQuery({"Size": i.value})), "double");
+            assertEq("Amount = " + i.key, getText(getIteratorQuery({"Amount": i.value})), "currency");
+            assertEq("Rate = " + i.key, getText(getIteratorQuery({"Rate": i.value})), "percent");
+            # the type of a field of a related object is not known, so its value must be a text
+            assertIteratorRefused("WHERE-ERROR", {"Account.Size": soql_op_gt(i.value)}, NOTHING,
+                "field of a related object");
+        }
+        assertEq("Amount = 5", getCondition({"Amount": 5}));
+        assertEq("Size >= 1234567.5", getCondition(exp(DP_SEARCH_OP_GE, "Size", 1234567.5)));
+        assertEq("Count = 12", getCondition({"Count": 12}));
+        assertEq("Count = 12", getText(getIteratorQuery({"Count": "12"})));
+        foreach auto value in ("abc", "1 2", "", "0x10", True, {"a": 1}, (1, 2), <00>, 1.5) {
+            assertIteratorRefused("WHERE-ERROR", {"Count": value}, NOTHING, sprintf("int %y", value));
+            if (value !== 1.5) {
+                assertIteratorRefused("WHERE-ERROR", {"Amount": value}, NOTHING, sprintf("currency %y", value));
+            }
+        }
+        foreach auto value in (@inf@, @nan@) {
+            assertIteratorRefused("WHERE-ERROR", {"Size": value}, NOTHING, sprintf("%y", value));
+        }
+    }
+
+    dateTest() {
+        date d = 2026-01-02T03:04:05Z;
+        assertEq("Changed = 2026-01-02T03:04:05+00:00", getCondition({"Changed": d}));
+        assertEq("Day = 2026-01-02", getCondition({"Day": d}));
+        assertEq("Day = 2026-01-02", getText(getIteratorQuery({"Day": "2026-01-02"})));
+        assertIteratorRefused("WHERE-ERROR", {"Account.Changed": soql_op_lt(d)}, NOTHING, "date of a related object");
+        foreach auto value in ("today", "2026-01-02 x", "", 5, True, 1D) {
+            assertIteratorRefused("WHERE-ERROR", {"Day": value}, NOTHING, sprintf("date %y", value));
+        }
+        assertEq("Active = true", getCondition({"Active": True}));
+        assertEq("Active = false", getCondition({"Active": False}));
+        assertEq("Active = false", getText(getIteratorQuery({"Active": "false"})));
+        assertEq("Active = true", getText(getIteratorQuery({"Active": 1})));
+        assertIteratorRefused("WHERE-ERROR", {"Account.Active": True}, NOTHING, "boolean of a related object");
+        foreach auto value in ("no", "", 2, 1.5, {"a": 1}) {
+            assertIteratorRefused("WHERE-ERROR", {"Active": value}, NOTHING, sprintf("boolean %y", value));
+        }
+        assertIteratorRefused("WHERE-ERROR", {"Name": d}, NOTHING, "date for a text field");
+        assertIteratorRefused("WHERE-ERROR", {"Name": {"a": 1}}, NOTHING, "hash for a text field");
+    }
+
+    nullTest() {
+        foreach string field in ("Name", "Count", "Amount", "Size", "Active", "Changed", "Day", "Account.Name") {
+            foreach auto value in (NOTHING, NULL) {
+                foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE,
+                    DP_SEARCH_OP_GT, DP_SEARCH_OP_GE, SOQL_OP_LIKE) {
+                    assertIteratorRefused("WHERE-ERROR", exp(op, field, (value,)), NOTHING, field + " " + op);
+                }
+                foreach code op in (\soql_op_eq(), \soql_op_ne(), \soql_op_lt(), \soql_op_le(), \soql_op_gt(),
+                    \soql_op_ge()) {
+                    assertIteratorRefused("WHERE-ERROR", {field: op(value)}, NOTHING, field);
+                }
+                assertIteratorRefused("WHERE-ERROR", {field: value}, NOTHING, field);
+            }
+        }
+        assertIteratorRefused("WHERE-ERROR", {"Name": {"op": SOQL_OP_LIKE}}, NOTHING, "like");
+    }
+
+    listTest() {
+        assertEq("Name in ('a'," + TextInQuery + ")", getCondition(exp(DP_SEARCH_OP_IN, "Name", (("a", Text),))));
+        assertEq("Name not in ('a'," + TextInQuery + ")",
+            getCondition(exp(SOQL_OP_NOT_IN, "Name", (("a", Text),))));
+        assertEq("Count in (1,2)", getCondition(exp(DP_SEARCH_OP_IN, "Count", ((1, 2),))));
+        # a comma stands for "or", a semicolon in a value for "and"
+        assertEq("Kinds includes ('a;b'," + TextInQuery + ")",
+            getCondition(exp(SOQL_OP_INCLUDES, "Kinds", (("a;b", Text),))));
+        assertEq("Kinds excludes ('a'," + TextInQuery + ")",
+            getCondition(exp(SOQL_OP_EXCLUDES, "Kinds", (("a", Text),))));
+        assertEq("Name in ('a'," + TextInQuery + ")", getText(getIteratorQuery({"Name": soql_op_in("a", Text)})));
+        assertEq("Name not in ('a')", getText(getIteratorQuery({"Name": soql_op_not_in("a")})));
+        assertEq("Kinds includes ('a','b')", getText(getIteratorQuery({"Kinds": soql_op_includes("a", "b")})));
+        assertEq("Kinds excludes ('a','b')", getText(getIteratorQuery({"Kinds": soql_op_excludes("a", "b")})));
+        foreach string op in (DP_SEARCH_OP_IN, SOQL_OP_NOT_IN, SOQL_OP_INCLUDES, SOQL_OP_EXCLUDES) {
+            assertSearchRefused("WHERE-ERROR", exp(op, "Kinds", ((),)), NOTHING, op + " with an empty list");
+            assertSearchRefused("WHERE-ERROR", exp(op, "Kinds", (("a", NOTHING),)), NOTHING, op + " with no value");
+        }
+        foreach string op in (SOQL_OP_IN, SOQL_OP_NOT_IN, SOQL_OP_INCLUDES, SOQL_OP_EXCLUDES) {
+            assertIteratorRefused("WHERE-ERROR", {"Kinds": {"op": op, "arg": ()}}, NOTHING, op);
+            assertIteratorRefused("WHERE-ERROR", {"Kinds": {"op": op}}, NOTHING, op);
+        }
+    }
+
+    logicTest() {
+        hash<DataProviderExpression> a = exp(DP_SEARCH_OP_EQ, "Name", Text);
+        hash<DataProviderExpression> b = exp(DP_SEARCH_OP_GT, "Count", 1);
+        string ab = "Name = " + TextInQuery + " %s Count > 1";
+        assertEq("(" + sprintf(ab, "and") + ")",
+            getCondition(<DataProviderExpression>{"exp": DP_OP_AND, "args": (a, b)}));
+        assertEq("((" + sprintf(ab, "or") + ") and Name = " + TextInQuery + ")",
+            getCondition(<DataProviderExpression>{"exp": DP_OP_AND, "args": (
+                <DataProviderExpression>{"exp": DP_OP_OR, "args": (a, b)}, a,
+            )}));
+        foreach string op in (DP_OP_AND, DP_OP_OR) {
+            assertSearchRefused("ERROR", <DataProviderExpression>{"exp": op, "args": ()}, NOTHING, op);
+        }
+    }
+
+    optionTest() {
+        assertEq("select Id from Contact using scope mine where Name = 'x' order by Name desc limit 5 offset 2",
+            getQuery({"Name": "x"}, {"scope": "mine", "orderby": "Name", "orderby_desc": True, "limit": 5,
+                "offset": 2}));
+        assertEq("select Id from Contact limit 0", getQuery(NOTHING, {"limit": 0}));
+        assertEq("select Id from Contact", getQuery());
+        assertEq("select Name,count(Id),max(Amount) from Contact group by Name having count(Id) > 1",
+            getQuery(NOTHING, {
+                "columns": ("Name", "count(Id)", soql_cop_max("Amount")),
+                "groupby": "Name",
+                "having": {"count(Id)": soql_op_gt(1)},
+            }));
+        # the result of a function has a type of its own or the one of its field
+        foreach hash<auto> h in (
+            {"f": "count(Id)", "v": 0, "t": "0"},
+            {"f": "COUNT_DISTINCT(Name)", "v": 2, "t": "2"},
+            {"f": "sum(Amount)", "v": 1.5, "t": "1.5"},
+            {"f": "min(Count)", "v": 3, "t": "3"},
+            {"f": "max(Name)", "v": Text, "t": TextInQuery},
+            {"f": "calendar_year(max(Changed))", "v": 2026, "t": "2026"},
+            {"f": "max(Changed)", "v": 2026-12-26T01:02:03Z, "t": "2026-12-26T01:02:03+00:00"},
+            {"f": "day_only(Changed)", "v": 2026-12-26Z, "t": "2026-12-26"},
+        ) {
+            assertEq(sprintf("select Name from Contact group by Name having %s = %s", h.f, h.t),
+                getQuery(NOTHING, {"columns": "Name", "groupby": "Name", "having": {h.f: h.v}}), h.f);
+        }
+        foreach hash<auto> h in ({"count(Id)": "x"}, {"sum(Amount)": "x"}, {"max(Name)": 1}, {"day_only(Changed)": 1},
+            {"max(Account.Name)": 1}) {
+            assertSearchRefused("WHERE-ERROR", NOTHING, {"having": h}, sprintf("%y", h));
+        }
+        assertEq("select count(),count_distinct(Name),count(Id) total,Account.Name from Contact",
+            getQuery(NOTHING, {"columns": ("count()", soql_cop_count_distinct("Name"), "count(Id) total",
+                "Account.Name")}));
+        foreach hash<auto> opts in (
+            {"scope": "mine x"}, {"scope": "other"}, {"scope": "mine\n"},
+            {"limit": -1}, {"limit": 1, "offset": -1}, {"offset": 1},
+        ) {
+            assertSearchRefused("SELECT-ERROR", {"Name": "x"}, opts, sprintf("%y", opts));
+        }
+        foreach string name in ("Name x", "Name,Id", "Name'", "Name\\", "", "Name\n", "(Name)", "other(Name)",
+            "max()", "max(Name x)", "count(Id) from", "count(Id) a b", "Account..Name", "1a") {
+            assertSearchRefused("COLUMN-ERROR", NOTHING, {"columns": (name,)}, sprintf("column %y", name));
+            assertSearchRefused("COLUMN-ERROR", NOTHING, {"groupby": (name,)}, sprintf("group by %y", name));
+            assertSearchRefused("COLUMN-ERROR", NOTHING, {"orderby": (name,)}, sprintf("order by %y", name));
+            assertSearchRefused("WHERE-ERROR", NOTHING, {"having": {name: 1}}, sprintf("having %y", name));
+            if (name.val()) {
+                assertSearchRefused("COLUMN-ERROR", NOTHING, {"columns": (soql_cop_max(name),)},
+                    sprintf("operator %y", name));
+            }
+        }
+        # forms of SOQL that are not a field or a function of one
+        foreach string text in ("FIELDS(ALL)", "FIELDS(STANDARD)", "(select Id from Contacts)", "Name n",
+                "TYPEOF Owner WHEN User THEN Name END", "DISTANCE(Place, GEOLOCATION(50.1, 14.4), 'km')") {
+            assertSearchRefused("COLUMN-ERROR", NOTHING, {"columns": (text,)}, sprintf("column %y", text));
+        }
+        foreach string text in ("ROLLUP(Name)", "CUBE(Name)", "ROLLUP(Name, ExtId)") {
+            assertSearchRefused("COLUMN-ERROR", NOTHING, {"columns": "Name", "groupby": (text,)},
+                sprintf("group by %y", text));
+        }
+    }
+
+    nameTest() {
+        foreach string name in ("Name x", "Name'", "Name\\", "Name\n", "Account.Name x", "Account.Name = 1", "a-b") {
+            assertRefused("ERROR", sub () { getQuery(exp(DP_SEARCH_OP_EQ, name, "x")); }, sprintf("%y", name));
+            assertIteratorRefused("WHERE-ERROR", exp(DP_SEARCH_OP_EQ, name, "x"), NOTHING, sprintf("%y", name));
+            assertIteratorRefused("WHERE-ERROR", exp(DP_SEARCH_OP_IN, name, "x"), NOTHING, sprintf("in %y", name));
+            assertIteratorRefused("WHERE-ERROR", {name: "x"}, NOTHING, sprintf("key %y", name));
+            assertIteratorRefused("WHERE-ERROR", {name: soql_op_ne("x")}, NOTHING, sprintf("operator %y", name));
+        }
+    }
+
+    operatorTest() {
+        assertEq("(not Name in ('a','b'))",
+            getText(getIteratorQuery({"Name": soql_op_not(soql_op_in("a", "b"))})));
+        assertEq("((Name = 'a' and Count = 1) or Name = " + TextInQuery + ")",
+            getText(getIteratorQuery(soql_wop_or({"Name": "a", "Count": 1}, {"Name": Text}))));
+        assertEq("ExtId = 'x' and (Name = 'a' or Name = 'b')",
+            getText(getIteratorQuery({"ExtId": "x"} + soql_wop_or({"Name": "a"}, {"Name": "b"}))));
+        assertIteratorRefused("WHERE-ERROR", soql_wop_or({"Name": "a"}, {}), NOTHING, "or with an empty condition");
+        assertIteratorRefused("WHERE-ERROR", {"x:_OR_": {"op": SOQL_OP_OR, "arg": ()}}, NOTHING, "or with no condition");
+    }
+
+    dateLiteralTest() {
+        foreach string literal in ("TODAY", "LAST_90_DAYS", "NEXT_FISCAL_YEAR", "LAST_N_DAYS:30", "N_DAYS_AGO:7") {
+            assertEq("Changed >= " + literal, getText(getIteratorQuery({"Changed": soql_op_date(literal, ">=")})));
+        }
+        assertEq("Changed = LAST_N_YEARS:2", getText(getIteratorQuery({"Changed": soql_op_last_n_years(2)})));
+        foreach string literal in ("TODAY x", "word", "LAST_N_DAYS:", "LAST_N_DAYS:-1", "LAST_N_DAYS:1 x", "TODAY\n",
+            "") {
+            assertIteratorRefused("WHERE-ERROR", {"Changed": soql_op_date(literal)}, NOTHING, sprintf("%y", literal));
+        }
+        foreach string op in ("like", "= x", "", "=\n") {
+            assertIteratorRefused("WHERE-ERROR", {"Changed": soql_op_date("TODAY", op)}, NOTHING, sprintf("%y", op));
+        }
+    }
+
+    changeTest() {
+        handler.records = ({"Id": "003A", "attributes": {}}, {"Id": "003B", "attributes": {}});
+        on_exit handler.records = ();
+        hash<auto> cond = {"Name": Text, "Count": 1};
+        string query = "GET query?q=" + encode_url("select Id from Contact where (Name = " + TextInQuery
+            + " and Count = 1)", True);
+        assertEq((query, "DELETE sobjects/Contact/003A", "DELETE sobjects/Contact/003B"),
+            getRequests(sub () { assertEq(2, contact.deleteRecords(cond)); }));
+        assertEq((query, "PATCH sobjects/Contact/003A", "PATCH sobjects/Contact/003B"),
+            getRequests(sub () { assertEq(2, contact.updateRecords({"ExtId": "new"}, cond)); }));
+        assertEq((NOTHING, {"ExtId": "new"}, {"ExtId": "new"}), handler.bodies);
+
+        # an ID alone is searched too, so that the options hold for it
+        handler.records = ({"Id": "003A"},);
+        foreach hash<auto> i in ({
+            "": {},
+            " limit 1": {"limit": 1},
+            " using scope mine": {"scope": "mine"},
+        }.pairIterator()) {
+            string text = "select Id from Contact" + (i.value.scope ? i.key : "") + " where Id = '003A'"
+                + (i.value.scope ? "" : i.key);
+            query = "GET query?q=" + encode_url(text, True);
+            assertEq((query, "DELETE sobjects/Contact/003A"),
+                getRequests(sub () { assertEq(1, contact.deleteRecords({"Id": "003A"}, i.value)); }));
+            assertEq((query, "PATCH sobjects/Contact/003A"),
+                getRequests(sub () { assertEq(1, contact.updateRecords({"ExtId": "new"}, {"Id": "003A"}, i.value)); }));
+        }
+        # an ID that is not found changes nothing
+        handler.records = ();
+        assertEq((query,), getRequests(sub () {
+            assertEq(0, contact.deleteRecords({"Id": "003A"}, {"scope": "mine"}));
+        }));
+
+        # an ID beside another field, and the option "columns"
+        query = "GET query?q=" + encode_url("select Id from Contact where (Id = '003A' and Name = 'x') limit 1", True);
+        handler.records = ();
+        foreach code call in (
+            int sub () { return contact.deleteRecords({"Id": "003A", "Name": "x"}, {"columns": ("Name",), "limit": 1}); },
+            int sub () { return contact.updateRecords({"ExtId": "new"}, {"Id": "003A", "Name": "x"},
+                {"columns": ("Name",), "limit": 1}); },
+        ) {
+            assertEq((query,), getRequests(sub () { assertEq(0, call()); }));
+        }
+    }
+
+    refusedChangeTest() {
+        handler.records = ({"Id": "003A"},);
+        on_exit handler.records = ();
+        list<auto> conditions = (
+            NOTHING,
+            {},
+            {"Name": NOTHING},
+            {"Name": "x", "Count": NOTHING},
+            {"Name": ""},
+            {"Name": "x", "ExtId": ""},
+            exp(DP_SEARCH_OP_EQ, "Name", (NULL,)),
+            exp(DP_SEARCH_OP_NE, "Name", (NOTHING,)),
+            exp(DP_SEARCH_OP_IN, "Name", ((),)),
+            exp(SOQL_OP_NOT_IN, "Name", ((),)),
+            <DataProviderExpression>{"exp": DP_OP_AND, "args": ()},
+            <DataProviderExpression>{"exp": DP_OP_OR, "args": (exp(DP_SEARCH_OP_EQ, "Name", "x"),
+                exp(DP_SEARCH_OP_EQ, "Count", (NOTHING,)))},
+        );
+        foreach auto cond in (conditions) {
+            assertRefused("ERROR", sub () { contact.deleteRecords(cond); }, sprintf("delete %y", cond));
+            if (cond.typeCode() == NT_HASH) {
+                assertRefused("ERROR", sub () { contact.updateRecords({"ExtId": "new"}, cond); },
+                    sprintf("update %y", cond));
+            }
+        }
+        foreach hash<auto> opts in ({"groupby": "Name"}, {"having": {"Name": "x"}}) {
+            assertRefused("SELECT-ERROR", sub () { contact.deleteRecords({"Name": "x"}, opts); }, sprintf("%y", opts));
+        }
+    }
+
+    checkedChangeTest() {
+        on_exit handler.records = ();
+        foreach auto id in (NOTHING, "", ".", "..", 5) {
+            string expected = id.typeCode() == NT_STRING ? "PATH-ERROR" : "WHERE-ERROR";
+            handler.records = ({"Id": "003A"}, {"Id": id});
+            foreach hash<auto> i in ({
+                "DELETE-RECORDS-ERROR": sub () { contact.deleteRecords({"Name": "x"}); },
+                "UPDATE-RECORDS-ERROR": sub () { contact.updateRecords({"ExtId": "new"}, {"Name": "x"}); },
+            }.pairIterator()) {
+                string err = i.key;
+                code call = i.value;
+                list<string> l = getRequests(sub () { assertThrows(err, expected, call); });
+                assertEq(1, l.size(), sprintf("ID %y", id));
+            }
+        }
+        handler.records = ({"Id": "003A"}, {"Id": "003B"}, {"Id": "003C"});
+        list<string> l = getRequests(sub () {
+            assertThrows("MAX-RECORDS-EXCEEDED", "max_records = 2",
+                sub () { contact.deleteRecords({"Name": "x"}, {"max_records": 2}); });
+        });
+        assertEq(1, l.size(), "max_records");
+    }
+
+    emptyTextTest() {
+        handler.records = ({"Id": "003A"},);
+        on_exit handler.records = ();
+        hash<auto> name = {"Name": "x"};
+        hash<string, hash<auto>> conditions = {
+            "alone": {"Name": ""},
+            "beside another field": {"ExtId": "x", "Name": ""},
+            "related": exp(DP_SEARCH_OP_EQ, "Account.Name", ""),
+            "or": <DataProviderExpression>{"exp": DP_OP_OR, "args": (exp(DP_SEARCH_OP_EQ, "Name", "x"),
+                exp(DP_SEARCH_OP_EQ, "ExtId", ""))},
+            "operators in or": soql_wop_or(name, {"ExtId": ""}),
+            "operator in not": {"Name": soql_op_not(soql_op_eq(""))},
+            "operator like": {"Name": soql_op_like("")},
+            "operator in": {"Name": soql_op_in("a", "")},
+        };
+        foreach string op in (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE, DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT,
+            DP_SEARCH_OP_GE, SOQL_OP_LIKE) {
+            conditions{op} = exp(op, "Name", "");
+        }
+        foreach string op in (DP_SEARCH_OP_IN, SOQL_OP_NOT_IN, SOQL_OP_INCLUDES, SOQL_OP_EXCLUDES) {
+            conditions{op} = exp(op, "Kinds", (("a", ""),));
+        }
+        foreach string blank in (" ", "\t", "\r\n ")  {
+            string label = sprintf("blank text %y, ", blank);
+            conditions += {
+                label + "alone": {"Name": blank},
+                label + "ID": {"Id": blank},
+                label + "not equal": exp(DP_SEARCH_OP_NE, "Name", blank),
+                label + "like": {"Name": soql_op_like(blank)},
+                label + "in": exp(DP_SEARCH_OP_IN, "Kinds", (("a", blank),)),
+            };
+        }
+        foreach hash<auto> i in (conditions.pairIterator()) {
+            hash<auto> cond = i.value;
+            assertRefused("empty or blank text", sub () { contact.deleteRecords(cond); }, "delete, " + i.key);
+            assertRefused("empty or blank text", sub () { contact.updateRecords({"ExtId": "new"}, cond); },
+                "update, " + i.key);
+            # the same condition can be searched
+            assertRegex("'(\\s|\\\\[nrt])*'", getQuery(cond), "search, " + i.key);
+        }
+        # spaces around a text are part of the value
+        assertEq(("GET query?q=" + encode_url("select Id from Contact where Name = ' x '", True),
+            "DELETE sobjects/Contact/003A"), getRequests(sub () { contact.deleteRecords({"Name": " x "}); }));
+    }
+
+    #! Sets three pages with five records; the second one has no records
+    private setPages() {
+        string url = "/services/data/v60.0/query/";
+        handler.records = ({"Id": "003A"}, {"Id": "003B"});
+        handler.page = {"done": False, "nextRecordsUrl": url + "01gA-2000"};
+        handler.pages = {
+            "01gA-2000": {"records": (), "done": False, "nextRecordsUrl": url + "01gA-4000"},
+            "01gA-4000": {"records": ({"Id": "003C"}, {"Id": "003D"}, {"Id": "003E"}), "done": True},
+        };
+    }
+
+    private clearPages() {
+        handler.records = ();
+        handler.page = {"done": True};
+        remove handler.pages;
+    }
+
+    pagedSearchTest() {
+        setPages();
+        on_exit clearPages();
+        list<string> pages = ("GET query/01gA-2000", "GET query/01gA-4000");
+        list<string> l = getRequests(sub () {
+            assertEq(("003A", "003B", "003C", "003D", "003E"),
+                (map $1.Id, contact.searchRecords({"Name": "x"}, {"columns": ("Id",)})));
+        });
+        assertEq(pages, l[1..], "the pages are read in order");
+
+        # a page is read when its first record is needed, and no page is read after the end
+        l = getRequests(sub () {
+            AbstractDataProviderRecordIterator i = contact.searchRecords({"Name": "x"}, {"columns": ("Id",)});
+            assertTrue(i.next());
+            assertTrue(i.next());
+            assertEq(1, handler.requests.size(), "records of the first page");
+            assertTrue(i.next());
+            assertEq("003C", i.getValue().Id);
+            assertEq(3, handler.requests.size(), "a page without records is no end");
+            assertTrue(i.next() && i.next());
+            assertFalse(i.next(), "end");
+            assertFalse(i.next(), "end again");
+        });
+        assertEq(3, l.size());
+
+        # the caller's limit of records
+        l = getRequests(sub () {
+            assertThrows("MAX-RECORDS-EXCEEDED", "max_records = 2",
+                sub () { map $1, contact.searchRecords({"Name": "x"}, {"max_records": 2}); });
+        });
+
+        # only the ID of the page is used, never the address
+        string url = "/services/data/v60.0/query/";
+        foreach auto next in ("http://127.0.0.1:1" + url + "01gA-2000", "//127.0.0.1:1" + url + "01gA-2000",
+                url + "../sobjects/Contact", url + "01gA-2000/x", url + "01gA-2000?x=1", url, "01gA-2000", "", 5,
+                url + "01gA-2000\n") {
+            handler.page = {"done": False, "nextRecordsUrl": next};
+            l = getRequests(sub () {
+                assertThrows("SELECT-ERROR", "next page", sub () { map $1, contact.searchRecords({"Name": "x"}); });
+            });
+            assertEq(1, l.size(), sprintf("%y", next));
+        }
+        # the server says that there are more records, but not where, and the other way around
+        handler.page = {"done": False};
+        assertThrows("SELECT-ERROR", "next page", sub () { map $1, contact.searchRecords({"Name": "x"}); });
+        handler.page = {"done": True, "nextRecordsUrl": url + "01gA-4000"};
+        assertEq(5, (map $1, contact.searchRecords({"Name": "x"})).size());
+        # pages that name each other
+        setPages();
+        handler.pages."01gA-4000" = {"records": ({"Id": "003C"},), "done": False, "nextRecordsUrl": url + "01gA-2000"};
+        l = getRequests(sub () {
+            assertThrows("SELECT-ERROR", "again", sub () { map $1, contact.searchRecords({"Name": "x"}); });
+        });
+        assertEq(3, l.size(), "each page is read once");
+        # one page, also from a server that does not say so
+        remove handler.page;
+        assertEq(2, (map $1, contact.searchRecords({"Name": "x"})).size());
+    }
+
+    pagedChangeTest() {
+        setPages();
+        on_exit clearPages();
+        list<string> ids = ("003A", "003B", "003C", "003D", "003E");
+        list<string> pages = ("GET query/01gA-2000", "GET query/01gA-4000");
+        list<string> l = getRequests(sub () { assertEq(5, contact.deleteRecords({"Name": "x"})); });
+        assertEq(pages + (map "DELETE sobjects/Contact/" + $1, ids), l[1..], "delete");
+        l = getRequests(sub () { assertEq(5, contact.updateRecords({"ExtId": "new"}, {"Name": "x"})); });
+        assertEq(pages + (map "PATCH sobjects/Contact/" + $1, ids), l[1..], "update");
+
+        # max_records counts the records of all pages, and nothing is changed when there are more
+        hash<string, code> calls = {
+            "DELETE-RECORDS-ERROR": sub (*hash<auto> opts) { contact.deleteRecords({"Name": "x"}, opts); },
+            "UPDATE-RECORDS-ERROR": sub (*hash<auto> opts) {
+                contact.updateRecords({"ExtId": "new"}, {"Name": "x"}, opts);
+            },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            code call = i.value;
+            string err = i.key;
+            l = getRequests(sub () { assertThrows("MAX-RECORDS-EXCEEDED", "max_records = 4", call, {"max_records": 4}); });
+            assertEq(pages, l[1..], err + ": no change");
+            assertEq(8, getRequests(sub () { call({"max_records": 5}); }).size(), err + ": as many as allowed");
+            # a page that cannot be read
+            hash<auto> last = remove handler.pages."01gA-4000";
+            l = getRequests(sub () { assertThrows(err, NOTHING, call); });
+            assertEq((), (select l, $1 !~ /^GET /), err + ": no change without the last page");
+            handler.pages."01gA-4000" = last;
+        }
+    }
+
+    upsertTest() {
+        foreach hash<auto> i in ({
+            "x1": "x1",
+            "a b": "a%20b",
+            "a/b": "a%2Fb",
+            "a?b#c": "a%3Fb%23c",
+            "50%": "50%25",
+        }.pairIterator()) {
+            assertEq(("PATCH sobjects/Contact/ExtId/" + i.value,), getRequests(sub () {
+                contact.upsertRecord({"ExtId": i.key, "Name": "x"}, {"extidfield": "ExtId"});
+            }), i.key);
+            assertEq(({"Name": "x"},), handler.bodies);
+        }
+        foreach string value in (".", "..", "") {
+            assertRefused(value == "" ? "UPSERT-ERROR" : "PATH-ERROR", sub () {
+                contact.upsertRecord({"ExtId": value, "Name": "x"}, {"extidfield": "ExtId"});
+            }, sprintf("%y", value));
+        }
+        foreach string name in ("Ext/Id", "..", "ExtId?x", "ExtId\n") {
+            assertRefused("UPSERT-ERROR", sub () {
+                contact.upsertRecord({"ExtId": "x", name: "y"}, {"extidfield": name});
+            }, sprintf("ID field %y", name));
+        }
+
+        # a date/time value is not lost
+        assertEq(("POST sobjects/Contact",), getRequests(sub () {
+            contact.createRecord({"Name": "x", "Day": 2026-01-02, "Changed": 2026-01-02T03:04:05Z});
+        }));
+        assertEq("2026-01-02", handler.bodies[0].Day);
+        assertEq(2026-01-02T03:04:05Z, date(handler.bodies[0].Changed ?? ""));
+    }
+
+    objectTest() {
+        SalesforceRestTablesDataProvider tables(rest);
+        assertEq("Contact", tables.getChildProviderEx("Contact").getName());
+        foreach string name in ("Contact/x", "Contact x", "..", "Contact?x", "Contact'") {
+            # the error lists the known objects, so only the request for them is made
+            list<string> l = getRequests(sub () {
+                assertThrows("INVALID-CHILD-PROVIDER", "is unknown", \tables.getChildProviderEx(), name);
+            });
+            assertEq((), (select l, $1 != "GET sobjects"), name);
+            assertRefused("CONSTRUCTOR-ERROR", sub () { new SalesforceRestObjectDataProvider(rest, name, {}); }, name);
+            assertRefused("SELECT-ERROR", sub () { contact.makeIterator({"Name": "x"}, NOTHING, name); }, name);
+        }
+    }
+}

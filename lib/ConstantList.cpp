@@ -41,6 +41,7 @@
 #include "qore/intern/ql_debug.h"
 #include "qore/intern/xxhash.h"
 #include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreCancelScope.h"
 #include "qore/intern/QoreValueExceptionOps.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 #include "qore/intern/typed_hash_decl_private.h"
@@ -81,6 +82,8 @@ static void reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, 
     }
 
     ExceptionSink type_xsink;
+    // an error of the conversion is dropped
+    QoreUncheckedConversionHelper unchecked(true);
     QoreTypeInfo::retypeValue(value, typeInfo, &type_xsink);
     if (type_xsink) {
         type_xsink.clear();
@@ -89,6 +92,80 @@ static void reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, 
     if (type_xsink) {
         type_xsink.clear();
     }
+}
+
+//! Finds user code that the conversion of a constant's value to its declared type can run
+/** The conversion of a hash to a hashdecl type evaluates the initializers of the members that the hash does not have.
+    The hashdecls that the type names are searched: those of the elements of a list or hash, and those of the types of
+    the members of a hashdecl and of its parents.  The values of the members are not compared: a type that names a
+    hashdecl with an initializer that is code is found also if the value has all members.
+
+    @param type_info the declared type of the constant
+    @param value the value of the initializer, which needs no evaluation
+    @param member the name of the first member found with an initializer that is not a value
+
+    @return the hashdecl of the member, or nullptr if the conversion runs no user code
+*/
+static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, const QoreValue& value,
+        const char*& member) {
+    // a list or hash without elements has nothing to convert to an element type
+    switch (value.getType()) {
+        case NT_LIST:
+            if (value.get<const QoreListNode>()->empty()) {
+                return nullptr;
+            }
+            break;
+        case NT_HASH:
+            if (value.get<const QoreHashNode>()->empty() && !QoreTypeInfo::getTypedHash(type_info)) {
+                return nullptr;
+            }
+            break;
+        default:
+            return nullptr;
+    }
+
+    // a hashdecl can name itself in the type of a member, so each type is searched once
+    std::vector<const QoreTypeInfo*> types = {type_info};
+    std::unordered_set<const void*> found = {type_info};
+    auto add = [&types, &found](const QoreTypeInfo* ti) {
+        if (ti && found.insert(ti).second) {
+            types.push_back(ti);
+        }
+    };
+    while (!types.empty()) {
+        const QoreTypeInfo* ti = types.back();
+        types.pop_back();
+        for (const QoreAcceptSpec& accept : ti->getAcceptSpecs()) {
+            add(accept.spec.getComplexHash());
+            add(accept.spec.getComplexList());
+            const TypedHashDecl* hd = accept.spec.getHashDecl();
+            if (!hd || !found.insert(hd).second) {
+                continue;
+            }
+            // the initializers and the types of the members are known once the hashdecl is parse-initialized, which
+            // initializes its parents as well
+            const_cast<typed_hash_decl_private*>(typed_hash_decl_private::get(*hd))->parseInit();
+            for (const TypedHashDecl* decl = hd; decl;
+                    decl = typed_hash_decl_private::get(*decl)->getParentHashDecl()) {
+                // the initializers of a builtin hashdecl are not user code
+                if (decl->isSystem()) {
+                    continue;
+                }
+                for (auto& i : typed_hash_decl_private::get(*decl)->getMembers().member_list) {
+                    if (!i.second) {
+                        continue;
+                    }
+                    // also an initializer that is not parse-initialized yet, in a hashdecl that is being initialized
+                    if (i.second->exp.hasNode() && !i.second->exp.isValue()) {
+                        member = i.first;
+                        return decl;
+                    }
+                    add(i.second->getTypeInfo());
+                }
+            }
+        }
+    }
+    return nullptr;
 }
 
 static bool qore_is_deferred_runtime_init_err(const QoreValue& err_val) {
@@ -202,14 +279,15 @@ uint64_t qore_next_constant_init_seq() {
 ConstantEntry::ConstantEntry(const QoreProgramLocation* loc, const char* n, QoreValue val, const QoreTypeInfo* ti,
         bool n_pub, bool n_init, bool n_builtin, ClassAccess n_access, QoreParseTypeInfo* pti)
         : loc(loc), name(n), typeInfo(ti), parseTypeInfo(pti), val(val), in_init(false), pub(n_pub),
-        init(n_init), builtin(n_builtin), delayed_eval(false), explicit_type(ti || pti), has_init_expr(false),
+        init(n_init), builtin(n_builtin), explicit_type(ti || pti), has_init_expr(false),
         saved_val_set(false), aot_shell_pending(false), external_stub(false), external_stub_dependent(false),
-        rt_in_init(false), aot_parse_shell_value_set(false), runtime_dependent(false), mod_imported(false),
+        delayed_init(false), aot_parse_shell_value_set(false), runtime_dependent(false), mod_imported(false),
         // a constant created already initialized -- every builtin -- is finished now; one that still has to
         // be initialized is stamped when ConstantEntryInitHelper retires
         init_seq(n_init ? qore_next_constant_init_seq() : 0),
         access(n_access) {
     QoreProgram* pgm = getProgram();
+    declaring_pgm_id = pgm ? pgm->getProgramId() : QORE_NO_PROGRAM_ID;
     if (pgm)
         pwo = qore_program_private::getParseWarnOptions(pgm);
 
@@ -230,14 +308,14 @@ ConstantEntry::ConstantEntry(const QoreProgramLocation* loc, const char* n, Qore
 ConstantEntry::ConstantEntry(const ConstantEntry& old)
         : loc(old.loc), pwo(old.pwo), semantic_policy(old.semantic_policy), name(old.name),
         typeInfo(old.typeInfo.get()), user_code(old.user_code),
-        in_init(false), pub(old.pub), init(true), builtin(old.builtin), delayed_eval(old.delayed_eval),
+        in_init(false), pub(old.pub), init(true), builtin(old.builtin),
         explicit_type(old.explicit_type),
         has_init_expr(old.has_init_expr),
         saved_val_set(false),
         aot_shell_pending(false),
         external_stub(old.external_stub),
         external_stub_dependent(old.external_stub_dependent),
-        rt_in_init(false),
+        delayed_init(false),
         // a shell's compile-time value is copied with the entry so every Program importing the same shell
         // resolves constant initializers the same way
         aot_parse_shell_value_set(old.aot_parse_shell_value_set.load()),
@@ -267,6 +345,13 @@ ConstantEntry::ConstantEntry(const ConstantEntry& old)
     val = old.val.refSelf();
     saved_val = old.saved_val.refSelf();
     saved_val_set = old.saved_val_set.load();
+    // the copy has the expression of an initializer that has not finished, so the initializer has not run for it
+    delayed_init = old.hasDelayedInit();
+    init_class = old.init_class;
+    init_ns = old.init_ns;
+    init_failure = old.init_failure;
+    init_failed = old.init_failed.load();
+    declaring_pgm_id = old.declaring_pgm_id;
     aot_shell_pending = old.aot_shell_pending.load();
     // the copy keeps the original's sequence: importing a module must not reorder its constants relative
     // to each other, or the AOT writer would pick a different owner for a shared value in the importing
@@ -413,7 +498,9 @@ void ConstantEntry::del(QoreListNode& l) {
     // the entry is deleted only after the values are released, which can run destructors that read it: it has no
     // value from now on, and no initializer runs for it (qore#8590)
     released = true;
-    delayed_eval = false;
+    delayed_init = false;
+    init_failed = false;
+    init_failure.reset();
     if (rt_retired) {
         for (QoreValue& v : *rt_retired) {
             l.push(v, nullptr);
@@ -484,11 +571,42 @@ void ConstantEntry::del(ExceptionSink* xsink) {
     }
 }
 
+int ConstantEntry::convertRuntimeValue(QoreValue& value, ExceptionSink* xsink) const {
+    if (!explicit_type) {
+        return 0;
+    }
+    ExceptionSink conv_xsink;
+    // the types of the values that the references give are checked, not those of the references
+    bool changed = false;
+    QoreValue resolved = resolveRtConstRefDeep(value, &conv_xsink, changed);
+    value.discard(&conv_xsink);
+    value = resolved;
+    // as ConstantEntry::parseCommitRuntimeInit() does
+    if (!conv_xsink) {
+        QoreTypeInfo::retypeValue(value, typeInfo, &conv_xsink);
+    }
+    if (!conv_xsink) {
+        QoreTypeInfo::acceptAssignment(typeInfo, "<constant>", value, &conv_xsink);
+    }
+    if (!conv_xsink) {
+        return 0;
+    }
+    value.discard(&conv_xsink);
+    value = QoreValue();
+    xsink->assimilate(conv_xsink);
+    return -1;
+}
+
 void ConstantEntry::setRuntimeValue(QoreValue result, ExceptionSink* xsink) {
     // AOT init functions can lose container metadata while computing values.
     // Re-apply the declared constant type before storing so runtime overload
     // dispatch sees the same value type as source mode.
-    reapplyConstantType(typeInfo, result, explicit_type);
+    if (convertRuntimeValue(result, xsink)) {
+        return;
+    }
+    if (!explicit_type) {
+        reapplyConstantType(typeInfo, result, false);
+    }
 
 #ifdef DEBUG
     // the last point where a thread copying the entry can run before the store; see dbg_hold_constant_store()
@@ -540,6 +658,8 @@ void ConstantEntry::materializeRuntimeRefs(ExceptionSink* xsink) {
         return;
     }
 
+    // an init function's value with a declared type has no references here: convertRuntimeValue() resolved them and
+    // reported any error of the conversion
     reapplyConstantType(typeInfo, resolved, explicit_type);
 
     {
@@ -589,7 +709,9 @@ void ConstantEntry::materializeAOTParseShellValue(ExceptionSink* xsink) {
 
 void ConstantEntry::makeExternalStubDeclaration() {
     assert(!builtin);
-    delayed_eval = false;
+    delayed_init = false;
+    init_failed = false;
+    init_failure.reset();
     has_init_expr = false;
     aot_shell_pending = false;
     external_stub = true;
@@ -631,6 +753,9 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
     int err = 0;
     bool external_stub_constant_ref = false;
+    // true if the value is converted to the declared type when the parse is committed, as the conversion can run user
+    // code
+    bool delay_conversion = false;
 
     QoreProgram* pgm = getProgram();
     if (!builtin) {
@@ -644,6 +769,8 @@ int ConstantEntry::parseInit(ClassNs ptr) {
         qore_class_private* p = ptr.getClass();
         DeclarationTypeParamScopeHelper type_param_scope(p ? p->cls : nullptr, "constant", name.c_str());
         QoreParseClassHelper qpch(p ? p->cls : nullptr, ptr.getNs());
+        init_class = p;
+        init_ns = parse_get_ns();
 
         // ensure that there is no accessible local variable state
         VariableBlockHelper vbh;
@@ -695,6 +822,21 @@ int ConstantEntry::parseInit(ClassNs ptr) {
         }
         external_stub_constant_ref = parse_context.external_stub_constant_ref;
 
+        if (declaredTypeInfo && val.hasNode() && !val.needsEval() && !err
+                && !qore_program_ops(pgm).parseExceptionRaised()) {
+            const char* member = nullptr;
+            if (const TypedHashDecl* hd = findConversionCode(declaredTypeInfo, val, member)) {
+                delay_conversion = true;
+                // the value of a member of an enum cannot use the constant then (qore#9207)
+                if (user_code.empty()) {
+                    parse_context.recordUserCode("instantiates hashdecl", hd->getName());
+                    user_code.append(", whose member '");
+                    user_code.append(member);
+                    user_code.append("' has an initialization expression");
+                }
+            }
+        }
+
         // Enrich exception with constant name for better debugging
         if (err) {
             ExceptionSink* xsink = qore_program_ops(getProgram()).getParseExceptionSink();
@@ -718,7 +860,8 @@ int ConstantEntry::parseInit(ClassNs ptr) {
     }
 
     // do not evaluate expression if any parse exceptions have been thrown
-    if (!val.hasNode() || !val.getInternalNode()->needs_eval() || qore_program_ops(pgm).parseExceptionRaised()) {
+    if (!val.hasNode() || (!val.getInternalNode()->needs_eval() && !delay_conversion)
+            || qore_program_ops(pgm).parseExceptionRaised()) {
         if (!QoreTypeInfo::hasType(typeInfo)) {
             // a date has the type of its subtype, as a date literal does (issue #5722)
             typeInfo = QoreTypeInfo::getKnownValueType(val);
@@ -740,48 +883,388 @@ int ConstantEntry::parseInit(ClassNs ptr) {
         return err;
     }
 
-    delayed_eval = true;
     saved_val = val.takeIfNode();
     saved_val_set = true;
+    has_init_expr = true;
+    delayed_init.store(true, std::memory_order_release);
     val = new RuntimeConstantRefNode(loc, this);
     return err;
 }
 
+namespace {
+
+//! returns the code of the error if the initializer of a constant ended because of the thread that ran it, or nullptr
+/** The thread was cancelled or left with thread_exit, its Program was interrupted, or it reached a limit of its sandbox
+    or its stack: this says nothing about the value of the constant, which another thread can still compute
+*/
+static const char* constant_init_thread_error(ExceptionSink& xsink) {
+    QoreValue err = xsink.getExceptionErr();
+    if (err.getType() != NT_STRING) {
+        return nullptr;
+    }
+    // the error code can be an inline short string, which has no node (issue #7038)
+    QoreStringDataHelper e(err);
+    for (const char* code : {"THREAD-CANCELLED", "PROGRAM-INTERRUPTED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT",
+            "STACK-LIMIT-EXCEEDED", QORE_PARSE_STACK_ERR}) {
+        if (e == code) {
+            return code;
+        }
+    }
+    return nullptr;
+}
+
+//! returns true if the initializer of a constant ended because of the thread that ran it, also with thread_exit
+static bool constant_init_ended_by_thread(ExceptionSink& xsink) {
+    return !xsink.isException() || xsink.isThreadExit() || constant_init_thread_error(xsink);
+}
+
+//! An initializer of a constant that the thread runs; see ConstantEntry::parseCommitRuntimeInit()
+struct RunningConstantInit {
+    const ConstantEntry* ce;
+    RunningConstantInit* prev;
+    //! true if a constant that the initializer read could not be initialized at that moment: if the initializer fails,
+    //! the failure is not that of its constant
+    bool not_now = false;
+};
+
+//! the initializers of constants that the thread runs, the last one first
+constinit thread_local RunningConstantInit* running_constant_inits = nullptr;
+
+//! records for the initializer that reads a constant, if any, that the constant cannot be initialized now
+static void constant_init_not_now() {
+    if (running_constant_inits) {
+        running_constant_inits->not_now = true;
+    }
+}
+
+}
+
+bool ConstantEntry::inDelayedInit() const {
+    for (const RunningConstantInit* i = running_constant_inits; i; i = i->prev) {
+        if (i->ce == this) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool ConstantEntry::declaredByOther(qore_program_id_t pgm_id) const {
+    return declaring_pgm_id != QORE_NO_PROGRAM_ID && pgm_id != QORE_NO_PROGRAM_ID && declaring_pgm_id != pgm_id;
+}
+
+//! Returns true if the code that reads \a ce is not given the error of its initializer
+/** The error was made for the code that runs the initializer: restricted code that is not known to be the declaring
+    Program's own gets an error that names only the constant, also while a parse of that Program is committed.  To be
+    called before the declaring Program is entered.
+*/
+static bool constant_init_error_is_hidden(const ConstantEntry& ce) {
+    if (!ConstantInitProgramHelper::readerIsRestricted()) {
+        return false;
+    }
+    const QoreProgram* pgm = getProgram();
+    return !pgm || pgm->getProgramId() != ce.declaring_pgm_id || !ConstantInitProgramHelper::restrictionsAreOwn();
+}
+
+//! Raises the error for restricted code (see constant_init_error_is_hidden()) in \a xsink, which has no exception
+static void constant_init_raise_hidden(const ConstantEntry& ce, ExceptionSink& xsink) {
+    assert(!xsink);
+    xsink.raiseException("CONSTANT-INITIALIZER-FAILED", "constant '%s' has no value, as its initializer failed; the "
+        "error is given only to unrestricted code and to the Program that declares the constant", ce.getName());
+}
+
+//! Replaces all exceptions of the initializer of \a ce with one that says nothing about them
+/** For code that is not given the error (see constant_init_error_is_hidden()).  An error of the thread keeps its code;
+    if it is the request of a cancellation scope, the owner of the scope still recognizes it.  A pending exit of the
+    thread is kept.
+*/
+static void constant_init_hide_error(const ConstantEntry& ce, ExceptionSink& xsink) {
+    if (!xsink.isException()) {
+        return;
+    }
+    const char* code = constant_init_thread_error(xsink);
+    const bool thread_exit = xsink.isThreadExit();
+    QoreHashNode* arg = code
+        ? qore_cancel_scope_redacted_arg(xsink.getExceptionErr(), xsink.getExceptionArg())
+        : nullptr;
+    xsink.clear();
+    if (code) {
+        xsink.raiseExceptionArg(code, arg ? QoreValue(arg) : QoreValue(),
+            "the thread was ended while it initialized constant '%s'", ce.getName());
+    } else {
+        constant_init_raise_hidden(ce, xsink);
+    }
+    if (thread_exit) {
+        xsink.raiseThreadExit();
+    }
+}
+
+struct ConstantInitFailure {
+    std::string err;
+    QoreString desc;
+    QoreExceptionLocation loc;
+    QoreCallStackFramePids loc_pids;
+    // the marks of the exception, which decide what restricted code sees of it
+    qore_program_id_t sandboxed_pgm_id;
+    bool sandboxed;
+    bool host_origin;
+
+    //! @param ex the exception that the initializer raised
+    //! @param ce_loc the location of the constant, for an exception without one; may be nullptr
+    DLLLOCAL ConstantInitFailure(const QoreException& ex, const QoreProgramLocation* ce_loc) : loc(ex),
+            loc_pids(ex.loc_pids), sandboxed_pgm_id(ex.sandboxed_pgm_id), sandboxed(ex.sandboxed),
+            host_origin(ex.host_origin) {
+        {
+            QoreStringValueHelper str(ex.err);
+            err = str->c_str();
+        }
+        QoreStringValueHelper str(ex.desc);
+        desc = **str;
+        if (loc.start_line < 0 && ce_loc) {
+            loc.set(*ce_loc);
+            loc.start_column = ce_loc->start_column;
+            loc.end_column = ce_loc->end_column;
+        }
+    }
+
+    //! Raises the error of the constant \a ce in \a xsink, which has no exception
+    /** @param hidden true for code that gets only an error that names the constant; see constant_init_error_is_hidden()
+    */
+    DLLLOCAL void raise(const ConstantEntry& ce, bool hidden, ExceptionSink& xsink) const {
+        assert(!xsink);
+        if (hidden) {
+            constant_init_raise_hidden(ce, xsink);
+            return;
+        }
+        xsink.raiseException(err.c_str(), new QoreStringNode(desc));
+        QoreException* ex = qore_exception_sink_ops(xsink).getException();
+        if (!ex) {
+            return;
+        }
+        static_cast<QoreExceptionLocation&>(*ex) = loc;
+        ex->start_column = loc.start_column;
+        ex->end_column = loc.end_column;
+        ex->loc_pids = loc_pids;
+        // the marks of the code that reads the constant are kept
+        if (sandboxed && !ex->sandboxed) {
+            ex->sandboxed = true;
+            ex->sandboxed_pgm_id = sandboxed_pgm_id;
+        }
+        ex->host_origin = ex->host_origin || host_origin;
+    }
+};
+
+#ifdef DEBUG
+//! Records a refusal by ConstantInitProgramHelper::enter() in the file that the variable names, if it is set
+/** Shows for a whole test run that ordinary code is not refused
+*/
+static void qore_dbg_trace_constant_refusal(const char* name) {
+    if (const char* path = getenv("QORE_TEST_CONSTANT_REFUSALS")) {
+        if (FILE* f = fopen(path, "a")) {
+            fprintf(f, "%d %s\n", static_cast<int>(getpid()), name);
+            fclose(f);
+        }
+    }
+}
+#endif
+
+bool ConstantInitProgramHelper::readerIsRestricted() {
+    return qore_caller_is_untrusted_module_loader() || qore_caller_is_sandboxed();
+}
+
+int ConstantInitProgramHelper::enter(const ConstantEntry& ce, bool compiled) {
+    assert(!pgm);
+    const QoreProgram* current = getProgram();
+    if (ce.declaring_pgm_id == QORE_NO_PROGRAM_ID || (current && current->getProgramId() == ce.declaring_pgm_id)) {
+        return 0;
+    }
+    pgm = qore_program_private::getReferencedProgram(ce.declaring_pgm_id);
+    if (!pgm) {
+        xsink->raiseException("PROGRAM-ERROR", "the value of constant '%s' cannot be initialized: the Program that "
+            "declares it has been deleted", ce.getName());
+        return -1;
+    }
+    if (!compiled && !qore_program_is_module_inline(*pgm) && readerIsRestricted()) {
+#ifdef DEBUG
+        qore_dbg_trace_constant_refusal(ce.getName());
+#endif
+        constant_init_not_now();
+        xsink->raiseException("CONSTANT-NOT-INITIALIZED", "constant '%s' has no value yet, and restricted code of "
+            "another Program cannot initialize it; it can be read once the Program that declares it has initialized it",
+            ce.getName());
+        return -1;
+    }
+    context.emplace(xsink, *pgm, true);
+    if (*xsink) {
+        constant_init_not_now();
+        xsink->appendLastDescription(" (the value of constant '%s' is not available yet, as the Program that declares "
+            "it cannot be entered now, for example because code is parsed in it; a later read can succeed)",
+            ce.getName());
+        return -1;
+    }
+    return 0;
+}
+
 int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
-    if (!delayed_eval) {
-        return 0;
+    ExceptionSink xsink;
+    // the Program whose parse is committed, if this is no read, gets the error, also if the initializer runs in another
+    // one that declares the constant, which has no parse to report it to
+    QoreProgram* const commit_pgm = runtime_xsink ? nullptr : getProgram();
+    // declared before the expression and the value, which are released before the Program is left
+    ConstantInitProgramHelper init_pgm(&xsink);
+    // the expression, with a reference, as another thread can finish the initializer first
+    ValueHolder init_expr(&xsink);
+    bool stub_dependent = false;
+    // the error of an earlier run
+    std::shared_ptr<const ConstantInitFailure> failure;
+    // true if the code that reads the constant is not given the error; found before the declaring Program is entered
+    const bool hide_error = runtime_xsink && constant_init_error_is_hidden(*this);
+    if (init_failed.load(std::memory_order_acquire)) {
+        std::lock_guard<std::mutex> value_lock(runtimeValueLock());
+        failure = init_failure;
     }
-    delayed_eval = false;
-    has_init_expr = true;
-    assert(saved_val_set);
-    assert(saved_val.needsEval());
+    if (failure) {
+        failure->raise(*this, hide_error, xsink);
+    } else if (inDelayedInit()) {
+        xsink.raiseException("RECURSIVE-CONSTANT-REFERENCE", "recursive reference detected while initializing the "
+            "runtime value of constant '%s'", name.c_str());
+    } else if (init_pgm.enter(*this)) {
+        // another thread can have completed the value in the meantime
+        if (!hasDelayedInit()) {
+            xsink.clear();
+            return 0;
+        }
+    } else {
+        // in a parse commit, only one thread runs the initializer
+        bool in_progress = false;
+        {
+            std::lock_guard<std::mutex> value_lock(runtimeValueLock());
+            if (!delayed_init.load(std::memory_order_relaxed)) {
+                return 0;
+            }
+            // the initializer can have failed in another thread in the meantime
+            failure = init_failure;
+            assert(saved_val_set);
+            // a value that needs no evaluation is only converted to the declared type (see parseInit())
+            assert(failure || saved_val.needsEval() || (explicit_type && saved_val.hasNode()));
+            in_progress = !failure && delayed_init_runners
+                && qore_program_private::get(*getProgram())->commit_entry_restricted;
+            if (!in_progress && !failure) {
+                ++delayed_init_runners;
+                stub_dependent = external_stub_dependent;
+                init_expr = saved_val.refSelf();
+                // Preserve the init expression for AOT lowering: the reference keeps it alive after saved_val is
+                // replaced.
+                if (aot_init_expr.isNothing()) {
+                    aot_init_expr = saved_val.refSelf();
+                }
+            }
+        }
+        if (failure) {
+            failure->raise(*this, hide_error, xsink);
+        } else if (in_progress) {
+            constant_init_not_now();
+            xsink.raiseException("CONSTANT-INITIALIZATION-IN-PROGRESS", "constant '%s' cannot be read: its value is "
+                "being initialized by another thread", name.c_str());
+        }
+    }
+    if (xsink) {
+        if (runtime_xsink) {
+            runtime_xsink->assimilate(xsink);
+        } else {
+            qore_program_private::addParseException(commit_pgm, xsink, loc);
+        }
+        return -1;
+    }
 
-    // guard against genuine runtime value cycles for the duration of the evaluation below (a dependency that
-    // references this constant while it is being evaluated is detected in RuntimeConstantRefNode::evalImpl)
-    rt_in_init = true;
-    struct RtInitGuard {
+    // the value of this thread until it is published
+    ValueHolder new_val(&xsink);
+    // ends the run also if a C++ exception leaves this function: the constant keeps its expression then
+    struct RunHelper {
         ConstantEntry& ce;
-        ~RtInitGuard() { ce.rt_in_init = false; }
-    } rt_init_guard{*this};
+        RunningConstantInit run;
+        bool active = true;
 
-    // Preserve the init expression for AOT lowering before evaluation consumes it.
-    // The expression AST is ref-counted; this keeps it alive after saved_val is replaced.
-    aot_init_expr = saved_val.refSelf();
+        RunHelper(ConstantEntry& ce) : ce(ce), run{&ce, running_constant_inits} {
+            running_constant_inits = &run;
+        }
 
-    if (external_stub_dependent) {
-        saved_val.discard(nullptr);
-        saved_val_set = false;
+        ~RunHelper() {
+            if (active) {
+                std::lock_guard<std::mutex> value_lock(ce.runtimeValueLock());
+                end();
+            }
+        }
+
+        //! called with the value lock held
+        void end() {
+            assert(running_constant_inits == &run);
+            running_constant_inits = run.prev;
+            --ce.delayed_init_runners;
+            active = false;
+        }
+    } run_helper(*this);
+
+    // ends the run and stores its result; returns false if another thread has stored the value already.  A failure is
+    // stored only if no other thread runs the initializer, which can still complete the value; the initialization stays
+    // delayed then, so that each read raises the error
+    auto publish = [&](bool set, const QoreTypeInfo* new_type, std::shared_ptr<const ConstantInitFailure> failed)
+            -> bool {
+        // released after the lock: the expression, or the value if it is not used
+        QoreValue old;
+        {
+            std::lock_guard<std::mutex> value_lock(runtimeValueLock());
+            run_helper.end();
+            if (!delayed_init.load(std::memory_order_relaxed)) {
+                return false;
+            }
+            // another thread can have stored its failure, which stays then
+            if (failed && (delayed_init_runners || init_failure)) {
+                return true;
+            }
+            if (new_type) {
+                typeInfo = new_type;
+            }
+            old = saved_val;
+            saved_val = new_val.release();
+            saved_val_set = set;
+            if (!set) {
+                external_stub_dependent = true;
+            }
+            if (failed) {
+                init_failure = std::move(failed);
+                init_failed.store(true, std::memory_order_release);
+            } else {
+                delayed_init.store(false, std::memory_order_release);
+            }
+        }
+        // init_expr has a reference to it
+        old.discard(nullptr);
+        return true;
+    };
+
+    if (stub_dependent) {
+        publish(false, nullptr, nullptr);
         return 0;
     }
 
+    // the type of the value, if no type was declared
+    const QoreTypeInfo* new_type = nullptr;
     int err = 0;
     bool defer_runtime_init = false;
+    // how often this thread had not enough stack for a type before the initializer runs
+    const unsigned type_stack_refusals = qore_get_type_stack_refusals();
 
     // evaluate expression
-    ExceptionSink xsink;
-    qore_program_private* pgm_priv = qore_program_private::get(*getProgram());
-    bool old_parse_commit_in_progress = pgm_priv->parse_commit_in_progress;
-    pgm_priv->parse_commit_in_progress = true;
+    // counted, as two threads can run initializers
+    struct ParseCommitInProgressHelper {
+        std::atomic<unsigned>& count;
+        ParseCommitInProgressHelper(std::atomic<unsigned>& count) : count(count) {
+            ++count;
+        }
+        ~ParseCommitInProgressHelper() {
+            --count;
+        }
+    };
     // the initializer runs with the parse options of the code that declares the constant, as its compiled form does
     // (qore#6189), not with those of the code that triggers the evaluation: the statement that parses or loads the
     // declaring code, or, for a parse at startup, none; any override of that code is suspended, as for the module's
@@ -790,70 +1273,84 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     // reads, are set
     SourceValueInitParseOptionsHelper init_po(pwo.parse_options);
     {
-        try {
-            ValueEvalOptimizedRefHolder v(saved_val, &xsink);
+        // the initializer has the private access of the class that declares the constant, and none outside a class; not
+        // that of the code that parses the declaring code or that reads the constant first; an open update scope
+        // records the class, as it does for a call of a method of the class (qore#7795)
+        ClassOnlySubstitutionHelper class_helper(init_class);
+        NamespaceParseContextHelper ns_helper(init_ns);
+        ParseCommitInProgressHelper pcih(qore_program_private::get(*getProgram())->parse_commit_in_progress);
+        ValueEvalOptimizedRefHolder v(*init_expr, &xsink);
 
-            //printd(5, "ConstantEntry::parseInit() this: %p %s evaluated to node: %p (%s)\n", this, name.c_str(), *v,
-            //  get_type_name(*v));
+        //printd(5, "ConstantEntry::parseInit() this: %p %s evaluated to node: %p (%s)\n", this, name.c_str(), *v,
+        //  get_type_name(*v));
 
-            if (!xsink) {
-                QoreValue nv = v.takeReferencedValue();
-                saved_val.discard(&xsink);
-                saved_val = nv;
-                saved_val_set = true;
-                if (explicit_type) {
-                    QoreTypeInfo::retypeValue(saved_val, typeInfo, &xsink, semantic_policy);
-                    if (!xsink) {
-                        QoreTypeInfo::acceptAssignment(typeInfo, "<constant>", saved_val, &xsink, semantic_policy);
-                    }
-                } else {
-                    // a date has the type of its subtype, as a date literal does (issue #5722)
-                    typeInfo = QoreTypeInfo::getKnownValueType(saved_val);
+        if (!xsink) {
+            new_val = v.takeReferencedValue();
+            if (explicit_type) {
+                QoreTypeInfo::retypeValue(*new_val, typeInfo, &xsink, semantic_policy);
+                if (!xsink) {
+                    QoreTypeInfo::acceptAssignment(typeInfo, "<constant>", *new_val, &xsink, semantic_policy);
                 }
-                assert(!saved_val.getInternalNode() || !saved_val.needsEval());
             } else {
-                // The init expression references a value that is not available at
-                // compile time: either a qcc --stub constant supplied by the runtime
-                // host, an AOT-deserialized shell whose __const_init has not run
-                // yet, a sibling function/class that is linked later, or a reflected
-                // class/hashdecl lookup committed later in the same parse. Type and
-                // cast checks can wrap the deferred dependency as a chained
-                // exception, so examine the whole exception chain before deciding
-                // this is a hard initialization failure.
-                defer_runtime_init = qore_is_deferred_runtime_init_exception(&xsink);
-                if (!defer_runtime_init) {
-                    typeInfo = nothingTypeInfo;
-                }
+                // a date has the type of its subtype, as a date literal does (issue #5722)
+                new_type = QoreTypeInfo::getKnownValueType(*new_val);
             }
-        } catch (...) {
-            pgm_priv->parse_commit_in_progress = old_parse_commit_in_progress;
-            throw;
+            assert(!new_val->getInternalNode() || !new_val->needsEval());
+        } else {
+            // The init expression references a value that is not available at
+            // compile time: either a qcc --stub constant supplied by the runtime
+            // host, an AOT-deserialized shell whose __const_init has not run
+            // yet, a sibling function/class that is linked later, or a reflected
+            // class/hashdecl lookup committed later in the same parse. Type and
+            // cast checks can wrap the deferred dependency as a chained
+            // exception, so examine the whole exception chain before deciding
+            // this is a hard initialization failure.
+            defer_runtime_init = qore_is_deferred_runtime_init_exception(&xsink);
+            if (!defer_runtime_init) {
+                new_type = nothingTypeInfo;
+            }
         }
     }
-    pgm_priv->parse_commit_in_progress = old_parse_commit_in_progress;
 
     if (defer_runtime_init) {
         xsink.clear();
-        external_stub_dependent = true;
-        saved_val.discard(nullptr);
-        saved_val_set = false;
+        publish(false, nullptr, nullptr);
         return 0;
     }
 
     if (xsink.isEvent()) {
+        new_val = QoreValue();
+        // Enrich exception with constant name for better debugging
+        xsink.appendLastDescription(" (while initializing constant '%s')", name.c_str());
+        // the failure of a thread that was ended is not the failure of the constant: the constant keeps its expression,
+        // the run ends with this function, and the next read runs the initializer again; neither is a failure after the
+        // read of a constant that could not be initialized now, nor that of an initializer that reads this constant; and
+        // neither is a failure that restrictions other than those of the declaring Program itself can have caused; and
+        // neither is any after the thread had not enough stack for a type, as a later read can have enough
+        const bool not_now = run_helper.run.not_now || type_stack_refusals != qore_get_type_stack_refusals();
+        if (not_now && run_helper.run.prev) {
+            run_helper.run.prev->not_now = true;
+        }
+        if (!not_now && !constant_init_ended_by_thread(xsink)
+                && !(runtime_xsink && !ConstantInitProgramHelper::restrictionsAreOwn())
+                && !publish(true, new_type, std::make_shared<const ConstantInitFailure>(
+                    *qore_exception_sink_ops(xsink).getException(), loc))) {
+            // another thread has completed the value in the meantime, which this thread reads as well
+            xsink.clear();
+            return 0;
+        }
+        if (hide_error) {
+            constant_init_hide_error(*this, xsink);
+        }
         qore_module_load_mark_user_code_ran();
         // The failed expression is preserved separately for AOT lowering. Do not leave it as the
         // constant's runtime value: a later read during parse error recovery would execute it again
         // without the initialization guard, potentially recursing or reentering IR lowering.
-        saved_val.discard(&xsink);
-        saved_val = QoreValue();
-        saved_val_set = true;
-        // Enrich exception with constant name for better debugging
-        xsink.appendLastDescription(" (while initializing constant '%s')", name.c_str());
         if (runtime_xsink) {
             // an exception raised outside of user code (ex: by an operator of the initializer, which runs without a
-            // location) is located at the constant, so that it can be reported at its source (issue #6516)
-            if (loc) {
+            // location) is located at the constant, so that it can be reported at its source (issue #6516); the error
+            // that hides it has the location of the read
+            if (loc && !hide_error) {
                 for (QoreException* ex = qore_exception_sink_ops(xsink).getException(); ex; ex = ex->next) {
                     if (ex->start_line < 0) {
                         ex->set(*loc);
@@ -864,11 +1361,13 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
             }
             runtime_xsink->assimilate(xsink);
         } else {
-            qore_program_private::addParseException(getProgram(), xsink, loc);
+            qore_program_private::addParseException(commit_pgm, xsink, loc);
         }
         if (!err) {
             err = -1;
         }
+    } else {
+        publish(true, new_type, nullptr);
     }
 
     return err;
@@ -882,6 +1381,11 @@ const QoreValue& ConstantEntry::resolveRtConstRef(const QoreValue& start) {
     const QoreValue* v = &start;
     for (unsigned i = 0; v->getType() == NT_RTCONSTREF && i < 65536; ++i) {
         ConstantEntry* rce = v->get<const RuntimeConstantRefNode>()->getConstantEntry();
+        // the expression of an initializer that has not finished is not the value; a constant whose initializer failed
+        // has none
+        if (rce->hasDelayedInit()) {
+            return rce->init_failed.load(std::memory_order_acquire) ? rce->saved_val : *v;
+        }
         if (!rce->saved_val_set) {
             return rce->aot_shell_pending || rce->external_stub ? *v : rce->saved_val;
         }
@@ -1149,7 +1653,12 @@ QoreValue ConstantEntry::getReferencedValue() const {
     // This accessor cannot report exceptions. Preserve the historical raw
     // return path for genuinely unresolved AOT/external constants.
     xsink.clear();
-    return resolveRtConstRef(val).refSelf();
+    const QoreValue& v = resolveRtConstRef(val);
+    // an initializer that is running, in this thread or in another one, has no value yet
+    if (v.getType() == NT_RTCONSTREF && v.get<const RuntimeConstantRefNode>()->getConstantEntry()->hasDelayedInit()) {
+        return QoreValue();
+    }
+    return v.refSelf();
 }
 
 const QoreValue ConstantEntry::getValue() const {
@@ -1161,7 +1670,7 @@ QoreValue ConstantEntry::getAOTOwnershipValue() const {
     return (saved_val_set ? saved_val : val).refSelf();
 }
 
-ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, ClassNs p) : ptr(p), runtime_init_hwm(old.runtime_init_hwm) {
+ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, ClassNs p) : ptr(p) {
     //printd(5, "ConstantList::ConstantList(old: %p, p: %s %s) this: %p cls: %p ns: %p\n", &old, p.getType(),
     //  p.getName(), this, ptr.getClass(), ptr.getNs());
     cnemap.reserve(old.cnemap.size());
@@ -1211,6 +1720,10 @@ ConstantList::ConstantList(const ConstantList& old, const QoreParseOptions& po, 
     }
     // sorted for findInherited()
     std::sort(inherited.begin(), inherited.end(), std::less<const ConstantEntry*>());
+    // the commit of a parse initializes the constants after this mark (parseCommitRuntimeInit()): those that the copy
+    // starts with belong to the Program that declares them, and one that is not initialized yet is initialized by its
+    // first read
+    runtime_init_hwm = cnemap.size();
 }
 
 ConstantList::~ConstantList() {
@@ -1234,6 +1747,7 @@ void ConstantList::clearIntern(ExceptionSink* xsink) {
     }
 
     cnemap.clear();
+    runtime_init_hwm = 0;
     // the entries that the names referred to are gone
     exported_inherited.clear();
     inherited.clear();
@@ -1334,6 +1848,7 @@ void ConstantList::clear(ConstantReleaseList& l) {
     }
 
     cnemap.clear();
+    runtime_init_hwm = 0;
     // the entries that the names referred to are gone
     exported_inherited.clear();
     inherited.clear();
@@ -1596,6 +2111,10 @@ void ConstantList::assimilate(ConstantList& n) {
         // the entry was moved to this list above and stays alive; the erase drops the index of n.cnemap, whose later
         // lookups scan the vector
         n.cnemap.erase(i);
+        // the count of the initialized constants does not include the moved one any more
+        if (k < n.runtime_init_hwm) {
+            --n.runtime_init_hwm;
+        }
     }
 }
 
@@ -1735,8 +2254,35 @@ int ConstantList::parseInit() {
     return err;
 }
 
+// returns the ID of the Program whose parse is committed; none if a class is registered outside of a Program, whose
+// constants have values
+static qore_program_id_t constant_commit_pgm_id() {
+    const QoreProgram* pgm = getProgram();
+    return pgm ? pgm->getProgramId() : QORE_NO_PROGRAM_ID;
+}
+
+bool ConstantList::onlyOthersToInit() const {
+    const qore_program_id_t pgm_id = constant_commit_pgm_id();
+    bool others = false;
+    for (size_t idx = runtime_init_hwm, end = cnemap.size(); idx < end; ++idx) {
+        const ConstantEntry* ce = (cnemap.begin() + idx)->second;
+        if (ce->hasDelayedInit() && !ce->inDelayedInit()) {
+            if (!ce->declaredByOther(pgm_id)) {
+                return false;
+            }
+            others = true;
+        }
+    }
+    return others;
+}
+
 int ConstantList::parseCommitRuntimeInit() {
+    // the list can be shared with the Program that declares the constants: nothing is marked as initialized for it
+    if (onlyOthersToInit()) {
+        return 0;
+    }
     int err = 0;
+    const qore_program_id_t pgm_id = constant_commit_pgm_id();
     // Initialize only constants beyond the high water mark to avoid double evaluation
     // while allowing new constants added in REPL sessions (AOT mode) to be initialized
     //
@@ -1753,7 +2299,9 @@ int ConstantList::parseCommitRuntimeInit() {
     } entries;
     for (size_t idx = runtime_init_hwm, end = cnemap.size(); idx < end; ++idx) {
         ConstantEntry* ce = (cnemap.begin() + idx)->second;
-        if (ce->delayed_eval) {
+        // an initializer that this thread runs has parsed the code that is committed now; the initializer of a constant
+        // of another Program is run by its first read
+        if (ce->hasDelayedInit() && !ce->inDelayedInit() && !ce->declaredByOther(pgm_id)) {
             entries.l.emplace_back(idx, ce);
             ce->ref();
         }

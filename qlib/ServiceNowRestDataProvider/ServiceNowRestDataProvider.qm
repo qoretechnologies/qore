@@ -37,7 +37,7 @@
 module ServiceNowRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "user module providing a data provider API for ServiceNow instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,16 @@ module ServiceNowRestDataProvider {
     - @ref ServiceNowRestDataProvider::ServiceNowTablesDataProvider "ServiceNowTablesDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowTableDataProvider "ServiceNowTableDataProvider"
     - @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator "ServiceNowRestRecordIterator"
+
+    @subsection servicenowrestdataprovider_v2_7 ServiceNowRestDataProvider v2.7
+    - @ref ServiceNowRestDataProvider::ServiceNowTableDataProvider::constructor() and
+      @ref ServiceNowRestDataProvider::ServiceNowRestRecordIterator::constructor() now validate table names as
+      \c ^[A-Za-z0-9_]+$ and raise \c PATH-ERROR before any request on invalid names
+    - date values with a timezone offset are now converted to UTC in search expressions as well as in
+      \c createRecord() and \c updateRecords(), and date/time strings without a timezone offset are interpreted as
+      UTC everywhere (expression search, hash search, \c createRecord(), and \c updateRecords()); search expressions
+      also accept ISO-8601 date/time strings (with or without seconds), \c getValue() parses \c glide_date_time in
+      UTC using fixed-offset \c TimeZone(0), and \c glide_date values keep their calendar day
 
     @subsection servicenowrestdataprovider_v2_6 ServiceNowRestDataProvider v2.6
     - floating-point numbers are written in a filter with all the digits that they need and without an exponent;

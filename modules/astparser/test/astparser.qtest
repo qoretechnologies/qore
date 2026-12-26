@@ -514,6 +514,7 @@ sub test() {
         addTestCase("Hover signatures with return types", \testHoverReturnTypes());
         addTestCase("Hover doc comments", \testHoverDocComments());
         addTestCase("deprecated with a message", \testDeprecatedMessage());
+        addTestCase("root-qualified cast<> types", \testRootQualifiedCast());
         addTestCase("List assignments with generic types", \testListAssignmentGenericTypes());
         addTestCase("type names, top-level locals and self (qore#9591)", \testTypeNamesLocalsAndSelf());
 %endif
@@ -4765,5 +4766,25 @@ sub broken(int x) {
         AstParser bad();
         bad.parseString("%modern\ndeprecated(\"x\" sub f() {}\n");
         assertGt(0, bad.getErrorCount(), "a missing ')' is an error");
+    }
+
+    #! issue #10163: cast<::X>(v) and cast<*::Ns::Y>(v) parse cleanly in tree-sitter-qore
+    testRootQualifiedCast() {
+        string code = "%modern\n"
+            + "class X {}\n"
+            + "namespace Ns { public class Y {} }\n"
+            + "sub t(auto v) {\n"
+            + "    auto a = cast<::X>(v);\n"
+            + "    auto b = cast<*::X>(v);\n"
+            + "    auto c = cast<::Ns::Y>(v);\n"
+            + "    auto d = cast<*::Ns::Y>(v);\n"
+            + "    auto e = cast<::Qore::Mutex>(v);\n"
+            + "}\n";
+        AstParser parser();
+        *AstTree tree = parser.parseString(code);
+        assertTrue(exists tree);
+        assertEq(0, parser.getErrorCount(), "root-qualified cast<> parses without errors");
+        string text = treeText(tree);
+        assertEq(5, (text =~ x/(\(cast_expression)/g).size(), text);
     }
 }

@@ -1291,7 +1291,12 @@ enum class QoreIROpcode : uint16_t {
     */
     PinMemberCallTarget = 453,
 
-    // NOTE: When adding new opcodes, assign the next sequential ID (454, 455, ...)
+    //! Return the iterator's element type in the state representation of ListSetCommonType (qore#10175).
+    //! operands[0] = a live iterator. The native int result is zero for an auto source, whose values determine
+    //! the list type. Read it before the first IteratorNext, which may exhaust and delete the iterator.
+    IteratorElementType = 454,
+
+    // NOTE: When adding new opcodes, assign the next sequential ID (455, 456, ...)
     // QORE_IR_MAX_OPCODE is derived automatically from the last enum value below.
 };
 
@@ -1300,8 +1305,8 @@ enum class QoreIROpcode : uint16_t {
 //! static_assert guards that will break when this value changes, forcing
 //! review of their dispatch switches.
 constexpr uint16_t QORE_IR_MAX_OPCODE
-    = static_cast<uint16_t>(QoreIROpcode::PinMemberCallTarget);
-static_assert(QORE_IR_MAX_OPCODE == 453, "QORE_IR_MAX_OPCODE changed — update this assertion and "
+    = static_cast<uint16_t>(QoreIROpcode::IteratorElementType);
+static_assert(QORE_IR_MAX_OPCODE == 454, "QORE_IR_MAX_OPCODE changed — update this assertion and "
     "verify binary format compatibility");
 
 //! Returns the Any comparison of a plugin comparison opcode (QoreIROpcode::EqPlugin...GePlugin), or \a op itself

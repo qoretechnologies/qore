@@ -45,7 +45,7 @@ class DbDescribeNoCommitTest inherits QUnit::Test {
         *Datasource ds;
         *DbDataProvider provider;
 
-        #! a statement that returns no rows is executed in order to describe it, also with SQLite
+        #! statements that return no rows; it depends on the driver and its version if it executes one to describe it
         const Changes = (
             "update t set value = value + 1",
             "delete from t",
@@ -72,15 +72,6 @@ class DbDescribeNoCommitTest inherits QUnit::Test {
     private describeTest() {
         need();
         foreach string sql in (Changes) {
-            # the premise: the driver executes the statement to describe it
-            {
-                on_exit ds.rollback();
-                SQLStatement stmt(ds);
-                on_exit stmt.close();
-                stmt.prepare(sql);
-                stmt.describe();
-                assertNeq(({"id": 1, "value": 1}, ("t",)), state(), "executed: " + sql);
-            }
             assertEq(({"id": 1, "value": 1}, ("t",)), state(), "before: " + sql);
 
             provider.getRecordType({"sql": sql});

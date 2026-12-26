@@ -189,6 +189,9 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         }
         # the resolved target location can carry credentials; the connection location is reported instead
         rv.info.requested_location = scheme + "://" + location;
+        if (FileLocationHandlerConnection::hidesPath(r)) {
+            rv.info.effective_location = NOTHING;
+        }
         return rv;
     }
 
@@ -241,10 +244,15 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
             throwError(scheme, location, r, ex);
             rethrow;
         }
+        # decided for the code that makes the operation, as another thread can continue it
+        bool hide = FileLocationHandlerConnection::hidesPath(r);
         return new FileResourcePollOperation(poller,
             hash<FileResourceResult> sub (auto output) {
                 hash<FileResourceResult> rv = output;
                 rv.info.requested_location = requested_location;
+                if (hide) {
+                    rv.info.effective_location = NOTHING;
+                }
                 return rv;
             });
     }
@@ -377,6 +385,11 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         return AbstractFileLocationHandler::getOptionCallerDomains(opts);
     }
 
+    #! Returns @ref True if the target is a local file whose path the calling code may not know
+    private:internal static bool hidesPath(hash<ResolvedLocation> r) {
+        return r.scheme == "file" && !SandboxManager::callerMayReceiveHostSecrets();
+    }
+
     #! Raises an error of a local file with the connection's location for code that may not know the file's path
     /** The connection gives the path of the file; see @ref Util::get_expanded_path_error()
         "get_expanded_path_error()".  Returns if the error can be given as it is.
@@ -388,6 +401,17 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
     */
     private:internal static throwError(string scheme, string location, hash<ResolvedLocation> r,
             hash<ExceptionInfo> ex) {
+        if (r.scheme == scheme && ex.desc.typeCode() == NT_STRING) {
+            # the handler of the connection knows only the path: the error names the location as the caller gave it
+            string from = AbstractFileLocationHandler::getRequestedLocation(scheme, r.location);
+            string to = AbstractFileLocationHandler::getRequestedLocation(scheme, location);
+            # only the whole location, which a space or a colon follows
+            foreach string end in ((" ", ":")) {
+                if (ex.desc.find(from + end) >= 0) {
+                    throw ex.err, replace(ex.desc, from + end, to + end), ex.arg;
+                }
+            }
+        }
         if (r.scheme != "file") {
             return;
         }
@@ -416,7 +440,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
             # the connection name is the text of the location before its path, which can hold user information: it
             # is given as for display, with any password masked (qore#9022)
             throw "LOCATION-ERROR", sprintf("connection %y may not be used in file locations",
-                get_masked_url(conn_name));
+                mask_diagnostic_url(conn_name));
         }
 
         # a read with a method other than GET or HEAD can change data on the server, so the connection must be
@@ -450,7 +474,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
             object obj = conn.getFileLocationHandler();
             if (!(obj instanceof AbstractFileLocationHandler)) {
                 throw "LOCATION-ERROR", sprintf("connection %y (type %y) returned a file location handler of class "
-                    "%y, which does not inherit AbstractFileLocationHandler", get_masked_url(conn_name),
+                    "%y, which does not inherit AbstractFileLocationHandler", mask_diagnostic_url(conn_name),
                     conn.getType(), obj.className());
             }
             AbstractFileLocationHandler handler = cast<AbstractFileLocationHandler>(obj);
@@ -479,7 +503,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         }
 
         throw "LOCATION-ERROR", sprintf("connection %y (type %y%s) does not support file locations; the connection "
-            "provides no location redirect, no native file location handler, and %s", get_masked_url(conn_name),
+            "provides no location redirect, no native file location handler, and %s", mask_diagnostic_url(conn_name),
             conn.getType(),
             app.val() ? sprintf(", app %y", app) : "",
             app.val()
@@ -609,7 +633,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
             if (pass.hasKey(key) && rv{key} !== add{key}) {
                 throw "LOCATION-ERROR", sprintf("location %y: connection %y sets the %y option of its locations; "
                     "the location's %y option cannot set another value; use a connection with that setting instead",
-                    get_masked_url(loc), get_masked_url(conn_name), key, key);
+                    mask_diagnostic_url(loc), mask_diagnostic_url(conn_name), key, key);
             }
         }
         return rv;
@@ -646,17 +670,17 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         if (pos == -1) {
             # the location is given as for display, with any password masked (qore#9022)
             throw "LOCATION-ERROR", sprintf("%s location %y has no path; the format is "
-                "\"%s://<connection-name>/<path>\"", scheme, get_masked_url(scheme + "://" + location), scheme);
+                "\"%s://<connection-name>/<path>\"", scheme, mask_diagnostic_url(scheme + "://" + location), scheme);
         }
         conn_name = location.substr(0, pos);
         if (!conn_name.val()) {
             throw "LOCATION-ERROR", sprintf("%s location %y has an empty connection name; the format is "
-                "\"%s://<connection-name>/<path>\"", scheme, get_masked_url(scheme + "://" + location), scheme);
+                "\"%s://<connection-name>/<path>\"", scheme, mask_diagnostic_url(scheme + "://" + location), scheme);
         }
         path = location.substr(pos + 1);
         if (!path.val()) {
             throw "LOCATION-ERROR", sprintf("%s location %y has an empty path; the format is "
-                "\"%s://<connection-name>/<path>\"", scheme, get_masked_url(scheme + "://" + location), scheme);
+                "\"%s://<connection-name>/<path>\"", scheme, mask_diagnostic_url(scheme + "://" + location), scheme);
         }
     }
 
@@ -675,7 +699,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
             load_module(ConnectionProviderModule);
         } catch (hash<ExceptionInfo> ex) {
             throw "LOCATION-ERROR", sprintf("cannot resolve connection %y; the %s module cannot be loaded: %s: %s",
-                get_masked_url(conn_name), ConnectionProviderModule, ex.err, ex.desc), ex.arg;
+                mask_diagnostic_url(conn_name), ConnectionProviderModule, ex.err, ex.desc), ex.arg;
         }
 
         # NOTE: QORE_CONNECTION_PROVIDERS is deliberately not checked here.  ENV is a per-Program snapshot taken at
@@ -686,7 +710,7 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
             return call_function("ConnectionProvider::get_connection", conn_name);
         } catch (hash<ExceptionInfo> ex) {
             # get_connection() gives the name masked in its own message (qore#9022)
-            throw "LOCATION-ERROR", sprintf("cannot resolve connection %y: %s: %s", get_masked_url(conn_name), ex.err,
+            throw "LOCATION-ERROR", sprintf("cannot resolve connection %y: %s: %s", mask_diagnostic_url(conn_name), ex.err,
                 ex.desc), ex.arg;
         }
     }

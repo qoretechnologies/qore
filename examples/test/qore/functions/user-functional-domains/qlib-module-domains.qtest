@@ -42,6 +42,7 @@ class QlibModuleDomainsTest inherits QUnit::Test {
             "AsyncSocketIo", "QoreAsyncJobUtils", "QoreCrypto", "RestSchemaActions", "GroqDataProvider",
             "DbDataProvider", "ConnectionProvider", "Mapper", "RestClientIo", "RestClient", "QoreLlmTypes", "SqlUtil",
             "McpClient", "HttpClientDataProvider", "HttpClientIo", "EdifactUtil", "WebSocketClient", "OpenAiDataProvider",
+            "DataStreamClientIo",
         );
 
         #! public APIs that perform a restricted operation, with the module that provides them

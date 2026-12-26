@@ -456,7 +456,7 @@ private:
     }
 
     //! the result of dbgFlushReturnedFrames()
-    struct DbgAttachFlushResult {
+    struct DLLLOCAL DbgAttachFlushResult {
         //! the number of the recorded frames that are still on the call stack
         size_t live = 0;
         //! true if the innermost of them is the location asked about
@@ -1547,8 +1547,10 @@ public:
     //! true while the commit of a parse runs initialization code; read by other threads (QoreAOT.cpp)
     std::atomic<bool> parse_commit_runtime_init{false};
 
-    //! true while the commit of a parse initializes constants; read by other threads (findHashDecl(), findEnum())
-    std::atomic<bool> parse_commit_in_progress{false};
+    //! not 0 while the commit of a parse initializes constants; read by other threads (findHashDecl(), findEnum())
+    /** Counted: the commit, and each initializer that runs, as a thread that an initializer started can run another one
+    */
+    std::atomic<unsigned> parse_commit_in_progress{0};
 
     //! the threads that code run by a parse or its commit started while it was in progress; protected by plock
     /** They can enter the Program while it is committed (refusedByCommit()); cleared when a parse starts
@@ -2264,6 +2266,13 @@ public:
         the code that created it does.  Written with \c creator_sandbox_manager.
     */
     std::atomic<QoreSandboxManager*> creator_policy_manager{nullptr};
+
+    //! the key of the count of the governed code that created the Program in a QoreReleaseBound, or 0 (qore#9751)
+    /** Set by the constructor only.  The stores of all Programs that a sandbox's code creates, also through Programs
+        that it created and gave managers of their own, are counted together by it; the managers cannot tell: a new
+        composition of them is made for each Program (see qore_release_owner_key())
+    */
+    uint64_t release_creator_key = 0;
 
     //! the manager of the creator's sandbox that the teardown of the Program kept (referenced), or nullptr
     /** Set by releaseSandboxManagers() with \c keep_creator from \c creator_sandbox_manager, and released by
@@ -3476,6 +3485,12 @@ public:
     */
     DLLLOCAL StatementBlock* getAOTClosureDebugBlock(const QoreProgramLocation* loc);
 
+    //! Makes and registers a statement for the lookups of the debugger by the location of source-stripped AOT code
+    /** The statement is owned by the Program, whose index keeps it when the context of the code is released; plock must
+        be held
+    */
+    DLLLOCAL void addAOTDebugStatement(const QoreProgramLocation* loc);
+
     //! Returns true if a debugger is currently attached to this program
     DLLLOCAL bool hasDebuggerAttached() const {
         return dpgm.load(std::memory_order_relaxed) != nullptr;
@@ -3826,59 +3841,80 @@ public:
     DLLLOCAL void clearProgramThreadData(ExceptionSink* xsink) {
         QORE_DBG_RECORD_CHANGE(QPRS_THREAD_DATA_CLEAR_START, this);
         ThreadProgramData* own = get_thread_program_data_if_any();
-        while (true) {
-            ThreadProgramData* tpd = nullptr;
-            ThreadLocalProgramData* tlpd = nullptr;
+        // The loop ends when no entry has data: an entry of another thread is removed below, and no other thread
+        // adds one while tclear is set; only the clearing thread's own entry can get data again, when the thread
+        // enters the Program again from a destructor run while its data is deleted.  Each pass deletes the data that
+        // the entries had when it started, and the next one the data that the clearing thread got meanwhile: the
+        // code that enters the Program again in too many passes is refused the entry (see QoreReleaseBound,
+        // qore#9751).
+        QoreReleaseBoundScope bound_scope;
+        std::vector<ThreadProgramData*> pass_threads;
+        for (bool first = true; ; first = false) {
+            pass_threads.clear();
             {
                 AutoLocker al(tlock);
                 for (pgm_data_map_t::iterator i = pgm_data_map.begin(), e = pgm_data_map.end(); i != e; ++i) {
-                    if (!i->second) {
-                        continue;
+                    if (i->second) {
+                        pass_threads.push_back(i->first);
                     }
-                    tpd = i->first;
-                    tlpd = i->second;
-                    // the entry stays, without data, while the data is deleted, so that it still records the thread
-                    // and the references that go with it (see below)
-                    std::lock_guard<std::mutex> rl(threadContainerLock());
-                    i->second = nullptr;
-                    break;
                 }
             }
-            // The loop ends when no entry has data: an entry of another thread is removed below, and no other thread
-            // adds one while tclear is set; only the clearing thread's own entry can get data again, when the thread
-            // enters the Program again from a destructor run while its data is deleted.  It runs forever only if
-            // destructors enter the Program again forever, whose data was left behind before.
-            if (!tpd) {
+            if (pass_threads.empty()) {
                 break;
             }
-            if (tpd == own) {
-                // the cached data of a Program with module lifetime is deleted below
-                own->forgetModuleProgramData(pgm);
-                // the Program leaves the thread's records first, so that the thread can enter it again as on a
-                // first entry while destructors run
-                tpd->delProgram(pgm);
-                tlpd->del(xsink);
-                continue;
+            if (!first) {
+                bound_scope.nextPass();
             }
-#ifdef DEBUG
-            // read before the data can be freed
-            int tid = tpd->gettid();
-#endif
-            tlpd->del(xsink);
-            QORE_DBG_RECORD_CHANGE_TID(QPRS_THREAD_DATA_DELETED, this, tid);
-            // the entry leaves the map right before the Program releases its references to the thread's Program data,
-            // which can free it: no code runs in between, and a child process created with fork() never finds an
-            // entry whose Program data was freed (see fixupAfterFork())
-            {
-                AutoLocker al(tlock);
-                pgm_data_map_t::iterator mi = pgm_data_map.find(tpd);
-                assert(mi != pgm_data_map.end() && !mi->second);
-                std::lock_guard<std::mutex> rl(threadContainerLock());
-                pgm_data_map.erase(mi);
+            for (ThreadProgramData* tpd : pass_threads) {
+                clearThreadDataEntry(tpd, own, xsink);
             }
-            tpd->delProgram(pgm);
-            QORE_DBG_RECORD_CHANGE_TID(QPRS_THREAD_DATA_CLEARED, this, tid);
         }
+    }
+
+    //! Deletes the data of the entry of a thread in clearProgramThreadData(), if it has data
+    DLLLOCAL void clearThreadDataEntry(ThreadProgramData* tpd, ThreadProgramData* own, ExceptionSink* xsink) {
+        ThreadLocalProgramData* tlpd = nullptr;
+        {
+            AutoLocker al(tlock);
+            pgm_data_map_t::iterator i = pgm_data_map.find(tpd);
+            // only the clearing thread changes the map while tclear is set; its own entry can have lost its data
+            // already in this pass
+            if (i == pgm_data_map.end() || !i->second) {
+                return;
+            }
+            tlpd = i->second;
+            // the entry stays, without data, while the data is deleted, so that it still records the thread
+            // and the references that go with it (see below)
+            std::lock_guard<std::mutex> rl(threadContainerLock());
+            i->second = nullptr;
+        }
+        if (tpd == own) {
+            // the cached data of a Program with module lifetime is deleted below
+            own->forgetModuleProgramData(pgm);
+            // the Program leaves the thread's records first, so that the thread can enter it again as on a
+            // first entry while destructors run
+            tpd->delProgram(pgm);
+            tlpd->del(xsink);
+            return;
+        }
+#ifdef DEBUG
+        // read before the data can be freed
+        int tid = tpd->gettid();
+#endif
+        tlpd->del(xsink);
+        QORE_DBG_RECORD_CHANGE_TID(QPRS_THREAD_DATA_DELETED, this, tid);
+        // the entry leaves the map right before the Program releases its references to the thread's Program data,
+        // which can free it: no code runs in between, and a child process created with fork() never finds an
+        // entry whose Program data was freed (see fixupAfterFork())
+        {
+            AutoLocker al(tlock);
+            pgm_data_map_t::iterator mi = pgm_data_map.find(tpd);
+            assert(mi != pgm_data_map.end() && !mi->second);
+            std::lock_guard<std::mutex> rl(threadContainerLock());
+            pgm_data_map.erase(mi);
+        }
+        tpd->delProgram(pgm);
+        QORE_DBG_RECORD_CHANGE_TID(QPRS_THREAD_DATA_CLEARED, this, tid);
     }
 
     //! Returns a ref'd pointer to the sandbox that governs the Program's code, or nullptr if none/already deleted
@@ -6908,6 +6944,15 @@ public:
         return i == pgm_data_map.end() ? nullptr : i->second;
     }
 
+    //! Returns true if the thread has data in the Program, also while the Program is cleared (see setThreadVarData())
+    /** For the first entry of a thread that releases values (qore#9751); \a td is the calling thread's Program data
+    */
+    DLLLOCAL bool hasThreadVarData(ThreadProgramData* td) {
+        AutoLocker al(tlock);
+        pgm_data_map_t::iterator i = pgm_data_map.find(td);
+        return i != pgm_data_map.end() && i->second;
+    }
+
     //! returns the thread's local data in the Program if the thread is in the Program, or nullptr; never creates it
     /** The thread is in the Program if it holds the Program's thread count: its data cannot be cleared then.  A thread
         that is not in the Program gets no data, so that the entry that runs code of the Program is a full entry
@@ -8380,6 +8425,12 @@ public:
     DLLLOCAL void runtimeImportSystemApi(ExceptionSink* xsink);
 
     DLLLOCAL void doThreadInit(ExceptionSink* xsink);
+
+    //! returns true if the Program has thread initialization code
+    DLLLOCAL bool hasThreadInit() const {
+        AutoLocker al(tlock);
+        return thr_init;
+    }
 
     DLLLOCAL const QoreClass* runtimeFindClass(const char* class_name, ExceptionSink* xsink) const;
 
@@ -10321,6 +10372,8 @@ private:
     */
     typedef std::map<const QoreProgramLocation*, StatementBlock*> aot_closure_debug_block_map_t;
     aot_closure_debug_block_map_t aot_closure_debug_blocks;
+    //! the statements made by addAOTDebugStatement(); owned, protected by plock
+    std::vector<std::unique_ptr<StatementBlock>> aot_debug_statements;
     //! the blocks found by getBlockFromIndex(), by file and line; cleared when a statement is registered
     std::map<std::tuple<std::string, int, int>, const StatementBlock*> blockIndexCache;
 

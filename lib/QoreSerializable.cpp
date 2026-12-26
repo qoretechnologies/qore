@@ -65,6 +65,32 @@ static int qore_check_deserialized_name(const QoreString& name, const char* what
     return q_check_no_nul(name.c_str(), name.size(), what, "names in serialized data", "DESERIALIZATION-ERROR", xsink);
 }
 
+//! Gets the name that serialized data gives for a hashdecl
+/** The type arguments of a concrete declaration of a generic hashdecl are written with their paths, as the value types
+    of lists and hashes are, as their names alone can belong to other declarations when the data is read.  For the same
+    reason, the path of the generic declaration starts with "::"
+
+    @param hd the hashdecl
+    @param name the name is returned here
+    @param xsink SERIALIZATION-ERROR is raised here if the type of a concrete declaration could not be read back
+
+    @return 0 for OK, -1 if an exception was raised
+
+    @see qore_find_serialized_hashdecl()
+*/
+static int qore_get_serialized_hashdecl_name(const TypedHashDecl& hd, std::string& name, ExceptionSink* xsink) {
+    const typed_hash_decl_private* hp = typed_hash_decl_private::get(hd);
+    if (!hp->isParameterizedHashDecl()) {
+        name = hd.getNamespacePath();
+        return 0;
+    }
+    if (qore_check_serialized_type(hd.getTypeInfo(), "a hash of", xsink)) {
+        return -1;
+    }
+    name = hp->getPath();
+    return 0;
+}
+
 // the header is raw bytes, compared as bytes: a static QoreString took the default encoding of the time of its
 // initialization, which depends on the order of the initialization of the translation units and is not the default
 // encoding of the process when it is set with --charset or QORE_CHARSET, so the header of a stream could not match it
@@ -99,14 +125,56 @@ constexpr bool code_is_string(qore_stream_type t) {
 }
 }
 
+//! Frees the entries of a list that its caller holds and that no code can reach; the list stays valid
+/** The list can hold itself, directly or through its entries
+*/
+static void qore_clear_unreachable_list(QoreListNode& l, ExceptionSink* xsink) {
+    qore_list_private* p = qore_list_private::get(l);
+    const size_t len = p->length;
+    p->length = 0;
+    p->obj_count = 0;
+    for (size_t i = 0; i < len; ++i) {
+        p->entry[i].discard(xsink);
+    }
+}
+
+//! Frees the members of a hash that its caller holds and that no code can reach; the hash stays valid
+/** The hash can hold itself, directly or through its members
+*/
+static void qore_clear_unreachable_hash(QoreHashNode& h, ExceptionSink* xsink) {
+    qore_hash_private* p = qore_hash_private::get(h);
+    p->freeMembersOutOfLine(xsink);
+    p->obj_count = 0;
+    p->sbClear();
+}
+
 ObjectIndexMap::~ObjectIndexMap() {
-    if (*xs) {
+    if (*xs || std::uncaught_exceptions() > uncaught) {
         // Keep every indexed owner until all incomplete objects are invalidated.
         // Releasing one owner at a time could run another incomplete object's destructor.
         // This is exception cleanup and must finish even if cancellation is pending.
         for (auto& i : *this) {
             if (i.second.getType() == NT_OBJECT) {
                 qore_object_private::get(*i.second.get<QoreObject>())->obliterateMembers(xs);
+            }
+        }
+        // Lists and hashes that hold each other or themselves would keep each other when the index releases them, and
+        // are emptied, if no object of the index was filled and no static variable was set.  No code can hold or read
+        // one of them then: they were made by this deserialization, only it has made weak references to them, and
+        // the code that can run while they are filled (the default values of hashdecl members, the methods of an
+        // iterator that is converted to the list type of such a member, the deserializers of plugin values) is not
+        // given any of them.  This holds for the destructors that run here as well.
+        // Each is held by the index while it is emptied, and its elements are released without recursion, whatever
+        // the depth (see qore_container_free_helper).
+        // Later, a method can have kept a list or hash, also for another thread, which can change the reference
+        // counts while they are read: the lists and hashes are only released then.
+        if (!reachable) {
+            for (auto& i : *this) {
+                if (i.second.getType() == NT_LIST) {
+                    qore_clear_unreachable_list(*i.second.get<QoreListNode>(), xs);
+                } else if (i.second.getType() == NT_HASH) {
+                    qore_clear_unreachable_hash(*i.second.get<QoreHashNode>(), xs);
+                }
             }
         }
     }
@@ -785,6 +853,9 @@ imap_t::iterator QoreSerializable::serializeObjectToIndexIntern(const QoreObject
     h->setKeyValue("_class", new QoreStringNode(cls.getNamespacePath()), xsink);
     const QoreTypeInfo* object_type_info = self.getInstantiatedTypeInfo();
     if (object_type_info) {
+        if (qore_check_serialized_type(object_type_info, "an object of", xsink)) {
+            return context.imap.end();
+        }
         h->setKeyValue("_object_type", new QoreStringNode(QoreTypeInfo::getPath(object_type_info)), xsink);
     }
 
@@ -1018,13 +1089,20 @@ imap_t::iterator QoreSerializable::serializeHashToIndexIntern(const QoreHashNode
         if (module_name) {
             context.mset.insert(module_name);
         }
-        rv->setKeyValue("_hash", new QoreStringNode(thd->getNamespacePath()), xsink);
+        std::string name;
+        if (qore_get_serialized_hashdecl_name(*thd, name, xsink)) {
+            return context.imap.end();
+        }
+        rv->setKeyValue("_hash", new QoreStringNode(name), xsink);
     } else {
         // issue #3318: write complex type to stream, if any
         const QoreTypeInfo* vti = h.getValueTypeInfo();
         //printd(5, "QoreSerializable::serializeHashToData() vti: '%s'\n", QoreTypeInfo::getName(vti));
         // Persist namespace-qualified types: short class names can resolve to a different
         // module when several schema providers are loaded in the same program.
+        if (qore_check_serialized_type(vti, "a hash with values of", xsink)) {
+            return context.imap.end();
+        }
         rv->setKeyValue("_hash", new QoreStringNodeMaker("^%s", QoreTypeInfo::getPath(vti)), xsink);
     }
 
@@ -1088,6 +1166,9 @@ imap_t::iterator QoreSerializable::serializeListToIndexIntern(const QoreListNode
     // issue #3318: write complex type to stream, if any
     const QoreTypeInfo* vti = l.getValueTypeInfo();
     //printd(5, "QoreSerializable::serializeHashToData() vti: '%s'\n", QoreTypeInfo::getName(vti));
+    if (qore_check_serialized_type(vti, "a list with elements of", xsink)) {
+        return context.imap.end();
+    }
     rv->setKeyValue("_list", new QoreStringNode(QoreTypeInfo::getPath(vti)), xsink);
 
     ReferenceHolder<QoreListNode> serialized_list(xsink);
@@ -1118,6 +1199,25 @@ imap_t::iterator QoreSerializable::serializeListToIndexIntern(const QoreListNode
     return i;
 }
 
+//! Returns the type of a list or hash with the value type read from serialized data
+/** The text of the value type can be within the limits of types when the type of the container is not: such a container
+    keeps its value type
+
+    @return nullptr if the container has no value type, or if the type could not be made, with an exception raised
+*/
+static const QoreTypeInfo* qore_get_deserialized_container_type(const QoreTypeInfo* vti, bool hash,
+        ExceptionSink* xsink) {
+    if (vti == anyTypeInfo) {
+        return nullptr;
+    }
+    const QoreTypeInfo* rv = hash ? qore_get_complex_hash_type(vti) : qore_get_complex_list_type(vti);
+    if (QoreTypeInfo::isRefused(rv)) {
+        qore_raise_type_limit_error(xsink, "deserialize", hash ? "hash" : "list", rv);
+        return nullptr;
+    }
+    return rv;
+}
+
 //! Sets the declared type of an indexed list before its elements are deserialized
 /** An indexed container can be referenced before it is filled.  An assignment of an untyped container to a typed
     member, or its insertion in a typed container, converts the value, which copies it; filling the original
@@ -1145,11 +1245,79 @@ static int qore_set_indexed_list_type(QoreListNode& l, const QoreHashNode& oh, E
     const QoreTypeInfo* vti = qore_get_type_from_string_intern(value_type);
     if (!vti) {
         xsink->raiseException("DESERIALIZATION-ERROR", "'list has value type '%s' which cannot be matched to a "
-            "known type", value_type);
+            "known type%s", qore_get_type_text_shown(value_type).c_str(),
+            qore_get_type_text_reason(value_type).c_str());
         return -1;
     }
-    qore_list_private::get(l)->complexTypeInfo = (vti == anyTypeInfo ? nullptr : qore_get_complex_list_type(vti));
-    return 0;
+    qore_list_private::get(l)->complexTypeInfo = qore_get_deserialized_container_type(vti, false, xsink);
+    return *xsink ? -1 : 0;
+}
+
+//! Returns true if the text is one name followed by one list of type arguments in angle brackets, which ends it
+/** Other text could be read as a type as well, but does not name a single declaration
+*/
+static bool qore_is_concrete_hashdecl_name(const char* name) {
+    const char* p = name;
+    while (qore_isalnum(*p) || *p == '_' || *p == ':') {
+        ++p;
+    }
+    if (p == name || *p != '<') {
+        return false;
+    }
+    size_t depth = 0;
+    for (; *p; ++p) {
+        if (*p == '<') {
+            ++depth;
+        } else if (*p == '>' && !--depth) {
+            return !p[1];
+        }
+    }
+    return false;
+}
+
+//! Returns the hashdecl for a name in serialized data
+/** The namespaces hold only the generic declaration of a generic hashdecl; a concrete declaration, such as
+    \c "::Qore::KeyValueInfo<int>", is found by the generic declaration and the type arguments in the name
+
+    @param name the name in the data
+    @param source what gives the name, for the exception
+    @param xsink Qore-language exception information
+
+    @return the hashdecl, or nullptr with an exception raised if the current Program has none with the name
+
+    @see qore_get_serialized_hashdecl_name()
+*/
+static const TypedHashDecl* qore_find_serialized_hashdecl(const char* name, const char* source,
+        ExceptionSink* xsink) {
+    const TypedHashDecl* hd = nullptr;
+    // why the name cannot be read as a type, if it has type arguments
+    std::string reason;
+    if (!strchr(name, '<')) {
+        const QoreNamespace* pns = nullptr;
+        hd = getProgram()->findHashDecl(name, pns);
+    } else if (qore_is_concrete_hashdecl_name(name)) {
+        std::string type_name("hash<");
+        type_name += name;
+        type_name += '>';
+        const QoreTypeInfo* ti = qore_get_type_from_string_intern(type_name.c_str());
+        if (!ti) {
+            reason = qore_get_type_text_reason(type_name.c_str());
+        } else if (QoreTypeInfo::isRefused(ti)) {
+            qore_raise_type_limit_error(xsink, "deserialize", "hash", ti);
+            return nullptr;
+        } else {
+            hd = QoreTypeInfo::getUniqueReturnHashDecl(ti);
+            if (hd && !typed_hash_decl_private::get(*hd)->isParameterizedHashDecl()) {
+                hd = nullptr;
+            }
+        }
+    }
+    if (!hd) {
+        xsink->raiseException("DESERIALIZATION-ERROR", "%s that a '%s' typed hash should be deserialized, but no such "
+            "typed hash (hashdecl) could be found in the current Program object%s", source,
+            qore_get_type_text_shown(name).c_str(), reason.c_str());
+    }
+    return hd;
 }
 
 //! Sets the declared type of an indexed hash before its members are deserialized
@@ -1182,19 +1350,15 @@ static int qore_set_indexed_hash_type(QoreHashNode& h, const QoreHashNode& oh, E
         const QoreTypeInfo* vti = qore_get_type_from_string_intern(value_type);
         if (!vti) {
             xsink->raiseException("DESERIALIZATION-ERROR", "'hash has value type '%s' which cannot be matched to a "
-                "known type", value_type);
+                "known type%s", qore_get_type_text_shown(value_type).c_str(),
+                qore_get_type_text_reason(value_type).c_str());
             return -1;
         }
-        qore_hash_private::get(h)->complexTypeInfo
-            = (vti == anyTypeInfo ? nullptr : qore_get_complex_hash_type(vti));
-        return 0;
+        qore_hash_private::get(h)->complexTypeInfo = qore_get_deserialized_container_type(vti, true, xsink);
+        return *xsink ? -1 : 0;
     }
-    const QoreNamespace* pns = nullptr;
-    const TypedHashDecl* hd = getProgram()->findHashDecl(type_str, pns);
+    const TypedHashDecl* hd = qore_find_serialized_hashdecl(type_str, "'_hash' key indicates", xsink);
     if (!hd) {
-        xsink->raiseException("DESERIALIZATION-ERROR", "'_hash' key indicates that a '%s' typed hash should be "
-            "deserialized, but no such typed hash (hashdecl) could be found in the current Program object",
-            type_str);
         return -1;
     }
     // the members are set when the hash is deserialized in place
@@ -1679,8 +1843,9 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     if (!pcti || pcti->isOrNothing() || pcti->getBaseClass() != cls) {
                         obj_holder.release()->deref(xsink);
                         xsink->raiseException("DESERIALIZATION-ERROR", "'_object_type' key has value '%s', which "
-                            "is not a concrete parameterized object type for serialized class '%s'",
-                            type_str->c_str(), cname);
+                            "is not a concrete parameterized object type for serialized class '%s'%s",
+                            qore_get_type_text_shown(type_str->c_str()).c_str(), cname,
+                            object_type ? "" : qore_get_type_text_reason(type_str->c_str()).c_str());
                         return QoreValue();
                     }
                     obj->setInstantiatedTypeInfo(object_type);
@@ -1771,6 +1936,7 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 continue;
             }
             QoreObject* obj = context.oimap.find(key)->second.get<QoreObject>();
+            context.oimap.setReachable();
 
             const QoreClass& cls = *obj->getClass();
 
@@ -1979,6 +2145,10 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 xsink->raiseException("DESERIALIZATION-ERROR", desc.release());
                 return QoreValue();
             }
+            // the rules for member writes that a deserializeMembers() method set are in force from here on (qore#9701)
+            if (qore_object_private::get(*obj)->activateMemberRules(xsink)) {
+                return QoreValue();
+            }
         }
     }
 
@@ -1991,6 +2161,8 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                 return QoreValue();
             }
             const QoreHashNode* svars = val.get<const QoreHashNode>();
+            // a static variable of a class can be read by any thread
+            context.oimap.setReachable();
             if (deserializeStaticClassVars(xsink, *svars, context)) {
                 return QoreValue();
             }
@@ -2527,10 +2699,14 @@ QoreValue QoreSerializable::deserializeHashData(const QoreStringNode& type, cons
         //printd(5, "QoreSerializable::deserializeHashData() vti: '%s'\n", value_type);
         if (!vti) {
             xsink->raiseException("DESERIALIZATION-ERROR", "'hash has value type '%s' which cannot be matched to a "
-                "known type", value_type);
+                "known type%s", qore_get_type_text_shown(value_type).c_str(),
+                qore_get_type_text_reason(value_type).c_str());
             return QoreValue();
         }
-        ph->complexTypeInfo = (vti == anyTypeInfo ? nullptr : qore_get_complex_hash_type(vti));
+        ph->complexTypeInfo = qore_get_deserialized_container_type(vti, true, xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
     }
     // the members of a hashdecl are checked when the hash is made below
     const QoreTypeInfo* value_ti = is_hashdecl ? nullptr : rv->getValueTypeInfo();
@@ -2566,14 +2742,10 @@ QoreValue QoreSerializable::deserializeHashData(const QoreStringNode& type, cons
     }
 
     if (!hd) {
-        const QoreNamespace* pns = nullptr;
-        hd = getProgram()->findHashDecl(type.c_str(), pns);
-    }
-    if (!hd) {
-        xsink->raiseException("DESERIALIZATION-ERROR", "'_hash' key indicates that a '%s' typed hash should be "
-            "deserialized, but no such typed hash (hashdecl) could be found in the current Program object",
-            type.c_str());
-        return QoreValue();
+        hd = qore_find_serialized_hashdecl(type.c_str(), "'_hash' key indicates", xsink);
+        if (!hd) {
+            return QoreValue();
+        }
     }
 
     // do the runtime cast
@@ -2597,7 +2769,13 @@ QoreValue QoreSerializable::deserializeListData(QoreValue v, const QoreHashNode&
     const QoreTypeInfo* vti = qore_get_type_from_string_intern(value_type);
     if (!vti) {
         xsink->raiseException("DESERIALIZATION-ERROR", "'list has value type '%s' which cannot be matched to a "
-            "known type", value_type);
+            "known type%s", qore_get_type_text_shown(value_type).c_str(),
+            qore_get_type_text_reason(value_type).c_str());
+        return QoreValue();
+    }
+
+    const QoreTypeInfo* list_type = qore_get_deserialized_container_type(vti, false, xsink);
+    if (*xsink) {
         return QoreValue();
     }
 
@@ -2625,8 +2803,7 @@ QoreValue QoreSerializable::deserializeListData(QoreValue v, const QoreHashNode&
     }
     if (!rval && !typed_list) {
         // set after the elements, whose own types a list without an element type would remove
-        qore_list_private::get(*rv->get<QoreListNode>())->complexTypeInfo
-            = (vti == anyTypeInfo ? nullptr : qore_get_complex_list_type(vti));
+        qore_list_private::get(*rv->get<QoreListNode>())->complexTypeInfo = list_type;
     }
     return rv.release();
 }
@@ -2803,12 +2980,15 @@ int QoreSerializable::serializeHashToStream(const QoreHashNode& h, StreamWriter&
     {
         const TypedHashDecl* thd = h.getHashDecl();
         if (thd) {
+            std::string path;
+            if (qore_get_serialized_hashdecl_name(*thd, path, xsink)) {
+                return -1;
+            }
+
             // write data type code to stream
             if (writer.writei1(qore_stream_type::HASHDECL, xsink)) {
                 return -1;
             }
-
-            std::string path = thd->getNamespacePath();
 
             // write hashdecl string size to stream
             if (serializeIntToStream(path.size(), writer, xsink)) {
@@ -3311,12 +3491,8 @@ QoreHashNode* QoreSerializable::deserializeHashFromStream(ExceptionSink* xsink, 
             return nullptr;
         }
 
-        const QoreNamespace* pns = nullptr;
-        thd = getProgram()->findHashDecl(path_str.c_str(), pns);
+        thd = qore_find_serialized_hashdecl(path_str.c_str(), "stream data indicates", xsink);
         if (!thd) {
-            xsink->raiseException("DESERIALIZATION-ERROR", "stream data indicates that a '%s' typed hash should be "
-                "deserialized, but no such typed hash (hashdecl) could be found in the current Program object",
-                path_str.c_str());
             return nullptr;
         }
     } else {

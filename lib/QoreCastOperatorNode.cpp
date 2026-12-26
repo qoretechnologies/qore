@@ -523,7 +523,7 @@ int QoreParseCastOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& p
             } else {
                 assert(exp);
                 ReferenceHolder<> holder(this, nullptr);
-                val = new QoreClassCastOperatorNode(loc, qc, takeExp(), or_nothing);
+                val = new QoreClassCastOperatorNode(loc, qc, takeExp(), or_nothing, parse_context.typeInfo);
             }
             set_cast_analysis();
             return err;
@@ -910,8 +910,19 @@ std::string QoreClassCastOperatorNode::getClassRef() const {
     return deferred_type ? qore_aot_deferred_class_path(deferred_type) : "object";
 }
 
+//! raises an exception if the type of a class cast in generic code cannot be made
+static QORE_INTERN_NOINLINE int qore_check_generic_class_cast(ExceptionSink* xsink, const QoreTypeInfo* type) {
+    const QoreTypeInfo* ti = qore_substitute_type_params_if_needed(type);
+    return QoreTypeInfo::isRefused(ti)
+        ? qore_raise_type_limit_error(xsink, "cast to", QoreTypeInfo::getName(type), ti) : 0;
+}
+
 // checks if the value matches the expected type
 int QoreClassCastOperatorNode::checkValue(ExceptionSink* xsink, const QoreValue& val, bool lvalue) const {
+    if (generic_type && qore_check_generic_class_cast(xsink, generic_type)) {
+        return -1;
+    }
+
     // issue #3331: ignore nothing if it's an "or nothing" cast, or if broken-cast is in effect
     if (val.isNothing() && or_nothing) {
         return 0;
@@ -998,12 +1009,16 @@ static QORE_INTERN_NOINLINE const TypedHashDecl* qore_hashdecl_cast_resolve_runt
     // a hashdecl with type parameters in generic code, such as HD<U>, is the hashdecl of the running instantiation,
     // such as HD<int>, as in VarRefNewObjectNode::constructValue() (qore#5720)
     if (const TypedHashDecl* hd = node.getHashDecl()) {
-        return qore_substitute_hashdecl_type_params(hd);
+        const TypedHashDecl* rv = qore_substitute_hashdecl_type_params(hd);
+        if (!rv && xsink) {
+            qore_raise_hashdecl_stack_error(xsink, hd);
+        }
+        return rv;
     }
 
     const TypedHashDecl* hd = qore_aot_resolve_call_hashdecl_path(getProgram(),
-        node.getDynamicHashDeclName().c_str(), qore_get_current_receiver_type_info());
-    if (!hd && xsink) {
+        node.getDynamicHashDeclName().c_str(), qore_get_current_receiver_type_info(), xsink);
+    if (!hd && xsink && !*xsink) {
         xsink->raiseException("RUNTIME-CAST-ERROR", "cannot resolve hashdecl '%s' for cast",
             node.getDynamicHashDeclName().c_str());
     }
@@ -1034,7 +1049,7 @@ int QoreHashDeclCastOperatorNode::checkValue(ExceptionSink* xsink, const QoreVal
             // the hashdecl of the running instantiation in generic code (HD<int> for HD<U>)
             const TypedHashDecl* name_hd = hd && !concrete_hd ? qore_substitute_hashdecl_type_params(hd) : hd;
             xsink->raiseException("RUNTIME-CAST-ERROR", "cannot cast from type '%s' to hashdecl '%s'",
-                val.getTypeName(), name_hd ? name_hd->getName() : dynamic_hashdecl_name.c_str());
+                val.getTypeName(), name_hd ? name_hd->getName() : (hd ? hd->getName() : dynamic_hashdecl_name.c_str()));
         } else {
             xsink->raiseException("RUNTIME-CAST-ERROR", "cannot cast from type '%s' to 'hash'", val.getTypeName());
         }

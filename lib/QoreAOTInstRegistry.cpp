@@ -569,6 +569,7 @@ constexpr AOTOpcodeLayout aot_opcode_layouts[] = {
     {O::PinCallTarget, {G::Base, G::Expr}, true},
     // the pin of the member that a direct call of a member holding code calls (qore#8419)
     {O::PinMemberCallTarget, {G::Base, G::Expr}, true},
+    {O::IteratorElementType, {G::Base}},
 };
 
 constexpr bool aotOpcodeLayoutsIndexed() {

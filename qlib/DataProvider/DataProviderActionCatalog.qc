@@ -1485,6 +1485,8 @@ AbstractDataProviderType output_type = action.output_type;
     never run on a sandboxed thread: a worker delivers the changes that it makes, and those made on a sandboxed
     thread. When the pool has capacity, a busy worker's next reader can start another worker. If that
     start fails, the reader gets \c DATA-PROVIDER-LAZY-INIT-ERROR and can retry the pending registration.
+    If a thread starts but cannot register as a worker, another worker takes the queued jobs. If none is running
+    or confirmed to start, all readers queued for that worker receive the same error and can retry.
     At the pool limit, readers queue for an existing worker.  The same \c DATA-PROVIDER-LAZY-INIT-ERROR applies when a
     reader that may not publish what it builds needs an unresolved deferred output type (\c get_output_type) from a
     getter that returns the actions of an application or one action while it is loading a module, or from a context
@@ -2093,7 +2095,7 @@ public class DataProviderActionCatalog {
         */
         static int lazy_pending = 0;
 
-        #! The deliveries of catalog changes requested since a worker last started one; see queueDelivery()
+        #! Requests coalesced while a delivery waits for a worker; see queueDelivery()
         /** Changed with atomic operations only, without a lock, which a thread whose sandbox is interrupted cannot take
         */
         static int lazy_delivery_requests = 0;
@@ -3304,7 +3306,7 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
             }
         }
 %endif
-        # one job for the requests made until a worker starts it, which resets the count first
+        # Coalesce requests until a worker takes the delivery or its start fails.
         if (++lazy_delivery_requests != 1) {
             return;
         }
@@ -3325,13 +3327,10 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         if (lazy_workers || lazy_workers_starting || lazy_worker_shutdown) {
             return;
         }
-        ++lazy_workers_starting;
         try {
-            code start = lazy_worker_start;
-            start();
+            DataProviderActionCatalog::launchLazyWorker();
         } catch (hash<ExceptionInfo> ex) {
-            # the exit hooks have started: the process is ending
-            --lazy_workers_starting;
+            # The delivery stays queued for the next worker.
         }
     }
 
@@ -10522,6 +10521,24 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return action;
     }
 
+    #! Reserves a worker for a reader or a delivery. Only a thread that was started can take the reservation.
+    /** queueDelivery() can call this without the worker lock. A failed start must undo just its own increment.
+    */
+    private:internal static int launchLazyWorker() {
+        ++lazy_workers_starting;
+        on_error {
+            --lazy_workers_starting;
+            # A delivery can rely on this reservation even when a reader requested the worker (qore#10027).
+            lazy_delivery_requests = 0;
+        }
+        code start = lazy_worker_start;
+        *int tid = start();
+        if (!tid || tid < 0) {
+            throw "THREAD-CREATION-FAILURE", "the catalog worker start returned no thread";
+        }
+        return tid;
+    }
+
     #! Starts a catalog worker if needed before queuing a job; lazy_worker_lck is held
     /** The workers run in threads that no sandbox governs (see initLazyWorker()), started when the sandboxed readers
         need them, at most @ref MaxLazyWorkers, counting those started that have not registered yet
@@ -10542,14 +10559,10 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (count && (!job || lazy_pending < count || count >= max_lazy_workers)) {
             return True;
         }
-        # reserved before the thread starts: the thread registers itself when it takes the reservation
-        ++lazy_workers_starting;
         try {
-            code start = lazy_worker_start;
-            int tid = start();
+            int tid = DataProviderActionCatalog::launchLazyWorker();
             lazy_confirmed_starts{tid.toString()} = True;
         } catch (hash<ExceptionInfo> ex) {
-            --lazy_workers_starting;
             # The fixed, zero-argument capability refuses starts once the exit hooks have begun.
             if (job && ex.err != "SANDBOX-CAPABILITY-ERROR") {
                 throw "DATA-PROVIDER-LAZY-INIT-ERROR", sprintf("%s cannot be initialized: the catalog worker "
@@ -10568,7 +10581,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         AutoLock al(lazy_worker_lck);
         # only a thread that startLazyWorker() started runs as a worker, and no more than the pool's maximum: one that
         # the capability starts otherwise, or that calls this method otherwise, ends at once
-        if (!lazy_workers_starting || lazy_worker_fork_gen != get_fork_generation() || SandboxManager::isSandboxed()) {
+        if (!lazy_workers_starting || lazy_worker_fork_gen != get_fork_generation()) {
             return False;
         }
         # A delivery thread can use an anonymous delivery reservation, never a reader's confirmed TID.
@@ -10578,7 +10591,9 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         }
         remove lazy_confirmed_starts{key};
         --lazy_workers_starting;
-        if (lazy_workers.size() >= max_lazy_workers) {
+        # Even a refused worker owns its start. Readers may already have queued jobs against its confirmed TID.
+        if (SandboxManager::isSandboxed() || lazy_workers.size() >= max_lazy_workers) {
+            DataProviderActionCatalog::settleLazyJobs(True);
             return False;
         }
         lazy_workers{key} = True;
@@ -10771,6 +10786,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     private:internal static endLazyWorkerIntern(int tid) {
         AutoLock al(lazy_worker_lck);
         remove lazy_workers{tid.toString()};
+        DataProviderActionCatalog::settleLazyJobs(False);
+    }
+
+    #! Handles jobs left without a worker; lazy_worker_lck is held
+    /** Do not start another worker from a refused registration: the same refusal could repeat indefinitely.
+        Leave the registrations for a later reader to retry (qore#10027).
+    */
+    private:internal static settleLazyJobs(bool refused) {
         # the other workers, and those starting, run the jobs queued
         if (lazy_workers || lazy_confirmed_starts) {
             return;
@@ -10791,7 +10814,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 deliver = True;
                 continue;
             }
-            if (!lazy_worker_shutdown && (job.worker_ends ?? 0) < MaxJobWorkerEnds) {
+            if (!refused && !lazy_worker_shutdown && (job.worker_ends ?? 0) < MaxJobWorkerEnds) {
                 job.worker_ends = (job.worker_ends ?? 0) + 1;
                 push kept, job;
             } else {
@@ -10814,14 +10837,25 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             --lazy_pending;
             DataProviderActionCatalog::releaseOutputTypes(job.id);
             if (lazy_job_waiting{job.id}) {
-                lazy_job_results{job.id} = {"error": DataProviderActionCatalog::stoppedError(job)};
+                lazy_job_results{job.id} = {"error": refused ? <ExceptionInfo>{
+                    "err": "DATA-PROVIDER-LAZY-INIT-ERROR",
+                    "desc": sprintf("%s cannot be initialized: the catalog worker could not register",
+                        DataProviderActionCatalog::describeJob(job)),
+                } : DataProviderActionCatalog::stoppedError(job)};
+                # An interrupted reader removes its wait without this lock (see finishJob()).
+                if (!lazy_job_waiting{job.id}) {
+                    remove lazy_job_results{job.id};
+                }
             }
         }
         lazy_job_cond.broadcast();
         # a delivery requested is not dropped with the worker: another worker delivers it
         if (deliver && !lazy_worker_shutdown) {
             lazy_jobs.push({"deliver": True});
-            DataProviderActionCatalog::startLazyWorker();
+            if (refused || !DataProviderActionCatalog::startLazyWorker()) {
+                # No worker will take the delivery and reset the count. Let the next request retry.
+                lazy_delivery_requests = 0;
+            }
         }
     }
 

@@ -634,6 +634,19 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         Class cls = Class::forName("ServerSentEventClient::ServerSentEventClient");
         Mutex m = cast<NormalMember>(cls.getMember("m")).getValue(client);
         Condition cond = cast<NormalMember>(cls.getMember("tid_cond")).getValue(client);
+        # disconnect() waits on the same condition for the event thread and then for the reconnect thread: the event
+        # thread has ended before, so there is only the second wait
+        {
+            auto thread_end = cast<NormalMember>(cls.getMember("thread_end")).getValue(client);
+            NormalMember tid_member = cast<NormalMember>(cls.getMember("tid"));
+            m.lock();
+            on_exit m.unlock();
+            bool ended = True;
+            while (ended && (tid_member.getValue(client) || thread_end.releasing)) {
+                ended = !cond.wait(m, HangGuard);
+            }
+            assertTrue(ended, "the event thread has ended");
+        }
         Queue done();
         # the thread never holds a reference of its own, also not as an argument, which would live until it ends: the
         # owner's is the last one

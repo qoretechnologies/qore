@@ -140,7 +140,7 @@ public class SharePointWatchDataProviderBase inherits SharePointDataProviderBase
                     path = SharePointDataProviderBase::stripGraphBaseUrl(next_link);
                     if (seen_paths{path}) {
                         throw "SHAREPOINT-ERROR", sprintf("pagination loop detected: repeated @odata.nextLink %y",
-                            next_link);
+                            mask_diagnostic_url(next_link));
                     }
                     seen_paths{path} = True;
                 } else {

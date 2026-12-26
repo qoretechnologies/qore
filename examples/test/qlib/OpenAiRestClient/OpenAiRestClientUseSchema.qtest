@@ -1,0 +1,84 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires OpenAiRestClient
+%requires Swagger
+
+%exec-class OpenAiRestClientUseSchemaTest
+
+#! The \c use_schema option: the client checks requests and responses with the document of the OpenAiDataProvider module
+/** No request is sent: clients are only created
+*/
+class OpenAiRestClientUseSchemaTest inherits QUnit::Test {
+    public {
+        const Options = {"url": "http://127.0.0.1:1", "apikey": "test"};
+        const Document = "/OpenAiDataProvider/openai-swagger-2.0.yaml";
+    }
+
+    constructor() : Test("OpenAiRestClientUseSchemaTest", "1.0", \ARGV) {
+        addTestCase("the option alone", \useSchema());
+        addTestCase("a value for lax parsing given with it", \givenValue());
+        addTestCase("a schema given with it", \givenSchema());
+        addTestCase("without the option", \withoutOption());
+        set_return_value(main());
+    }
+
+    useSchema() {
+        hash<auto> given = Options + {"use_schema": True};
+        hash<auto> copy = given;
+        hash<auto> opts = OpenAiRestClientBase::getOptions(given);
+        assertRegex(Document + "$", opts.swagger);
+        assertEq(LM_ACCEPT_QUERY_OBJECTS, opts.swagger_lax_parsing);
+
+        OpenAiRestClient rest(given, True);
+        assertEq("SwaggerSchema", rest.getValidator().className());
+        assertEq(LM_ACCEPT_QUERY_OBJECTS, cast<SwaggerSchema>(rest.getValidator()).getParseFlags());
+        OpenAiRestClientIo io(given);
+        assertEq("SwaggerSchema", io.getValidator().className());
+        assertEq(LM_ACCEPT_QUERY_OBJECTS, cast<SwaggerSchema>(io.getValidator()).getParseFlags());
+
+        # the caller's options are not changed
+        assertEq(copy, given);
+        assertEq(("url", "apikey", "use_schema"), keys given);
+    }
+
+    givenValue() {
+        # the document has query parameters of type "object", which Swagger 2.0 allows only in a body
+        hash<auto> given = Options + {"use_schema": True, "swagger_lax_parsing": False};
+        assertEq(False, OpenAiRestClientBase::getOptions(given).swagger_lax_parsing);
+        assertThrows("INVALID-FIELD-VALUE", "\"swagger_lax_parsing\"", sub () { new OpenAiRestClient(given, True); });
+        assertThrows("INVALID-FIELD-VALUE", "\"swagger_lax_parsing\"", sub () { new OpenAiRestClientIo(given); });
+
+        given.swagger_lax_parsing = True;
+        assertEq(True, OpenAiRestClientBase::getOptions(given).swagger_lax_parsing);
+    }
+
+    givenSchema() {
+        hash<auto> opts = OpenAiRestClientBase::getOptions(Options + {"use_schema": True, "swagger": "other.yaml"});
+        assertEq("other.yaml", opts.swagger);
+        assertFalse(opts.hasKey("swagger_lax_parsing"));
+
+        opts = OpenAiRestClientBase::getOptions(Options + {
+            "use_schema": True,
+            "validator": new NullRestSchemaValidator(),
+        });
+        assertFalse(opts.hasKey("swagger"));
+        assertFalse(opts.hasKey("swagger_lax_parsing"));
+    }
+
+    withoutOption() {
+        foreach hash<auto> given in ((Options, Options + {"use_schema": False})) {
+            hash<auto> opts = OpenAiRestClientBase::getOptions(given);
+            assertFalse(opts.hasKey("swagger"));
+            assertFalse(opts.hasKey("swagger_lax_parsing"));
+            OpenAiRestClient rest(given, True);
+            assertEq("NullRestSchemaValidator", rest.getValidator().className());
+        }
+    }
+}

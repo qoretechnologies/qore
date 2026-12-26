@@ -364,12 +364,17 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
 
             while (True) {
                 *auto msg = local_stream.read(5s);
-                if (msg) {
+                if (exists msg) {
                     {
                         AutoLock al(mx);
                         if (stopping && m_rpc_type != Connect::CONNECT_RPC_BIDI) {
                             break;
                         }
+                    }
+                    if (msg.typeCode() != NT_HASH) {
+                        local_stream.cancel();
+                        throw "CONNECT-EVENT-ERROR",
+                            sprintf("the message has type %y; events need a hash", msg.type());
                     }
                     notifyObservers(EVENT_CONNECT_STREAM_MESSAGE, msg);
                 } else if (local_stream.readsDone()) {
@@ -399,10 +404,8 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
                 cond.broadcast();
             }
             if (result.error) {
-                notifyObservers(EVENT_CONNECT_STREAM_ERROR, {
-                    "err": result.error.code,
-                    "desc": result.error.message,
-                });
+                notifyObservers(EVENT_CONNECT_STREAM_ERROR,
+                    ConnectStreamEventDataProvider::getStreamErrorEvent(result.error));
             } else {
                 notifyObservers(EVENT_CONNECT_STREAM_COMPLETE, {});
             }
@@ -418,6 +421,23 @@ public class ConnectStreamEventDataProvider inherits AbstractDataProvider, Delay
                 "desc": ex.desc,
             });
         }
+    }
+
+    #! Returns the data of the stream error event for an error of the server
+    /** @param error the error with which the server ended the stream
+
+        @return the event data (see @ref ConnectStreamErrorDataType); a server can end a stream with an error code
+        and no message, and then the description gives the code
+
+        @since ConnectDataProvider 1.3
+    */
+    static hash<auto> getStreamErrorEvent(hash<Connect::ConnectErrorInfo> error) {
+        return {
+            "err": error.code,
+            "desc": error.message.val()
+                ? error.message
+                : sprintf("the Connect stream ended with error code %y and no message", error.code),
+        };
     }
 }
 

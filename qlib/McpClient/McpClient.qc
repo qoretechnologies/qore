@@ -597,8 +597,12 @@ public class McpClient {
         \c ssl_key_password and the others of the list) apply to every connection of the client, also after
         close() (see @ref ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions()
         "HttpConnection::getAsyncTlsManagerOptions()"; the client certificate and key are read when the client is
-        created); the \c client_info option gives the @ref McpClientInfo "client information" that
-        @ref initializeIfNeeded() reports to the server when it is called without one
+        created); the \c proxy option gives the URL of an HTTP proxy (ex: \c "http://user:pass@proxy:8080"): all
+        connections of the client are made through it, also those made after close(), and the login in the proxy
+        URL is used for the proxy (see @ref HttpClientIo::HttpClientConnectionManagerOptions
+        "HttpClientConnectionManagerOptions"); the \c client_info option gives the
+        @ref McpClientInfo "client information" that @ref initializeIfNeeded() reports to the server when it is
+        called without one
 
         @throw MCP-CLIENT-ERROR if URL is invalid, or the \c client_info option is not a hash with string \c name and
         \c version members
@@ -1156,17 +1160,17 @@ public class McpClient {
     hash<auto> getUiResource(string uri) {
         if (uri.substr(0, MCP_UiScheme.length()) != MCP_UiScheme) {
             throw "MCP-UI-ERROR", sprintf("user interface resource URI %y must use the %y "
-                "scheme", uri, MCP_UiScheme);
+                "scheme", mask_diagnostic_url(uri), MCP_UiScheme);
         }
         hash<auto> result = readResource(uri);
         *hash<auto> content = result.contents[0];
         if (!content) {
             throw "MCP-UI-ERROR", sprintf("the server returned no content for user interface "
-                "resource %y", uri);
+                "resource %y", mask_diagnostic_url(uri));
         }
         if (content.mimeType != MCP_UiMimeType) {
             throw "MCP-UI-ERROR", sprintf("user interface resource %y has MIME type %y; "
-                "expecting %y", uri, content.mimeType, MCP_UiMimeType);
+                "expecting %y", mask_diagnostic_url(uri), content.mimeType, MCP_UiMimeType);
         }
         *string html = content.text;
         if (!exists html && content.blob.typeCode() == NT_STRING) {
@@ -1174,7 +1178,7 @@ public class McpClient {
         }
         if (!html.val()) {
             throw "MCP-UI-ERROR", sprintf("user interface resource %y carries neither \"text\" "
-                "nor \"blob\" content", uri);
+                "nor \"blob\" content", mask_diagnostic_url(uri));
         }
         return {
             "uri": uri,
@@ -2151,7 +2155,8 @@ public class McpClient {
                     headers{McpSessionHeader} = session_id;
                 }
 
-                hash<auto> result = mgr.submitRequestAsync(url, "POST", url_path, headers, body);
+                hash<auto> result = mgr.submitRequestAsync(url, "POST", url_path,
+                    HttpClientIo::HttpClientConnectionManager::addUrlLogin(url, headers), body);
 
                 # Flush pending writes on the connection to ensure QUIC
                 # packets are sent before closeAll() cancels operations
@@ -2334,11 +2339,12 @@ public class McpClient {
             on_exit inflight_lck.unlock();
             inflight_requests{id_str} = True;
         }
-        on_exit {
+        # also in a cancelled thread, which gets no lock
+        on_exit defer_thread_cancel(sub () {
             inflight_lck.lock();
             on_exit inflight_lck.unlock();
             remove inflight_requests{id_str};
-        }
+        });
 
         hash<auto> resp = mgr.request(url, "POST", url_path, getModernHeaders(method, req_params),
             body, streamable_read_timeout);
@@ -2616,11 +2622,12 @@ public class McpClient {
             on_exit sse_pending_lck.unlock();
             sse_pending{id_str} = q;
         }
-        on_exit {
+        # also in a cancelled thread, which gets no lock
+        on_exit defer_thread_cancel(sub () {
             sse_pending_lck.lock();
             on_exit sse_pending_lck.unlock();
             remove sse_pending{id_str};
-        }
+        });
 
         hash<auto!> request = {
             "jsonrpc": JsonRpcVersion,
@@ -2640,7 +2647,7 @@ public class McpClient {
 
         hash<auto> resp = mgr.request(url, "POST", endpoint, headers, body);
         if ((resp.status_code / 100) != 2) {
-            throw "MCP-HTTP-ERROR", sprintf("HTTP error posting to %y: %d %s", endpoint,
+            throw "MCP-HTTP-ERROR", sprintf("HTTP error posting to %y: %d %s", mask_diagnostic_url(endpoint),
                 resp.status_code, resp.body ?? "");
         }
 
@@ -2699,11 +2706,12 @@ public class McpClient {
             on_exit inflight_lck.unlock();
             inflight_requests{id_str} = True;
         }
-        on_exit {
+        # also in a cancelled thread, which gets no lock
+        on_exit defer_thread_cancel(sub () {
             inflight_lck.lock();
             on_exit inflight_lck.unlock();
             remove inflight_requests{id_str};
-        }
+        });
 
         # Build headers
         hash<auto> headers = {
@@ -2756,11 +2764,12 @@ public class McpClient {
             on_exit inflight_lck.unlock();
             inflight_requests{id_str} = True;
         }
-        on_exit {
+        # also in a cancelled thread, which gets no lock
+        on_exit defer_thread_cancel(sub () {
             inflight_lck.lock();
             on_exit inflight_lck.unlock();
             remove inflight_requests{id_str};
-        }
+        });
 
         hash<auto> headers = {
             "Content-Type": "application/json",

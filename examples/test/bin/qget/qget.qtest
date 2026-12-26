@@ -374,12 +374,15 @@ public ConnectionProvider::AbstractConnection sub get_mod_connection(string str)
     if (str == \"test-server\") {
         return new HttpConnection(\"test-server\", \"test\", %y);
     }
+    if (str == \"test-dir\") {
+        return new FilesystemConnection(\"test-dir\", \"test\", %y);
+    }
     throw \"CONNECTION-ERROR\", sprintf(\"unknown connection %%y\", str);
 }
 public *hash<auto> sub get_mod_connections() {
 }
 }
-", url("/")));
+", url("/"), "dir://" + tmp.path + "/dir"));
         f.close();
         string env = "QORE_CONNECTION_PROVIDERS=" + shellQuote(provider) + " ";
 
@@ -392,6 +395,22 @@ public *hash<auto> sub get_mod_connections() {
         result = runQget(tmp.path, "test-server /files/text.txt", env);
         assertEq(0, result.rc, result.err);
         assertEq(QgetTestHandler::Text, ReadOnlyFile::readTextFile(tmp.path + "/text.txt"));
+
+        # a file of a directory connection, with and without conn://
+        mkdir(tmp.path + "/dir");
+        File df();
+        df.open2(tmp.path + "/dir/a.bin", O_CREAT | O_WRONLY | O_TRUNC);
+        df.write(blob);
+        df.close();
+        foreach string loc in ("test-dir/a.bin", "conn://test-dir/a.bin") {
+            result = runQget(tmp.path, loc, env);
+            assertEq(0, result.rc, result.err);
+            assertEq(blob, ReadOnlyFile::readBinaryFile(tmp.path + "/a.bin"), loc);
+            unlink(tmp.path + "/a.bin");
+        }
+        # no way out of the directory, and a file that does not exist
+        assertNeq(0, runQget(tmp.path, "test-dir/../QgetTestConnections.qm", env).rc);
+        assertNeq(0, runQget(tmp.path, "test-dir/no-such-file", env).rc);
 
         result = runQget(tmp.path, "no-such-connection/x", env);
         assertEq(2, result.rc);

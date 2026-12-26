@@ -50,15 +50,19 @@ class AsyncIoPollCountsTest inherits QUnit::Test {
 
     testIdle() {
         hash<string, list<int>> start = getPollCounts();
-        hash<string, list<int>> end = getPollCounts();
-        assertEq(keys start, keys end, "the same I/O threads run");
-        foreach string idx in (keys end) {
-            # the thread answered the first getInfo() and polled again, unless the command of the second came first,
-            # then answered the second
-            int polls = end{idx}[0] - start{idx}[0];
-            assertGe(0, polls, "thread " + idx + " polls: not negative");
-            assertLe(1, polls, "thread " + idx + " polled at most once for the first getInfo()");
-            assertEq(start{idx}[1], end{idx}[1], "thread " + idx + " made no immediate poll");
+        for (int i = 0; i < 20; ++i) {
+            hash<string, list<int>> end = getPollCounts();
+            assertEq(keys start, keys end, "the same I/O threads run");
+            foreach string idx in (keys end) {
+                # the thread answered the previous getInfo() and polled again, unless the command of the next came
+                # first, then answered the next; a stale notification must not wake an idle thread a second time
+                # (qore#10195)
+                int polls = end{idx}[0] - start{idx}[0];
+                assertGe(0, polls, "thread " + idx + " polls: not negative");
+                assertLe(1, polls, "thread " + idx + " polled at most once for getInfo() #" + string(i + 1));
+                assertEq(start{idx}[1], end{idx}[1], "thread " + idx + " made no immediate poll");
+            }
+            start = end;
         }
     }
 

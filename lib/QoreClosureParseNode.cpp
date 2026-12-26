@@ -34,6 +34,7 @@
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/qore_program_private.h"
+#include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/QoreAllocFailure.h"
 
@@ -453,6 +454,22 @@ int QoreClosureParseNode::parseInitDeferred() {
     if (!is_deferred.load(std::memory_order_acquire)) {
         return 0;
     }
+    // the closure is initialized in the Program that it is parsed in, also if code of another Program calls it: names
+    // are resolved there, and errors are reported there.  If that Program cannot be entered, the closure stays
+    // deferred, and the next call tries again.  Entered before the lock is taken and left after it is released: the
+    // release can complete a deletion of the Program.  The commit of the parse runs in the Program already.
+    // deferred_pgm is read without the lock: it is only written by the parse, before is_deferred is set, and the
+    // closure's variant, which lives as long as this node, keeps the Program allocated (the AOT code sets the Program
+    // of a variant before it creates the node).  If the initialization of a closure initializes a deferred closure of
+    // another Program, that Program is left with the lock held, so a deletion that this completes must not wait for a
+    // thread that waits for the lock
+    assert(deferred_pgm);
+    const bool other_pgm = getProgram() != deferred_pgm;
+    QoreForeignCodeProgramHold hold;
+    if (other_pgm && hold.hold(deferred_pgm, nullptr, false)) {
+        return -1;
+    }
+    QoreProgramContextHelper pch(other_pgm ? deferred_pgm : nullptr);
     // another thread waits until the closure has been initialized; the thread initializing it does nothing if it
     // reaches it again while it is initialized
     DeferredClosureInitLockHelper lg;
@@ -460,7 +477,6 @@ int QoreClosureParseNode::parseInitDeferred() {
         return 0;
     }
     assert(uf);
-    assert(deferred_pgm);
     qore_program_private* pp = qore_program_private::get(*deferred_pgm);
     // the closure is no longer initialized by the commit: it can be freed before it, which must not find it
     // (qore#9207)
@@ -520,8 +536,10 @@ QoreValue QoreClosureParseNode::exec(const QoreClosureBase& closure_base, QorePr
         // initDeferredCode() pass is a no-op for this node.
         if (const_cast<QoreClosureParseNode*>(this)->parseInitDeferred()) {
             if (xsink) {
-                xsink->raiseException("CLOSURE-INITIALIZATION-ERROR", "the closure used in this constant "
-                    "expression could not be initialized");
+                // still deferred: its Program could not be entered
+                xsink->raiseException(is_deferred.load(std::memory_order_acquire) ? "PROGRAM-ERROR"
+                    : "CLOSURE-INITIALIZATION-ERROR", "the closure used in this constant expression could not be "
+                    "initialized");
             }
             return QoreValue();
         }
@@ -540,12 +558,32 @@ QoreValue QoreClosureParseNode::execNamed(const QoreClosureBase& closure_base, Q
     }
     if (is_deferred.load(std::memory_order_acquire)
             && const_cast<QoreClosureParseNode*>(this)->parseInitDeferred()) {
-        xsink->raiseException("CLOSURE-INITIALIZATION-ERROR", "the closure used in this constant expression could "
-            "not be initialized");
+        // see exec()
+        xsink->raiseException(is_deferred.load(std::memory_order_acquire) ? "PROGRAM-ERROR"
+            : "CLOSURE-INITIALIZATION-ERROR", "the closure used in this constant expression could not be "
+            "initialized");
         return QoreValue();
     }
     assert(uf);
     return uf->evalClosureNamed(closure_base, pgm, args, arg_names, self, class_ctx, xsink);
+}
+
+QoreValue QoreClosureParseNode::execStep(const QoreClosureBase& closure_base, QoreProgram* pgm,
+        const QoreListNode* args, const name_vec_t* arg_names, QoreObject* self, const qore_class_private* class_ctx,
+        LexicalSemanticPolicy policy, ExceptionSink* xsink) const {
+    // a deferred closure is initialized as for any other call (see exec())
+    if (is_deferred.load(std::memory_order_acquire)) {
+        if (pgm && qore_program_private::get(*pgm)->checkDeferredClosureInit(xsink)) {
+            return QoreValue();
+        }
+        if (const_cast<QoreClosureParseNode*>(this)->parseInitDeferred()) {
+            xsink->raiseException("CLOSURE-INITIALIZATION-ERROR", "the closure used in this constant expression "
+                "could not be initialized");
+            return QoreValue();
+        }
+    }
+    assert(uf);
+    return uf->evalClosureStep(closure_base, pgm, args, arg_names, self, class_ctx, policy, xsink);
 }
 
 QoreClosureBase* QoreClosureParseNode::evalBackground(ExceptionSink* xsink) const {

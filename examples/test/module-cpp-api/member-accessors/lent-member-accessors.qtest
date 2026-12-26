@@ -1,0 +1,208 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# the "cppapiuser" test module is built into the build tree and never installed, so QORE_MODULE_DIR must include the
+# build tree (run_tests.sh does this)
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires cppapiuser
+
+%exec-class LentMemberAccessorsTest
+
+#! A lent object with members that its class holds in external storage; "any" and "h" are public
+class LentProbe inherits CppApiTest::MemberAccessorProbe {
+    constructor(bool restrict = True, auto v) {
+        if (restrict) {
+            SandboxManager::restrictBorrowedMemberChanges(self);
+        }
+        if (exists v) {
+            any = v;
+        }
+    }
+}
+
+const TenantSource = "%modern
+%allow-weak-references
+our int n_runs = 0;
+our auto data;
+our auto w;
+auto sub weakData() { data = {'sub': {'y': 1, 't': 'x'}, 'n': 1}; w := data.sub; return data; }
+sub plant() { w.y = sub () { ++n_runs; }; }
+auto sub value(string kind) {
+    switch (kind) {
+        case 'closure': return sub () { ++n_runs; };
+        case 'object': return new Mutex();
+        case 'nested': return {'q': (1, sub () { ++n_runs; })};
+        case 'weak': { auto h = {'n': 1, 't': 'x'}; h.o := data; data = {'o': new Mutex()}; h.p := data.o; return h; }
+    }
+    return {'d': 1, 't': 'x'};
+}
+string sub call(code f, object o, string kind) {
+    try { f(o, value(kind)); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub set(object o, string kind) {
+    try { o.any = value(kind); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub setKey(object o, string kind) {
+    try { o.h.k = value(kind); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+string sub merge(object o, string kind) {
+    try { o += {'any': value(kind)}; } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+";
+
+#! Members in external storage follow the rule of lent objects (qore#9701)
+class LentMemberAccessorsTest inherits QUnit::Test {
+    private {
+        const Refused = "SANDBOX-OBJECT-ACCESS-ERROR";
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+    }
+
+    constructor() : QUnit::Test("LentMemberAccessors", "1.0", \ARGV) {
+        map addTestCase("changes of a borrower: " + $1, \borrowerTest(), $1), keys Modes;
+        addTestCase("data that the host stores", \hostTest());
+        addTestCase("a value that another thread changes", \raceTest());
+        set_return_value(main());
+    }
+
+    private Program tenant(string mode = "ir", string more = "") {
+        Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
+        p.setSandboxManager(new SandboxManager());
+        p.setExecMode(Modes{mode});
+        p.parse(TenantSource + more, "tenant");
+        return p;
+    }
+
+    borrowerTest(string mode) {
+        Program p = tenant(mode);
+        # host code that the borrower calls and that writes with the C++ API
+        code api = sub (object o, auto v) {
+            CppApiTest::MemberAccessorProbe::cppWrite(o, "any", v, "setValue");
+        };
+        foreach string kind in (("closure", "object", "nested", "weak")) {
+            LentProbe lent();
+            assertEq(Refused, p.callFunction("set", lent, kind), kind);
+            assertEq(Refused, p.callFunction("setKey", lent, kind), kind);
+            assertEq(Refused, p.callFunction("merge", lent, kind), kind);
+            assertEq(Refused, p.callFunction("call", api, lent, kind), kind);
+            assertNothing(lent.raw("any"), kind);
+            assertEq({}, lent.raw("h"), kind);
+            # controls: an object without the rule
+            LentProbe plain(False);
+            assertEq("done", p.callFunction("set", plain, kind), kind);
+            assertEq("done", p.callFunction("setKey", plain, kind), kind);
+            assertEq("done", p.callFunction("merge", plain, kind), kind);
+            assertEq("done", p.callFunction("call", api, plain, kind), kind);
+        }
+        LentProbe lent();
+        assertEq("done", p.callFunction("set", lent, "data"));
+        assertEq("done", p.callFunction("setKey", lent, "data"));
+        assertEq("done", p.callFunction("call", api, lent, "data"));
+        assertEq({"d": 1, "t": "x"}, lent.raw("any"));
+        assertEq({"k": {"d": 1, "t": "x"}}, lent.raw("h"));
+    }
+
+    #! the value that is checked is the one that the setter gets, while another thread changes the value
+    raceTest() {
+        Program p = tenant("ir", "
+our hash<auto> race;
+our hash<auto> view;
+our bool stop = False;
+sub initRace() { race = {'a': {'x': 1, 't': 'x'}, 'big': (map $1, xrange(1, 20000))}; view.r := race.a; }
+sub flip(Counter started, Counter ended) {
+    on_exit ended.dec();
+    code c = sub () { ++n_runs; };
+    started.dec();
+    while (!stop) { view.r.x = c; view.r.x = 1; }
+}
+sub start(Counter started, Counter ended) { background flip(started, ended); }
+sub halt() { stop = True; }
+string sub store(code f, object o) {
+    try { f(o, race); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+");
+        code api = sub (object o, auto v) {
+            CppApiTest::MemberAccessorProbe::cppWrite(o, "any", v, "setValue");
+        };
+        p.callFunction("initRace");
+        Counter started(1);
+        Counter ended(1);
+        p.callFunction("start", started, ended);
+        int stored = 0;
+        hash<string, int> rc;
+        {
+            on_exit {
+                p.callFunction("halt");
+                ended.waitForZero();
+            }
+            started.waitForZero();
+            for (int i = 0; i < 300; ++i) {
+                LentProbe lent();
+                string r = p.callFunction("store", api, lent);
+                rc{r} = (rc{r} ?? 0) + 1;
+                if (r == "done" && lent.raw("any").a.x !== 1) {
+                    ++stored;
+                }
+            }
+        }
+        remove rc.done;
+        remove rc{Refused};
+        assertEq({}, rc);
+        assertEq(0, stored);
+    }
+
+    hostTest() {
+        Program p = tenant();
+        hash<string, code> stores = {
+            "assignment": sub (object o, auto v) { o.any = v; },
+            "key": sub (object o, auto v) { o.h.k = v; },
+            "merge": sub (object o, auto v) { o += {"any": v}; },
+            "C++ API": sub (object o, auto v) { CppApiTest::MemberAccessorProbe::cppWrite(o, "any", v, "setValue"); },
+        };
+        foreach hash<auto> i in (stores.pairIterator()) {
+            foreach bool restrict in ((True, False)) {
+                LentProbe obj(restrict);
+                i.value(obj, p.callFunction("weakData"));
+                # the borrower changes its data through the weak reference that it kept
+                p.callFunction("plant");
+                auto v = obj.raw(i.key == "key" ? "h" : "any");
+                if (i.key == "key") {
+                    v = v.k;
+                }
+                # without the rule, the object holds the hash of the borrower
+                assertEq(!restrict, v.sub.y.callp(), i.key + ": rule " + restrict);
+            }
+        }
+        # stored in an object without the rule that a member of a lent object holds
+        foreach bool key in ((False, True)) {
+            LentProbe obj();
+            LentProbe inner(False);
+            obj.any = inner;
+            if (key) {
+                obj.any.h.k = p.callFunction("weakData");
+            } else {
+                obj.any.any = p.callFunction("weakData");
+            }
+            p.callFunction("plant");
+            auto v = key ? inner.raw("h").k : inner.raw("any");
+            assertTrue(v.sub.y.callp(), "inner object, key " + key);
+        }
+        # stored by the constructor
+        foreach bool restrict in ((True, False)) {
+            LentProbe obj(restrict, p.callFunction("weakData"));
+            p.callFunction("plant");
+            assertEq(!restrict, obj.raw("any").sub.y.callp(), "constructor: rule " + restrict);
+        }
+    }
+}

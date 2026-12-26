@@ -27,6 +27,7 @@
 #include <qore/intern/QoreSquareBracketsOperatorNode.h>
 #include <qore/intern/QoreSquareBracketsRangeOperatorNode.h>
 #include <qore/intern/QoreUnshiftOperatorNode.h>
+#include <qore/intern/qore_thread_intern.h>
 #include <qore/intern/typed_hash_decl_private.h>
 
 #include <algorithm>
@@ -4166,15 +4167,37 @@ static bool qore_ir_collect_scalar_uses(const QoreIRFunction& func, QoreIRScalar
 }
 
 // documented in QoreIRAnalysis.h
+size_t qore_ir_get_pass_work(const QoreIRFunction& func, size_t limit) {
+    size_t work = func.blocks.size() + func.all_body_locals.size() + func.param_local_vars.size();
+    for (const auto& block : func.blocks) {
+        if (work > limit) {
+            break;
+        }
+        work += block->instructions.size();
+        for (const auto& inst : block->instructions) {
+            if (work > limit) {
+                break;
+            }
+            if (inst->opcode == QoreIROpcode::OnBlockExit) {
+                const auto* obe = static_cast<const QoreIROnBlockExitInstruction*>(inst.get());
+                if (obe->handler_ir) {
+                    work += qore_ir_get_pass_work(*obe->handler_ir, limit - work);
+                }
+            }
+        }
+    }
+    return work;
+}
+
+// documented in QoreIRAnalysis.h
 void qore_ir_mark_auto_string_appends(QoreIRFunction& func) {
+    // the marks are always made in the whole function: an operation without its mark changes a copy of the value
+    // (qore#9787); the time is proportional to the instructions and their operands
     QoreIRScalarUses uses;
-    size_t check_count = 0;
+    bool uses_collected = false;
     for (const auto& block : func.blocks) {
         const auto& instructions = block->instructions;
         for (size_t i = 1; i < instructions.size(); ++i) {
-            if (qore_ir_analysis_cancelled(check_count, "IR auto string append analysis")) {
-                return;
-            }
             auto& op = *instructions[i];
             const QoreIRInstruction* store = nullptr;
             if (op.opcode == QoreIROpcode::AddAssignAny && i + 1 < instructions.size()) {
@@ -4201,8 +4224,17 @@ void qore_ir_mark_auto_string_appends(QoreIRFunction& func) {
                 continue;
             }
             // Count phi and other out-of-line operands, too. A borrowed load must end at this +=.
-            if (uses.empty() && !qore_ir_collect_scalar_uses(func, uses, check_count)) {
-                return;
+            if (!uses_collected) {
+                for (size_t block_id = 0; block_id < func.blocks.size(); ++block_id) {
+                    for (const auto& inst : func.blocks[block_id]->instructions) {
+                        qore_ir_visit_value_operands(*inst, [&](QoreIRValue operand) {
+                            if (operand.isValid()) {
+                                uses[operand.id].push_back({inst.get(), block_id});
+                            }
+                        });
+                    }
+                }
+                uses_collected = true;
             }
             // the store's value is never used: a store that stores nothing (qore#7421) gives none
             if (uses[load.result.id].size() == 1
@@ -5235,7 +5267,9 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                 const QoreTypeInfo* expected_type =
                     func.specializeType(element_type);
                 constructor_type = func.specializeType(constructor_type);
+                // the constructor of a type that accepts no value raises an exception, so it is never left out
                 exact_aggregate_constructor = constructor_type
+                    && !QoreTypeInfo::isRefused(constructor_type)
                     && QoreTypeInfo::hasType(expected_type)
                     && QoreTypeInfo::hasType(constructor_type)
                     && QoreTypeInfo::isInputIdentical(
@@ -5277,6 +5311,8 @@ static QoreIRFixedAggregateScalarizationStats qore_ir_scalar_replace_fixed_aggre
                         (QoreTypeInfo::getUniqueReturnComplexList(member_type)
                             || QoreTypeInfo::getUniqueReturnComplexHash(
                                 member_type))
+                        // the constructor, which is left out, raises an exception for such a type
+                        && !QoreTypeInfo::isRefused(member_type)
                         && QoreTypeInfo::hasType(value_type)
                         && QoreTypeInfo::isInputIdentical(
                             member_type, value_type);
@@ -7658,6 +7694,16 @@ static bool qore_ir_pure_fold_result_kind(const QoreTypeInfo* return_type, bool 
     return false;
 }
 
+//! Adds the size of a string that a fold copies or makes to the work of the pass, which the number of the instructions
+//! of the function does not tell (see QorePendingRequestHold)
+static void qore_ir_pure_fold_add_work(const QoreValue v) {
+    constexpr size_t BytesPerWork = 1024;
+    if (v.getType() == NT_STRING) {
+        QoreStringDataHelper str(v);
+        QorePendingRequestHold::add(str.size() / BytesPerWork);
+    }
+}
+
 //! Builds the argument list for a compile-time call from IR literal definitions.
 //! Returns false unless every operand is a literal of a kind this fold accepts.
 static bool qore_ir_pure_fold_build_args(const QoreIRCallDirectInstruction* call,
@@ -7670,6 +7716,7 @@ static bool qore_ir_pure_fold_build_args(const QoreIRCallDirectInstruction* call
                 || !qore_ir_pure_fold_get_literal(def->second, same_host, arg)) {
             return false;
         }
+        qore_ir_pure_fold_add_work(*arg);
         arg_list->push(arg.release(), &xsink);
         if (xsink) {
             xsink.clear();
@@ -7730,12 +7777,18 @@ static bool qore_ir_pure_fold_evaluate(const QoreIRCallDirectInstruction* call,
     }
     ExceptionSink xsink;
     RuntimeConfig& rc = rc_get_current_ref();
-    ValueHolder result(call->func->evalFunctionTmpArgs(variant, args, pgm, rc, &xsink), &xsink);
+    ValueHolder result(&xsink);
+    {
+        // the time of the call is not bounded by the work of the pass
+        QorePendingRequestHold no_hold;
+        result = call->func->evalFunctionTmpArgs(variant, args, pgm, rc, &xsink);
+    }
     if (xsink) {
         // the exception belongs to the hypothetical call, not to the program being compiled
         xsink.clear();
         return false;
     }
+    qore_ir_pure_fold_add_work(*result);
     if (result->getType() != expected) {
         return false;
     }
@@ -13043,6 +13096,7 @@ bool qore_ir_complex_hash_initializer_prechecked(const QoreIRFunction& func,
     if (QoreTypeInfo::hasType(source_value_type)
             && source_value_type != autoTypeInfo
             && source_value_type != anyTypeInfo
+            && !QoreTypeInfo::isRefused(target_value_type)
             && QoreTypeInfo::isInputIdentical(
                 target_value_type, source_value_type)) {
         return true;
@@ -20409,11 +20463,13 @@ size_t qore_ir_fold_boxed_return_param_calls(QoreIRFunction& func,
                 }
                 continue;
             }
-            (void)qore_ir_visit_value_operands(*inst, [&](QoreIRValue v) {
+            // the uses are counted completely: an argument with a use that is not counted would be released
+            // before it (qore#9787); the time is proportional to the operands of the function
+            qore_ir_visit_value_operands(*inst, [&](QoreIRValue v) {
                 if (v.isValid()) {
                     ++uses[normalize(v).id];
                 }
-            }, &check_count, "IR boxed return-parameter argument uses");
+            });
         }
     }
     for (const auto& block : func.blocks) {
@@ -21315,11 +21371,9 @@ size_t qore_ir_fuse_string_producer_consumers(QoreIRFunction& func,
         std::unique_ptr<QoreIRPhiInstruction>> phi_replacements;
     std::unordered_set<QoreIRInstruction*> eliminated;
     std::unordered_map<uint32_t, QoreIRValue> replacements;
+    // from here on the rewrite is made to its end: the preparation sets the facts of the new values (qore#9787); its
+    // time is proportional to the fusions found
     for (Fusion& fusion : fusions) {
-        if (qore_ir_analysis_cancelled(check_count,
-                "IR string producer-consumer rewrite preparation")) {
-            return 0;
-        }
         for (const Fusion::LateLoadOperand& request :
                 fusion.late_load_operands) {
             auto source_uses = uses.find(request.source->result.id);
@@ -21338,24 +21392,12 @@ size_t qore_ir_fuse_string_producer_consumers(QoreIRFunction& func,
             fusion.replacements.begin(), fusion.replacements.end());
     }
     for (MultiFusion& fusion : multi_fusions) {
-        if (qore_ir_analysis_cancelled(check_count,
-                "IR multi-string consumer rewrite preparation")) {
-            return 0;
-        }
         multi_producers.emplace(fusion.producer, &fusion);
         eliminated.insert(
             fusion.eliminated.begin(), fusion.eliminated.end());
     }
     for (PhiFusion& fusion : phi_fusions) {
-        if (qore_ir_analysis_cancelled(check_count,
-                "IR string producer phi rewrite preparation")) {
-            return 0;
-        }
         for (Fusion& producer : fusion.producers) {
-            if (qore_ir_analysis_cancelled(check_count,
-                    "IR string producer phi call rewrite preparation")) {
-                return 0;
-            }
             phi_producers.emplace(producer.producer, &producer);
         }
         eliminated.insert(fusion.consumer);
@@ -22517,17 +22559,11 @@ static const LocalVar* qore_ir_statement_written_local(const QoreIRInstruction* 
 }
 
 //! scans the instructions of a block from \a from for a write of \a local in the statement of temp scope \a scope
-/** @param check_cancel check for cancellation every 1024 instructions, as the backward scan of a block does (see
-    QoreIRStatementWriteFinder)
-
-    @return 1 for a write, -1 for the end of the statement, 0 for the end of the block
+/** @return 1 for a write, -1 for the end of the statement, 0 for the end of the block
 */
 static int qore_ir_scan_statement_write(const QoreIRBasicBlock* b, size_t from, const LocalVar* local, uint32_t scope,
-        bool in_place, bool check_cancel = false) {
+        bool in_place) {
     for (size_t j = from; j < b->instructions.size(); ++j) {
-        if (check_cancel && (j & 0x3ff) == 0) {
-            (void)qore_check_cancel(nullptr, "IR release of local reads before writes");
-        }
         qore_ir_release_reads_step();
         const QoreIRInstruction* next = b->instructions[j].get();
         if (qore_ir_statement_written_local(next, in_place) == local) {
@@ -22643,7 +22679,7 @@ public:
             // the first read of the block asked about: a scan from the read, which builds no tables; the backward
             // scan of the block is made when a second read of it is asked about, so that a block is scanned at most
             // twice (once more for each backward scan that an exception interrupts)
-            rc = qore_ir_scan_statement_write(block, i + 1, local, scope, in_place, true);
+            rc = qore_ir_scan_statement_write(block, i + 1, local, scope, in_place);
             if (!rc) {
                 qore_ir_visit_debug_flow_targets(*block, [&targets, i](size_t index, QoreIRBasicBlock*) {
                     if (index >= i + 1) {
@@ -22729,9 +22765,6 @@ private:
             return end != None ? -1 : 0;
         };
         for (size_t k = n; k-- > 0;) {
-            if ((k & 0x3ff) == 0) {
-                (void)qore_check_cancel(nullptr, "IR release of local reads before writes");
-            }
             qore_ir_release_reads_step();
             const QoreIRInstruction* inst = insts[k].get();
             if (inst->opcode == QoreIROpcode::LoadLocal && inst->temp_scope_id) {
@@ -23728,7 +23761,8 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         }
         return true;
     };
-    size_t check_count = 0;
+    // the pass always covers the whole function, in a time proportional to its size, so it makes no check: a check
+    // would end nothing here, and IR that is complete would count as not optimized to its end (qore#9787)
     for (const auto& block : blocks) {
         const auto& insts = block->instructions;
         positions.clear();
@@ -23737,9 +23771,6 @@ void QoreIRFunction::releasePlainLocalReadsBeforeWrites(bool top_level) {
         }
         for (size_t i = 0; i < insts.size(); ++i) {
             qore_ir_release_reads_step();
-            if (++check_count % 100 == 0) {
-                (void)qore_check_cancel(nullptr, "IR release of local reads before writes");
-            }
             QoreIRInstruction* inst = insts[i].get();
             if (inst->opcode != QoreIROpcode::LoadLocal || !inst->result.isValid()) {
                 continue;

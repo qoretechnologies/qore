@@ -38,6 +38,7 @@
 %requires RestClientIo
 %requires ../../TestCertificates.qm
 %requires ../../TestConnectionCount.qm
+%requires ../../RefusedQuicPort.qm
 # a server that refuses HTTP/2
 %requires AsyncRaceTestServer
 

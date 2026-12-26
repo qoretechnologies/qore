@@ -37,9 +37,9 @@
 %endtry
 
 %requires(reexport) Mime >= 1.8
-%requires(reexport) Util >= 1.3
+%requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.16
+%requires(reexport) RestSchemaValidator >= 2.17
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -381,6 +381,19 @@ or a date, and a \c date-time string property of an object alternative a date
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
+    @section openapi3_1_12 OpenApi3 v1.12
+    - the errors for a file that an external reference names (\c FILE-OPEN2-ERROR and \c INVALID-REFERENCE) name it as
+      the document does if the document comes from a location other than a local file, without the directory in the
+      \c def_path option
+    - a URI path is matched with every declared path that fits it as a whole, and a request with one that has an
+      operation for its HTTP method: with \c "/jobs/{id}" and \c "/{kind}/{id}/logger", \c "/jobs/1/logger" was
+      refused; paths whose segments have parameters and other text are matched by the amount of that text, not in the
+      order of the document (see @ref OpenApi3::PathComponent::tryMatch() "PathComponent::tryMatch()")
+    - added the \c method argument of @ref OpenApi3::PathsObject::match() "PathsObject::match()" and
+      @ref OpenApi3::PathsObject::tryMatch() "PathsObject::tryMatch()"
+    - schema URLs in loader error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
+
     @section openapi3_1_11 OpenApi3 v1.11
     - the external references of a document that comes from a location other than a local file, such as an HTTP server,
       read local files only below the directory given in the \c def_path option, and none without it; the
@@ -389,6 +402,10 @@ or a date, and a \c date-time string property of an object alternative a date
       of a document from elsewhere itself and calls
       @ref OpenApi3::OpenApi3Loader::fromString() "OpenApi3Loader::fromString()" can give it in the new
       \c document_location option
+    - REST clients and data providers that take the location of a document (the options \c openapi3, \c schema and
+      \c schema_location) have no \c def_path option, so they refuse such a document if it refers to local files: build
+      the schema with \c def_path and give it to the client in the \c validator option, or to the data provider in the
+      \c schema option
 
     @section openapi3_1_10 OpenApi3 v1.10
     - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
@@ -773,7 +790,8 @@ public class OpenApi3Loader {
           strings
         - \c def_path: (type *string) the default path to use when retrieving external schema references
         - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-          external schema references read files only below \c def_path
+          external schema references read files only below \c def_path; symbolic links
+          in this directory are followed
         - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
           references, must
           take a string argument (the resource name) and return a string (the resource data)
@@ -811,7 +829,8 @@ public class OpenApi3Loader {
           strings
         - \c def_path: (type *string) the default path to use when retrieving external schema references
         - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-          external schema references read files only below \c def_path
+          external schema references read files only below \c def_path; symbolic links
+          in this directory are followed
         - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
           references, must
           take a string argument (the resource name) and return a string (the resource data)
@@ -849,7 +868,8 @@ public class OpenApi3Loader {
           strings
         - \c def_path: (type *string) the default path to use when retrieving external schema references
         - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-          external schema references read files only below \c def_path
+          external schema references read files only below \c def_path; symbolic links
+          in this directory are followed
         - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
           references, must
           take a string argument (the resource name) and return a string (the resource data)
@@ -873,7 +893,7 @@ public class OpenApi3Loader {
         on_error {
             # get_masked_url() gives a location that parse_url() refuses as "<masked>", as the credentials in it cannot
             # be found reliably (qore#8959)
-            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_masked_url(url));
+            rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, mask_diagnostic_url(url));
         }
         return OpenApi3Loader::fromString(FileLocationHandler::getTextFileFromLocation(url), json,
             {} + opts + {"document_location": url});
@@ -1239,7 +1259,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
               strings
             - \c def_path: (type *string) the default path to use when retrieving external schema references
             - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-              external schema references read files only below \c def_path
+              external schema references read files only below \c def_path; symbolic links
+              in this directory are followed
             - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
               references, must take a string argument (the resource name) and return a string (the resource data)
             - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
@@ -1326,7 +1347,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
           strings
         - \c def_path: (type *string) the default path to use when retrieving external schema references
         - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-          external schema references read files only below \c def_path
+          external schema references read files only below \c def_path; symbolic links
+          in this directory are followed
         - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
           references, must
           take a string argument (the resource name) and return a string (the resource data)
@@ -1353,7 +1375,8 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
           strings
         - \c def_path: (type *string) the default path to use when retrieving external schema references
         - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
-          external schema references read files only below \c def_path
+          external schema references read files only below \c def_path; symbolic links
+          in this directory are followed
         - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
           references, must
           take a string argument (the resource name) and return a string (the resource data)
@@ -2053,7 +2076,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         hash<UriQueryInfo> h = parse_uri_query(path);
         method = method.lwr();
-        PathItemObject pio = paths.match(h.method);
+        PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
 
         op.parseRequest(pio, \h, \body, \headers);
@@ -2108,7 +2131,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         hash<RestResponseClientInfo> rv((
@@ -2222,7 +2245,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         return op.getQoreExampleRequest(method, path, pio, self);
@@ -2241,7 +2264,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         auto body;
@@ -2271,7 +2294,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         return op.getQoreExampleResponse(method, path, code);
@@ -2291,7 +2314,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         fixPath(\path);
 
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         auto body;
@@ -2338,8 +2361,15 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             # the location is taken as the document has it: no environment variable is replaced in it, whoever loads
             # the document, as its content can come from anybody
             # the directory of the document's references, which serialized data restores only with them (qore#9182)
-            ext_ref = ext_refs.getFilePath(ext_ref);
-            content = ReadOnlyFile::readTextFile(ext_ref);
+            string path = ext_refs.getFilePath(ext_ref);
+            if (ext_refs.isRemote()) {
+                # the errors for a document from elsewhere name the file as the document does, without the directory
+                on_error rethrow $1.err, replace($1.desc, path, ext_ref), $1.arg;
+                content = ReadOnlyFile::readTextFile(path);
+            } else {
+                ext_ref = path;
+                content = ReadOnlyFile::readTextFile(path);
+            }
         }
 
         hash<auto> h = OpenApi3Loader::parseSchemaContent(ext_ref, content);
@@ -2867,7 +2897,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         # find path item object and operation
         method = method.lwr();
-        PathItemObject pio = paths.match(h.method);
+        PathItemObject pio = paths.match(h.method, method);
         OperationObject op = pio.getOperation(method, h.method);
 
         # perform validation
@@ -2993,7 +3023,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             auto response_body, *hash<auto> headers, *softlist<string> content_types, bool compact_serialization) {
         # find path item object and operation
         method = method.lwr();
-        PathItemObject pio = paths.match(path);
+        PathItemObject pio = paths.match(path, method);
         OperationObject op = pio.getOperation(method, path);
 
         # perform validation
@@ -3376,6 +3406,7 @@ public class PathComponent inherits Qore::Serializable {
             shift l;
             add(h.key, l, 0, h.value, openapi3);
         }
+        sortAllTemplates();
     }
 
     #! private constructor
@@ -3412,6 +3443,8 @@ public class PathComponent inherits Qore::Serializable {
         self += members;
         if (templates) {
             template_res = map {$1: new Regex($1)}, keys templates;
+            # the data can come from a version that kept the order of the document
+            sortTemplates();
         }
         AbstractObjectBase::markShared(self);
     }
@@ -3503,50 +3536,152 @@ public class PathComponent inherits Qore::Serializable {
         return pattern + Util::regex_escape(path.substr(offset)) + "$";
     }
 
-    #! returns either a PathItemObject for the path
-    /** @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
+    #! Returns the Path Item Object that matches a URI path
+    /** @param path the segments of the URI path; see splitPath()
+        @param method the HTTP method of the request (case insensitive), if known; tryMatch() describes how it is
+        used
+
+        @return the Path Item Object that matches the path
+
+        @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
     */
-    PathItemObject match(list<auto> path) {
-        *PathItemObject rv = tryMatch(path);
+    PathItemObject match(list<auto> path, *string method) {
+        *PathItemObject rv = tryMatch(path, method);
         if (!rv)
             throw "SCHEMA-VALIDATION-ERROR", sprintf("path %y is valid but has no API definition", path.join("/"));
         return rv;
     }
 
-    #! returns either a PathItemObject for the path
-    /** @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
+    #! Returns the Path Item Object that matches a URI path, or @ref nothing if the path has no API definition
+    /** Every declared path that matches the whole URI path is a candidate.  The first segment in which two of them
+        differ, from the left, decides their order; the order of the paths in the document does not matter:
+        - a literal segment comes first
+        - then come segments with parameters and other text, such as \c "{id}.json"; the one with the most characters
+          of other text is the first of them
+        - a segment that is only a parameter, such as \c "{id}", comes last
+
+        @param path the segments of the URI path; see splitPath()
+        @param method the HTTP method of the request (case insensitive), if known
+
+        @return the first candidate that has an operation for \a method; the first candidate if none has one or if
+        there is no \a method argument
+
+        @throw SCHEMA-VALIDATION-ERROR a segment of the path could not be matched
     */
-    *PathItemObject tryMatch(list<auto> path) {
+    *PathItemObject tryMatch(list<auto> path, *string method) {
+        if (method) {
+            method = method.lwr();
+        }
+        # the first candidate, if it has no operation for the method
+        *PathItemObject first;
+        # True if the path leads to a component that has no API definition
+        bool matched = False;
+        # where the longest match ends: the component and the offset of the segment that it cannot match
+        PathComponent last = self;
+        int last_offset = 0;
+        # what is tried when the current component leads to no result, the next one last; the components are a tree,
+        # so each one is visited once at most
+        list<hash<auto>> todo = ();
+
         PathComponent w = self;
-        int size = path.size();
-        for (int i = 1; i < size; ++i) {
-            if (i == (size - 1) && path[i] === "") {
-                return w.matchTrailingSlash();
-            }
-            *PathComponent next = w.paths{path[i]};
-            if (!next) {
-                foreach hash<auto> entry in (w.templates.pairIterator()) {
-                    if (w.getTemplateRegex(entry.key).match(path[i])) {
-                        next = entry.value;
-                        break;
-                    }
+        int i = 1;
+        int end = path.size() - 1;
+        while (True) {
+            *PathComponent next;
+            if (i > end || (i == end && path[i] === "")) {
+                *PathItemObject item = i > end ? w.matchNoTrailingSlash() : w.matchTrailingSlash();
+                if (!item) {
+                    matched = True;
+                } else if (!method || inlist(method, item.getMethods())) {
+                    return item;
+                } else if (!first) {
+                    first = item;
                 }
+            } else {
+                next = w.paths{path[i]};
                 if (!next) {
-                    next = w.wildcard;
+                    next = w.matchParameters(path[i], i, \todo);
+                } else if (w.templates || w.wildcard) {
+                    # the patterns of the templates are matched only if they are needed
+                    push todo, {"parent": w, "offset": i};
+                }
+                if (!next && i > last_offset) {
+                    last = w;
+                    last_offset = i;
                 }
             }
+            while (!next && todo) {
+                hash<auto> h = pop todo;
+                i = h.offset;
+                next = h.node ?? h.parent.matchParameters(path[i], i, \todo);
+            }
             if (!next) {
-                if (w.paths) {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y; expected "
-                        "one of: %y", path[i], path.join("/"), keys w.paths);
-                } else {
-                    throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y", path[i],
-                        path.join("/"));
-                }
+                break;
             }
             w = next;
+            ++i;
         }
-        return w.matchNoTrailingSlash();
+
+        if (first || matched) {
+            return first;
+        }
+        if (last.paths) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y; expected "
+                "one of: %y", path[last_offset], path.join("/"), keys last.paths);
+        }
+        throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y", path[last_offset],
+            path.join("/"));
+    }
+
+    #! Returns the first child with parameters that matches a segment, and adds the others to those still to be tried
+    private *PathComponent matchParameters(string segment, int offset, reference<list<hash<auto>>> todo) {
+        list<PathComponent> l = ();
+        foreach hash<auto> entry in (templates.pairIterator()) {
+            if (getTemplateRegex(entry.key).match(segment)) {
+                push l, entry.value;
+            }
+        }
+        if (wildcard) {
+            push l, wildcard;
+        }
+        for (int i = l.size() - 1; i > 0; --i) {
+            push todo, {"node": l[i], "offset": offset};
+        }
+        return l[0];
+    }
+
+    #! Orders the partial templates of this component and of all components below it
+    private sortAllTemplates() {
+        sortTemplates();
+        map $1.sortAllTemplates(), paths.iterator();
+        map $1.sortAllTemplates(), templates.iterator();
+        if (wildcard) {
+            wildcard.sortAllTemplates();
+        }
+    }
+
+    #! Orders the partial templates of this component as tryMatch() tries them, whatever their order in the document
+    /** The one with the most characters outside its parameters comes first; those with the same number are in the order
+        of their patterns
+    */
+    private sortTemplates() {
+        if (templates.size() < 2) {
+            return;
+        }
+        hash<string, int> literal = map {$1: PathComponent::getLiteralSize($1)}, keys templates;
+        list<string> l = sort(keys templates, int sub (string a, string b) {
+            return literal{b} <=> literal{a} ?: a <=> b;
+        });
+        templates = map {$1: templates{$1}}, l;
+    }
+
+    #! Returns the number of characters that a pattern made by getTemplatePattern() has outside its parameters
+    private static int getLiteralSize(string pattern) {
+        # the text of the template is escaped, so this is always a parameter
+        string text = replace(pattern, "[^/]+", "");
+        text =~ s/\\(.)/$1/g;
+        # without the two anchors
+        return text.length() - 2;
     }
 
     #! Returns the Path Item Object of a URI path that ends in a slash, whose last component is this one
@@ -3605,26 +3740,44 @@ public class PathsObject inherits ObjectBase {
         paths = new PathComponent(oh, "", openapi3);
     }
 
-    #! matches a URI path with a PathItemObject
-    /** @throw INVALID-PATH the path could not be matched
+    #! Returns the Path Item Object that matches a URI path
+    /** @param path the URI path; a query string is ignored
+        @param method the HTTP method of the request (case insensitive), if known: with it, a path that has an
+        operation for the method is preferred to one that has none (see
+        @ref OpenApi3::PathComponent::tryMatch() "PathComponent::tryMatch()")
+
+        @return the Path Item Object that matches the path
+
+        @throw SCHEMA-VALIDATION-ERROR the path could not be matched or has no API definition
+
+        @since OpenApi3 1.12 the \a method argument
     */
-    PathItemObject match(string path) {
+    PathItemObject match(string path, *string method) {
         if (!path.equalPartial("/")) {
             path = "/" + path;
         }
         # strip query from path before matching
         path =~ s/\?.*//g;
-        return paths.match(PathComponent::splitPath(path));
+        return paths.match(PathComponent::splitPath(path), method);
     }
 
-    #! matches a URI path with a PathItemObject
-    /** @throw INVALID-PATH the path could not be matched
+    #! Returns the Path Item Object that matches a URI path, or @ref nothing if the path has no API definition
+    /** @param path the URI path without a query string
+        @param method the HTTP method of the request (case insensitive), if known: with it, a path that has an
+        operation for the method is preferred to one that has none (see
+        @ref OpenApi3::PathComponent::tryMatch() "PathComponent::tryMatch()")
+
+        @return the Path Item Object that matches the path or @ref nothing if it has no API definition
+
+        @throw SCHEMA-VALIDATION-ERROR a segment of the path could not be matched
+
+        @since OpenApi3 1.12 the \a method argument
     */
-    *PathItemObject tryMatch(string path) {
+    *PathItemObject tryMatch(string path, *string method) {
         if (!path.equalPartial("/")) {
             path = "/" + path;
         }
-        return paths.tryMatch(PathComponent::splitPath(path));
+        return paths.tryMatch(PathComponent::splitPath(path), method);
     }
 
     #! returns a hash of URI paths as keys with values as lists of supported HTTP methods

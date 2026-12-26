@@ -1,0 +1,203 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires RestClient
+%requires RestClientIo
+%requires Swagger
+%requires json
+
+%exec-class RestClientSwaggerLaxParsingTest
+
+#! A ping whose schema can be read
+class LaxPing inherits RestClientIoPingPollOperation {
+    constructor(RestConnection conn, hash<auto> opts) : RestClientIoPingPollOperation(conn, opts) {
+    }
+
+    *AbstractRestSchemaValidator getSchema() {
+        return schema_validator;
+    }
+}
+
+#! The \c swagger_lax_parsing option: True accepts every error that can be accepted, an integer only those of its flags
+/** No request is sent: clients are only created, and nothing listens at the address of the pings
+*/
+class RestClientSwaggerLaxParsingTest inherits QUnit::Test {
+    private {
+        const Url = "http://127.0.0.1:1";
+
+        #! values that are not boolean values, and integers with a bit that is no flag
+        const InvalidValues = ("", " ", "sometimes", 1.0, 1n, (), {}, NULL, LM_ALL + 1,
+            LM_ACCEPT_QUERY_OBJECTS | (1 << 20), -2);
+
+        TmpDir tmp("rest-lax-parsing-");
+        # a query parameter of type "object", which Swagger 2.0 allows only in a body
+        string query_object;
+        # two templates of the same path
+        string same_path;
+    }
+
+    constructor() : Test("RestClientSwaggerLaxParsingTest", "1.0", \ARGV) {
+        addTestCase("the loader options", \loaderOptions());
+        addTestCase("invalid values", \invalidValues());
+        addTestCase("RestClient", \clients(), (object sub (hash<auto> opts) {
+            return new RestClient(opts, True);
+        }, "RESTCLIENT-ERROR"));
+        addTestCase("RestClientIo", \clients(), (object sub (hash<auto> opts) {
+            return new RestClientIo(opts);
+        }, "RESTCLIENTIO-OPTION-ERROR"));
+        addTestCase("invalid paths", \invalidPaths());
+        addTestCase("RestClient ping", \pings(), (*int sub (hash<auto> opts) {
+            RestConnection conn("lax", "lax", Url, {}, {});
+            RestClient rest = conn.get(False);
+            RestPingPollOperation op(conn, rest, opts);
+            try {
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 20s);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # the request that follows the schema cannot connect
+                if (!rest.getValidator().managesUriPath()) {
+                    rethrow;
+                }
+            }
+            return cast<SwaggerSchema>(rest.getValidator()).getParseFlags();
+        }, "RESTCLIENT-ERROR"));
+        addTestCase("RestClientIo ping", \pings(), (*int sub (hash<auto> opts) {
+            LaxPing op(new RestConnection("lax", "lax", Url, {}, {}), opts);
+            return cast<SwaggerSchema>(op.getSchema()).getParseFlags();
+        }, "RESTCLIENTIO-OPTION-ERROR"));
+        addTestCase("a connection", \connection());
+        addTestCase("without a schema", \withoutSchema());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        hash<auto> responses = {"200": {"description": "ok"}};
+        query_object = write("query-object.json", {"/items": {"get": {
+            "parameters": ({"name": "filter", "in": "query", "type": "object"},),
+            "responses": responses,
+        }}});
+        hash<auto> op = {
+            "parameters": ({"name": "id", "in": "path", "required": True, "type": "string"},),
+            "responses": responses,
+        };
+        same_path = write("same-path.json", {
+            "/items/{id}": {"get": op},
+            "/items/{key}": {"get": op + {"parameters": (op.parameters[0] + {"name": "key"},)}},
+        });
+    }
+
+    private string write(string name, hash<auto> paths) {
+        File f();
+        f.open2(tmp.path + "/" + name, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(make_json({"swagger": "2.0", "info": {"title": "lax", "version": "1"}, "paths": paths}));
+        return tmp.path + "/" + name;
+    }
+
+    loaderOptions() {
+        assertEq({"parse_flags": -1}, rest_schema_loader_options(True));
+        assertEq({"parse_flags": -1}, rest_schema_loader_options("true"));
+        assertEq({"parse_flags": -1}, rest_schema_loader_options(-1));
+        # 1 is a flag, not True
+        assertEq({"parse_flags": LM_IGNORE_MISSING_REQUIRED}, rest_schema_loader_options(1));
+        foreach int flag in ((LM_ACCEPT_QUERY_OBJECTS, LM_IGNORE_INVALID_PATHS, LM_ALL,
+                LM_OPTIONAL_REF_PROPERTIES | LM_ACCEPT_ALL_PROPERTIES)) {
+            assertEq({"parse_flags": flag}, rest_schema_loader_options(flag));
+        }
+        foreach auto value in ((False, 0, "false", "0", NOTHING)) {
+            assertNothing(rest_schema_loader_options(value), sprintf("%y", value));
+        }
+    }
+
+    invalidValues() {
+        foreach auto value in (InvalidValues) {
+            assertThrows("RESTCLIENT-ERROR", "swagger_lax_parsing", \rest_schema_loader_options(), (value,));
+        }
+        hash<auto> opts = {"url": Url, "swagger": query_object, "swagger_lax_parsing": "sometimes"};
+        assertThrows("RESTCLIENT-ERROR", "swagger_lax_parsing", sub () { new RestClient(opts, True); });
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", "swagger_lax_parsing", sub () { new RestClientIo(opts); });
+        # the caller names the code of the exception
+        assertThrows("TEST-ERROR", \rest_schema_loader_options(), ("sometimes", "TEST-ERROR"));
+    }
+
+    clients(code create, string err) {
+        auto load = *int sub (string schema, auto value) {
+            object client = create({"url": Url, "swagger": schema, "swagger_lax_parsing": value});
+            return cast<SwaggerSchema>(client.getValidator()).getParseFlags();
+        };
+        # a flag accepts its own error; LM_IGNORE_INVALID_PATHS leaves out any path that has an error
+        assertEq(LM_ACCEPT_QUERY_OBJECTS, load(query_object, LM_ACCEPT_QUERY_OBJECTS));
+        assertThrows("INVALID-PATH-COMPONENT", load, (same_path, LM_ACCEPT_QUERY_OBJECTS));
+        assertEq(LM_IGNORE_INVALID_PATHS, load(same_path, LM_IGNORE_INVALID_PATHS));
+        assertThrows("INVALID-FIELD-VALUE", load, (query_object, LM_ACCEPT_ALL_PROPERTIES));
+        # True and -1 accept both, and False and 0 neither; a string is a boolean value, never flags
+        foreach auto value in ((True, "true", "Yes", "on", "1", "128", -1)) {
+            assertEq(-1, load(query_object, value), sprintf("%y", value));
+            assertEq(-1, load(same_path, value), sprintf("%y", value));
+        }
+        foreach auto value in ((False, "false", "No", "off", "0", 0, NOTHING)) {
+            assertThrows("INVALID-FIELD-VALUE", load, (query_object, value));
+            assertThrows("INVALID-PATH-COMPONENT", load, (same_path, value));
+        }
+        # a refused value is reported before the schema is loaded
+        foreach auto value in (InvalidValues) {
+            assertThrows(err, "swagger_lax_parsing", load, (tmp.path + "/none.json", value));
+        }
+    }
+
+    #! As the documentation of LM_IGNORE_INVALID_PATHS says; the other flags leave out no path
+    invalidPaths() {
+        auto paths = auto sub (string schema, int flags) {
+            RestClient rest({"url": Url, "swagger": schema, "swagger_lax_parsing": flags}, True);
+            return rest.getValidator().getPathOperationHash();
+        };
+        assertEq({}, paths(query_object, LM_IGNORE_INVALID_PATHS));
+        assertEq({"items": ("get",)}, paths(query_object, LM_ACCEPT_QUERY_OBJECTS));
+        assertEq({"items/{id}": ("get",)}, paths(same_path, LM_IGNORE_INVALID_PATHS));
+    }
+
+    #! The options are given to the ping itself; the connection has no schema
+    pings(code ping, string err) {
+        assertEq(LM_IGNORE_INVALID_PATHS, ping({"swagger": same_path, "swagger_lax_parsing": LM_IGNORE_INVALID_PATHS}));
+        assertEq(-1, ping({"swagger": same_path, "swagger_lax_parsing": True}));
+        foreach auto value in ((False, "false", LM_IGNORE_MISSING_REQUIRED)) {
+            assertThrows("INVALID-PATH-COMPONENT", ping, ({"swagger": same_path, "swagger_lax_parsing": value},));
+        }
+        # the value is checked for both kinds of schemas
+        foreach string kind in (("swagger", "openapi3")) {
+            assertThrows(err, "swagger_lax_parsing", ping,
+                ({kind: same_path, "swagger_lax_parsing": "sometimes"},));
+        }
+    }
+
+    connection() {
+        foreach auto value in ((True, False)) {
+            RestConnection conn("lax", "lax", Url, {}, {"swagger_lax_parsing": value});
+            assertEq(value, conn.getRealOptions().swagger_lax_parsing);
+        }
+        foreach int value in ((1, LM_IGNORE_INVALID_PATHS, -1)) {
+            assertThrows("CONNECTION-OPTION-ERROR", "swagger_lax_parsing", sub () {
+                new RestConnection("lax", "lax", Url, {}, {"swagger_lax_parsing": value});
+            });
+        }
+    }
+
+    withoutSchema() {
+        # there is nothing to load, but the value is checked, as those of the boolean options are
+        hash<auto> opts = {"url": Url, "swagger_lax_parsing": LM_ACCEPT_QUERY_OBJECTS};
+        assertEq("NullRestSchemaValidator", (new RestClient(opts, True)).getValidator().className());
+        assertEq("NullRestSchemaValidator", (new RestClientIo(opts)).getValidator().className());
+        foreach auto value in (InvalidValues) {
+            opts = {"url": Url, "swagger_lax_parsing": value};
+            assertThrows("RESTCLIENT-ERROR", "swagger_lax_parsing", sub () { new RestClient(opts, True); });
+            assertThrows("RESTCLIENTIO-OPTION-ERROR", "swagger_lax_parsing", sub () { new RestClientIo(opts); });
+        }
+    }
+}

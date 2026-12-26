@@ -1319,6 +1319,8 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Socket", "getQuicClientStreamAckedBytes", ("stream_id",));
         assertNamedClassMethodVariantCount("Socket", "getHttp2StreamTakenBytes", ("stream_id",));
         assertNamedClassMethodVariantCount("Socket", "getQuicStreamAckedBytes", ("session_id", "stream_id"));
+        assertNamedClassMethodVariantCount("Socket", "endHttp2StreamDrainWaits", ("stream_id",));
+        assertNamedClassMethodVariantCount("Socket", "endQuicStreamDrainWaits", ("session_id", "stream_id"));
         assertNamedClassMethodVariantCount("Socket", "waitForQuicClientStreamFlushed",
             ("stream_id", "timeout_ms"));
         assertNamedClassMethodVariantCount("Socket", "cancelQuicStream", ("session_id", "stream_id"));
@@ -1403,8 +1405,10 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "submitRequestStreaming",
             ("method", "path", "headers", "body", "channel", "max_streams", "streaming", "body_streaming",
                 "notifier", "sse_install_eligible"));
-        assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "pushSendData", ("data", "timeout_ms"));
-        assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "setTrailers", ("trailers",));
+        assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "pushSendData",
+            ("data", "timeout_ms", "stream_id"));
+        assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "setTrailers",
+            ("trailers", "stream_id"));
         assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "submitRequestSse",
             ("method", "path", "headers", "body", "queue", "max_streams", "notifier"));
         assertNamedClassMethodVariantCount("Http1ClientPollOperationBase", "cancelStream", ("stream_id",));

@@ -20,9 +20,10 @@ class SwaggerArrayItemsTest inherits QUnit::Test {
             addTestCase(label + " array constraints and examples", \examples(), (swagger,));
             addTestCase(label + " request and response arrays", \operation(), (swagger,));
         }
+        addTestCase("Swagger definition types", \definitionTypes());
         addTestCase("Swagger parameter locations", \parameters());
         addTestCase("recursive Swagger array references", \recursive());
-        addTestCase("missing items in a nested Swagger array", \missingItems());
+        addTestCase("missing items in Swagger arrays", \missingItems());
         addTestCase("nullable Swagger array and object items", \nullableItems());
         set_return_value(main());
     }
@@ -33,6 +34,37 @@ class SwaggerArrayItemsTest inherits QUnit::Test {
             return Swagger::SwaggerLoader::fromString(make_json(base + {"swagger": "2.0", "definitions": defs}));
         }
         return OpenApi3Loader::fromString(make_json(base + {"openapi": "3.0.3", "components": {"schemas": defs}}));
+    }
+
+    private definitionTypes() {
+        foreach bool first in (True, False) {
+            object doc = document(True, {
+                "Count": {"type": "integer", "minimum": 2},
+                "Price": {"type": "number"},
+                "Flag": {"type": "boolean"},
+                "Counts": {"type": "array", "items": {"$ref": "#/definitions/Count"}, "minItems": 2},
+            });
+            foreach hash<auto> row in ({"Count": NT_INT, "Price": NT_NUMBER, "Flag": NT_BOOLEAN,
+                    "Counts": NT_LIST}.pairIterator()) {
+                object def = doc.definitions{row.key};
+                foreach bool required in (first, !first) {
+                    string label = sprintf("%s required=%y", row.key, required);
+                    AbstractDataProviderType t = def.getDataType(required);
+                    assertEq(row.value, t.getBaseTypeCode(), label);
+                    assertEq(!required, t.isOrNothingType(), label);
+                    assertTrue(t === doc.getTypeForReference(row.key, required), label);
+                    assertTrue(t === doc.getSchemaDataType("/", def, required), label);
+                    if (row.key == "Counts") {
+                        assertEq(NT_INT, t.getElementType().getBaseTypeCode(), label);
+                        assertThrows("TYPE-VALUE-ERROR", sub () { t.acceptsValue((2,)); });
+                        assertThrows("TYPE-VALUE-ERROR", sub () { t.acceptsValue((1, 2)); });
+                        assertEq((2, 3), t.acceptsValue((2, 3)), label);
+                    } else if (row.key == "Count") {
+                        assertThrows("TYPE-VALUE-ERROR", sub () { t.acceptsValue(1); });
+                    }
+                }
+            }
+        }
     }
 
     private properties(bool swagger) {
@@ -114,9 +146,17 @@ class SwaggerArrayItemsTest inherits QUnit::Test {
             "definitions": {"B": {"type": "object", "properties": {
                 "many": {"type": "array", "items": {"type": "array"}}, "other": {"type": "string"},
             }}}};
+        schema.definitions.Things = {"type": "array", "minItems": 2};
         foreach int flags in ((0, Swagger::LM_ALL)) {
             Swagger::SwaggerSchema doc = Swagger::SwaggerLoader::fromString(make_json(schema), True,
                 {"parse_flags": flags});
+            foreach bool required in (True, False) {
+                AbstractDataProviderType things = doc.getTypeForReference("Things", required);
+                assertEq(NT_LIST, things.getBaseTypeCode());
+                assertEq(!required, things.isOrNothingType());
+                assertEq((1, "x"), things.acceptsValue((1, "x")));
+                assertThrows("TYPE-VALUE-ERROR", sub () { things.acceptsValue((1,)); });
+            }
             AbstractDataProviderType t = doc.definitions.B.getDataType();
             assertEq({"other": "x"}, t.acceptsValue({"other": "x"}));
             assertEq((), t.acceptsValue({"many": ()}).many);

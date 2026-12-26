@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.8
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.34
+%requires(reexport) RestClient >= 2.39
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.28
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.21";
+    version = "1.25";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -251,7 +251,34 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_25 Version 1.25
+    - added the \c raw_response option of @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
+      "restDoRequestWithOptions()", which returns the body of a successful response as the bytes that the server sent,
+      for requests that download a file
+    - added @ref RestClientIo::RestClientIo::restDoRawRequestWithOptions() "restDoRawRequestWithOptions()",
+      @ref RestClientIo::RestClientIo::startPollRequestWithOptions() "startPollRequestWithOptions()" and
+      @ref RestClientIo::RestClientIo::startPollRawRequestWithOptions() "startPollRawRequestWithOptions()", for polled
+      requests with options of their own
+
+    @subsection restclientio_v1_24 Version 1.24
+    - a request with a \c Content-Encoding header, given with the request or in the client's default headers, is sent
+      as given, also when it is repeated: its body is not compressed and the header is not changed; before, a body of
+      more than \c CompressionThreshold bytes was compressed again when the client had a send encoding
+      (<a href="https://github.com/qoretechnologies/qore/issues/10182">issue 10182</a>)
+
+    @subsection restclientio_v1_23 Version 1.23
+    - the \c swagger_lax_parsing option given as an integer accepts only the errors of its parse option flags; before,
+      any integer other than \c 0 accepted all errors.  Use @ref True "True" to accept all of them; see
+      @ref RestClient::rest_schema_loader_options() "rest_schema_loader_options()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10153">issue 10153</a>)
+
+    @subsection restclientio_v1_22 Version 1.22
+    - the startup operation of an event stream gives the number of its start to the observable, so that it does not
+      touch a later start
+
     @subsection restclientio_v1_21 Version 1.21
+    - a document from a server in the \c swagger or \c openapi3 option reads no local files (see
+      @ref openapi3_1_11 and @ref swagger_2_19)
     - all boolean options of the client, and those given to @ref RestClientIo::RestClientIo::setOAuth2Options()
       "setOAuth2Options()" and @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
       "restDoRequestWithOptions()", take a \c bool, an \c int or a boolean string, as \c ssl_verify_cert does (see
@@ -1052,7 +1079,9 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c url (required): the target URL (e.g., \c "https://api.example.com")
         - \c data: data serialization format (default: \c "auto"); see
           \c DataSerializationOptions
-        - \c send_encoding: send encoding (compression) format (e.g., \c "gzip")
+        - \c send_encoding: send encoding (compression) format (e.g., \c "gzip"); a request with a
+          \c Content-Encoding header, given with the request or in \c headers, is sent as given, without compression
+          by the client
         - \c headers: additional default headers to send with each request; these override the
           built-in defaults (\c Accept and \c User-Agent)
         - \c sensitive_headers: a list of names of further headers whose values are credentials, matched without
@@ -1147,7 +1176,9 @@ hash<RestResponseInfo> resp = f.get(30s);
         - \c no_charset: if \c True, do not add charset to Content-Type header
         - \c allow_any_response: if \c True, return raw body on deserialization errors instead
           of throwing
-        - \c content_encoding: content encoding option (e.g., \c "auto", \c "gzip")
+        - \c content_encoding: content encoding option (e.g., \c "auto", \c "gzip"); a request with a
+          \c Content-Encoding header, given with the request or in \c headers, is sent as given, without compression
+          by the client
         - \c default_path: fallback API root used only when the URL has no path; queries and fragments are not allowed
         - \c proxy: proxy URL (e.g., \c "http://proxy:port")
         - \c max_redirects: the maximum number of redirects to follow (default: 5); see @ref restclientio_redirects
@@ -1739,10 +1770,21 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "allow_any_response",
                 "error_passthru",
                 "pre_encoded_urls",
+                "raw_response",
                 "redirect_passthru",
             );
 
+            #! The options that @ref startPollRequestWithOptions() takes
+            const list<string> PollCallOptions = (
+                "allow_any_response",
+                "error_passthru",
+                "raw_response",
+            );
+
             #! The boolean options of the client other than the TLS options; see getBoolOptions()
+            /** The \c swagger_lax_parsing option also takes parse option flags; see
+                @ref RestClient::rest_schema_loader_options() "rest_schema_loader_options()"
+            */
             const list<string> BoolOptions = (
                 "allow_any_response",
                 "allow_get_body",
@@ -1759,7 +1801,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "oauth2_token_use_basic_auth",
                 "pre_encoded_urls",
                 "redirect_passthru",
-                "swagger_lax_parsing",
             );
 
             #! Canonical set of option keys accepted by @ref RestClientIo::constructor()
@@ -2018,6 +2059,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # the other boolean options take the same values; they are all converted here, so that the code below only
             # reads bool values (qore#9045)
             opts += RestClientIo::getBoolOptions(opts);
+            # checked here too, also if there is no schema to load; an integer has parse option flags (qore#10153)
+            *hash<auto> loader_opts = RestClient::rest_schema_loader_options(opts.swagger_lax_parsing,
+                "RESTCLIENTIO-OPTION-ERROR");
 
             if (!opts.url) {
                 throw "RESTCLIENTIO-ERROR", "url option is required";
@@ -2053,7 +2097,6 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                     throw "RESTCLIENTIO-OPTION-ERROR",
                         "options 'openapi3' and 'swagger' are mutually exclusive";
                 }
-                *hash<auto> loader_opts = opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING;
                 if (opts.openapi3) {
                     validator = OpenApi3Loader::fromUrl(opts.openapi3, NOTHING, loader_opts);
                 } else if (opts.swagger) {
@@ -4081,7 +4124,8 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             Supported keys in @a call_opts:
             - \c allow_any_response (\c *bool)
             - \c assume_encoding (\c *string)
-            - \c content_encoding (\c *string)
+            - \c content_encoding (\c *string): a \c Content-Encoding header given with the request or in the client's
+              default headers has precedence: the request is then sent as given
             - \c data (\c *string)
             - \c encode_chars (\c *string)
             - \c error_passthru (\c *bool)
@@ -4091,8 +4135,11 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
               @ref HttpClientIo::HttpClientRequestOptions::max_response_body_size
               "HttpClientRequestOptions.max_response_body_size")
             - \c pre_encoded_urls (\c *bool)
+            - \c raw_response (\c *bool): if @ref True "True", the body of a successful response is returned as the
+              @ref binary data that the server sent, whatever its \c Content-Type is, without deserialization, for
+              requests that download a file; the body of an error response is deserialized as usual
             - \c redirect_passthru (\c *bool)
-            - \c send_encoding (\c *string)
+            - \c send_encoding (\c *string): a \c Content-Encoding header has precedence as with \c content_encoding
             - \c sensitive_headers (\c *softlist<string>)
             - \c timeout (\c *timeout)
 
@@ -4113,6 +4160,39 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             if (!call_opts) {
                 return restDoRequest(method, path, body, hdr);
             }
+            pushActiveCallOptions(getCheckedCallOptions(call_opts));
+            on_exit popActiveCallOptions();
+            return restDoRequest(method, path, body, hdr);
+        }
+
+        #! Sends a request with a pre-serialized body with options for this request only
+        /** As @ref restDoRequestWithOptions(), with the request body and headers of @ref restDoRawRequest()
+
+            @param method the HTTP method
+            @param path the request path
+            @param body the pre-serialized request body, if any
+            @param hdr additional request headers
+            @param call_opts the options for this request; see @ref restDoRequestWithOptions()
+
+            @return see @ref restDoRawRequest()
+
+            @throw RESTCLIENTIO-OPTION-ERROR see @ref restDoRequestWithOptions()
+            @throw HTTPCLIENT-OPTION-ERROR see @ref restDoRequestWithOptions()
+
+            @since RestClientIo 1.25
+        */
+        hash<RestClient::RestResponseInfo> restDoRawRequestWithOptions(string method, string path, *data body,
+                *hash<auto> hdr, *hash<auto> call_opts) {
+            if (!call_opts) {
+                return restDoRawRequest(method, path, body, hdr);
+            }
+            pushActiveCallOptions(getCheckedCallOptions(call_opts));
+            on_exit popActiveCallOptions();
+            return restDoRawRequest(method, path, body, hdr);
+        }
+
+        #! Returns per-call options with checked values; see @ref restDoRequestWithOptions()
+        private:internal static hash<auto> getCheckedCallOptions(hash<auto> call_opts) {
             if (exists call_opts.timeout && call_opts.timeout <= 0) {
                 throw "RESTCLIENTIO-OPTION-ERROR",
                     sprintf("timeout must be positive; got %y", call_opts.timeout);
@@ -4132,9 +4212,7 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             opts += call_opts;
             opts += map {$1: HttpClientIo::http_client_bool_option($1, call_opts{$1},
                 "RESTCLIENTIO-OPTION-ERROR")}, CallBoolOptions, exists call_opts{$1};
-            pushActiveCallOptions(opts);
-            on_exit popActiveCallOptions();
-            return restDoRequest(method, path, body, hdr);
+            return opts;
         }
 
         #! Pushes per-call options (or NOTHING to suppress them) for the current thread on this instance
@@ -5292,6 +5370,76 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             return startPollRequestIntern(method, path, body, hdr, False, True);
         }
 
+        #! Returns a caller-driven poll operation for a request with per-call option overrides
+        /** The polling counterpart of @ref restDoRequestWithOptions(), for the options that affect the response:
+            - \c allow_any_response (\c *bool)
+            - \c error_passthru (\c *bool)
+            - \c raw_response (\c *bool)
+
+            The options belong to the request, whichever thread drives the operation.
+
+            @param method the HTTP method
+            @param path the request path
+            @param body the request body, if any
+            @param hdr any additional request headers
+            @param call_opts the options for this request; see @ref restDoRequestWithOptions() for their meaning
+            @param retry if @ref True "True", the OAuth2 token check is skipped; see @ref startPollRetry()
+
+            @return a caller-driven poll operation whose output is the response
+
+            @throw RESTCLIENTIO-OPTION-ERROR an option is not listed above or has an invalid value
+
+            @since RestClientIo 1.25
+        */
+        Qore::AbstractPollOperation startPollRequestWithOptions(string method, string path, auto body,
+                *hash<auto> hdr, *hash<auto> call_opts, *bool retry) {
+            if (!call_opts) {
+                return retry
+                    ? startPollRetry(method, path, body, hdr)
+                    : startPollRequest(method, path, body, hdr);
+            }
+            pushActiveCallOptions(getCheckedPollCallOptions(call_opts));
+            on_exit popActiveCallOptions();
+            return retry
+                ? startPollRetry(method, path, body, hdr)
+                : startPollRequest(method, path, body, hdr);
+        }
+
+        #! Returns a caller-driven poll operation for a raw request with per-call option overrides
+        /** As @ref startPollRequestWithOptions(), with the request body and headers of @ref startPollRawRequest()
+
+            @param method the HTTP method
+            @param path the request path
+            @param body the already-serialized request body, if any
+            @param hdr the request headers; the caller sets \c Content-Type
+            @param call_opts the options for this request; see @ref startPollRequestWithOptions()
+
+            @return a caller-driven poll operation whose output is the response
+
+            @throw RESTCLIENTIO-OPTION-ERROR an option does not apply to polled requests or has an invalid value
+
+            @since RestClientIo 1.25
+        */
+        Qore::AbstractPollOperation startPollRawRequestWithOptions(string method, string path, *data body,
+                *hash<auto> hdr, *hash<auto> call_opts) {
+            if (!call_opts) {
+                return startPollRawRequest(method, path, body, hdr);
+            }
+            pushActiveCallOptions(getCheckedPollCallOptions(call_opts));
+            on_exit popActiveCallOptions();
+            return startPollRawRequest(method, path, body, hdr);
+        }
+
+        #! Returns the options of a polled request with checked values
+        private:internal static hash<auto> getCheckedPollCallOptions(hash<auto> call_opts) {
+            if (*hash<auto> unsupported = call_opts - PollCallOptions) {
+                throw "RESTCLIENTIO-OPTION-ERROR",
+                    sprintf("options %y do not apply to polled requests; supported options: %y",
+                        unsupported.keys(), PollCallOptions);
+            }
+            return getCheckedCallOptions(call_opts);
+        }
+
         #! Returns a caller-driven poll operation for a request with a pre-serialized body
         /** The polling counterpart of @ref restDoRawRequest(): the body and \c Content-Type are sent exactly
             as given rather than being serialized into the client's configured data format.
@@ -5336,8 +5484,17 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             log(LoggerLevel::DEBUG, "startPollRequest() %s %s%s", method,
                 maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
+            bool entered = enterRequestOptions();
+            on_exit leaveRequestOptions(entered);
+
             if (!skip_ensure_token) {
                 ensureRequestToken();
+            }
+
+            if (!request_context && getActiveCallOptions()) {
+                # the request is prepared when the operation is polled, which can be in another thread: the options of
+                # this thread go with the request
+                request_context = resolveRequestTarget(<RestClient::RestRequestTarget>{"path": path}, method);
             }
 
             Promise p();
@@ -6204,8 +6361,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param path request path
             @param body request body (optional)
             @param hdr reference to headers hash (merged with defaults)
+            @param request_context the context of the request; an override must pass it to this method, as it keeps
+            what was decided for the first attempt, such as whether the caller gave a \c Content-Encoding header (see
+            @ref RestClient::RestRequestContext::content_encoding_given "RestRequestContext.content_encoding_given")
 
-            @return a hash with \c serialized_body and \c error_passthru keys
+            @return a hash with \c serialized_body, \c error_passthru and \c request_context keys; an override must
+            return the \c request_context key given here
         */
         private hash<auto> prepareRequest(string method, reference<string> path, auto body,
                 reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
@@ -6279,8 +6440,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param body pre-serialized request body (or @ref NOTHING)
             @param hdr reference to headers hash (merged with defaults; caller is
                 responsible for setting \c Content-Type)
+            @param request_context the context of the request; as with @ref prepareRequest()
 
-            @return a hash with \c serialized_body and \c error_passthru keys
+            @return a hash with \c serialized_body, \c error_passthru and \c request_context keys; as with
+            @ref prepareRequest()
         */
         private hash<auto> prepareRawRequest(string method, reference<string> path, *data body,
                 reference<*hash<auto>> hdr, *hash<RestClient::RestRequestContext> request_context) {
@@ -6394,6 +6557,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # Normalize header keys to lowercase for HTTP/2 and HTTP/3 compatibility
             hdr = map {$1.key.lwr(): $1.value}, hdr.pairIterator();
 
+            # a body with a Content-Encoding header of the caller's is sent as given; the headers of a repeated request
+            # can hold the header that the client added to the first attempt, so the decision is made only once
+            if (!exists request_context.content_encoding_given) {
+                request_context.content_encoding_given = exists hdr."content-encoding";
+            }
+
             *auto negotiate_context;
             maybeAddPreemptiveNegotiateHeader(\hdr, \negotiate_context);
 
@@ -6435,7 +6604,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                         && hdr."content-type" !~ /boundary=/) {
                     hdr."content-type" += ";charset=" + serialized_body.encoding();
                 }
-                if (req_seh.ce && serialized_body.size() > RestClient::RestClient::CompressionThreshold) {
+                if (req_seh.ce && !request_context.content_encoding_given
+                        && serialized_body.size() > RestClient::RestClient::CompressionThreshold) {
                     hdr."content-encoding" = req_seh.ce;
                     serialized_body = req_seh.func(serialized_body);
                 }
@@ -7055,12 +7225,17 @@ rest.addSensitiveHeaders("Qorus-Token");
             # received, without deserialization
             bool content_encoded = resp_body.typeCode() == NT_BINARY && mgr.getEncodingPassthru()
                 && HttpClientIo::HttpClientStreamHandle::getContentCoding(raw.headers."content-encoding");
-            if (resp_body && resp_body.typeCode() == NT_BINARY && !content_encoded) {
+            # the caller downloads a file: its content type describes the file and not an answer of the API, so the
+            # octets are returned without decoding or deserialization
+            bool raw_response = call_opts.raw_response && raw.status_code < 300;
+            if (resp_body && resp_body.typeCode() == NT_BINARY && !content_encoded && !raw_response) {
                 resp_body = HttpClientIo::HttpClientStreamHandle::decodeResponseText(raw,
                     call_opts.assume_encoding ?? assume_encoding).body;
             }
             *data response_body_raw = raw.body;
-            if (exists resp_body && content_type && !content_encoded) {
+            if (raw_response) {
+                resp_body = exists raw.body ? binary(raw.body) : binary();
+            } else if (exists resp_body && content_type && !content_encoded) {
                 try {
                     hash<RestSchemaValidator::RestResponseClientInfo> parsed = RestClientIo::runInValidatorView(
                         resp_validator, resp_view_base_path,
@@ -10563,6 +10738,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
     private {
         RestClientIo rcio;
         HttpClientStreamingIo::SseObservable observable;
+        #! The number of the start of the observable: the operation does not touch a later start
+        int start_id;
         string method;
         string path;
         auto body;
@@ -10655,6 +10832,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             }
             started = True;
         }
+        start_id = observable.getStartId();
         starter = RestClientIoCookieAccess::getStarter(rcio, makers, self);
         HttpClientIo::HttpClientOwnerIdentity::callLimited(starter, sub () { startStep(); });
     }
@@ -11060,8 +11238,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         clearPendingStream();
         goal_reached = True;
         state = SPS_COMPLETE;
-        observable.activateStartedStream(started_stream, sse_queue,
-            stream_notifier);
+        observable.activateStartedStream(started_stream, sse_queue, stream_notifier, start_id);
     }
 
     private *data getInitialBody(auto item) {
@@ -11143,7 +11320,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         });
         # the observers are called without the lock
         if (!ended) {
-            observable.startupFailed(ex);
+            observable.startupFailed(ex, start_id);
         }
     }
 
@@ -11427,7 +11604,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         if (rcio.getValidator().managesUriPath()) {
             schema_validator = rcio.getValidator();
         } else {
-            *hash<auto> loader_opts = ping_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING;
+            *hash<auto> loader_opts = RestClient::rest_schema_loader_options(ping_opts.swagger_lax_parsing,
+                "RESTCLIENTIO-OPTION-ERROR");
             if (ping_opts.openapi3) {
                 schema_validator = OpenApi3Loader::fromUrl(ping_opts.openapi3, NOTHING, loader_opts);
             } else if (ping_opts.swagger) {

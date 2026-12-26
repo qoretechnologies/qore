@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.44
+%requires(reexport) DataProvider >= 3.46
 %requires(reexport) SalesforceRestClient >= 2.2
 # all Salesforce REST I/O runs on the async socket I/O controller
 %requires RestClientIo
@@ -46,7 +46,7 @@
 module SalesforceRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.8";
+    version = "2.9";
     desc = "user module providing a data provider API for Salesforce instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -232,11 +232,20 @@ module SalesforceRestDataProvider {
 
     @section salesforcerestdataprovider_queries Salesforce Queries
 
-    Queries are made by generating SOQL query strings from the where clause and search options.  Note that the
-    Salesforce query API does not currently support server-side result set caching, so the entire result set is
-    returned by the server for each query and stored in memory when using the
-    @ref SalesforceRestDataProvider::SalesforceRestRecordIterator "SalesforceRestRecordIterator" class, so it's
-    recommended to limit query result set sizes using the \c limit search option.
+    Queries are made by generating SOQL query strings from the where clause and search options.  Salesforce returns
+    large results in pages; the
+    @ref SalesforceRestDataProvider::SalesforceRestRecordIterator "SalesforceRestRecordIterator" class reads the next
+    page when the records of the last one are used up, and keeps one page in memory.  The \c limit search option limits
+    the number of records of the whole result.
+
+    The text of the \c columns, \c groupby and \c having options is a field, a field of a related object (ex:
+    \c "Account.Name"), or a SOQL function of one (ex: \c "count(Id)"); in \c columns, a function can have an alias (ex:
+    \c "count(Id) total").  Another text is refused.  In a pattern for the \c like operator, \c "%" and \c "_" are
+    wildcards, and a backslash before one of them makes it a plain character.
+
+    An update or a delete reads the IDs of all matching records before it changes the first one, so that nothing is
+    changed if a page cannot be read or if there are more records than the \c max_records option allows.  An empty text
+    as a value in its condition is refused with \c WHERE-ERROR, as it can stand for a value that was lost.
 
     @see
     - @ref soql_soql_cop_funcs
@@ -261,11 +270,34 @@ module SalesforceRestDataProvider {
 
     @section salesforcerestdataprovider_relnotes Release Notes
 
+    @subsection salesforcerestdataprovider_v2_9 SalesforceRestDataProvider v2.9
+    - a search reads all pages of the result; only the first page was read.  An error is raised if Salesforce has more
+      records, but does not name the next page
+    - an update or a delete changes the records of all pages; it reads their IDs before it changes the first one, so that
+      \c max_records counts all of them.  The \c groupby and \c having options are refused there
+    - an empty or blank text as a value in the condition of an update or a delete is refused with \c WHERE-ERROR; to
+      change the records without a value, search for them and change them by their IDs
+    - the texts of the \c columns, \c groupby, \c orderby, \c having and \c scope search options, the names of fields
+      in conditions and the name of the object are checked: a text that is not a field, a field of a related object or a
+      SOQL function of one, or that is not a known scope, is refused before the query is sent.  These forms could be
+      given as text before and are refused now: a subquery, \c FIELDS(), \c TYPEOF, an alias of a plain field,
+      \c DISTANCE() with \c GEOLOCATION(), and \c ROLLUP() and \c CUBE() in \c groupby
+    - the \c scope search option is written before the condition, as SOQL requires; the query failed with both
+    - the \c limit search option can be \c 0, and a negative \c limit or \c offset is refused with \c SELECT-ERROR
+    - a \c having condition on a function, such as \c "count(Id)", takes a value of the type of its result
+    - conditions with a date literal need a comparison operator and a literal of SOQL, and an empty list of values is
+      refused with \c WHERE-ERROR
+    - a text for a date or a time field that is not a date or a time is refused with \c WHERE-ERROR
+    - fixed the "includes" and "excludes" operators with more than one value, whose list was not separated as SOQL
+      requires
+    - fixed @ref SalesforceRestDataProvider::soql_cop_count_distinct() "soql_cop_count_distinct()", which wrote a
+      function that SOQL does not have
+
     @subsection salesforcerestdataprovider_v2_8 SalesforceRestDataProvider v2.8
     - an update or a delete addresses a record directly by its ID only if the ID is the whole condition
-    - a condition with a value that does not have the type of the field, such as text or a list for a number, no value,
-      or a template reference, which is not resolved, is refused with \c WHERE-ERROR before the query is sent; the
-      query was sent with \c 0 or \c true in place of the value
+    - a condition with a value that does not have the type of the field, such as a text that is not empty or a list for
+      a number, no value, or a template reference, which is not resolved, is refused with \c WHERE-ERROR before the
+      query is sent; the query was sent with \c 0 or \c true in place of the value
     - numbers are written in a query with all the digits that they need and without an exponent; numbers with more than
       nine significant digits, such as \c 123456789.12 and \c 123456789.13, were written as the same number.  A number
       that is not finite is refused with \c WHERE-ERROR
@@ -288,9 +320,10 @@ module SalesforceRestDataProvider {
       \c "_" or another backslash still makes the next character stand for itself (see
       @ref SalesforceRestDataProvider::soql_escape_string() "soql_escape_string()" and
       @ref SalesforceRestDataProvider::soql_escape_like() "soql_escape_like()")
-    - an update or a delete with an empty text for a field that does not take text, such as a date, is also refused in
-      the conditions of @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" and
-      @ref SalesforceRestDataProvider::soql_op_not() "soql_op_not()"
+    - an update or a delete with an empty text for a field that does not take text, such as a date, is also refused with
+      \c FIELD-VALUE-ERROR in the conditions of @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" and
+      @ref SalesforceRestDataProvider::soql_op_not() "soql_op_not()"; a search with an empty text for a number is
+      refused with \c WHERE-ERROR
     - names, IDs and the values of external IDs are encoded in the URI path of a request, so that each one is always
       one segment of the path; one that is empty, \c "." or \c ".." is refused with \c PATH-ERROR, and an upsert with
       an external ID field that the object does not have is refused with \c UPSERT-ERROR

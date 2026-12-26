@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.4";
+    version = "3.5";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -85,6 +85,14 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_5 AsyncSocketIo 3.5
+    - added @ref AsyncSocketIo::AbstractStreamContext::endSendWaits() "AbstractStreamContext::endSendWaits()": the end
+      of a connection doesn't wait for a blocked send; such a send raises \c STREAM-SEND-ENDED, also when the client of
+      a WebSocket stream has ended the connection
+    - added @ref AsyncSocketIo::AbstractStreamContext::isWebSocketPeerEnded() "isWebSocketPeerEnded()",
+      @ref AsyncSocketIo::AbstractStreamContext::isWebSocketDataRefused() "isWebSocketDataRefused()" and
+      @ref AsyncSocketIo::AbstractStreamContext::getPeerTakenBytes() "getPeerTakenBytes()" to the same class
 
     @subsection asyncsocketio_3_4 AsyncSocketIo 3.4
     - @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "AsyncSocketIoController::waitForNotifier()"

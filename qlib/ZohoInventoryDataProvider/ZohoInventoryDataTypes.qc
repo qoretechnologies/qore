@@ -48,6 +48,8 @@ public class ZohoInventoryDeleteResponseDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventoryDeleteResponse") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -172,6 +174,8 @@ public class ZohoInventoryContactDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventoryContact") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -427,6 +431,8 @@ public class ZohoInventoryContactPersonDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventoryContactPerson") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -701,6 +707,8 @@ public class ZohoInventoryItemDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventoryItem") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -937,6 +945,8 @@ public class ZohoInventoryItemGroupDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventoryItemGroup") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -1121,6 +1131,8 @@ public class ZohoInventoryItemAdjustmentDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventoryItemAdjustment") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -1320,6 +1332,8 @@ public class ZohoInventoryInvoiceDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventoryInvoice") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -1609,6 +1623,8 @@ public class ZohoInventorySalesOrderDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventorySalesOrder") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -1879,6 +1895,8 @@ public class ZohoInventoryPurchaseOrderDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventoryPurchaseOrder") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -2101,6 +2119,8 @@ public class ZohoInventoryPackageDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventoryPackage") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 
@@ -2293,6 +2313,8 @@ public class ZohoInventoryShipmentOrderDataType inherits HashDataType {
 
     constructor() : HashDataType("ZohoInventoryShipmentOrder") {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

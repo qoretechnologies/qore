@@ -125,6 +125,9 @@ public class SalesforceRestTablesDataProvider inherits SalesforceRestDataProvide
         @see getChildProviderEx()
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
+        if (!soql_is_object_name(name)) {
+            return;
+        }
         try {
             hash<auto> v = doRestCommand("GET", "sobjects/"
                 + SalesforceRestObjectDataProvider::getPathSegment(name)).body.objectDescribe;

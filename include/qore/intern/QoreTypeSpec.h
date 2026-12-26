@@ -269,12 +269,12 @@ public:
     DLLLOCAL bool acceptsEnumDecl(const QoreEnumDecl* ed) const;
 
     DLLLOCAL bool isRuntimeBaseType(qore_type_t t) const {
-        return typespec == QTS_TYPE && u.t == t;
+        return typespec == QTS_TYPE && uT() == t;
     }
 
     //! returns the base type of a plain type spec (QTS_TYPE), or -1 for any other spec (see isRuntimeBaseType())
     DLLLOCAL qore_type_t getRuntimeBaseType() const {
-        return typespec == QTS_TYPE ? u.t : static_cast<qore_type_t>(-1);
+        return typespec == QTS_TYPE ? uT() : static_cast<qore_type_t>(-1);
     }
 
     DLLLOCAL const char* getName() const;
@@ -348,6 +348,35 @@ public:
         return nullptr;
     }
 
+    //! returns the type that a list, hash, reference or parameterized class spec names, otherwise nullptr
+    DLLLOCAL const QoreTypeInfo* getNamedType() const {
+        switch (typespec) {
+            case QTS_COMPLEXHASH:
+            case QTS_COMPLEXLIST:
+            case QTS_COMPLEXSOFTLIST:
+            case QTS_COMPLEXHARDREF:
+            case QTS_COMPLEXREF:
+            case QTS_PARAMCLASS:
+                return uTi();
+            default:
+                break;
+        }
+        return nullptr;
+    }
+
+    //! returns true if this spec and \a other name the same type in a container of the same kind
+    /** A soft list accepts a soft list and returns a list, which are compared in the same way
+    */
+    DLLLOCAL bool namesSameType(const QoreTypeSpec& other) const {
+        return getNamedType() == other.getNamedType()
+            && (typespec == other.typespec || (isListSpec() && other.isListSpec()));
+    }
+
+    //! returns true for a list or a soft list with an element type
+    DLLLOCAL bool isListSpec() const {
+        return typespec == QTS_COMPLEXLIST || typespec == QTS_COMPLEXSOFTLIST;
+    }
+
     DLLLOCAL bool isComplex() const {
         return typespec == QTS_HASHDECL
                 || typespec == QTS_COMPLEXHASH
@@ -397,7 +426,7 @@ public:
                 return uTi();
 
             case QTS_TYPE:
-                return getTypeInfoForType(u.t);
+                return getTypeInfoForType(uT());
 
             case QTS_HARDREF:
                 return referenceTypeInfo;
@@ -430,7 +459,7 @@ public:
             case QTS_COMPLEXREF:
                 return referenceTypeInfo;
             case QTS_TYPE:
-                return getTypeInfoForType(u.t);
+                return getTypeInfoForType(uT());
             case QTS_EMPTYLIST:
                 return emptyListTypeInfo;
             case QTS_EMPTYHASH:
@@ -585,6 +614,21 @@ protected:
         const QoreEnumDecl* ed;
     } u;
 
+    //! returns true if the kind of the spec holds a type code; every other kind holds a pointer
+    DLLLOCAL bool holdsTypeCode() const {
+        return typespec == QTS_TYPE || typespec == QTS_EMPTYLIST || typespec == QTS_EMPTYHASH
+            || typespec == QTS_HARDREF;
+    }
+
+    //! returns the type code of a spec that holds one (see holdsTypeCode())
+    /** Read for another kind, it would be a part of the address of a type or a declaration, which can be equal to a
+        type code
+    */
+    DLLLOCAL qore_type_t uT() const {
+        assert(holdsTypeCode());
+        return u.t;
+    }
+
     DLLLOCAL const QoreTypeInfo* uTi() const {
         return __atomic_load_n(&u.ti, __ATOMIC_ACQUIRE);
     }
@@ -730,6 +774,48 @@ struct QoreAcceptSpec {
     DLLLOCAL static qore_type_t getFastType(const QoreTypeSpec& spec);
 };
 typedef std::vector<QoreAcceptSpec> q_accept_vec_t;
+
+//! Returns true if the return specs \a ra and \a rb of two types are equal
+/** A type usually accepts and returns the same types: two types that were found equal in the accept specs are not
+    compared again
+
+    @param ra the return specs of the first type
+    @param rb the return specs of the second type
+    @param aa the accept specs of the first type
+    @param ab the accept specs of the second type, which were found equal to \a aa
+*/
+DLLLOCAL bool return_specs_compare(const q_return_vec_t& ra, const q_return_vec_t& rb, const q_accept_vec_t& aa,
+        const q_accept_vec_t& ab);
+
+//! The results of the matches of two types' specs that name different types, each matched once
+/** The accept specs and the return specs of a type usually name the same types
+*/
+class QoreSpecMatches {
+public:
+    //! Matches \a source against \a target, as QoreTypeSpec::match() does
+    /** @param target the expecting spec; it and \a source must live as long as this object
+        @param source the spec to match
+        @param may_not_match set to true if the match may fail at run time, otherwise to false
+    */
+    DLLLOCAL qore_type_result_e match(const QoreTypeSpec& target, const QoreTypeSpec& source, bool& may_not_match);
+
+private:
+    struct SpecMatch {
+        const QoreTypeSpec* target;
+        const QoreTypeSpec* source;
+        qore_type_result_e result;
+        bool may_not_match;
+    };
+
+    //! the most pairs that need no memory allocation
+    static constexpr size_t InlineSize = 2;
+
+    //! only pairs whose match compares the types that they name; there are none for all other types
+    SpecMatch first[InlineSize];
+    size_t first_size = 0;
+    //! the pairs that are not in \a first
+    std::vector<SpecMatch> more;
+};
 
 template <typename T>
 DLLLOCAL bool typespec_vec_compare(const T& a, const T& b);

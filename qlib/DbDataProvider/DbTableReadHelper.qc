@@ -102,6 +102,106 @@ class DbTableReadHelper {
         return table.getRecordType();
     }
 
+    # SQLite returns storage values even for columns declared as dates and booleans. Only convert
+    # table columns, never an expression that happens to have the same alias.
+    static *hash<string, int> sqliteFields(AbstractTable table, *hash<auto> options) {
+        if (table.getDatasource().getDriverName() != "sqlite3") {
+            return;
+        }
+        hash<string, int> fields;
+        # Read the columns directly. Building a record type here would register fields outside the
+        # tenant build scope when a tenant reads a table lent by the host.
+        foreach AbstractColumn column in (table.describe().iterator()) {
+            if ((column.qore_type == Type::Date || column.qore_type == Type::Boolean)
+                    && (!options.columns || inlist("*", options.columns) || inlist(column.name, options.columns))) {
+                fields{column.name} = column.qore_type == Type::Date ? NT_DATE : NT_BOOLEAN;
+            }
+        }
+        return fields ? fields : NOTHING;
+    }
+
+    static auto sqliteValue(int type, auto value) {
+        if (!exists value || value.typeCode() == NT_NULL || value.typeCode() == type) {
+            return value;
+        }
+        if (type == NT_BOOLEAN) {
+            if (value.typeCode() == NT_INT) {
+                return value != 0;
+            }
+            if (value.typeCode() == NT_STRING && value =~ /^(true|false|1|0)\z/i) {
+                return value == "1" || value.lwr() == "true";
+            }
+        } else if (value.typeCode() == NT_STRING
+                && value =~ /^\d{4}-\d\d-\d\d(?:[T ](?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?\z/) {
+            # Reject a calendar date normalized to another day by the date parser.
+            *date d;
+            try {
+                # SQLite interprets dates without a zone as UTC, regardless of the reader's time zone.
+                if (value.size() == 10) {
+                    d = date(value + "T00:00:00Z");
+                } else {
+                    d = date(value =~ /(?:Z|[+-]\d\d:?\d\d)\z/ ? value : value + "Z");
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                return value;
+            }
+            if (d.format("YYYY-MM-DD") == value.substr(0, 10)) {
+                return d;
+            }
+        }
+        # SQLite allows any storage class in these columns. A read must not lose the original value.
+        return value;
+    }
+
+    # Generic arithmetic can turn a null date plus a duration into a duration. Check the operands
+    # at the comparison, inside any surrounding OR or NOT. Functions such as coalesce handle null
+    # themselves, so do not look through them.
+    # Remove this guard when the missing-value comparison series lands (Refs #10184).
+    static auto sqlitePredicate(auto arg, hash<string, int> fields) {
+        if (!(arg instanceof hash<DataProviderExpression>)) {
+            return arg;
+        }
+        string op = OperatorAliasMap{arg.exp} ?? arg.exp;
+        if (op == DP_OP_AND || op == DP_OP_OR || op == DP_SEARCH_OP_NOT) {
+            arg.args = map DbTableReadHelper::sqlitePredicate($1, fields), arg.args;
+        } else if (NumberCompareOps{op}) {
+            # NULL plus a nonzero duration can give that duration. Equality to null also succeeds
+            # when any required operand is missing. Inequality still needs every operand.
+            bool eq_null = op == DP_SEARCH_OP_EQ && (!exists arg.args[0] || !exists arg.args[1]
+                || arg.args[0].typeCode() == NT_NULL || arg.args[1].typeCode() == NT_NULL);
+            list<auto!> pending = arg.args;
+            list<auto!> tests = ();
+            while (pending) {
+                auto value = pop pending;
+                if (value instanceof hash<DataProviderFieldReference> && exists fields{value.field}) {
+                    push tests, <DataProviderExpression>{"exp": eq_null ? DP_OP_IS_NULL : DP_OP_IS_NOT_NULL,
+                        "args": (value,)};
+                } else if (value instanceof hash<DataProviderExpression>
+                        && (value.exp == DP_OP_PLUS || value.exp == DP_OP_MINUS)) {
+                    pending += value.args;
+                }
+            }
+            if (tests) {
+                push tests, arg;
+                return <DataProviderExpression>{"exp": eq_null ? DP_OP_OR : DP_OP_AND, "args": tests};
+            }
+        }
+        return arg;
+    }
+
+    static *hash<string, list<auto>> sqliteColumns(hash<string, list<auto>> block, *hash<string, int> fields) {
+        # An empty hash would be counted as one row with no fields by the shape detector.
+        if (!block) {
+            return;
+        }
+        foreach string field in (keys fields) {
+            if (block{field}) {
+                block{field} = map sqliteValue(fields{field}, $1), block{field};
+            }
+        }
+        return block;
+    }
+
     #! Returns a statement for a select on the given table, releasing any implicit transaction if it fails
     /** @param table the table
         @param select_options the select options, including any \c where clause
@@ -352,51 +452,178 @@ class DbTableReadHelper {
     }
 
     #! Rejects empty or blank string values for non-text fields in the SqlUtil where clause of an update or delete
-    /** The conditions of @ref SqlUtil::wop_or() "wop_or()" operators are checked too, at any level.  Keys that name no
-        field, and the arguments of other operators, are not checked here
+    /** The where clause is walked as SqlUtil walks it when it makes the SQL: the conditions of
+        @ref SqlUtil::wop_or() "wop_or()" operators are checked at any level, also in an
+        @ref SqlUtil::op_not() "op_not()" or @ref SqlUtil::op_trunc_date() "op_trunc_date()" operator, each with its own
+        field, and so are the values of comparison operators (see
+        AbstractDataProvider::checkMutationConditionValue()).  Keys that name no field, and the arguments of other
+        operators, are not checked here
 
         @param rec the record type of the relation
         @param where_cond the SqlUtil where clause
+        @param table the table of the relation; if given, the where clauses of the subqueries of
+        @ref SqlUtil::op_in_select() "op_in_select()" operators are checked with the columns of their own tables
 
         @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
     */
-    static checkSqlUtilMutationWhere(*hash<string, AbstractDataField> rec, hash<auto> where_cond) {
+    static checkSqlUtilMutationWhere(*hash<string, AbstractDataField> rec, hash<auto> where_cond,
+            *AbstractTable table) {
         foreach hash<auto> i in (where_cond.pairIterator()) {
-            if (i.value.typeCode() == NT_HASH) {
-                if (DbTableReadHelper::isOrOperator(i.value)) {
-                    foreach auto cond in (i.value.arg) {
-                        if (cond.typeCode() == NT_HASH) {
-                            DbTableReadHelper::checkSqlUtilMutationWhere(rec, cond);
-                        }
-                    }
-                }
-                continue;
-            }
             # remove any disposable unique prefix, as SqlUtil does
             string name = i.key;
             name =~ s/^[0-9]+://;
-            if (*AbstractDataField field = rec{name}) {
-                AbstractDataProvider::checkMutationConditionValue(name, field, i.value);
+            DbTableReadHelper::checkSqlUtilMutationValue(rec, name, i.value, table);
+        }
+    }
+
+    #! Checks a value of a SqlUtil where clause
+    private static checkSqlUtilMutationValue(*hash<string, AbstractDataField> rec, string name, auto value,
+            *AbstractTable table) {
+        if (DbTableReadHelper::isOrOperator(value)) {
+            # the conditions name their own fields; the field that the operator is given for is not compared
+            map DbTableReadHelper::checkSqlUtilMutationWhere(rec, $1, table), value.arg, $1.typeCode() == NT_HASH;
+            return;
+        }
+        if (value.typeCode() == NT_HASH && value.hasKey("cop")) {
+            # cop_value() is compared as its argument; the results of other column operators are not checked
+            if (value.cop != COP_VALUE) {
+                return;
+            }
+            value = value.arg;
+        }
+        if (value.typeCode() == NT_HASH && value.hasKey("op") && value.hasKey("arg")) {
+            switch (value.op) {
+                case OP_NOT:
+                    DbTableReadHelper::checkSqlUtilMutationValue(rec, name, value.arg, table);
+                    return;
+
+                case OP_TRUNC_DATE:
+                    if (value.arg.typeCode() == NT_HASH && value.arg.hasKey("arg")) {
+                        DbTableReadHelper::checkSqlUtilMutationValue(rec, name, value.arg."arg", table);
+                    }
+                    return;
+
+                case OP_IN_SELECT:
+                    if (table) {
+                        DbTableReadHelper::checkSqlUtilSubquery(table, value.arg);
+                    }
+                    return;
             }
         }
+        if (*AbstractDataField field = rec{name}) {
+            AbstractDataProvider::checkMutationConditionValue(name, field, value);
+        }
+    }
+
+    #! Checks the where clause of a subquery with the columns of the subquery's table
+    private static checkSqlUtilSubquery(AbstractTable table, auto arg) {
+        # anything else is an error when the SQL is made
+        if (arg.typeCode() != NT_HASH || !arg.hasKey("table") || !arg.hasKey("select_hash")
+            || arg.select_hash.typeCode() != NT_HASH || !arg.select_hash.hasKey("where")) {
+            return;
+        }
+        auto where_cond = arg.select_hash.where;
+        # the table is only looked up if it is needed
+        if (!DbTableReadHelper::hasBlankText(where_cond)) {
+            return;
+        }
+        AbstractTable subtable;
+        if (arg.table.typeCode() == NT_STRING) {
+            subtable = table.getSubtableFromString(arg.table);
+        } else {
+            subtable = table.getSubtableFromObject(arg.table instanceof Table
+                ? cast<Table>(arg.table).getTable()
+                : arg.table);
+        }
+        *hash<string, AbstractDataField> rec = subtable.getRecordType();
+        if (where_cond instanceof hash<DataProviderExpression>) {
+            DbTableReadHelper::checkMutationExpression(rec, where_cond, subtable);
+            return;
+        }
+        # a list has the alternatives of an "or"
+        softlist<auto> conds = where_cond;
+        map DbTableReadHelper::checkSqlUtilMutationWhere(rec, $1, subtable), conds, $1.typeCode() == NT_HASH;
+    }
+
+    #! Checks the expression of an update or delete and the where clauses of its "in_select" operators
+    /** @param rec the record type of the relation
+        @param exp the condition
+        @param table the table of the relation
+
+        @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
+    */
+    static checkMutationExpression(hash<string, AbstractDataField> rec, hash<DataProviderExpression> exp,
+            AbstractTable table) {
+        AbstractDataProvider::checkMutationExpressionValues(rec, exp, sub (hash<DataProviderExpression> nested) {
+            if (nested.exp == OP_IN_SELECT) {
+                DbTableReadHelper::checkSqlUtilSubquery(table, {
+                    "table": nested.args[1],
+                    "select_hash": nested.args[2],
+                });
+            }
+        });
+    }
+
+    #! Returns @ref True if the value is or contains an empty or blank text
+    private static bool hasBlankText(auto value) {
+        switch (value.typeCode()) {
+            case NT_STRING:
+                return !trim(value).val();
+            case NT_LIST:
+            case NT_HASH:
+                foreach auto i in (value.typeCode() == NT_LIST ? value : value.values()) {
+                    if (DbTableReadHelper::hasBlankText(i)) {
+                        return True;
+                    }
+                }
+        }
+        return False;
     }
 
     #! Returns an iterator for zero or more records of the relation matching the search options
     static AbstractDataProviderRecordIterator<hash<auto>> getReadIterator(AbstractTable table,
             *hash<auto> where_cond, *hash<auto> search_options) {
-        return DbTableReadHelper::getReadIteratorFromSplit(table,
-            DbTableReadHelper::getReadExpressionSplit(table, where_cond, search_options), search_options);
+        hash<auto> split = DbTableReadHelper::getReadExpressionSplit(table, where_cond, search_options);
+        try {
+            return DbTableReadHelper::getReadIteratorFromSplit(table, split, search_options);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SUBSTR-BIND-LIMIT" || !search_options.allow_client_side_filter || !split.pushdown) {
+                rethrow;
+            }
+        }
+        return DbTableReadHelper::getSubstringFallback(table, where_cond, search_options);
     }
 
     #! Returns a bulk record interface for zero or more records of the relation matching the search options
     static AbstractDataProviderBulkRecordInterface getBulkReadInterface(AbstractTable table, int block_size,
             *hash<auto> where_cond, *hash<auto> search_options) {
         hash<auto> split = DbTableReadHelper::getReadExpressionSplit(table, where_cond, search_options);
-        if (!exists split.client) {
-            return new DbTableBulkRecordInterface(block_size, table, split.pushdown,
-                search_options - "allow_client_side_filter");
+        try {
+            if (!exists split.client) {
+                return new DbTableBulkRecordInterface(block_size, table, split.pushdown,
+                    search_options - "allow_client_side_filter");
+            }
+            return DbTableReadHelper::getReadIteratorFromSplit(table, split, search_options).getBulkApi(block_size);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "SUBSTR-BIND-LIMIT" || !search_options.allow_client_side_filter || !split.pushdown) {
+                rethrow;
+            }
         }
-        return DbTableReadHelper::getReadIteratorFromSplit(table, split, search_options).getBulkApi(block_size);
+        return DbTableReadHelper::getSubstringFallback(table, where_cond, search_options).getBulkApi(block_size);
+    }
+
+    private static AbstractDataProviderRecordIterator<hash<auto>> getSubstringFallback(AbstractTable table,
+            hash<auto> where_cond, *hash<auto> search_options) {
+        # If another operator is SQL-only, preserve the reason the database cannot run this query.
+        try {
+            return DbTableReadHelper::getReadIteratorFromSplit(table, {"client": where_cond}, search_options);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "DATA-PROVIDER-EXPRESSION-ERROR") {
+                throw "SUBSTR-BIND-LIMIT", "SQL for substr() exceeds the limit of 1000 bind arguments and "
+                    "the condition cannot be evaluated on the client", ex;
+            }
+            rethrow;
+        }
     }
 
     #! Returns a single record of the relation matching the search options
@@ -464,8 +691,13 @@ class DbTableReadHelper {
         # Paging, projections, and result-count constraints must apply after the residual predicate. Query all
         # columns so the client expression has every field it may reference.
         hash<auto> native_options = public_options - ("columns", "limit", "offset", "requires_result", "max_records");
-        DbTableRecordIterator native_iter(table, split.pushdown, native_options);
-        return new DefaultRecordIterator<hash<auto>>(native_iter, split.client, public_options,
+        # For SQLite the table iterator evaluates the predicate on a copy before paging or projection.
+        bool sqlite = table.getDatasource().getDriverName() == "sqlite3";
+        DbTableRecordIterator native_iter(table, split.pushdown, native_options, sqlite ? split.client : NOTHING);
+        if (public_options.columns == ("*",)) {
+            remove public_options.columns;
+        }
+        return new DefaultRecordIterator<hash<auto>>(native_iter, sqlite ? NOTHING : split.client, public_options,
             DbTableReadHelper::getSearchRecordType(table, public_options), NOTHING, NOTHING);
     }
 

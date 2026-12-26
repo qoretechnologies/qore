@@ -37,6 +37,7 @@
 #include <memory>
 #include "qore/intern/QC_SSLPrivateKey.h"
 #include <openssl/x509v3.h>
+#include <openssl/pem.h>
 #include <set>
 #include <arpa/inet.h>
 #include <ctime>
@@ -84,16 +85,25 @@ QoreSSLCertificate::QoreSSLCertificate(const QoreString* str, ExceptionSink* xsi
     }
 
     QoreOpenSSLErrorScope err_scope;
-    QoreMemBIO mbio(str);
+    QoreMemBIO mbio(*tstr);
     PEM_read_bio_X509(mbio.getBIO(), &priv->cert, 0, 0);
     if (!priv->cert) {
         xsink->raiseException("SSLCERTIFICATE-CONSTRUCTOR-ERROR", "error parsing certificate PEM string");
+        return;
     }
-    while (!mbio.eof()) {
+    while (true) {
         X509* cert = PEM_read_bio_X509(mbio.getBIO(), nullptr, 0, 0);
         if (cert) {
             priv->addCert(cert);
+            continue;
         }
+        // the end of the text is reported as an error as well: there is no other block
+        unsigned long err = ERR_peek_last_error();
+        if (ERR_GET_LIB(err) != ERR_LIB_PEM || ERR_GET_REASON(err) != PEM_R_NO_START_LINE) {
+            xsink->raiseException("SSLCERTIFICATE-CONSTRUCTOR-ERROR",
+                "error parsing the PEM string after certificate %zu", priv->chain.size() + 1);
+        }
+        return;
     }
 }
 

@@ -1035,9 +1035,13 @@ SandboxManager::copy() {
     its threads against the limit of each of them.  The thread that calls into the sandbox and the threads of the async I/O controller are not counted.
 
     Starting a thread at the limit raises \c THREAD-CREATION-FAILURE in the code that starts it.  A thread stops
-    counting when its work ends and, for a thread that Qore joins later, when it has been joined, so that the
-    operating system threads of a sandbox, not only its running ones, stay within the limit.  Lowering the limit does
-    not affect threads already running.
+    counting when it ends, after its data has been released and before its \c "FINISHED" event is published (see
+    @ref Qore::Program::waitForThreads() "Program::waitForThreads()"), and, for a thread that Qore joins later, when it
+    has been joined, so that the operating system threads of a sandbox, not only its running ones, stay within the
+    limit.  Lowering the limit does not affect threads already running.
+
+    @note An ending thread still counts while the destructors of its values run: such a destructor must not wait for
+    a task or a thread that needs the slot of its own thread to start
 
     @param max_threads the maximum number of threads; 0 or a negative value means no limit, which is the default
 
@@ -1153,6 +1157,10 @@ nothing SandboxManager::setIsolationDomain(string domain) [flags=NAMED_ARGS] {
     sandbox cannot catch it and continue, and @ref Qore::clear_thread_cancel() "clear_thread_cancel()" does not clear
     it.  Other calls into the same sandbox are not affected.  Changing the limit affects calls that start afterwards.
 
+    The deletion of a @ref Qore::Program "Program" that the sandbox governs is one call (see
+    @ref sandbox_program_deletion_limit): all of the sandbox's code that the release of the Program's values runs
+    shares one deadline.
+
     See @ref sandbox_resource_limits for the limitations.
 
     @par Example:
@@ -1203,8 +1211,9 @@ int SandboxManager::getWallTimeLimit() {
     I/O operations that run for it.  Time spent waiting (sleeping, blocked on a lock, a queue or I/O) does not count.
 
     When the CPU time is used up, the threads of the call raise a \c SANDBOX-TIMEOUT exception naming the CPU time
-    limit at their next cancellation point, as with the wall time limit.  See @ref sandbox_cpu_limit for how it is
-    measured and the platforms where it is enforced.
+    limit at their next cancellation point, as with the wall time limit.  The deletion of a
+    @ref Qore::Program "Program" that the sandbox governs is one call (see @ref sandbox_program_deletion_limit).  See
+    @ref sandbox_cpu_limit for how it is measured and the platforms where it is enforced.
 
     @par Example:
     @code{.py}
@@ -2446,8 +2455,9 @@ hash<NetworkSecurityConfigInfo> SandboxManager::getNetworkConfiguration() {
     help; the method calls a capability from createSystemPolicyCall() instead, as shown there
 
     @param call the code to call with the barrier established
-    @param call_args optional arguments to @p call; if they come from sandboxed code, the parameters of
-    @p call should have no type or simple types (see @ref sandbox_hashdecl_initializers)
+    @param call_args optional arguments to @p call; they are converted to the types of the parameters of @p call before
+    the barrier is established, under the policy of the sandboxed code that this call is made for (see
+    @ref sandbox_hashdecl_initializers); default values of the parameters are evaluated inside the barrier
 
     @return the return value of @p call
 
@@ -2475,15 +2485,7 @@ auto rv = SandboxManager::callWithSystemPolicy(read_credential);
 */
 static auto SandboxManager::callWithSystemPolicy(code call, *softlist<auto> call_args)
         [dom=UNCONTROLLED_API] {
-    QoreSandboxPolicyBarrierHelper barrier;
-    if (!barrier) {
-        xsink->raiseException("SANDBOX-BARRIER-ERROR",
-            "cannot establish a sandbox policy barrier: no thread data");
-        return QoreValue();
-    }
-    ReferenceHolder<QoreListNode> arglist(call_args ? call_args->listRefSelf() : nullptr,
-        xsink);
-    return call->invoke(*arglist, xsink);
+    return qore_call_with_system_policy(call, call_args, xsink);
 }
 
 //! Calls the given code with its file-system access confined to a directory
@@ -2706,11 +2708,10 @@ static bool SandboxManager::isFilesystemAccessAllowed(string path, int access_mo
     @note The argument expressions of a call to the returned capability are evaluated by the caller, under the caller's
     own sandbox, before the capability runs; the caller's local variables, including those captured by its closures,
     can be passed to it
-    @note Declare the parameters of @p call without a type or with simple types, validate the arguments, and convert
-    them to types that contain a @ref hashdecl "hashdecl" after that (see @ref sandbox_hashdecl_initializers): the
-    conversion of the arguments to the types of the parameters is at present a part of the capability, not of the
-    evaluation by the caller, and is made before the first statement of @p call
-    (<a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>)
+    @note The arguments are also converted to the types of the parameters of @p call under the caller's own sandbox,
+    before the capability runs, including the member initializers of a @ref hashdecl "hashdecl" that the conversion
+    runs (see @ref sandbox_hashdecl_initializers).  The default values of the parameters are a part of the fixed
+    operation: they are evaluated with the system policy when the caller leaves out the argument
     @note This is the mechanism for a method that a sandboxed Program's subclass inherits from a trusted class. An
     object that a sandboxed Program creates carries its sandbox (its provenance), so every method of the object runs
     under it, including one inherited from a trusted class and called by trusted code with no sandbox on its stack:
@@ -2856,10 +2857,13 @@ static code SandboxManager::createSystemPolicyCall(code call, int domains) [dom=
       become code, or the caller's code would run without its sandbox: no source to parse or expression to evaluate,
       no module name or path to load, no include, no parse define, no class, function or method name resolved at run
       time, and no callback or object of the caller stored in what it builds
-    - declare the parameters of the callback without a type or with simple types, validate the arguments, and convert
-      them to types that contain a @ref hashdecl "hashdecl" after that: the conversion to the types of the parameters
-      is at present a part of the build (see @ref sandbox_hashdecl_initializers;
-      <a href="https://github.com/qoretechnologies/qore/issues/9731">issue 9731</a>)
+    - the arguments are evaluated and converted to the types of the parameters by the caller, under its own sandbox,
+      before the build starts (see @ref sandbox_hashdecl_initializers); an argument that the build keeps stays
+      charged to the memory limit of the caller's sandbox until it is released.  The default values of the parameters
+      are a part of the build: they are evaluated in it when the caller leaves out the argument
+    - an object that a member initializer creates in this conversion belongs to the caller: it stays under the sandbox
+      of the caller, also when the build keeps it and the host uses it later, so its methods can raise a sandbox
+      exception then.  The build creates the objects that it keeps itself, from validated arguments of simple types
     - a build that fails (an exception, a caller's time budget that expires) must not leave partial state that later
       callers use: build into local variables and publish the result only when it is complete
     - unlike createSystemPolicyCall(), which masks only the policy of the caller for a fixed operation, this capability
@@ -2924,7 +2928,9 @@ static code SandboxManager::createTrustedBuildCall(code call) [dom=UNCONTROLLED_
       call of the capability as well, whoever calls it, and in any thread.  Use this for work that shared code goes on
       with later for a caller, such as another attempt to connect
     - Only the filesystem and network rules are kept: the caller's other restrictions, such as the one on raw
-      datasources, do not apply in the build
+      datasources, do not apply in the build.  This includes the rule for the secrets of the host:
+      callerMayReceiveHostSecrets() answers for the code that created the capability, so a build that must not use the
+      host's credentials for its caller asks before the build
 
     @param call a plain callback; see createTrustedBuildCall(code)
     @param caller_policy if @ref True, the filesystem and network policy of the caller applies in the build; if
@@ -4589,6 +4595,84 @@ static nothing SandboxManager::checkObjectOwnedByCaller(object obj, string what)
         return QoreValue();
     }
     qore_check_caller_owns_object(*obj, str->c_str(), xsink);
+}
+
+//! Lets only the owner of an object store code or objects in its public members
+/** A class whose objects trusted code lends to sandboxed code calls this method in its constructor and in
+    \c deserializeMembers(), if it has one; a copy of the object keeps the rule.  The rule applies from the end of the
+    construction, the copy or the deserialization that calls the method, and cannot be taken back; a call at any other
+    time gives the rule only to the copies that are made of the object afterwards.
+
+    From then on, code that is sandboxed, or that acts for sandboxed code, and whose sandbox did not create the object
+    (see isObjectOwnedByCaller()) can change the public members of the object only with data: a change after which a
+    member would hold code, a reference or an object that it did not hold before, also in a list or a hash or as a weak
+    reference, raises an exception, and the member keeps its value.  Data can be stored and members can be removed as
+    before, and what a member holds already can be stored in it again; an object that is moved with two statements (a
+    removal and a store, also in the same list) is new for the second one, which is refused.  Objects that every
+    %Program has already, such as @ref Qore::stdout "stdout", can be stored.  The rule applies also to a copy of the
+    object that such code makes, as the copy has the state of the object that was lent.  Other members are not affected:
+    only the code of the class can change them.
+
+    A list or a hash that a public member holds is changed only through the member.  Whoever stores a value in the
+    object, a list or a hash in it that a weak reference designates is stored as a copy, and a weak reference in it to a
+    list or a hash is stored as a copy of that list or hash; a value whose weak references lead back to it cannot be
+    stored (\c SANDBOX-REGISTRATION-ERROR).  A change through a weak reference that was taken from the object raises
+    \c SANDBOX-REGISTRATION-ERROR for any code that a sandbox governs, also the owner.  If another thread changes a list
+    or a hash of the value through a weak reference while the storing thread makes such a change itself, the store can
+    raise \c LOCK-ERROR; it can then be made again.
+
+    The values that the constructor stores in the members are not copied, except a value that holds a weak reference
+    inside a list or a hash, which is stored as described above.  A weak reference that is itself the value of a member
+    (\c "view := self.opts") stays valid, but a list or a hash that holds a weak reference to itself
+    (\c "opts.up := self.opts") makes the construction fail with \c SANDBOX-REGISTRATION-ERROR, and the object is
+    deleted also if the constructor gave it to other code. If a constructor stores a value that its caller gave, code
+    that a sandbox governs cannot change a list or a hash in it through a weak reference that existed when the
+    construction ended any more, not even with data; a copy of the argument alone does not avoid this, as the lists
+    and hashes nested in it are the same ones.
+
+    A list or a hash that a weak assignment (@ref weak_assignment_operator "operator :=") puts in a member is not held
+    by the object and stays under the control of the code that holds it.  Only code that the rule does not apply to can
+    make such an assignment, and must not make it with data of other code.  Values that a binary module holds outside
+    the object are covered when they are stored after the call of this method.
+
+    A change by code that the rule applies to checks the whole new value of the member, so that adding many elements one
+    by one to a large list costs more than storing the list once.
+
+    @par Example:
+    @code{.py}
+class Channel {
+    public {
+        # the host stores a code value here, which every user of the channel then runs
+        *code on_message;
+        hash<auto> opts = {};
+    }
+
+    constructor() {
+        SandboxManager::restrictBorrowedMemberChanges(self);
+    }
+}
+    @endcode
+
+    @param obj the object
+
+    @throw SANDBOX-OBJECT-ACCESS-ERROR the caller runs in no class of the object and did not create it
+
+    @see
+    - checkObjectOwnedByCaller()
+    - @ref sandbox_host_wide_objects "Host-Wide Objects"
+
+    @since %Qore 3.0
+*/
+static nothing SandboxManager::restrictBorrowedMemberChanges(object obj) {
+    qore_object_private* opriv = qore_object_private::get(*const_cast<QoreObject*>(obj));
+    // the code of the object's own classes decides it, also for an object that it makes for its caller
+    const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
+        : runtime_get_class();
+    if ((!cls || !qore_class_private::runtimeCheckPrivateClassAccess(*obj->getClass(), cls))
+        && qore_check_caller_owns_object(*obj, "restrict the member changes of", xsink)) {
+        return QoreValue();
+    }
+    opriv->setLentMembers();
 }
 
 //! Returns @ref True if what the current thread's code creates may be shared by every %Program of the process

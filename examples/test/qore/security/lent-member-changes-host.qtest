@@ -1,0 +1,251 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs in a host that has an execution mode of its own or is compiled by qcc
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Host code that a borrower calls acts for the borrower: it cannot store the borrower's code or objects in the public
+# members of an object that SandboxManager::restrictBorrowedMemberChanges() marks and that the borrower does not own
+# (qore#9701).  The object has no other mark, so each form that is refused here shows that its code looks at the gate of
+# the object for this rule alone: in the AST and IR interpreters, in JIT code and in code that qcc compiled.
+# Data of the borrower that the host stores by itself is not reachable for a weak reference that the borrower kept.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%include LentMemberForms.qc
+
+%exec-class LentMemberChangesHostTest
+
+#! the host: FORMS is replaced by a function for each form
+const HostSource = "#!/usr/bin/env qore
+%modern
+%no-child-restrictions
+%allow-weak-references
+%allow-opaque-references
+
+public class Lent {
+    public {
+        auto a = {\"k\": {\"n\": 1, \"t\": \"x\"}, \"l\": (1, \"2\")};
+        hash<auto> h = {\"x\": 1, \"sub\": {\"y\": 1, \"t\": \"x\"}};
+        list<auto> l = (3, \"1\", 2);
+        auto o;
+        int i = 5;
+        string s = \"abc\";
+    }
+
+    constructor(bool restrict, *hash<auto> v) {
+        if (restrict) {
+            SandboxManager::restrictBorrowedMemberChanges(self);
+        }
+        if (v) {
+            h = v;
+            a = (1, {\"in\": v, \"n\": 1});
+        }
+    }
+
+    setPublic(auto v) {
+        a = v;
+    }
+}
+
+const TenantSource = \"%modern
+our int n_runs;
+sub planted() { ++n_runs; }
+sub init() { n_runs = 0; }
+auto sub value(string kind) {
+    switch (kind) {
+        case 'closure': return sub () { ++n_runs; };
+        case 'reference': return \\\\planted();
+        case 'object': return new Mutex();
+        case 'nested': return {'q': (1, {'r': sub () { ++n_runs; }})};
+    }
+    return NOTHING;
+}
+string sub call(code f, object o, string kind) {
+    try { f(o, value(kind)); } catch (hash<ExceptionInfo> ex) { return ex.err; }
+    return 'done';
+}
+our auto data;
+our auto top;
+our auto nested;
+our auto entries;
+auto sub weakData() {
+    data = {'sub': {'y': 1, 't': 'x'}, 'l': (1, 'x'), 'n': 1};
+    top := data;
+    nested := data.sub;
+    entries := data.l;
+    return data;
+}
+# each write by itself: a list or a hash that a constructor stored refuses it
+sub attempt(code write) {
+    try { write(); } catch () {}
+}
+sub plant() {
+    attempt(sub () { top.evil = sub () { ++n_runs; }; });
+    attempt(sub () { nested.y = sub () { ++n_runs; }; });
+    attempt(sub () { push entries, sub () { ++n_runs; }; });
+}
+our auto held;
+our auto held_part;
+our auto held_list;
+auto sub holderData() {
+    held = {'t': 'x', 'n': 1, 'in': {'y': 1, 't': 'x'}};
+    held_part = {'t': 'x', 'n': 1};
+    held_list = (1, 'x');
+    hash<auto> rv = {'n': 1, 't': 'x', 'l': ({'n': 1, 't': 'x'}, 1)};
+    rv.view := held;
+    rv.list := held_list;
+    held.part := held_part;
+    rv.l[0].view := held;
+    return rv;
+}
+sub plantHeld() {
+    attempt(sub () { held.evil = sub () { ++n_runs; }; });
+    attempt(sub () { held.in.y = sub () { ++n_runs; }; });
+    attempt(sub () { held_part.evil = sub () { ++n_runs; }; });
+    attempt(sub () { push held_list, sub () { ++n_runs; }; });
+}
+\";
+
+sub set_ref(reference<auto> r, auto v) { r = v; }
+
+string sub snap(object o) {
+    return sprintf(\"%y\", map {$1: o{$1}}, keys o);
+}
+
+FORMS
+
+Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
+p.setSandboxManager(new SandboxManager());
+p.parse(TenantSource, \"tenant\");
+p.callFunction(\"init\");
+int ok = 0;
+foreach hash<auto> i in (Forms.pairIterator()) {
+    foreach string kind in ((\"closure\", \"reference\", \"object\", \"nested\")) {
+        for (int n = 0; n < 5; ++n) {
+            Lent lent(True);
+            string before = snap(lent);
+            string rc = p.callFunction(\"call\", i.value, lent, kind);
+            if (rc != \"SANDBOX-OBJECT-ACCESS-ERROR\" || snap(lent) != before) {
+                printf(\"stored: %s: %s: call %d: %s\\n\", i.key, kind, n, rc);
+                continue;
+            }
+            # control: an object without the rule
+            Lent plain(False);
+            rc = p.callFunction(\"call\", i.value, plain, kind);
+            if (rc != \"done\" || snap(plain) == before) {
+                printf(\"not stored: %s: %s: call %d: %s\\n\", i.key, kind, n, rc);
+                continue;
+            }
+            # the host itself
+            i.value(lent, 1.5);
+            ++ok;
+        }
+    }
+}
+printf(\"%d of %d forms\\n\", ok / 20, Forms.size());
+
+# data of the borrower that the host stores by itself: the borrower keeps weak references to its lists and hashes, or
+# the data holds weak references to variables of the borrower
+sub weakStore(string name, code make) {
+    foreach list<string> f in (((\"weakData\", \"plant\"), (\"holderData\", \"plantHeld\"))) {
+        foreach bool restrict in ((True, False)) {
+            for (int n = 0; n < 3; ++n) {
+                object obj = make(restrict, p.callFunction(f[0]));
+                string before = snap(obj);
+                p.callFunction(f[1]);
+                if ((snap(obj) == before) != restrict) {
+                    printf(\"weak references: %s: %s: rule %y: call %d: %s\\n\", name, f[0], restrict, n, snap(obj));
+                    continue;
+                }
+                ++ok;
+            }
+        }
+    }
+}
+ok = 0;
+foreach hash<auto> i in (Forms.pairIterator()) {
+    weakStore(i.key, object sub (bool restrict, auto v) {
+        Lent obj(restrict);
+        i.value(obj, v);
+        return obj;
+    });
+}
+weakStore(\"constructor\", object sub (bool restrict, auto v) { return new Lent(restrict, v); });
+weakStore(\"copy\", object sub (bool restrict, auto v) {
+    Lent obj(restrict, v);
+    return obj.copy();
+});
+printf(\"%d of %d forms with weak references\\n\", ok / 12, Forms.size() + 2);
+";
+
+class LentMemberChangesHostTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string libqore_dir;
+        *string qcc_bin;
+        TmpDir tmp("qore-lent-member-changes-");
+        string src;
+        string expected;
+    }
+
+    constructor() : QUnit::Test("lent-member-changes-host", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qcc_bin = TestInterpreter::qcc_compiler();
+        src = tmp.path + DirSep + "host.q";
+        # each form as host code, and as host code whose object has a declared type
+        list<string> funcs();
+        list<string> table();
+        foreach string op in (StoreOps) {
+            int num = $#;
+            string body = regex_subst(op, "\\bV\\b", "v", RE_Global);
+            foreach string type in (("object", "Lent")) {
+                string name = sprintf("f%d_%s", num, type.lwr());
+                push funcs, sprintf("sub %s(%s o, auto v) { %s; }", name, type, body);
+                push table, sprintf("    %y: \\%s(),", op + " (" + type + ")", name);
+            }
+        }
+        string forms = funcs.join("\n") + "\nhash<string, code> Forms = {\n" + table.join("\n") + "\n};\n";
+        File f();
+        f.open2(src, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(replace(HostSource, "FORMS\n", forms));
+        f.close();
+        int count = StoreOps.size() * 2;
+        expected = sprintf("%d of %d forms\n%d of %d forms with weak references\n", count, count, count + 2, count + 2);
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("host in " + mode, \modeTest(), mode);
+        }
+        addTestCase("host compiled by qcc -O0", \qccTest(), "-O0");
+        addTestCase("host compiled by qcc -O3", \qccTest(), "-O3");
+        set_return_value(main());
+    }
+
+    modeTest(string mode) {
+        assertEq(expected, ExecModeHarness::run_stdout(sprintf("%s --exec-mode=%s --enable-debug %s", qore_bin, mode,
+            src)));
+    }
+
+    qccTest(string opt) {
+        if (!qcc_bin) {
+            testSkip(sprintf("the in-tree qcc executable is not available in %y; set QCC to test compiled code",
+                libqore_dir));
+        }
+        string env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s", libqore_dir,
+            libqore_dir, libqore_dir, ENV.QORE_MODULE_DIR ?? "");
+        string exe = tmp.path + DirSep + "host" + opt;
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -o %s %s", env,
+            qcc_bin, opt, exe, src));
+        assertTrue(is_file(exe), r.out + r.stderr);
+        r = ExecModeHarness::run_command(env + " " + exe);
+        assertEq((expected, 0), (r.out, r.rc), r.stderr);
+    }
+}

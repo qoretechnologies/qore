@@ -1,0 +1,22 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Qore module definition
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# a constant whose initializer raises an exception; loaded by constant-init-module.q
+
+%modern
+
+module ConstantInitFails {
+    version = "1.0";
+    desc = "a constant whose initializer raises an exception";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+int sub cif_fail() {
+    throw "CONSTANT-INIT-FAILS", "initializer failed";
+}
+
+public const CifValue = cif_fail();

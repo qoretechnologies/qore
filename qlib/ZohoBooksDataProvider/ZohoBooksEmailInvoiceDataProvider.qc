@@ -84,7 +84,7 @@ public class ZohoBooksEmailInvoiceDataProvider inherits ZohoBooksDataProviderBas
         });
 
         #! Response type
-        const ResponseType = new HashDataType("EmailInvoiceResponse").addQoreFields({
+        const ResponseType = new ZohoBooksReplyDataType("EmailInvoiceResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

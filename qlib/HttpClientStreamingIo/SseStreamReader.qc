@@ -270,6 +270,119 @@ public class SseStreamReader {
         return NOTHING;
     }
 
+    #! Waits for the response of the request and returns its HTTP status code
+    /** An error response has no events, so a caller of @ref readEvent() cannot tell it from a stream that ended: check
+        the status with this method before reading events.  Data received with the response are kept for
+        @ref readEvent().
+
+        @param timeout_ms timeout for the response; blocks indefinitely if not specified
+
+        @return the status code, or @ref nothing on timeout or if the stream ended without a response (see
+        @ref isDone())
+
+        @throw SSE-STREAM-ERROR the stream reported an error
+
+        @par Example:
+        @code{.py}
+*int status = reader.waitForResponse(30s);
+if (exists status && status != 200) {
+    throw "MY-ERROR", sprintf("the server answered with HTTP status %d", status);
+}
+        @endcode
+
+        @since %HttpClientStreamingIo 1.6
+    */
+    *int waitForResponse(*timeout timeout_ms) {
+        *int status = stream.getResponse().status_code;
+        if (exists status || done) {
+            return status;
+        }
+        auto data;
+        try {
+            data = stream.readData(timeout_ms);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "HTTPCLIENT-STREAM-CLOSED") {
+                done = True;
+                return NOTHING;
+            }
+            rethrow;
+        }
+        if (!exists data) {
+            return NOTHING;
+        }
+        if (data.typeCode() == NT_HASH && data.error) {
+            done = True;
+            throw "SSE-STREAM-ERROR", sprintf("stream error: %y", data.error);
+        }
+        push pending_data, data;
+        # the response headers can be delivered with the first body data, so the status is taken from the stream
+        return stream.getResponse().status_code;
+    }
+
+    #! Reads the body of a response that is not an event stream
+    /** Call it after @ref waitForResponse(), if the content type of the response is not that of an event stream, and
+        instead of @ref readEvent().
+
+        @param max_size the maximum size of the body in bytes, also after decompression with the content encoding given
+        to the constructor
+        @param timeout_ms the time limit for the whole body
+
+        @return the body, or @ref nothing if it is larger than \a max_size or did not end in time
+
+        @throw SSE-STREAM-ERROR the stream reported an error
+
+        @since %HttpClientStreamingIo 1.6
+    */
+    *binary readBody(int max_size, timeout timeout_ms) {
+        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        binary body = binary();
+        while (!done) {
+            auto data;
+            if (pending_data_offset < pending_data.size()) {
+                data = pending_data[pending_data_offset++];
+            } else {
+                # rounded up, so that the wait does not end before the deadline
+                int remaining = (deadline - clock_get_monotonic_us() + 999) / 1000;
+                if (remaining <= 0) {
+                    return NOTHING;
+                }
+                try {
+                    data = stream.readData(remaining);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "HTTPCLIENT-STREAM-CLOSED") {
+                        rethrow;
+                    }
+                    data = {"end_stream": True};
+                }
+            }
+            if (!exists data) {
+                return NOTHING;
+            }
+            if (data.typeCode() == NT_HASH) {
+                if (data.error) {
+                    done = True;
+                    throw "SSE-STREAM-ERROR", sprintf("stream error: %y", data.error);
+                }
+                if (data.end_stream) {
+                    done = True;
+                }
+                continue;
+            }
+            try {
+                body += decompressor.decompressToBinary(binary(data));
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "DECOMPRESSION-LIMIT-EXCEEDED") {
+                    rethrow;
+                }
+                return NOTHING;
+            }
+            if (body.size() > max_size) {
+                return NOTHING;
+            }
+        }
+        return body;
+    }
+
     #! Returns True if the stream has ended
     bool isDone() {
         return done;

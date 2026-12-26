@@ -56,6 +56,130 @@ showType(dropInts((1, 2)));
 showType(takeAuto((1, "b")));
 showType(dropAuto(("b", 2)));
 
+# Preserve a declared class even when only subclasses are emitted (qore#10175).
+class OB inherits Mutex {}
+class SUB inherits OB {}
+class OTHER inherits OB {}
+OB sub asBase(OB value) { return value; }
+sub check(auto x) {
+    printf("%s ", x.fullType());
+    try {
+        push x, new Mutex();
+        printf("accepted\n");
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s\n", ex.err);
+    }
+}
+sub checkDeclared(list<OB> items) {
+    check(take items.size(), items);
+    check(drop 0, items);
+    check(take items.size(), (map asBase($1), items));
+    check(drop 0, (map asBase($1), items));
+    check(takewhile True, items);
+    check(takeuntil False, (map asBase($1), items));
+    check(take 0, items);
+    check(drop items.size(), (map asBase($1), items));
+}
+list<OB> one = (new SUB(),);
+list<OB> two = (new SUB(), new OTHER());
+checkDeclared(one);
+checkDeclared(two);
+
+# The runtime iterator supplies its element type before next() can be called (qore#10175).
+our int nextCalls = 0;
+class TypedIterator inherits AbstractIterator<int> {
+    bool next() { ++nextCalls; return False; }
+    int getValue() { return 7; }
+    bool valid() { return False; }
+}
+sub checkEmpty(auto source) {
+    showType(take 0, source);
+    showType(take 0, (drop 0, source));
+}
+sub checkDynamic(auto source) {
+    check(take 1, source);
+    check(drop 0, (take 2, source));
+}
+list<int> ints = (1, 2);
+list<auto> untyped = ();
+push untyped, 1;
+checkEmpty(ints);
+checkEmpty(new TypedIterator());
+checkEmpty(5);
+checkEmpty(1.5);
+checkEmpty(untyped);
+printf("next calls %d\n", nextCalls);
+checkDynamic(two);
+sub emptySuffix(auto source) { showType(drop 2, source); }
+emptySuffix(ints);
+# A class can override getValue() of a typed iterator with a method that returns another type: the list has the
+# declared type only if its values have it or are converted to it.
+class IntIterator inherits AbstractIterator<int> {
+    private { int pos = 0; }
+    bool next() { if (pos == 3) { pos = 0; return False; } ++pos; return True; }
+    bool valid() { return pos != 0; }
+    int getValue() { return pos; }
+}
+class SplitIterator inherits StringSplitIterator {
+    constructor() : StringSplitIterator("a,b", ",") {}
+    auto getValue() { return 5; }
+}
+class LateIterator inherits IntIterator {
+    auto getValue() { return pos < 3 ? pos : "text"; }
+}
+class GapIterator inherits IntIterator {
+    auto getValue() { return pos == 2 ? NOTHING : pos; }
+}
+class FloatIterator inherits AbstractIterator<float> {
+    private { int pos = 0; }
+    bool next() { if (pos == 3) { pos = 0; return False; } ++pos; return True; }
+    bool valid() { return pos != 0; }
+    float getValue() { return 1.5; }
+}
+class MixedIterator inherits FloatIterator {
+    auto getValue() { return pos == 2 ? pos : 1.5; }
+}
+sub showValues(string label, code get) {
+    try {
+        auto l = get();
+        printf("%s: %s %y\n", label, l.fullType(), l);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("%s: %s\n", label, ex.err);
+    }
+}
+sub checkOverride(string label, code source) {
+    showValues(label + " take", auto sub () { auto s = source(); return take 3, s; });
+    showValues(label + " take 1", auto sub () { auto s = source(); return take 1, s; });
+    showValues(label + " drop", auto sub () { auto s = source(); return drop 1, s; });
+    showValues(label + " takewhile", auto sub () { auto s = source(); return takewhile True, s; });
+    showValues(label + " takeuntil", auto sub () { auto s = source(); return takeuntil False, s; });
+    showValues(label + " chain", auto sub () { auto s = source(); return drop 0, (take 3, s); });
+    showValues(label + " select", auto sub () { auto s = source(); return select (take 3, s), True; });
+    showValues(label + " plain select", auto sub () { auto s = source(); return select s, True; });
+}
+checkOverride("declared", auto sub () { return new IntIterator(); });
+checkOverride("split", auto sub () { return new SplitIterator(); });
+checkOverride("late", auto sub () { return new LateIterator(); });
+checkOverride("gap", auto sub () { return new GapIterator(); });
+checkOverride("mixed", auto sub () { return new MixedIterator(); });
+sub checkSelectStream(auto x) {
+    showType(select (take 0, x), True);
+    showType(select (drop 1, x), True);
+    showType(select (take 1, x), True);
+}
+checkSelectStream(new SUB());
+hash<string, int> singleEntry = ("a": 1);
+checkSelectStream(singleEntry);
+# A stream between two selects still produces a list for a single object (qore#10175).
+bool sub keepValue(auto x) { return True; }
+bool sub skipValue(auto x) { return False; }
+sub checkNestedSelect(auto s) {
+    showType(select (take 2, (select s, skipValue($1))), keepValue($1));
+    showType(select (take 2, (drop 1, (select s, keepValue($1)))), keepValue($1));
+}
+checkNestedSelect(new SUB());
+checkNestedSelect(singleEntry);
+
 string sub str(auto v) {
     switch (v.typeCode()) {
         case NT_OBJECT: return "<" + v.className() + ">";
@@ -1243,6 +1367,86 @@ list<int> 1
 list<int> 1
 list<int> 1
 list<int> 1
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<int> 0
+list<int> 0
+list<int> 0
+list<int> 0
+list<int> 0
+list<int> 0
+list<float> 0
+list<float> 0
+list<auto> 0
+list<auto> 0
+next calls 0
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<object<OB>> RUNTIME-TYPE-ERROR
+list<int> 0
+declared take: list<int> [1, 2, 3]
+declared take 1: list<int> [1]
+declared drop: list<int> [2, 3]
+declared takewhile: list<int> [1, 2, 3]
+declared takeuntil: list<int> [1, 2, 3]
+declared chain: list<int> [1, 2, 3]
+declared select: list<int> [1, 2, 3]
+declared plain select: list<int> [1, 2, 3]
+split take: RUNTIME-TYPE-ERROR
+split take 1: RUNTIME-TYPE-ERROR
+split drop: RUNTIME-TYPE-ERROR
+split takewhile: RUNTIME-TYPE-ERROR
+split takeuntil: RUNTIME-TYPE-ERROR
+split chain: RUNTIME-TYPE-ERROR
+split select: RUNTIME-TYPE-ERROR
+split plain select: RUNTIME-TYPE-ERROR
+late take: RUNTIME-TYPE-ERROR
+late take 1: list<int> [1]
+late drop: RUNTIME-TYPE-ERROR
+late takewhile: RUNTIME-TYPE-ERROR
+late takeuntil: RUNTIME-TYPE-ERROR
+late chain: RUNTIME-TYPE-ERROR
+late select: RUNTIME-TYPE-ERROR
+late plain select: RUNTIME-TYPE-ERROR
+gap take: RUNTIME-TYPE-ERROR
+gap take 1: list<int> [1]
+gap drop: RUNTIME-TYPE-ERROR
+gap takewhile: RUNTIME-TYPE-ERROR
+gap takeuntil: RUNTIME-TYPE-ERROR
+gap chain: RUNTIME-TYPE-ERROR
+gap select: RUNTIME-TYPE-ERROR
+gap plain select: RUNTIME-TYPE-ERROR
+mixed take: list<float> [1.5, 2.0, 1.5]
+mixed take 1: list<float> [1.5]
+mixed drop: list<float> [2.0, 1.5]
+mixed takewhile: list<float> [1.5, 2.0, 1.5]
+mixed takeuntil: list<float> [1.5, 2.0, 1.5]
+mixed chain: list<float> [1.5, 2.0, 1.5]
+mixed select: list<float> [1.5, 2.0, 1.5]
+mixed plain select: list<float> [1.5, 2.0, 1.5]
+list<object<SUB>> 0
+list<object<SUB>> 0
+list<object<SUB>> 1
+list<hash<KeyValueInfo<int>>> 0
+list<hash<KeyValueInfo<int>>> 0
+list<hash<KeyValueInfo<int>>> 1
+list<object<SUB>> 0
+list<object<SUB>> 0
+list<hash<string, int>> 0
+list<hash<string, int>> 0
 map of take 1 of map over a float: [5.5]
 map of take 1 of map over a string: [\"xy\"]
 map of take 1 of map over no value: null
@@ -1521,7 +1725,6 @@ value of takewhile of map if not over a list: []
         foreach string mode in (("ast", "ir", "jit", "tiered")) {
             addTestCase(mode, \modeTest(), (mode, DefaultEnv));
         }
-        addTestCase("AST preserves the declared element type", \declaredTest());
         addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
         addTestCase("AOT executables", \aotTest());
         set_return_value(main());
@@ -1530,44 +1733,6 @@ value of takewhile of map if not over a list: []
     modeTest(string mode, string run_env) {
         assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
             NOTHING, run_env).out, mode);
-    }
-
-    # An inferred subclass must not weaken the restriction on later insertions (qore#10135).
-    declaredTest() {
-        string path = dir.path + "/declared.q";
-        File f();
-        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
-        f.write('%modern
-class OB inherits Mutex {}
-class SUB inherits OB {}
-class OTHER inherits OB {}
-OB sub asBase(OB value) { return value; }
-sub check(auto x) {
-    printf("%s ", x.fullType());
-    try {
-        push x, new Mutex();
-        printf("accepted\n");
-    } catch (hash<ExceptionInfo> ex) {
-        printf("%s\n", ex.err);
-    }
-}
-list<OB> one = (new SUB(),);
-list<OB> two = (new SUB(), new OTHER());
-check(take 1, one);
-check(drop 0, one);
-check(take 1, (map asBase($1), one));
-check(drop 0, (map asBase($1), one));
-check(take 2, two);
-check(drop 0, two);
-check(take 2, (map asBase($1), two));
-check(drop 0, (map asBase($1), two));
-');
-        f.close();
-        string expected = "list<object<OB>> RUNTIME-TYPE-ERROR\n";
-        string four = expected + expected + expected + expected;
-        assertEq(four + four,
-            ExecModeHarness::run_command(sprintf("%s %s --exec-mode=ast %s", env, qore_bin, path),
-                NOTHING, DefaultEnv).out);
     }
 
     aotTest() {

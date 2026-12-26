@@ -169,7 +169,26 @@ public class Http3StreamContext inherits AbstractStreamContext {
             }
         }
         int retries = 0;
-        while (submitData(data, end_stream) == 1) {
+        # as in sendDataBounded()
+        bool waiting;
+        on_exit if (waiting) {
+            endSendWait();
+        }
+        while (True) {
+            try {
+                if (submitData(data, end_stream) != 1) {
+                    break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (waiting) {
+                    checkSendWaitsEnded(ex.err);
+                }
+                rethrow;
+            }
+            if (!waiting) {
+                beginSendWait();
+                waiting = True;
+            }
             if (++retries > MaxDrainRetries) {
                 throw "QUIC-HTTP3-ERROR", sprintf("stream %d: backpressure timeout after %d retries "
                     "(%d bytes)", stream_id, MaxDrainRetries, data.size());
@@ -179,10 +198,27 @@ public class Http3StreamContext inherits AbstractStreamContext {
             if (wake_callback) {
                 wake_callback();
             }
-            waitForDrain(5000);
+            waitForRoom(5000);
         }
         if (end_stream) {
             ended = True;
+        }
+    }
+
+    #! Returns the number of bytes of the stream's data that the peer has acknowledged, or -1 if that is not known
+    /** @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+        @since AsyncSocketIo 3.5
+    */
+    int getPeerTakenBytes() {
+        try {
+            return sock.getQuicStreamAckedBytes(session_id, stream_id);
+        } catch (hash<ExceptionInfo> ex) {
+            # the session has ended, or the handler closed the socket of its request
+            if (ex.err == "SOCKET-SYNC-ON-IO-THREAD-ERROR" || ex.err == "THREAD-CANCELLED") {
+                rethrow;
+            }
+            return -1;
         }
     }
 
@@ -261,10 +297,29 @@ public class Http3StreamContext inherits AbstractStreamContext {
         # first wait
         int rate_check_ms = -1;
         bool rate_check_read;
+        # True once the send has been refused: it counts as one that waits for the client until it ends
+        bool waiting;
+        on_exit if (waiting) {
+            endSendWait();
+        }
         on_error if (rate_wait) {
             abandonRateWait();
         }
-        while (submitData(data, end_stream) == 1) {
+        while (True) {
+            try {
+                if (submitData(data, end_stream) != 1) {
+                    break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (waiting) {
+                    checkSendWaitsEnded(ex.err);
+                }
+                rethrow;
+            }
+            if (!waiting) {
+                beginSendWait();
+                waiting = True;
+            }
             # the data already queued must be sent before the stream can drain
             if (wake_callback) {
                 wake_callback();
@@ -317,7 +372,7 @@ public class Http3StreamContext inherits AbstractStreamContext {
             }
             # 0: drained, 1: timed out, -1: the stream has no data staged any more (sent or closed); the send is made
             # again in each case; a stream that has ended and still refuses it will never take it
-            if (waitForDrain(wait_ms) >= 0) {
+            if (waitForRoom(wait_ms) >= 0) {
                 ended_waits = 0;
             } else if (++ended_waits > 1) {
                 throw "STREAM-SEND-TIMEOUT", sprintf("HTTP/3 stream %d: the stream ended with its send buffer full; "
@@ -396,6 +451,13 @@ public class Http3StreamContext inherits AbstractStreamContext {
             checkConnectionEnded(ex);
             rethrow;
         }
+    }
+
+    #! Ends the waits of @ref waitForDrain() in progress
+    /** @since AsyncSocketIo 3.5
+    */
+    private wakeSendWaits() {
+        sock.endQuicStreamDrainWaits(session_id, stream_id);
     }
 
     #! Raises \c QUIC-STREAM-CLOSED if the error is that the stream's session is gone; other errors are the caller's
@@ -547,6 +609,10 @@ public class Http3StreamContext inherits AbstractStreamContext {
                 wake_callback();
             }
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "THREAD-CANCELLED") {
+                # the stream may not have been reset: another thread can do it
+                reset = False;
+            }
             # a stream that the peer has ended is ended (qore#9743)
             if (ex.err != "SOCKET-NOT-OPEN" && ex.err != "QUIC-ERROR" && ex.err != "QUIC-HTTP3-ERROR"
                     && !AbstractStreamContext::isStreamEndError(ex)) {

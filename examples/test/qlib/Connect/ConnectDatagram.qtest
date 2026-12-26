@@ -53,16 +53,38 @@
 
 %exec-class ConnectDatagramTest
 
+#! Refuses the messages that say so
+class CheckingHandler inherits Connect::ConnectHandler {
+    public {
+        #! the messages that were refused
+        Queue refused();
+    }
+
+    private nothing checkMessage(binary data, string codec) {
+        if (data.toString("utf8") =~ /refused/) {
+            refused.push(codec);
+            throw "TEST-REFUSED", codec;
+        }
+    }
+}
+
 class ConnectDatagramTest inherits QUnit::Test {
     private {
         *Logger m_logger;
         *HttpServer m_http;
+        CheckingHandler m_handler();
         int m_port;
         bool m_h3_available = False;
 
         # Fire-and-forget synchronization
         Counter m_ff_counter(1);
         *auto m_ff_msg;
+
+        # all messages that the fire-and-forget handler gets
+        Queue m_ff_messages();
+
+        # what the handler of a bidirectional exchange reads
+        Queue m_bidi_reads();
 
         # Bidi handler error test
         Counter m_bidi_error_counter(1);
@@ -140,6 +162,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         # ---- Integration tests (require HTTP/3 via HttpClientIo + HttpServerAsyncIo) ----
         addTestCase("H3 fire-and-forget datagram", \testH3FireAndForget());
         addTestCase("H3 datagram bidi exchange", \testH3DatagramBidi());
+        addTestCase("H3 datagram: a message that the handler refuses", \testH3Refused());
         addTestCase("H3 datagram bidi multiple messages", \testH3DatagramBidiMultiple());
         addTestCase("H3 datagram bidi handler error", \testH3DatagramBidiHandlerError());
         addTestCase("H2 datagram not supported", \testH2DatagramNotSupported());
@@ -168,13 +191,14 @@ l50Xb2GWQesIt9k5jF5IOw==
             "quic_headers_only": True,
         });
 
-        Connect::ConnectHandler handler();
+        CheckingHandler handler = m_handler;
         handler.setDebug(m_options.verbose > 2);
 
         # Fire-and-forget handler: captures the received message
         handler.registerDatagramFireAndForget("Telemetry", "Report",
             sub (auto message, hash<auto> metadata) {
                 m_ff_msg = message;
+                m_ff_messages.push(message);
                 m_ff_counter.dec();
             });
 
@@ -183,6 +207,24 @@ l50Xb2GWQesIt9k5jF5IOw==
             sub (Connect::ConnectServerDatagramStream stream, hash<auto> metadata) {
                 while (*auto msg = stream.read(5s)) {
                     stream.send({"echo": msg});
+                }
+            });
+
+        # tells what each read gives
+        handler.registerDatagramBidi("Sensor", "Checked",
+            sub (Connect::ConnectServerDatagramStream stream, hash<auto> metadata) {
+                while (True) {
+                    auto msg;
+                    try {
+                        msg = stream.read(10s);
+                    } catch (hash<ExceptionInfo> ex) {
+                        msg = ex.err + ": " + ex.desc;
+                    }
+                    if (!exists msg) {
+                        break;
+                    }
+                    m_bidi_reads.push(msg);
+                    stream.send({"seen": True});
                 }
             });
 
@@ -662,6 +704,38 @@ l50Xb2GWQesIt9k5jF5IOw==
         *auto reply = dg.read(10s);
         assertTrue(exists reply, "bidi: got reply");
         assertEq(99.1, reply.echo.reading, "bidi: echo value");
+    }
+
+    # ---- A message that ConnectHandler::checkMessage() refuses ----
+
+    testH3Refused() {
+        if (!m_h3_available) {
+            testSkip("HTTP/3 not available");
+        }
+
+        Connect::ConnectClient client(url(), NOTHING,
+            <Connect::ConnectClientOptions>{
+                "protocol": "h3",
+                "accept_all_certs": True,
+            });
+        on_exit client.shutdown();
+
+        Connect::ConnectDatagramStream dg = client.datagramBidi("Sensor", "Checked");
+        on_exit dg.close();
+        foreach string value in (("accepted", "refused", "accepted again")) {
+            dg.send({"value": value});
+            assertEq({"seen": True}, dg.read(10s), value);
+            assertEq(value == "refused" ? "TEST-REFUSED: yaml" : {"value": value}, m_bidi_reads.get(10s), value);
+        }
+
+        # the handler of a datagram without an answer gets only the accepted one
+        m_ff_messages.clear();
+        m_handler.refused.clear();
+        client.sendDatagram("Telemetry", "Report", {"value": "refused"});
+        assertEq("yaml", m_handler.refused.get(10s));
+        client.sendDatagram("Telemetry", "Report", {"value": "accepted"});
+        assertEq({"value": "accepted"}, m_ff_messages.get(10s));
+        assertTrue(m_ff_messages.empty());
     }
 
     # ---- Bidi datagram: multiple message exchange ----

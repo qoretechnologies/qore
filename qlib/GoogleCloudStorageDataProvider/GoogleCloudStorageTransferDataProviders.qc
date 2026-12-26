@@ -261,7 +261,7 @@ public class GoogleCloudStorageUploadObjectDataProvider inherits GoogleCloudStor
         hash<auto> url = parse_url(location);
         if (!url.path.val()) {
             throw "GCS-UPLOAD-ERROR", sprintf("the resumable upload session URI %y for object %y in "
-                "bucket %y has no path", get_masked_url(location), object, bucket);
+                "bucket %y has no path", mask_diagnostic_url(location), object, bucket);
         }
         # a relative Location is already a path on this host
         if (url.host.val()) {
@@ -430,7 +430,7 @@ public class GoogleCloudStorageDownloadObjectDataProvider inherits GoogleCloudSt
                 # is what is stored; Google Cloud Storage otherwise may serve a gzip-stored object
                 # decompressed, which would not match the stored MD5
                 "Accept-Encoding": "identity",
-            });
+            }, True);
 
         binary content = GoogleCloudStorageDownloadObjectDataProvider::getRawBody(resp);
         hash<auto> hashes = GoogleCloudStorageDownloadObjectDataProvider::parseGoogHash(

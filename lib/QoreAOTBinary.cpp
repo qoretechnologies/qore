@@ -7545,14 +7545,20 @@ const QoreTypeInfo* QoreAOTTypeResolver::resolveComplexType(const char* path) {
     // (see the normaliser comment for the rationale).
     std::string norm_path = normalize_aot_type_path(path);
     const char* use_path = norm_path.c_str();
-    if (pgm) {
+    const QoreTypeInfo* ti;
+    {
         ExceptionSink xsink;
-        ProgramRuntimeParseAccessHelper pah(&xsink, pgm);
-        if (!xsink) {
-            return qore_get_type_from_string_intern(use_path);
+        std::optional<ProgramRuntimeParseAccessHelper> pah;
+        if (pgm) {
+            pah.emplace(&xsink, pgm);
+            if (xsink) {
+                pah.reset();
+            }
         }
+        ti = qore_get_type_from_string_intern(use_path);
     }
-    return qore_get_type_from_string_intern(use_path);
+    // a type whose text was refused is not an unknown type, which code takes as a type to be found later or as none
+    return ti ? ti : qore_get_refused_type_of_text();
 }
 
 //! The signature whose type parameters the default value being read uses (see QoreAOTDefaultTypeParamSignatureHelper)
@@ -7654,7 +7660,8 @@ const QoreTypeInfo* QoreAOTTypeResolver::resolve(const char* path, std::string& 
     }
 
     if (result) {
-        if (!signature_owned) {
+        // a type that could not be made is looked up again
+        if (!signature_owned && !QoreTypeInfo::isRefused(result)) {
             (*cache_ptr)[path] = result;
         }
         return result;
@@ -15440,8 +15447,7 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
     // QoreClassCastOperatorNode: cast<ClassName>(obj)
     if (auto* cc = dynamic_cast<const QoreClassCastOperatorNode*>(node)) {
         writer.writeU8(static_cast<uint8_t>(AOTExprKind::CAST_CLASS));
-        std::string class_ref = cc->getClassRef();
-        writer.writeStringRef(class_ref.c_str());
+        writer.writeStringRef(qore_aot_encode_class_cast(*cc).c_str());
         writer.writeU8(cc->isOrNothing() ? 1 : 0);
         return write_cast_inner(cc->getExp());
     }
@@ -17983,6 +17989,7 @@ bool QoreAOTBinaryDeserializer::openAndDeserializeShells(QoreProgram* in_pgm,
 }
 
 bool QoreAOTBinaryDeserializer::deserializeShellsFromOpenReader(std::string& error) {
+    type_stack_refusals = qore_get_type_stack_refusals();
     // Native images have canonical semantics, including AST metadata reconstructed during a legacy parse.
     LexicalParsePolicyHelper semantic_scope{LexicalSemanticPolicy()};
     if (!checkAOTFeatureCompatibility(reader, error)) {
@@ -18542,6 +18549,12 @@ bool QoreAOTBinaryDeserializer::finalizePostIndex(std::string& error) {
         return false;
     }
 
+    // the declarations would keep a type that accepts no value
+    if (type_stack_refusals != qore_get_type_stack_refusals()) {
+        error = "there is not enough stack left in this thread for the types of the code";
+        return false;
+    }
+
     printd(2, "AOT: deserialized namespace tree: %d namespaces, %d classes\n",
         static_cast<int>(ns_list.size()), static_cast<int>(class_list.size()));
 
@@ -18638,6 +18651,7 @@ bool QoreAOTBinaryDeserializer::resolveNativeExprDefaults(std::string& error) {
 }
 
 bool QoreAOTBinaryDeserializer::resolveTopLevelNativeExprDefaults(std::string& error) {
+    const unsigned refusals = qore_get_type_stack_refusals();
     for (auto& pd : pending_top_level_ned) {
         const uint8_t* p = pd.blob.data();
         const uint8_t* pend = p + pd.blob.size();
@@ -18668,6 +18682,11 @@ bool QoreAOTBinaryDeserializer::resolveTopLevelNativeExprDefaults(std::string& e
         }
     }
     pending_top_level_ned.clear();
+    // the default arguments would keep a type that accepts no value
+    if (refusals != qore_get_type_stack_refusals()) {
+        error = "there is not enough stack left in this thread for the types of the code";
+        return false;
+    }
     return true;
 }
 
@@ -20144,6 +20163,8 @@ bool QoreAOTBinaryDeserializer::resolveClassConstantValues(std::string& error) {
             return;
         }
         ExceptionSink xs;
+        // an error of the conversion is dropped
+        QoreUncheckedConversionHelper unchecked(true);
         QoreTypeInfo::retypeValue(value, ti, &xs);
         if (xs.isException()) {
             xs.clear();
@@ -20477,6 +20498,8 @@ bool QoreAOTBinaryDeserializer::resolveHashdeclMembers(std::string& error) {
                     && (phm.default_val.getType() == NT_HASH
                         || phm.default_val.getType() == NT_LIST)) {
                 ExceptionSink xs;
+                // an error of the conversion is dropped
+                QoreUncheckedConversionHelper unchecked(true);
                 // Pre-retype nested containers recursively so inner values
                 // carry the declared hashdecl/complex-hash typing before
                 // `acceptInputMember` runs its narrowing check.
@@ -21326,6 +21349,8 @@ bool QoreAOTBinaryDeserializer::deserializeConstants(std::string& error) {
         if (final_ti && val.hasNode()
                 && (val.getType() == NT_HASH || val.getType() == NT_LIST)) {
             ExceptionSink xs;
+            // an error of the conversion is dropped
+            QoreUncheckedConversionHelper unchecked(true);
             QoreTypeInfo::retypeValue(val, final_ti, &xs);
             if (xs.isException()) {
                 xs.clear();

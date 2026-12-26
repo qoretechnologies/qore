@@ -222,7 +222,9 @@ class GivenPaths {
     }
 
     #! Returns @ref True if the text holds the path as a path of its own
-    /** The same text as a part of a longer name, as the host of a URL or before a port number is no path
+    /** The same text as a part of a longer name, as the host of a URL or before a port number is no path.  A text that
+        begins with an absolute path has the value of the variable also if more follows, such as the number of a line;
+        the file of another option or of no option with the same beginning is therefore taken for this one
 
         @param text the text
         @param path the path
@@ -235,7 +237,7 @@ class GivenPaths {
                 string before = pos > 1 ? text.substr(pos - 2, 2) : text.substr(0, pos);
                 string after = text.substr(pos + path.length(), 2);
                 if (before !~ /[\w.@-]$/ && (absolute_path(path) || before != "//")
-                    && (path[path.length() - 1] == DirSep || after !~ /^([\w-]|:\d|\.\w)/)
+                    && (absolute_path(path) || path[path.length() - 1] == DirSep || after !~ /^([\w-]|:\d|\.\w)/)
                     && (!exact || after !~ /^\/[^\s"']/)) {
                     return True;
                 }
@@ -272,15 +274,18 @@ public class GivenPathsUser {
     /** Only the connections of this module can create the first argument.  The first paths stay, so a connection of
         other code cannot change what the errors of an operation show that a connection of the host returned.
 
-        @param paths the paths
+        @param paths the paths; the class of the object is not public, so it is not named here: the Java class of a
+        poll operation has this method and could not be loaded with a class that is not exported
         @param created_only do nothing if the operation was not created for the %Program of the calling code, or if
         that code may receive the values of the host: for a connection that restricted code created, which can be
         given an operation of other code
     */
-    final setGivenPaths(GivenPaths paths, bool created_only) {
+    final setGivenPaths(object paths, bool created_only) {
+        # refuses an object of any other class
+        GivenPaths given = cast<GivenPaths>(paths);
         if (!given_paths && (!created_only
             || (exists created_for && created_for == SandboxManager::getCallerProgramId()))) {
-            given_paths = paths;
+            given_paths = given;
         }
     }
 

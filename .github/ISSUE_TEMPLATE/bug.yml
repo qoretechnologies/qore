@@ -1,0 +1,38 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens?
+      description: Include the full error message. Remove passwords and tokens first.
+    validations:
+      required: true
+  - type: textarea
+    id: script
+    attributes:
+      label: A small script that shows it
+      description: The shorter, the better.
+      render: ruby
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Version
+      description: The first lines of the output of "qore --version"
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Operating system and how you installed Qore
+      placeholder: Ubuntu 26.04, built from source

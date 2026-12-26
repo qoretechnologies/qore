@@ -1,0 +1,482 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** A server refuses a record of a data stream that is too large, or that its handler does not accept, with either
+    protocol and however the body is received
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires yaml
+%try-module json
+%define NoJson
+%endtry
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires DataStreamUtil
+%requires DataStreamRequestHandler
+%requires ../../TestCertificates.qm
+
+%exec-class DataStreamRecordLimitTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+const RecordLimit = 10000;
+
+class LimitedStream inherits AbstractDataStreamRequestHandler {
+    public {
+        #! the formats of the records that were checked
+        static Queue checked();
+    }
+
+    private {
+        Queue events;
+        list<auto> items = ();
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah, Queue events) : AbstractDataStreamRequestHandler(cx, ah) {
+        self.events = events;
+    }
+
+    private int getMaxRecordSize() {
+        return RecordLimit;
+    }
+
+    private nothing checkRecord(data record, string format) {
+        checked.push(format);
+        if ((record.typeCode() == NT_BINARY ? record.toString("utf8") : record) =~ /refused/) {
+            throw "TEST-REFUSED", format;
+        }
+    }
+
+    private nothing recvDataImpl(auto data) {
+        push items, data.typeCode() == NT_STRING ? data.size() : data;
+    }
+
+    hash<auto> getResponseHeaderMessageImpl() {
+        events.push(items);
+        return getErrorResponse() ?? {"code": 200, "body": {"items": items.size()}};
+    }
+
+    private auto sendDataImpl() {
+    }
+}
+
+#! With the limit of the module
+class DefaultStream inherits LimitedStream {
+    constructor(hash<auto> cx, *hash<auto> ah, Queue events) : LimitedStream(cx, ah, events) {
+    }
+
+    private int getMaxRecordSize() {
+        return AbstractDataStreamRequestHandler::getMaxRecordSize();
+    }
+}
+
+#! Gives the names of its methods that are called after it was created, up to the response
+class MethodStream inherits LimitedStream {
+    private {
+        list<string> calls = ();
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah, Queue events) : LimitedStream(cx, ah, events) {
+    }
+
+    private nothing recvDataImpl(auto data) {
+        calls += "recv";
+    }
+
+    private nothing recvDataDoneImpl(*string err) {
+        calls += "done" + (err ? ": error" : "");
+    }
+
+    hash<auto> getResponseHeaderMessageImpl() {
+        events.push(calls);
+        return getErrorResponse() ?? {"code": 200, "body": "OK"};
+    }
+
+    private auto sendDataImpl() {
+        calls += "send";
+    }
+}
+
+class LimitHandler inherits RestHandler::RestHandler {
+    private {
+        Queue events;
+        bool whole;
+    }
+
+    constructor(Queue events, bool whole) : RestHandler(NOTHING) {
+        self.events = events;
+        self.whole = whole;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return !whole && RestHandler::wantsBodyStreaming(cx, hdr);
+    }
+
+    AbstractRestStreamRequestHandler streamPostUp(hash<auto> cx, *hash<auto> ah) {
+        return new LimitedStream(cx, ah, events);
+    }
+
+    AbstractRestStreamRequestHandler streamPostMethods(hash<auto> cx, *hash<auto> ah) {
+        return new MethodStream(cx, ah, events);
+    }
+
+    AbstractRestStreamRequestHandler streamPostDefault(hash<auto> cx, *hash<auto> ah) {
+        return new DefaultStream(cx, ah, events);
+    }
+}
+
+public class DataStreamRecordLimitTest inherits QUnit::Test {
+    private {
+        hash<string, HttpServer> servers;
+        hash<string, hash<string, string>> urls;
+        Queue events();
+    }
+
+    constructor() : Test("DataStreamRecordLimitTest", "1.0", \ARGV) {
+        foreach string version in ("1.1", "2", "3") {
+            foreach string received in ("as it arrives", "whole") {
+                foreach bool connect in ((True, False)) {
+                    addTestCase(sprintf("HTTP/%s: %s, received %s", version, connect ? "Connect" : "DataStream v1",
+                        received), \limitTest(), (version, received, connect));
+                }
+            }
+        }
+        foreach string version in ("1.1", "2", "3") {
+            foreach string received in ("as it arrives", "whole") {
+                addTestCase(sprintf("HTTP/%s: a body with an ordinary content type, received %s", version, received),
+                    \plainTest(), (version, received));
+            }
+        }
+        foreach string version in ("1.1", "2", "3") {
+            foreach string received in ("as it arrives", "whole") {
+                foreach *string encoding in ((NOTHING, "gzip")) {
+                    addTestCase(sprintf("HTTP/%s: several records in one body, %s, received %s", version,
+                        encoding ?? "plain", received), \batchTest(), (version, received, encoding));
+                }
+            }
+            addTestCase(sprintf("HTTP/%s: values of a body, and its size in bytes", version), \valuesTest(), version);
+        }
+        addTestCase("the limit without getMaxRecordSize()", \defaultTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        startServer("as it arrives", new LimitHandler(events, False));
+        startServer("whole", new LimitHandler(events, True));
+    }
+
+    setUp() {
+        LimitedStream::checked.clear();
+    }
+
+    #! Each record is checked once
+    private assertChecked(int count, string format, string label) {
+        list<string> formats = ();
+        while (!LimitedStream::checked.empty()) {
+            formats += LimitedStream::checked.get();
+        }
+        assertEq((map format, xrange(count)), formats, label + ": checked once");
+    }
+
+    globalTearDown() {
+        map $1.stop(), servers.iterator();
+        remove servers;
+    }
+
+    private startServer(string received, LimitHandler handler) {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        servers{received} = server;
+        server.setDefaultHandler("upload", handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        hash<string, string> u = {"1.1": "http://127.0.0.1:" + server.addListener(opts).port};
+        opts += {
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        u."2" = "https://127.0.0.1:" + server.addListener(opts).port;
+        if (Option::HAVE_HTTP3) {
+            u."3" = "https://127.0.0.1:" + server.addQuicListener(opts).port;
+        }
+        urls{received} = u;
+        server.waitForAsyncIo();
+    }
+
+    #! Sends the records in parts; returns the response
+    private hash<auto> upload(HttpClientConnectionManager mgr, string url, bool connect, *string encoding,
+            list<string> records, string action = "up") {
+        hash<auto> hdr;
+        if (connect) {
+            hdr = {"Content-Type": ConnectStreamMimeTypeYaml, "Connect-Protocol-Version": "1"};
+            if (encoding) {
+                hdr."Connect-Content-Encoding" = encoding;
+            }
+        } else {
+            hdr = {
+                "Content-Type": "application/octet-stream",
+                "DataStream-Content-Type": "text/x-yaml;charset=utf-8",
+                "DataStream-Accept": "text/x-yaml",
+            };
+            if (encoding) {
+                hdr."DataStream-Content-Encoding" = encoding;
+            }
+        }
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming("POST", "/?action=" + action, hdr, True);
+        try {
+            foreach string record in (records) {
+                binary data = encoding ? gzip(record) : binary(record);
+                stream.sendData(connect ? connect_frame_message(data, encoding ? CONNECT_FLAG_COMPRESSED : 0) : data,
+                    False);
+            }
+            stream.writesDone();
+        } catch (hash<ExceptionInfo> ex) {
+            # the server can answer and end the request before it has all of it
+        }
+        string body = "";
+        while (True) {
+            auto data = stream.readData(Guard);
+            if (!exists data) {
+                throw "TEST-ERROR", "no response";
+            }
+            if (data.typeCode() == NT_HASH) {
+                if (exists data.data) {
+                    body += data.data.typeCode() == NT_BINARY ? data.data.toString("utf8") : data.data;
+                }
+                if (data.end_stream || data.error) {
+                    break;
+                }
+            } else {
+                body += data.typeCode() == NT_BINARY ? data.toString("utf8") : data;
+            }
+        }
+        return {"code": stream.getResponse().status_code, "body": body};
+    }
+
+    private limitTest(string version, string received, bool connect) {
+        if (!urls{received}{version}) {
+            testSkip("needs HTTP/3");
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": {"1.1": "h1", "2": "h2", "3": "h3"}{version},
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        string url = urls{received}{version};
+        string good = make_yaml(strmul("x", RecordLimit / 2));
+        string large = make_yaml(strmul("x", RecordLimit + 1));
+        foreach *string encoding in ((NOTHING, "gzip")) {
+            string label = encoding ?? "plain";
+            hash<auto> r = upload(mgr, url, connect, encoding, (good, good, good));
+            assertEq(200, r.code, label + ": the limit is for each record");
+            assertEq((RecordLimit / 2, RecordLimit / 2, RecordLimit / 2), events.get(Guard), label);
+            assertChecked(3, "yaml", label);
+
+            r = upload(mgr, url, connect, encoding, (good, large));
+            assertEq(413, r.code, label + ": a record that is too large");
+            assertRegex("DATASTREAM-RECORD-SIZE-ERROR", r.body, label);
+            assertRegex("maximum of 10000 bytes", r.body, label);
+            assertTrue(events.get(Guard).size() <= 1, label + ": the handler does not get it");
+
+            r = upload(mgr, url, connect, encoding, (make_yaml({"a": "refused"}),));
+            assertEq(connect ? 500 : 409, r.code, label + ": a record that is not accepted");
+            assertRegex("TEST-REFUSED", r.body, label);
+            assertEq((), events.get(Guard), label);
+            LimitedStream::checked.clear();
+        }
+    }
+
+    #! A body that the REST handler deserializes before the data stream request handler is created
+    private plainTest(string version, string received) {
+        if (!urls{received}{version}) {
+            testSkip("needs HTTP/3");
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": {"1.1": "h1", "2": "h2", "3": "h3"}{version},
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        string url = urls{received}{version};
+        hash<string, hash<auto>> types = {
+            "text/x-yaml": {"format": "yaml", "make": \make_yaml()},
+            "application/yaml;charset=utf-8": {"format": "yaml", "make": \make_yaml()},
+%ifndef NoJson
+            "application/json": {"format": "json", "make": \make_json()},
+%endif
+        };
+        # a binary format, if the REST handler can read it here
+        if (exists NullRestSchemaValidator::DataDeserializationSupport{MimeTypeCbor}) {
+            types{MimeTypeCbor} = {
+                "format": "cbor",
+                "make": binary sub (auto value) { return call_function("make_cbor", value); },
+            };
+        }
+        foreach hash<auto> i in (types.pairIterator()) {
+            code make = i.value.make;
+            hash<auto> r = send(mgr, url, i.key, make({"a": "accepted"}));
+            assertEq(200, r.code, i.key);
+            assertEq(({"a": "accepted"},), events.get(Guard), i.key);
+            assertChecked(1, i.value.format, i.key);
+
+            r = send(mgr, url, i.key, make({"a": "refused"}));
+            assertEq(409, r.code, i.key + ": a body that is not accepted");
+            assertRegex("TEST-REFUSED", r.body, i.key);
+            assertRegex("desc: \"?" + i.value.format, r.body, i.key + ": the check gets the format");
+            assertEq((), events.get(Guard), i.key + ": the handler does not get it");
+
+            LimitedStream::checked.clear();
+
+            r = send(mgr, url, i.key, make({"a": strmul("x", RecordLimit)}));
+            assertEq(413, r.code, i.key + ": a body that is too large");
+            assertRegex("DATASTREAM-RECORD-SIZE-ERROR", r.body, i.key);
+            assertEq((), events.get(Guard), i.key);
+
+            # no method of the handler is called with it
+            r = send(mgr, url, i.key, make({"a": "accepted"}), "methods");
+            assertEq(200, r.code, i.key);
+            assertEq(("recv", "done"), events.get(Guard), i.key);
+            r = send(mgr, url, i.key, make({"a": "refused"}), "methods");
+            assertEq(409, r.code, i.key);
+            assertEq(("done: error",), events.get(Guard), i.key + ": only told that the request failed");
+            LimitedStream::checked.clear();
+        }
+    }
+
+    #! Sends a body with a Content-Length; returns the response
+    private static hash<auto> send(HttpClientConnectionManager mgr, string url, string type, data body,
+            string action = "up") {
+        hash<auto> r = mgr.request(url, "POST", "/?action=" + action, {
+            "Content-Type": type,
+            "DataStream-Accept": "text/x-yaml",
+        }, body, Guard);
+        return {"code": r.status_code, "body": r.body.typeCode() == NT_BINARY ? r.body.toString("utf8") : r.body};
+    }
+
+    #! Several records in a body, each of which is one YAML document
+    private batchTest(string version, string received, *string encoding) {
+        if (!urls{received}{version}) {
+            testSkip("needs HTTP/3");
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": {"1.1": "h1", "2": "h2", "3": "h3"}{version},
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        code<hash<auto>(list<auto>)> post = hash<auto> sub (list<auto> records) {
+            binary body = binary();
+            map body += encoding ? gzip(make_yaml($1)) : binary(make_yaml($1)), records;
+            hash<auto> hdr = {
+                "Content-Type": "application/octet-stream",
+                "DataStream-Content-Type": "text/x-yaml;charset=utf-8",
+                "DataStream-Accept": "text/x-yaml",
+            };
+            if (encoding) {
+                hdr."DataStream-Content-Encoding" = encoding;
+            }
+            hash<auto> r = mgr.request(urls{received}{version}, "POST", "/?action=up", hdr, body, Guard);
+            return {"code": r.status_code, "body": r.body.typeCode() == NT_BINARY ? r.body.toString("utf8") : r.body};
+        };
+        string good = strmul("x", RecordLimit / 2);
+        assertEq(200, post((good, good, good, good)).code, "together over the limit");
+        assertEq((map RecordLimit / 2, xrange(4)), events.get(Guard));
+        assertChecked(4, "yaml", "several records");
+
+        hash<auto> r = post((good, {"a": "refused"}, good));
+        assertEq(409, r.code, "one of them refused");
+        assertRegex("TEST-REFUSED", r.body);
+        assertEq((RecordLimit / 2,), events.get(Guard), "only the one before it");
+
+        r = post((good, strmul("x", RecordLimit + 1), good));
+        assertEq(413, r.code, "one of them too large");
+        assertRegex("DATASTREAM-RECORD-SIZE-ERROR", r.body);
+        # a compressed record is known to be complete only when the next one has been decompressed
+        assertEq(encoding ? () : (RecordLimit / 2,), events.get(Guard), "at most the one before it");
+    }
+
+    #! The values of a body that are false as a boolean, and the size in bytes
+    private valuesTest(string version) {
+        if (!urls.whole{version}) {
+            testSkip("needs HTTP/3");
+        }
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": {"1.1": "h1", "2": "h2", "3": "h3"}{version},
+            "accept_all_certs": True,
+        });
+        on_exit mgr.closeAll();
+        foreach string text in (("0", "false", "{}", "[]")) {
+            hash<auto> r = send(mgr, urls.whole{version}, "application/yaml", text + "\n");
+            assertEq(200, r.code, text);
+            assertEq((parse_yaml(text),), events.get(Guard), text);
+            r = send(mgr, urls.whole{version}, "application/yaml", text + " # refused\n");
+            assertEq(409, r.code, text + ": refused");
+            assertRegex("TEST-REFUSED", r.body, text);
+            assertEq((), events.get(Guard), text);
+        }
+        # a character of three bytes: the text has fewer characters than the limit
+        string wide = "a: " + strmul("\u20ac", (RecordLimit - 4) / 3) + "\n";
+        assertEq(RecordLimit, wide.size());
+        assertEq(200, send(mgr, urls.whole{version}, "application/yaml", wide).code, "at the limit in bytes");
+        assertEq(1, events.get(Guard).size());
+        assertEq(413, send(mgr, urls.whole{version}, "application/yaml", wide + "\n").code, "one byte more");
+        assertEq((), events.get(Guard));
+    }
+
+    #! Without getMaxRecordSize(): the limit of a decompressed body, set for the listener or the handler
+    defaultTest() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+        string url = urls."as it arrives"."1.1";
+        # the default is far above this
+        hash<auto> r = upload(mgr, url, True, "gzip", (make_yaml(strmul("x", RecordLimit * 1000)),), "default");
+        assertEq(200, r.code);
+        assertEq((RecordLimit * 1000,), events.get(Guard));
+
+        foreach hash<auto> i in ((
+            {"listener": 20000, "limit": 20000},
+            {"handler": 30000, "limit": 30000},
+            {"listener": 20000, "handler": 30000, "limit": 30000},
+            {"listener": -1},
+        )) {
+            LimitHandler handler(events, False);
+            if (i.handler) {
+                handler.max_decoded_body_size = i.handler;
+            }
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+            on_exit server.stop();
+            server.setDefaultHandler("upload", handler);
+            hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+            if (i.listener) {
+                opts.max_decoded_body_size = i.listener;
+            }
+            string target = "http://127.0.0.1:" + server.addListener(opts).port;
+            int size = i.limit ?? RecordLimit * 1000;
+            int extra = make_yaml(strmul("x", size)).size() - size;
+            foreach bool connect in ((True, False)) {
+                foreach *string encoding in ((NOTHING, "gzip")) {
+                    if (connect && !encoding && !i.limit) {
+                        # above the maximum of a Connect message as it is transferred
+                        continue;
+                    }
+                    string label = sprintf("%y Connect: %y %y", i, connect, encoding);
+                    r = upload(mgr, target, connect, encoding, (make_yaml(strmul("x", size - extra)),), "default");
+                    assertEq(200, r.code, label);
+                    assertEq((size - extra,), events.get(Guard), label);
+                    if (i.limit) {
+                        r = upload(mgr, target, connect, encoding, (make_yaml(strmul("x", size - extra + 1)),),
+                            "default");
+                        assertEq(413, r.code, label + ": one byte more");
+                        assertRegex("maximum of " + i.limit + " bytes", r.body, label);
+                        assertEq((), events.get(Guard), label);
+                    }
+                }
+            }
+        }
+    }
+}

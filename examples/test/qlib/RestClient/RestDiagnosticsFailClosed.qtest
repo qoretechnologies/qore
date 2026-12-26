@@ -206,8 +206,14 @@ class RestDiagnosticsFailClosedTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 fail(sprintf("redact() threw %s: %s", ex.err, ex.desc));
             }
-            assertEq({"err": "X", "desc": "<redacted>", "arg": {"n": 1, "b": binary("<redacted>")}}, r,
+            assertEq({"err": "<redacted>", "desc": "<redacted>", "arg": {"n": 1, "b": binary("<redacted>")}}, r,
                 "a value whose secrets cannot be determined is redacted whole");
+            # only a code with the form of an error code of Qore is kept, also in the chain: a server can return any
+            # text as the code
+            r = RestDiagnostics::redact({"err": "SOCKET-TIMEOUT", "next": {"err": "any text", "next": {
+                "err": "HTTP-CLIENT-RECEIVE-ERROR"}}}, {"Authorization": bad});
+            assertEq({"err": "SOCKET-TIMEOUT", "next": {"err": "<redacted>", "next": {
+                "err": "HTTP-CLIENT-RECEIVE-ERROR"}}}, r, "codes in the chain");
         }
         # a secret given by value
         {

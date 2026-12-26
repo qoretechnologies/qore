@@ -8523,6 +8523,8 @@ public class DpqlTest inherits QUnit::Test {
                         || exists info.arg_info[min - 1].default_value)) {
                     --min;
                 }
+                # A required argument may accept a missing value, as for the start of substr().
+                min = info.min_args ?? min;
                 if (min < max) {
                     ++with_optional;
                 }
@@ -8902,7 +8904,7 @@ public class DpqlTest inherits QUnit::Test {
             "get_year(lwr(@a)) > 2000": "^Value 1 of \"get_year\": expression \"lwr\" gives \"string\", but "
                 "\"date\" is needed here",
             "substr(@a, lwr(@b)) == \"x\"": "^Value 2 of \"substr\": expression \"lwr\" gives \"string\", but "
-                "\"int\" is needed here",
+                "\"\\*int\" is needed here",
             "@a == 1 && lwr(size(@b)) == \"x\"": "\"size\" gives \"int\", but \"string\" is needed here\\..*in an "
                 "argument of expression \"==\".*in an argument of expression \"&&\"",
         }.pairIterator();

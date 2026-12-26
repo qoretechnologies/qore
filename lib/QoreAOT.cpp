@@ -1093,6 +1093,30 @@ std::string qore_aot_encode_class_ref(const QoreClass* qc, bool pseudo) {
     return rv;
 }
 
+static constexpr const char AOT_CAST_TYPE_PREFIX[] = "@cast-type:";
+
+std::string qore_aot_encode_class_cast(const QoreClassCastOperatorNode& node) {
+    std::string rv = node.getClassRef();
+    if (const QoreTypeInfo* ti = node.getGenericTypeInfo()) {
+        rv = AOT_CAST_TYPE_PREFIX + qore_get_aot_serializable_type_path(ti) + "\n" + rv;
+    }
+    return rv;
+}
+
+const char* qore_aot_split_class_cast(const char* target, std::string& type_path) {
+    type_path.clear();
+    const size_t len = sizeof(AOT_CAST_TYPE_PREFIX) - 1;
+    if (strncmp(target, AOT_CAST_TYPE_PREFIX, len)) {
+        return target;
+    }
+    const char* nl = strchr(target + len, '\n');
+    if (!nl) {
+        return target;
+    }
+    type_path.assign(target + len, nl - target - len);
+    return nl + 1;
+}
+
 const char* qore_aot_find_class_ref_end(const char* ref) {
     const char* nl = strchr(ref, '\n');
     if (nl && !strncmp(ref, AOT_CLASS_REF_MODULE_PREFIX, strlen(AOT_CLASS_REF_MODULE_PREFIX))) {
@@ -1775,9 +1799,6 @@ QoreAOTContext::~QoreAOTContext() {
     }
     for (auto* node : owned_transliteration_nodes) {
         node->deref(nullptr);
-    }
-    for (auto* stmt : owned_debug_statements) {
-        delete stmt;
     }
     free(locals);
     free(globals);
@@ -3229,6 +3250,8 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
         error = "no statement block";
         return -1;
     }
+    // a pass that does not run to its end leaves IR that is not the function's final IR (qore#9787)
+    const unsigned found_count = qore_get_cancel_found_count();
 
     ir_func = new QoreIRFunction(name);
     // The IR is also serialized as the function's source-stripped debug IR, which runs in the IR interpreter once a
@@ -3450,6 +3473,14 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
             optimization_stats.redundant_phis_eliminated,
             optimization_stats.return_checks_elided,
             optimization_stats.constant_containers_loaded);
+    }
+    // the function is reported as one whose lowering failed: IR whose passes did not run to their end does not reach
+    // the image (qore#9787)
+    if (qore_get_cancel_found_count() != found_count) {
+        error = "the optimization of the function's IR did not run to its end";
+        delete ir_func;
+        ir_func = nullptr;
+        return -1;
     }
 
     return 0;
@@ -12148,6 +12179,10 @@ static bool qore_aot_forwarded_return_call_strips(const AbstractQoreFunctionVari
     return_ti = qore_substitute_type_params_if_needed(return_ti, receiver_type_info,
         explicit_type_param_instantiation);
     param_ti = qore_substitute_type_params_if_needed(param_ti, receiver_type_info, explicit_type_param_instantiation);
+    // the call raises the exception for a type that could not be made
+    if (QoreTypeInfo::isRefused(return_ti) || QoreTypeInfo::isRefused(param_ti)) {
+        return true;
+    }
     return q_type_strips_complex_type(return_ti) || q_type_strips_complex_type(param_ti)
         || qore_type_contains_type_parameter(return_ti) || qore_type_contains_type_parameter(param_ti);
 }
@@ -18659,11 +18694,14 @@ static bool resolveAOTBatchGenericSpecializations(QoreProgram* pgm, bool preserv
         }
         QoreIRFunction* ir_func = nullptr;
         std::string lower_error;
+        // the calls of a specialization with a type that could not be made run the generic code, which raises the
+        // exception where it uses the type
+        const unsigned refusals = qore_get_type_refusals();
         if (tryLowerFunction(uvb, info->second.name.c_str(), pgm,
                 ir_func, lower_error, specialization.source_function,
                 specialization.receiver_type_info,
                 specialization.type_param_instantiation) != 0
-                || !ir_func) {
+                || !ir_func || refusals != qore_get_type_refusals()) {
             delete ir_func;
             continue;
         }
@@ -39631,7 +39669,7 @@ class ExprTreeSerializer {
         // cast<type>(expr)
         if (auto* op = dynamic_cast<const QoreCastOperatorNode*>(node)) {
             writeU8(static_cast<uint8_t>(AOTExprNodeKind::EN_CAST));
-            const QoreTypeInfo* ti = op->getCastTypeInfo();
+            const QoreTypeInfo* ti = op->getRuntimeCastTypeInfo();
             writeStr(getSlotTypePath(ti));
             writeU8(op->isOrNothing() ? 1 : 0);
             writeU16(1);
@@ -41332,7 +41370,7 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
     }
     if (auto* cc = dynamic_cast<const QoreClassCastOperatorNode*>(node)) {
         id.kind = AOTExprKind::CAST_CLASS;
-        id.ref1 = cc->getClassRef();
+        id.ref1 = qore_aot_encode_class_cast(*cc);
         id.flags = cc->isOrNothing() ? 1 : 0;
         return id;
     }

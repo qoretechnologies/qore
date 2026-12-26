@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module GitLabRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling GitLab REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -115,6 +115,10 @@ printf("Projects: %Y\n", result.body);
     Some large collections use keyset pagination instead and report only \c Link.
 
     @section gitlabrestclientrelnotes Release Notes
+
+    @subsection gitlabrestclientv1_2 GitLabRestClient v1.2
+    - hostname URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9104">issue 9104</a>)
 
     @subsection gitlabrestclientv1_1 GitLabRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -217,7 +221,7 @@ public class GitLabRestClientBase {
             string scheme = m[0].lwr();
             if (scheme != "http" && scheme != "https" && scheme != "gitlab" && scheme != "gitlabs") {
                 throw "GITLAB-HOSTNAME-ERROR", sprintf("GitLab hostname %y names scheme %y; expecting "
-                    "\"https\" or \"http\"", get_masked_url(hostname), scheme);
+                    "\"https\" or \"http\"", mask_diagnostic_url(hostname), scheme);
             }
             # the connection scheme is not a transport scheme
             url = regex_subst(url, "^gitlabs?://", "https://");

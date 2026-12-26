@@ -146,6 +146,8 @@ public class ZohoBooksItemDataType inherits HashDataType {
     #! Creates the object
     constructor() {
         addQoreFields(Fields);
+        # a reply can have fields that the type does not name: the service can add one at any time
+        setDefaultOtherFieldType(AbstractDataProviderType::get(AutoType));
     }
 }
 

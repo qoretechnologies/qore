@@ -68,7 +68,7 @@ public class ZohoInvoiceMarkRecurringInvoiceDataProvider inherits ZohoInvoiceDat
         });
 
         #! Response type
-        const ResponseType = new HashDataType("MarkRecurringInvoiceResponse").addQoreFields({
+        const ResponseType = new ZohoInvoiceReplyDataType("MarkRecurringInvoiceResponse", {
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,

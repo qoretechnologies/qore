@@ -27,13 +27,72 @@ const *string LABEL = NOTHING;
     The explicit type is resolved when the constant is initialized at parse commit, like an inferred type, so it can
     name a @ref hashdecl "hashdecl" or @ref qore_classes "class" declared later in the same source or module.
 
+    If the declared type names a @ref hashdecl "hashdecl" as an element type (ex: <tt>list&lt;hash&lt;MyHash&gt;&gt;</tt>),
+    the hashes in the value are converted to it. If a member of the hashdecl, of a parent of it or of a hashdecl that is
+    the type of a member has an initialization expression that is not a value, the value is converted when the parse is
+    committed, like the evaluation of an initializer that is an expression: an error in the conversion is reported by
+    the parse, but the code that was parsed is committed. The value of a member of an @ref enums "enum" of the same
+    parse cannot use such a constant. A case expression of a @ref switch "switch statement" is evaluated when it is
+    parsed: if it uses such a constant of the same parse, the value is converted then.
+
+    The names in a @ref closure "closure" in the value of a constant are resolved in the
+    @ref Qore::Program "Program" that declares the constant, also if code of another Program calls the closure while the
+    constant is initialized.
+
+    An initializer runs with the access of the place where the constant is declared, whoever reads it first: that of
+    the class that declares it, and no private access for a constant that is declared outside a class. It also runs in
+    the @ref Qore::Program "Program" that declares the constant, with the restrictions of that Program, if code of a
+    child Program that inherited the constant reads it first. Such a first read raises an exception, and the constant
+    can still be read later, if the reading code is restricted (by a sandbox or by @ref parse_options "parse options"
+    that restrict a functional domain; \c CONSTANT-NOT-INITIALIZED) or while another thread parses code in the
+    declaring Program (\c PROGRAM-ERROR); it also raises \c PROGRAM-ERROR if the declaring Program was deleted. The
+    first parse of a Program initializes the constants that it declares; those of a later parse with
+    @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE" are initialized by their first read. So this concerns constants of a
+    later parse and constants whose initializer was interrupted. The constants of modules and of a script compiled with
+    \c qcc are not refused to restricted code: a first read by it runs the initializer, with the restrictions of the
+    reading code in addition.
+
+    An initializer that raises an exception is not run again: the first parse of the Program reports the error, or the
+    first read of a constant of a later parse raises it, and every later read of the constant raises it again, with the
+    same error code, description and location. The argument of the exception is only in the first report. Restricted
+    code gets \c CONSTANT-INITIALIZER-FAILED, which names only the constant, also if its read runs the initializer (an
+    error of the thread, such as its cancellation, keeps its code and names only the constant; a
+    @ref Qore::Thread::CancellationScope "CancellationScope" still recognizes its own request), unless it is known to
+    be code of the declaring Program itself; a closure, call reference or thread that a restricted Program created is
+    not. The rules of this paragraph do not apply to a script compiled with \c qcc: if an initializer fails there when
+    the script runs, each read of the constant runs it again and raises the exception of the initializer, also in
+    restricted code.
+
+    If a read runs the initializer, the initializer raises an exception, and restrictions other than those of the
+    declaring Program itself apply, for example because restricted code calls a function of the declaring Program, or
+    because a closure that restricted code created is called, the next read runs it again. The same holds if the
+    initializer fails after it read another constant that could not be initialized at that moment. An initializer that
+    handles the exception of a refused operation itself does not fail: its value is kept for all code.
+
+    The restrictions above apply also to a child Program that an initializer creates and that reads another constant of
+    the parse while the parse is still committed; create such a Program after the parse, or give it the value as an
+    argument.
+
+    While a parse is committed, the initializer of a constant runs in one thread: if another thread that was started by
+    an initializer of the same parse reads the constant before its value is complete, the read raises
+    \c CONSTANT-INITIALIZATION-IN-PROGRESS, and a read by the initializer itself raises
+    \c RECURSIVE-CONSTANT-REFERENCE. If an initializer itself commits other code in the same Program, the limit to one
+    thread does not hold for the rest of the outer commit: an initializer can run in more than one thread then, and all
+    of them get the value that is complete first. With @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE", the initializer
+    of a constant of a later parse can run more than once if several threads read the constant for the first time at
+    the same moment; all of them get the value that is complete first. If the thread that runs the initializer is
+    cancelled or interrupted, or reaches a limit of its stack or its sandbox, the next read runs the initializer again.
+    The same holds for any error of an initializer in which there was not enough stack left for a type.
+
     @note The \c const keyword also declares @ref readonly_local_variables "read-only local variables" and @ref readonly_function_parameters "read-only function parameters" in statement and parameter contexts, and marks @ref const_methods "const methods" after a method parameter list. Read-only bindings are runtime local variables, not parse-time constants, and are not affected by @ref no-constant-defs "%no-constant-defs".
 
     @since 0.8.1 The expression used to initialize a constant can be any valid @ref expressions "Qore expression" as long as no variables are referenced.
 
     @note
-    - It is bad programming practice to assign a constant with an expression that has side effects. Furthermore if an expression used to initialize a constant throws an exception, that exception cannot be caught in the program being defined.
+    - It is bad programming practice to assign a constant with an expression that has side effects. Furthermore if an expression used to initialize a constant throws an exception, that exception cannot be caught in the program being defined, unless the initializer is run by the first read of the constant (see above).
     - The order that constants are initialized and assigned does not necessarily correspond to declaration order, however constants may be defined using the values of other constants; if a circular reference is detected a parse exception is raised.
     - Constants are resolved in the second stage of parsing (during the parse commit stage, see also @ref Qore::Program::parseCommit() "Program::parseCommit()"
+    - The first parse of a @ref Qore::Program "Program" computes the initial values of all constants that it declares, also of those that are never used. A constant whose initial value depends on something that is set after the code is loaded, for example because it calls a function that reads a global variable, a @ref static_class_variables "static class variable", a registry or an environment variable, can make this parse fail, or can get a different value or no value without an exception. Use a function or a static method that returns the value when it is needed, or a variable that is set later, instead of a constant.
+    - An expression whose result depends on the time when it is evaluated, such as the current time, the contents of a file or an environment variable, gives the constant the value at the time when its initializer runs, not at the time of each use.
     - Classes can also declare constants; see @ref class_constants "Class Constants" for more information.
 */

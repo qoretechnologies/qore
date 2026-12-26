@@ -1035,9 +1035,12 @@ sse.connect();
         ProducerClose::ProducerCloseRun run;
         SseClientRunState state;
         *string pending_key;
+        # also in a cancelled thread, which gets no lock
         on_exit if (exists pending_key) {
-            AutoLock al(m);
-            remove pending_states{pending_key};
+            defer_thread_cancel(sub () {
+                AutoLock al(m);
+                remove pending_states{pending_key};
+            });
         }
         if (!reconnect) {
             {
@@ -1070,7 +1073,7 @@ sse.connect();
                 counted = run.threadStarted();
             }
             if (!counted) {
-                raiseError("the client for %y was closed while it was connecting", hc.getSafeURL());
+                raiseError("the client for %y was closed while it was connecting", mask_diagnostic_url(hc.getSafeURL() ?? ""));
             }
         } else {
             # a reconnect belongs to the run of its reconnect thread: a thread of a run that is closing or that a
@@ -1080,7 +1083,7 @@ sse.connect();
             run = rr ? rr[0] : close_run;
             state = rr ? rr[1] : run_state;
             if (state.stop || run != close_run || !run.threadStarted()) {
-                raiseError("the client for %y was closed while it was reconnecting", hc.getSafeURL());
+                raiseError("the client for %y was closed while it was reconnecting", mask_diagnostic_url(hc.getSafeURL() ?? ""));
             }
         }
         string closed_desc = reconnect ? "reconnecting" : "connecting";
@@ -1111,13 +1114,13 @@ sse.connect();
             # check stop and run ownership BEFORE any disconnect, so a stale reconnect thread or a closed connect
             # never tears down a newer run's connection (qore#8815 B5)
             if (state.stop || (reconnect && run != close_run)) {
-                raiseError("the client for %y was closed while it was %s", hc.getSafeURL(), closed_desc);
+                raiseError("the client for %y was closed while it was %s", mask_diagnostic_url(hc.getSafeURL() ?? ""), closed_desc);
             }
             if (hc.isOpen() || (tid && tid != gettid())) {
                 disconnectUnlocked();
                 # waitTidCleared() releases m while waiting for the previous event thread: re-check before publishing
                 if (state.stop || (reconnect && run != close_run)) {
-                    raiseError("the client for %y was closed while it was %s", hc.getSafeURL(), closed_desc);
+                    raiseError("the client for %y was closed while it was %s", mask_diagnostic_url(hc.getSafeURL() ?? ""), closed_desc);
                 }
             }
             if (exists pending_key) {
@@ -1136,10 +1139,10 @@ sse.connect();
             # cancellation point (a lock too) until then; a close request made after the release finds it released
             on_exit {
                 scope.release();
-                state.clearScope();
+                defer_thread_cancel(\state.clearScope());
             }
             if (!state.setScope(scope)) {
-                raiseError("the client for %y was closed while it was %s", hc.getSafeURL(), closed_desc);
+                raiseError("the client for %y was closed while it was %s", mask_diagnostic_url(hc.getSafeURL() ?? ""), closed_desc);
             }
             try {
                 h = connectUnlocked(opts.hdr, opts.method ?? method,
@@ -1147,10 +1150,10 @@ sse.connect();
             } catch (hash<ExceptionInfo> ex) {
                 if (state.stop) {
                     scope.release();
-                    state.clearScope();
+                    defer_thread_cancel(\state.clearScope());
                     disconnectQuiet();
                     # the original error is the argument: a failure that raced the request can still be diagnosed
-                    throw "SSE-ERROR", sprintf("the client for %y was closed while it was %s", hc.getSafeURL(),
+                    throw "SSE-ERROR", sprintf("the client for %y was closed while it was %s", mask_diagnostic_url(hc.getSafeURL() ?? ""),
                         closed_desc), ex;
                 }
                 rethrow;
@@ -1164,7 +1167,7 @@ sse.connect();
             # a request made after the HTTP request: the connection is not used
             if (state.stop) {
                 disconnectQuiet();
-                raiseError("the client for %y was closed while it was %s", hc.getSafeURL(), closed_desc);
+                raiseError("the client for %y was closed while it was %s", mask_diagnostic_url(hc.getSafeURL() ?? ""), closed_desc);
             }
             # nothing reads the stream if the event thread does not run
             on_error {
@@ -1226,7 +1229,7 @@ sse.connect();
             }
             if (!start.running) {
                 raiseError("the event thread of the client for %y did not run: the \"start_thread\" code or its "
-                    "thread released the code that it was given", hc.getSafeURL());
+                    "thread released the code that it was given", mask_diagnostic_url(hc.getSafeURL() ?? ""));
             }
             thread_started = True;
         }
@@ -2189,10 +2192,10 @@ sse.setEventQueue();
             AutoLock al(m);
             reconnect_runs{gettid()} = (run, state);
         }
-        on_exit {
+        on_exit defer_thread_cancel(sub () {
             AutoLock al(m);
             remove reconnect_runs{gettid()};
-        }
+        });
         doReconnect();
     }
 
@@ -2472,7 +2475,7 @@ sse.setEventQueue();
                     sensitive_headers, redacted_value_headers))
                 : NOTHING;
             raiseError("HTTP server at URL %y returned status code '%d %s' to our request; expecting '200 OK'",
-                hc.getSafeURL(), rh.status_code, safe_status_msg);
+                mask_diagnostic_url(hc.getSafeURL() ?? ""), rh.status_code, safe_status_msg);
         }
 
         if (rh."content-type" != MimeTypeSse) {
@@ -2481,11 +2484,11 @@ sse.setEventQueue();
                 ? RestClient::RestDiagnostics::redact(rh."content-type", req_hdrs, sensitive_headers,
                     redacted_value_headers)
                 : NOTHING;
-            raiseError("HTTP server at URL %y did not return Content-Type: %s; got %y instead", hc.getSafeURL(),
+            raiseError("HTTP server at URL %y did not return Content-Type: %s; got %y instead", mask_diagnostic_url(hc.getSafeURL() ?? ""),
                 MimeTypeSse, safe_ct);
         }
         if (rh.hasKey("content-length")) {
-            raiseError("HTTP server at URL %y return Content-Length: %d; invalid server response", hc.getSafeURL(),
+            raiseError("HTTP server at URL %y return Content-Length: %d; invalid server response", mask_diagnostic_url(hc.getSafeURL() ?? ""),
                 rh."content-length");
         }
         # the encoding of each connection is set from its response
@@ -2513,7 +2516,7 @@ sse.setEventQueue();
             if (rh."transfer-encoding" == "chunked") {
                 chunked = True;
             } else {
-                raiseError("HTTP server at URL %y returned unsupported Transfer-Encoding: %y", hc.getSafeURL(),
+                raiseError("HTTP server at URL %y returned unsupported Transfer-Encoding: %y", mask_diagnostic_url(hc.getSafeURL() ?? ""),
                     rh."transfer-encoding");
             }
         }
