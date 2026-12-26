@@ -481,16 +481,34 @@ public class DpqlSerializer {
             throw "DPQL-SERIALIZE-ERROR", sprintf("operator %y takes 2 arguments; the expression has %d",
                 symbol, args.size());
         }
-        string lhs = serializeArg(args[0], DpqlSerializer::getArgumentContext(op, 0));
-        string rhs = serializeArg(args[1], DpqlSerializer::getArgumentContext(op, 1));
+        # each operand is written once and used for both forms, as the time for writing it again would double with each
+        # level
+        list<string> texts = map serializeArg($1, DPQL_PREC_OR + 1), args;
+        string lhs = getGroupText(texts[0], args[0], DpqlSerializer::getArgumentContext(op, 0));
+        string rhs = getGroupText(texts[1], args[1], DpqlSerializer::getArgumentContext(op, 1));
         # Not every operator word takes a list literal after it (DpqlParser::checkInfixList()), and a '-' (a
         # negative number) is read as a subtraction after a word; emit call syntax for an operand that starts with
         # '(' or '-', where a '(' or ',' comes before the argument, so it parses back to the same expression for
         # every operator
         if (symbol =~ /^[\p{L}_]/ && rhs =~ /^[(\-]/) {
-            return serializeFunctionCall(op, args);
+            return serializeFunctionCall(op, args, texts);
         }
         return lhs + " " + symbol + " " + rhs;
+    }
+
+    #! Returns the text of an operand, in parentheses if the context needs them
+    /** @param text the text of the operand without parentheses around it
+        @param arg the operand
+        @param context_prec the precedence of the surrounding context
+
+        @return the text as serializeArg() returns it for the context
+
+        @since %DataProvider 3.58
+    */
+    private string getGroupText(string text, auto arg, int context_prec) {
+        return arg instanceof hash<DataProviderExpression> && getExpressionPrecedence(arg.exp) > context_prec
+            ? "(" + text + ")"
+            : text;
     }
 
     #! Serializes an arithmetic operator with correct precedence
@@ -735,13 +753,17 @@ public class DpqlSerializer {
     /** Uses the symbol from the expression map when available, falling back to the
         internal name for backward compatibility.
 
+        @param name the name of the function or operator
+        @param args the arguments
+        @param texts the texts of the arguments without parentheses around them, if they have been written already
+
         @throw DPQL-SERIALIZE-ERROR an argument that must be written as a literal is not one, such as the format
         string of \c format, so the DPQL would not parse
 
         @since DataProvider 3.4 symbol-based output; DataProvider 3.18 arguments that must be written as literals
         are checked
     */
-    private string serializeFunctionCall(string name, list<auto> args) {
+    private string serializeFunctionCall(string name, list<auto> args, *list<string> texts) {
         if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(name, expressions{name}, args)) {
             throw "DPQL-SERIALIZE-ERROR", issue.msg;
         }
@@ -749,7 +771,10 @@ public class DpqlSerializer {
         string sym = name_to_symbol{name} ?? name;
         list<string> arg_strs = ();
         for (int i = 0; i < args.size(); ++i) {
-            arg_strs += serializeArg(args[i], DpqlSerializer::getListElementContext(i, args.size()));
+            int context_prec = DpqlSerializer::getListElementContext(i, args.size());
+            arg_strs += texts
+                ? getGroupText(texts[i], args[i], context_prec)
+                : serializeArg(args[i], context_prec);
         }
         return sym + "(" + arg_strs.join(", ") + ")";
     }
