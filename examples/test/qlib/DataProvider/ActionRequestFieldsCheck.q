@@ -7,8 +7,9 @@
 # usage: ActionRequestFieldsCheck.q MODULE...
 #
 # Prints one line of JSON for each application that the modules register: the number of actions whose request type has
-# fields ("checked"), the actions whose request type has none ("without") and the errors of the actions that could not
-# be checked ("errors": error -> actions).
+# fields ("checked"), the actions whose request type has none ("without"), the actions whose request type does not fit
+# the options of the form ("differences": action -> texts), and the errors of the actions that could not be checked
+# ("errors": error -> actions).
 #
 # The data provider of an action is created from a connection with invented options and the address of this host, or the
 # application's own address if its data provider accepts no other (see Hosts).  The code that creates it runs with a
@@ -104,29 +105,69 @@ class ActionRequestFieldsCheck {
         }
         int checked = 0;
         list<string> without = ();
+        hash<string, list<string>> differences = {};
         hash<string, list<string>> errors = {};
         foreach hash<DataProviderActionInfo> action in (DataProviderActionCatalog::getActions(app.name) ?? ()) {
             if (action.action_code != DPAT_API || !action.options) {
                 continue;
             }
             try {
-                *bool has_fields = SandboxManager::callGoverned(\ActionRequestFieldsCheck::hasFields(), locked,
-                    (app, action, credentials));
-                if (has_fields) {
-                    ++checked;
-                } else if (exists has_fields) {
+                *AbstractDataProviderType type = SandboxManager::callGoverned(
+                    \ActionRequestFieldsCheck::getRequestType(), locked, (app, action, credentials));
+                if (!type) {
+                    continue;
+                }
+                if (!type.getFields()) {
                     without += action.action;
+                    continue;
+                }
+                ++checked;
+                if (list<string> texts = getDifferences(action, type)) {
+                    differences{action.action} = texts;
                 }
             } catch (hash<ExceptionInfo> ex) {
                 errors{ex.err} += (action.action,);
             }
         }
-        printf("%s\n", make_json({"app": app.name, "checked": checked, "without": without, "errors": errors}));
+        printf("%s\n", make_json({
+            "app": app.name,
+            "checked": checked,
+            "without": without,
+            "differences": differences,
+            "errors": errors,
+        }));
     }
 
-    #! Returns True if the request type of the action has fields, NOTHING if the form of the action needs none
-    private static *bool hasFields(hash<DataProviderAppInfo> app, hash<DataProviderActionInfo> action,
-            list<string> credentials) {
+    #! Returns the options of the form that are a part of the request
+    /** The options in the path and for the constructor are none, and the option "data" is the whole request of a type
+        without fields
+    */
+    private static list<string> getRequestOptions(hash<DataProviderActionInfo> action) {
+        hash<string, bool> path_options = map {$1: True}, (action.path =~ x/\{([^\}]+)\}/g) ?? ();
+        return map $1.key, action.options.pairIterator(),
+            !path_options{$1.key} && $1.value.loc != "constructor" && $1.key != "data";
+    }
+
+    #! Returns the options of the form that the request type refuses, and the fields that it requires without an option
+    private static list<string> getDifferences(hash<DataProviderActionInfo> action, AbstractDataProviderType type) {
+        list<string> rv = ();
+        hash<string, AbstractDataField> fields = type.getFields();
+        # a request type that depends on the value of an option is the one for no value here
+        if (!action.data_dependent_options && type instanceof HashDataType
+            && !cast<HashDataType>(type).getDefaultOtherFieldType()) {
+            rv += map "refuses " + $1, getRequestOptions(action), !fields{$1};
+        }
+        rv += map "requires " + $1.key, fields.pairIterator(), !action.options{$1.key}
+            && ($1.value.isMandatory() || $1.value.getAttributes().required) && !exists $1.value.getDefaultValue();
+        return rv;
+    }
+
+    #! Returns the request type of the action, or NOTHING if its form has no option for the request
+    private static *AbstractDataProviderType getRequestType(hash<DataProviderAppInfo> app,
+            hash<DataProviderActionInfo> action, list<string> credentials) {
+        if (!getRequestOptions(action)) {
+            return;
+        }
         AbstractDataProvider prov;
         if (app.scheme) {
             prov = createConnection(app.scheme, credentials).getDataProvider(action.subtype);
@@ -136,21 +177,13 @@ class ActionRequestFieldsCheck {
             }
             prov = Class::forName(action.cls).newObject();
         }
-        hash<string, bool> path_options;
         foreach string segment in (action.path[1..].split("/")) {
             if (*string name = (segment =~ x/^\{([^\}]+)\}$/)[0]) {
-                path_options{name} = True;
                 segment = (action.options{name}.example_value ?? "x").toString();
             }
             prov = prov.getChildProviderEx(segment);
         }
-        # the options in the path and for the constructor are no part of the request; the option "data" is the whole
-        # request of a type without fields
-        foreach hash<auto> i in (action.options.pairIterator()) {
-            if (!path_options{i.key} && i.value.loc != "constructor" && i.key != "data") {
-                return prov.getRequestTypeWithOptions().getFields().val();
-            }
-        }
+        return prov.getRequestTypeWithOptions();
     }
 
     #! Returns the credential options that a data provider of the scheme can be created with
