@@ -22,8 +22,20 @@
 %requires GoogleDriveDataProvider
 %requires GoogleCloudStorageRestClient
 %requires GoogleCloudStorageDataProvider
+%requires DropboxRestClient
+%requires DropboxDataProvider
 
 %exec-class RawResponseTest
+
+#! A Dropbox client whose content host is the test server
+class DropboxTestClient inherits DropboxRestClientIo {
+    constructor(hash<auto> opts) : DropboxRestClientIo(opts) {
+    }
+
+    DropboxRestClientIo getContentClient() {
+        return self;
+    }
+}
 
 #! Serves one file with the content type under test, as the storage services do
 class FileHandler inherits AbstractHttpRequestHandler {
@@ -84,6 +96,7 @@ public class RawResponseTest inherits QUnit::Test {
         addTestCase("Amazon S3", \s3Test());
         addTestCase("Google Drive", \driveTest());
         addTestCase("Google Cloud Storage", \gcsTest());
+        addTestCase("Dropbox previews", \dropboxTest());
         set_return_value(main());
     }
 
@@ -266,6 +279,19 @@ public class RawResponseTest inherits QUnit::Test {
         });
         assertThrows("REST-RESPONSE-ERROR", "no such file", sub () {
             download.doRequest({"bucket": "bucket", "object": "missing"});
+        });
+    }
+
+    #! a preview is an HTML page for a spreadsheet and a PDF document for other files
+    dropboxTest() {
+        DropboxTestClient rest({"url": url, "token": "test-token", "token_type": "Bearer"});
+        on_exit rest.close();
+        DropboxGetPreviewDataProvider preview(rest);
+        forEachFile(sub (binary data, string name) {
+            hash<auto> rv = preview.doRequest({"path": "/file"});
+            assertEq(data, parse_base64_string(rv.content), name);
+            assertEq(data.size(), rv.size, name);
+            assertEq((handler.content_type =~ x/^([^;]+)/)[0], rv.mime_type, name);
         });
     }
 

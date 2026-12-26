@@ -435,12 +435,14 @@ public class DropboxGetPreviewDataProvider inherits DropboxDataProviderBase {
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string path = DropboxDataProviderBase::normalizePath(req.path);
-        hash<auto> resp = doContent("/2/files/get_preview", {"path": path});
+        hash<auto> resp = doContent("/2/files/get_preview", {"path": path}, NOTHING, NOTHING, True);
         binary content = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body ?? "");
+        # a preview is a PDF document, or an HTML page for a spreadsheet
+        *string mime_type = (resp.headers."content-type" =~ x/^\s*([^;\s]+)/)[0];
         return {
             "path": path,
             "content": make_base64_string(content),
-            "mime_type": MimeTypePdf,
+            "mime_type": mime_type ?? MimeTypePdf,
             "size": content.size(),
         };
     }

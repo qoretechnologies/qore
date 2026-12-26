@@ -255,7 +255,8 @@ resp = rc.restGet("/api/data");
     - added the \c raw_response option of @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
       "restDoRequestWithOptions()", which returns the body of a successful response as the bytes that the server sent,
       for requests that download a file
-    - added @ref RestClientIo::RestClientIo::startPollRequestWithOptions() "startPollRequestWithOptions()" and
+    - added @ref RestClientIo::RestClientIo::restDoRawRequestWithOptions() "restDoRawRequestWithOptions()",
+      @ref RestClientIo::RestClientIo::startPollRequestWithOptions() "startPollRequestWithOptions()" and
       @ref RestClientIo::RestClientIo::startPollRawRequestWithOptions() "startPollRawRequestWithOptions()", for polled
       requests with options of their own
 
@@ -4151,6 +4152,32 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             pushActiveCallOptions(getCheckedCallOptions(call_opts));
             on_exit popActiveCallOptions();
             return restDoRequest(method, path, body, hdr);
+        }
+
+        #! Sends a request with a pre-serialized body with options for this request only
+        /** As @ref restDoRequestWithOptions(), with the request body and headers of @ref restDoRawRequest()
+
+            @param method the HTTP method
+            @param path the request path
+            @param body the pre-serialized request body, if any
+            @param hdr additional request headers
+            @param call_opts the options for this request; see @ref restDoRequestWithOptions()
+
+            @return see @ref restDoRawRequest()
+
+            @throw RESTCLIENTIO-OPTION-ERROR see @ref restDoRequestWithOptions()
+            @throw HTTPCLIENT-OPTION-ERROR see @ref restDoRequestWithOptions()
+
+            @since RestClientIo 1.25
+        */
+        hash<RestClient::RestResponseInfo> restDoRawRequestWithOptions(string method, string path, *data body,
+                *hash<auto> hdr, *hash<auto> call_opts) {
+            if (!call_opts) {
+                return restDoRawRequest(method, path, body, hdr);
+            }
+            pushActiveCallOptions(getCheckedCallOptions(call_opts));
+            on_exit popActiveCallOptions();
+            return restDoRawRequest(method, path, body, hdr);
         }
 
         #! Returns per-call options with checked values; see @ref restDoRequestWithOptions()
