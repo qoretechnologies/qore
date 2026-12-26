@@ -318,6 +318,13 @@ class DataStreamRequestEndTest inherits QUnit::Test {
         stream.recv({"data": message(1)});
         stream.recv({"hdr": {DataStreamError.lwr(): "stopped"}});
         check({"calls": ("data 1", "end: stopped"), "code": 400}, stream, "an error of the sender");
+
+        # the first error is the one that is answered, also if the sender reports an error after it
+        stream = getStream(V1Header + {"transfer-encoding": "chunked"});
+        stream.recv({"data": message(RefusedValue)});
+        stream.recv({"hdr": {DataStreamError.lwr(): "stopped"}});
+        check({"calls": ("data 99", RecvError), "code": 409}, stream, "a refused message, then an error of the sender");
+        assertEq("TEST-ERROR", parse_yaml(stream.getErrorResponse().body).err, "the first error");
     }
 
     endRaisesTest() {

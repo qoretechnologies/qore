@@ -241,6 +241,9 @@ class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
     |\c aih|hash<string, bool>|a hash of \c "Accept" values, keys are hash values, values are boolean @ref True
     |\c arg_path|list<string>|a list of string URI path segments for any after the current node
     |\c body|auto|the deserialized message body plus any query arguments
+    |\c max-decoded-body-size|*int|the maximum size in bytes of a decompressed message of a streamed request body (see \
+        @ref HttpServer::AbstractHttpRequestHandler::getMaxDecodedBodySize() \
+        "AbstractHttpRequestHandler::getMaxDecodedBodySize()")
     |\c orig_method|*string|the original REST action name in the request, if any
     |\c orig-request-body|*string|the original unserialized message body in the request, if any (after content decoding)
     |\c rest_action_method|string|the name of the method that will be called on the @ref RestHandler::AbstractRestClass "AbstractRestClass" object
@@ -800,8 +803,8 @@ public namespace RestHandler {
 
         @since RestHandler 1.6.8
     */
-    public const RestHandlerContextKeys = ("aih", "body", "encoding", "orig_method", "orig-request-body",
-        "rest_action_method", "rest_api_path", "rest_method", "stream-body");
+    public const RestHandlerContextKeys = ("aih", "body", "encoding", "max-decoded-body-size", "orig_method",
+        "orig-request-body", "rest_action_method", "rest_api_path", "rest_method", "stream-body");
 
     #! the base abstract class for REST stream request handlers
     /**

@@ -142,7 +142,8 @@ private nothing recvDataImpl(auto data) {
     A decompressed message of a request is limited to the maximum size of a decompressed request body
     (@ref HttpServer::AbstractHttpRequestHandler::getMaxDecodedBodySize()
     "AbstractHttpRequestHandler::getMaxDecodedBodySize()") while it is decompressed.  A larger message fails with
-    \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.
+    \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol.  The limit applies to each
+    message; the messages of a request together have no limit.
 
     @section datastreamrequesthandlerrelnotes Release Notes
 
@@ -625,8 +626,9 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         # error must keep send_error clear so the captured exception (ex)
         # surfaces through getErrorResponse() as the rich 409 response
         # with the original error code and description.
-        # A Connect body that ends within a message after such an error is answered with the first error as well.
-        if (hasError() && (!err || err == ConnectTruncatedError)) {
+        # The first error is the one that is answered, also if the sender then reports an error, or a Connect body ends
+        # within a message.
+        if (hasError()) {
             recv_done = False;
             recvDataDoneImpl("recv error");
             return;
