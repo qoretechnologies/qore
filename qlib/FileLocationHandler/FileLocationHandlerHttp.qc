@@ -82,7 +82,7 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             hash<auto> config = hc.getHttpConfig();
             # the pinned certificate of the client, if any, takes precedence over ssl_verify_cert (qore#8723)
             hash<auto> mgr_opts = config{"http_version", "ssl_verify_cert", "ssl_pinned_cert", "ssl_cert_data",
-                "ssl_key_data", "ssl_key_password", "max_response_body_size"} + {
+                "ssl_key_data", "ssl_key_password", "max_response_body_size", "sensitive_headers"} + {
                 "timeout": hc.getTimeout(),
                 "connect_timeout": hc.getConnectTimeout(),
                 "proxy": hc.getProxyURL(),
@@ -1072,7 +1072,8 @@ class HttpIoSupport {
         @ref HttpIoRequestPollOperation, and cookies are not stored
 
         @param opts location options: \c connect_timeout, \c timeout, \c http_version, \c proxy,
-        \c ssl_verify_cert, \c ssl_pinned_cert, \c ssl_trust_store, and the client certificate and key options
+        \c ssl_verify_cert, \c ssl_pinned_cert, \c ssl_trust_store, \c sensitive_headers, and the client certificate and
+        key options
 
         @return an \c HttpClientIo::HttpClientConnectionManager object
 
@@ -1121,6 +1122,10 @@ class HttpIoSupport {
         }
         if (opts.max_response_body_size) {
             mgr_opts.max_response_body_size = opts.max_response_body_size;
+        }
+        # the headers that the client declares as credentials are not sent to another origin on a redirect
+        if (opts.sensitive_headers) {
+            mgr_opts.sensitive_headers = opts.sensitive_headers;
         }
         *data cert = exists opts.ssl_cert_data
             ? opts.ssl_cert_data
