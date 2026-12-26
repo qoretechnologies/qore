@@ -27,6 +27,14 @@ const *string LABEL = NOTHING;
     The explicit type is resolved when the constant is initialized at parse commit, like an inferred type, so it can
     name a @ref hashdecl "hashdecl" or @ref qore_classes "class" declared later in the same source or module.
 
+    If the declared type names a @ref hashdecl "hashdecl" as an element type (ex: <tt>list&lt;hash&lt;MyHash&gt;&gt;</tt>),
+    the hashes in the value are converted to it. If a member of the hashdecl, of a parent of it or of a hashdecl that is
+    the type of a member has an initialization expression that is not a value, the value is converted when the parse is
+    committed, like the evaluation of an initializer that is an expression: an error in the conversion is reported by
+    the parse, but the code that was parsed is committed. The value of a member of an @ref enums "enum" of the same
+    parse cannot use such a constant. A case expression of a @ref switch "switch statement" is evaluated when it is
+    parsed: if it uses such a constant of the same parse, the value is converted then.
+
     The names in a @ref closure "closure" in the value of a constant are resolved in the
     @ref Qore::Program "Program" that declares the constant, also if code of another Program calls the closure while the
     constant is initialized.

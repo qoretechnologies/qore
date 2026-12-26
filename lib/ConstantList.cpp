@@ -91,6 +91,80 @@ static void reapplyConstantType(const QoreTypeInfo* typeInfo, QoreValue& value, 
     }
 }
 
+//! Finds user code that the conversion of a constant's value to its declared type can run
+/** The conversion of a hash to a hashdecl type evaluates the initializers of the members that the hash does not have.
+    The hashdecls that the type names are searched: those of the elements of a list or hash, and those of the types of
+    the members of a hashdecl and of its parents.  The values of the members are not compared: a type that names a
+    hashdecl with an initializer that is code is found also if the value has all members.
+
+    @param type_info the declared type of the constant
+    @param value the value of the initializer, which needs no evaluation
+    @param member the name of the first member found with an initializer that is not a value
+
+    @return the hashdecl of the member, or nullptr if the conversion runs no user code
+*/
+static const TypedHashDecl* findConversionCode(const QoreTypeInfo* type_info, const QoreValue& value,
+        const char*& member) {
+    // a list or hash without elements has nothing to convert to an element type
+    switch (value.getType()) {
+        case NT_LIST:
+            if (value.get<const QoreListNode>()->empty()) {
+                return nullptr;
+            }
+            break;
+        case NT_HASH:
+            if (value.get<const QoreHashNode>()->empty() && !QoreTypeInfo::getTypedHash(type_info)) {
+                return nullptr;
+            }
+            break;
+        default:
+            return nullptr;
+    }
+
+    // a hashdecl can name itself in the type of a member, so each type is searched once
+    std::vector<const QoreTypeInfo*> types = {type_info};
+    std::unordered_set<const void*> found = {type_info};
+    auto add = [&types, &found](const QoreTypeInfo* ti) {
+        if (ti && found.insert(ti).second) {
+            types.push_back(ti);
+        }
+    };
+    while (!types.empty()) {
+        const QoreTypeInfo* ti = types.back();
+        types.pop_back();
+        for (const QoreAcceptSpec& accept : ti->getAcceptSpecs()) {
+            add(accept.spec.getComplexHash());
+            add(accept.spec.getComplexList());
+            const TypedHashDecl* hd = accept.spec.getHashDecl();
+            if (!hd || !found.insert(hd).second) {
+                continue;
+            }
+            // the initializers and the types of the members are known once the hashdecl is parse-initialized, which
+            // initializes its parents as well
+            const_cast<typed_hash_decl_private*>(typed_hash_decl_private::get(*hd))->parseInit();
+            for (const TypedHashDecl* decl = hd; decl;
+                    decl = typed_hash_decl_private::get(*decl)->getParentHashDecl()) {
+                // the initializers of a builtin hashdecl are not user code
+                if (decl->isSystem()) {
+                    continue;
+                }
+                for (auto& i : typed_hash_decl_private::get(*decl)->getMembers().member_list) {
+                    if (!i.second) {
+                        continue;
+                    }
+                    // also an initializer that is not parse-initialized yet, in a hashdecl that is being initialized
+                    if (i.second->exp.hasNode() && !i.second->exp.isValue()) {
+                        member = i.first;
+                        return decl;
+                    }
+                    add(i.second->getTypeInfo());
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+
 static bool qore_is_deferred_runtime_init_err(const QoreValue& err_val) {
     if (err_val.getType() != NT_STRING) {
         return false;
@@ -670,6 +744,9 @@ int ConstantEntry::parseInit(ClassNs ptr) {
 
     int err = 0;
     bool external_stub_constant_ref = false;
+    // true if the value is converted to the declared type when the parse is committed, as the conversion can run user
+    // code
+    bool delay_conversion = false;
 
     QoreProgram* pgm = getProgram();
     if (!builtin) {
@@ -736,6 +813,21 @@ int ConstantEntry::parseInit(ClassNs ptr) {
         }
         external_stub_constant_ref = parse_context.external_stub_constant_ref;
 
+        if (declaredTypeInfo && val.hasNode() && !val.needsEval() && !err
+                && !qore_program_ops(pgm).parseExceptionRaised()) {
+            const char* member = nullptr;
+            if (const TypedHashDecl* hd = findConversionCode(declaredTypeInfo, val, member)) {
+                delay_conversion = true;
+                // the value of a member of an enum cannot use the constant then (qore#9207)
+                if (user_code.empty()) {
+                    parse_context.recordUserCode("instantiates hashdecl", hd->getName());
+                    user_code.append(", whose member '");
+                    user_code.append(member);
+                    user_code.append("' has an initialization expression");
+                }
+            }
+        }
+
         // Enrich exception with constant name for better debugging
         if (err) {
             ExceptionSink* xsink = qore_program_ops(getProgram()).getParseExceptionSink();
@@ -759,7 +851,8 @@ int ConstantEntry::parseInit(ClassNs ptr) {
     }
 
     // do not evaluate expression if any parse exceptions have been thrown
-    if (!val.hasNode() || !val.getInternalNode()->needs_eval() || qore_program_ops(pgm).parseExceptionRaised()) {
+    if (!val.hasNode() || (!val.getInternalNode()->needs_eval() && !delay_conversion)
+            || qore_program_ops(pgm).parseExceptionRaised()) {
         if (!QoreTypeInfo::hasType(typeInfo)) {
             // a date has the type of its subtype, as a date literal does (issue #5722)
             typeInfo = QoreTypeInfo::getKnownValueType(val);
@@ -915,7 +1008,8 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
                 return 0;
             }
             assert(saved_val_set);
-            assert(saved_val.needsEval());
+            // a value that needs no evaluation is only converted to the declared type (see parseInit())
+            assert(saved_val.needsEval() || (explicit_type && saved_val.hasNode()));
             in_progress = delayed_init_runners
                 && qore_program_private::get(*getProgram())->commit_entry_restricted;
             if (!in_progress) {
