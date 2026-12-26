@@ -348,7 +348,7 @@ auto sub dp_num_operand(auto value, auto other) {
     A string with a number that has an exponent or more digits than a float holds is compared as a number: the
     conversion to the type of the other operand would make it another number, such as \c 0 for \c "1e-400".
 
-    @since DataProvider 3.43
+    @since DataProvider 3.44
 */
 auto sub dp_cmp_operand(auto value, auto other) {
     if (value.typeCode() == NT_STRING) {
@@ -405,7 +405,7 @@ auto sub dp_cmp_text(string value, auto other) {
     @return -1 if \a a is less than \a b, 1 if it is greater, 0 if \a b is NaN or \a a is, which have no order, or
     @ref nothing if neither value is such a string
 
-    @since DataProvider 3.43
+    @since DataProvider 3.44
 */
 *int sub dp_range_order(auto a, auto b) {
     if (b.typeCode() == NT_STRING) {

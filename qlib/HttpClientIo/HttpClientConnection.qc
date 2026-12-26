@@ -205,7 +205,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
         @throw PERMISSION-DENIED the object is not the token
 
-        @since HttpClientIo 1.20
+        @since HttpClientIo 1.28
     */
     final setFailedLegErrorFor(object access, hash<auto> error) {
         HttpClientIoSocketAccess::check(access);
@@ -219,7 +219,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         @return the error, or @ref nothing if no other candidate had failed when the connection won its race, or if it
         was not raced
 
-        @since HttpClientIo 1.20
+        @since HttpClientIo 1.28
     */
     *hash<auto> getFailedLegError() {
         return failed_leg_error;
@@ -1450,7 +1450,7 @@ public class HttpClientConnectionStatus {
     #! Returns the error of the TCP candidate that failed before the connection won their happy-eyeballs race, if any
     /** See @ref HttpClientConnection::getFailedLegError() (qore#9096)
 
-        @since HttpClientIo 1.20
+        @since HttpClientIo 1.28
     */
     *hash<auto> getFailedLegError() {
         return conn.getFailedLegError();

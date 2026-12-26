@@ -2115,7 +2115,7 @@ string text = DataProvider::getFloatText(123456789.12);
         - @ref getDecimalFloatText()
         - @ref getNumberText()
 
-        @since DataProvider 3.43
+        @since DataProvider 3.44
     */
     static string getFloatText(float f) {
         string text = f.toString();
@@ -2150,7 +2150,7 @@ string text = DataProvider::getDecimalFloatText(100000000000000016.0);
 
         @see @ref getFloatText()
 
-        @since DataProvider 3.43
+        @since DataProvider 3.44
     */
     static string getDecimalFloatText(float f) {
         string text = DataProvider::getFloatText(f);
@@ -2188,7 +2188,7 @@ string text = DataProvider::getExactNumberText(5.00000000000000001n);
 
         @see @ref getNumberText()
 
-        @since DataProvider 3.43
+        @since DataProvider 3.44
     */
     static string getExactNumberText(number n) {
         string text = n.toString();
@@ -2238,7 +2238,7 @@ auto val = DataProvider::getUnroundedValue(1234567890123456.12n, 123456789012345
 # val == 1234567890123456.12n
         @endcode
 
-        @since DataProvider 3.43
+        @since DataProvider 3.44
     */
     static auto getUnroundedValue(auto value, auto converted) {
         switch (converted.typeCode()) {
@@ -2306,7 +2306,7 @@ auto val = DataProvider::getUnroundedValue(1234567890123456.12n, 123456789012345
 
         @return @ref True for numbers such as \c 1e400n and \c "1e-400"
 
-        @since DataProvider 3.43
+        @since DataProvider 3.44
     */
     static bool isOutsideFloatRange(auto value) {
         switch (value.typeCode()) {
@@ -2337,7 +2337,7 @@ auto val = DataProvider::getUnroundedValue(1234567890123456.12n, 123456789012345
 
         @return @ref True for a string such as \c "1e-999999999"
 
-        @since DataProvider 3.43
+        @since DataProvider 3.44
     */
     static bool isOutsideNumberRange(string value) {
         number n = number(trim(value));
@@ -2348,7 +2348,7 @@ auto val = DataProvider::getUnroundedValue(1234567890123456.12n, 123456789012345
     #! Returns @ref True if a string is a number with an optional sign, decimal point, and exponent
     /** @param value the string; white space around the number is ignored
 
-        @since DataProvider 3.43
+        @since DataProvider 3.44
     */
     static bool isNumberText(string value) {
         return value.isEncodingValid()
@@ -2371,7 +2371,7 @@ text = DataProvider::getIntegerText(5.5);
 
         @see @ref getNumberText()
 
-        @since DataProvider 3.43
+        @since DataProvider 3.44
     */
     static *string getIntegerText(auto value) {
         switch (value.typeCode()) {
@@ -2406,7 +2406,7 @@ text = DataProvider::getNumberText(1.5e10);
 
         @see @ref getFloatText()
 
-        @since DataProvider 3.43
+        @since DataProvider 3.44
     */
     static *string getNumberText(auto value) {
         string text;

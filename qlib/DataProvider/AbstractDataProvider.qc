@@ -8654,7 +8654,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @see @ref DataProvider::DataProvider::getUnroundedValue() "DataProvider::getUnroundedValue()"
 
-        @since DataProvider 3.43
+        @since DataProvider 3.44
     */
     static auto getConditionValue(AbstractDataField field, auto value, auto converted) {
         # the text of a number in another format, such as "1.234,5", is read only by the type

@@ -4920,7 +4920,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
         @return \a ex with the error of the TCP connection, or \a ex as it is without one
 
-        @since HttpClientIo 1.20 (qore#9096)
+        @since HttpClientIo 1.28 (qore#9096)
     */
     static hash<ExceptionInfo> withFailedLegError(hash<ExceptionInfo> ex, *hash<auto> leg_error) {
         if (!leg_error.err) {
@@ -4948,7 +4948,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
 
         @return \a conn_error with the error of the TCP connection in its description and argument
 
-        @since HttpClientIo 1.20 (qore#9096)
+        @since HttpClientIo 1.28 (qore#9096)
     */
     static *hash<auto> addFailedLegError(*hash<auto> conn_error, *hash<auto> leg_error) {
         if (!conn_error.err || !leg_error.err) {

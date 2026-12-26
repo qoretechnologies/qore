@@ -757,7 +757,7 @@ public string sub soql_escape_string(string value) {
     \c "%" and \c "_" are wildcards; \c "\%", \c "\_" and \c "\\" in the pattern stand for the character after the
     backslash.  Any other backslash stands for itself.
 
-    @since %SalesforceRestDataProvider 2.6
+    @since %SalesforceRestDataProvider 2.8
 */
 public string sub soql_escape_like(string value) {
     # see soql_escape_string()

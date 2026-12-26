@@ -241,7 +241,7 @@ public class SalesforceRestRecordIterator inherits AbstractDataProviderRecordIte
 
         @throw WHERE-ERROR the pattern is not a string
 
-        @since %SalesforceRestDataProvider 2.6
+        @since %SalesforceRestDataProvider 2.8
     */
     string getLikeValue(string key, auto value) {
         if (value.typeCode() != NT_STRING) {

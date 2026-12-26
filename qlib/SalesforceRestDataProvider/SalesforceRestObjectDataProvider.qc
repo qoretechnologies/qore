@@ -348,7 +348,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
         @throw PATH-ERROR the value is empty, \c "." or \c "..", which do not name anything in a path
 
-        @since SalesforceRestDataProvider 2.6
+        @since SalesforceRestDataProvider 2.8
     */
     static string getPathSegment(string value) {
         if (value == "" || value == "." || value == "..") {

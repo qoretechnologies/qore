@@ -25,7 +25,7 @@
 #! contains all public definitions in the DataProvider module
 public namespace DataProvider {
 #! One comparison, or one logical operator, of a condition prepared with @ref DataProviderCondition::prepare()
-/** @since DataProvider 3.43
+/** @since DataProvider 3.44
 */
 public hashdecl DataProviderConditionTerm {
     #! The operator: a comparison, \c "&&", \c "||" or \c "!"
@@ -96,7 +96,7 @@ private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options
 
     Error messages name the field, the operator and the types, but never a value of the condition or of a record.
 
-    @since DataProvider 3.43
+    @since DataProvider 3.44
 */
 public final class DataProviderCondition {
     private:internal {
