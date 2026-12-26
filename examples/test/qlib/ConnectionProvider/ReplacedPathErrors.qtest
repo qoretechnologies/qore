@@ -54,7 +54,7 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
             "option, path with //", "option, file of another option",
             "host, own connection", "host, lent connection", "host, lent connection, poll",
             "host, own REST connection", "host, proxy", "host, location",
-            "option, WebSocket client");
+            "option, WebSocket client", "resource that is read, no variable");
 
         #! the errors of governed code for the files of a directory that exists, with a policy that allows them
         /** The policy "partial" refuses the directory "sub"
@@ -234,8 +234,8 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
     }
 
     private checkResults(string mode, hash<string, hash<auto>> results) {
-        # 127 cases, each by the host and in two ways by governed code with three policies
-        assertEq(127 * 7, results.size(), mode + ": result count");
+        # 135 cases, each by the host and in two ways by governed code with three policies
+        assertEq(135 * 7, results.size(), mode + ": result count");
         foreach hash<auto> r in (results.iterator()) {
             string label = sprintf("%s: %s, files %s: %s", mode, r.caller, r.files, r.name);
             if (r.name =~ /^host, /) {
@@ -357,6 +357,21 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
                 results{caller + "|allowed|given, operation without support"}.error, mode);
             assertRegex("^TEXT-ERROR: the path of the \"ssl_ca_file\" option: \"\\$TEST_DIR/ca.pem\"",
                 results{caller + "|allowed|given, text not valid"}.error, mode);
+            foreach string name in (("given, number of a line", "given, longer absolute path")) {
+                assertRegex("^TEXT-ERROR: the path of the \"ssl_ca_file\" option: \"\\$TEST_DIR/ca.pem\"",
+                    results{caller + "|allowed|" + name}.error, mode + ": " + name);
+            }
+            # the location of a file that was read
+            foreach string name in (("read", "polled")) {
+                assertEq("RESULT: file://$TEST_REAL/f none",
+                    results{caller + "|allowed|resource that is " + name}.error, mode + ": " + name);
+                assertEq("RESULT: conn://real/f none",
+                    results{caller + "|allowed|conn, resource that is " + name}.error, mode + ": " + name);
+            }
+            assertEq("RESULT: file:///etc/hosts file:///etc/hosts",
+                results{caller + "|allowed|resource that is read, no variable"}.error, mode);
+            assertRegex("^[A-Z-]+: the path of the \"ssl_ca_path\" option: \"\\$TEST_REAL\": ",
+                results{caller + "|refused|copy of a client with CA certificates"}.error, mode);
             foreach string name in (("given, name in memory", "given, name in memory, text not valid")) {
                 assertRegex("^TEXT-ERROR: the path of the \"negotiate_credential_cache\" option: \"\\$TEST_ERROR\"",
                     results{caller + "|allowed|" + name}.error, mode + ": " + name);

@@ -114,7 +114,13 @@ public hashdecl FileResourceInfo {
     /** For HTTP locations this is the URL of the final response after any redirects; for local files it is an
         absolute \c file:// URI.  Resolve relative references in the returned data against this URI (RFC 3986
         section 5.1.3).  Handlers that cannot observe where the data came from, such as custom handlers that
-        only provide data, leave it unset rather than report the requested location
+        only provide data, leave it unset rather than report the requested location.
+
+        It is also not set for a local file if environment variables were replaced in the location or a connection
+        gave the path, and the calling code may not receive the values of the host (see
+        @ref Qore::SandboxManager::callerMayReceiveHostSecrets()
+        "SandboxManager::callerMayReceiveHostSecrets()"); such code makes the location of another file from the one
+        that it requested (see @ref filelocationhandler_resources)
     */
     *string effective_location;
 

@@ -189,6 +189,9 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
         }
         # the resolved target location can carry credentials; the connection location is reported instead
         rv.info.requested_location = scheme + "://" + location;
+        if (FileLocationHandlerConnection::hidesPath(r)) {
+            rv.info.effective_location = NOTHING;
+        }
         return rv;
     }
 
@@ -241,10 +244,15 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
             throwError(scheme, location, r, ex);
             rethrow;
         }
+        # decided for the code that makes the operation, as another thread can continue it
+        bool hide = FileLocationHandlerConnection::hidesPath(r);
         return new FileResourcePollOperation(poller,
             hash<FileResourceResult> sub (auto output) {
                 hash<FileResourceResult> rv = output;
                 rv.info.requested_location = requested_location;
+                if (hide) {
+                    rv.info.effective_location = NOTHING;
+                }
                 return rv;
             });
     }
@@ -375,6 +383,11 @@ class FileLocationHandlerConnection inherits AbstractFileLocationHandler {
     */
     private int getCallerDomainsImpl(string scheme, *hash<auto> opts) {
         return AbstractFileLocationHandler::getOptionCallerDomains(opts);
+    }
+
+    #! Returns @ref True if the target is a local file whose path the calling code may not know
+    private:internal static bool hidesPath(hash<ResolvedLocation> r) {
+        return r.scheme == "file" && !SandboxManager::callerMayReceiveHostSecrets();
     }
 
     #! Raises an error of a local file with the connection's location for code that may not know the file's path
