@@ -445,11 +445,13 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
             }();
             # until disconnect() waits for the event thread, or returns without waiting
             date limit = now_us() + milliseconds(HangGuard);
-            while (!cond.wait_count(m) && !done.size() && now_us() < limit) {
+            # kept from the loop: a waiting thread can wake up for a moment without a signal, and then waits again
+            bool waiting;
+            while (!(waiting = cond.wait_count(m) > 0) && !done.size() && now_us() < limit) {
                 thread_yield();
             }
             assertEq(0, done.size(), kind + ": disconnect() has not returned");
-            assertEq(1, cond.wait_count(m), kind + ": disconnect() waits for the event thread");
+            assertTrue(waiting, kind + ": disconnect() waits for the event thread");
             logger.gate.dec();
             assertTrue(done.get(HangGuard), kind + ": disconnect() returns once the event thread released the client");
         }
@@ -525,11 +527,13 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         }();
         # until disconnect() waits for the event thread, or returns without waiting
         date limit = now_us() + milliseconds(HangGuard);
-        while (!cond.wait_count(m) && !done.size() && now_us() < limit) {
+        # kept from the loop: a waiting thread can wake up for a moment without a signal, and then waits again
+        bool waiting;
+        while (!(waiting = cond.wait_count(m) > 0) && !done.size() && now_us() < limit) {
             thread_yield();
         }
         assertEq(0, done.size(), "disconnect() has not returned");
-        assertEq(1, cond.wait_count(m), "disconnect() waits for the running event thread");
+        assertTrue(waiting, "disconnect() waits for the running event thread");
         gate.dec();
         assertTrue(done.get(HangGuard), "disconnect() returns once the event thread has ended");
     }
@@ -661,11 +665,13 @@ class ServerSentEventClientThreadReleaseTest inherits QUnit::Test {
         }();
         # until disconnect() waits for the reconnect thread, or returns without waiting
         date limit = now_us() + milliseconds(HangGuard);
-        while (!cond.wait_count(m) && !done.size() && now_us() < limit) {
+        # kept from the loop: a waiting thread can wake up for a moment without a signal, and then waits again
+        bool waiting;
+        while (!(waiting = cond.wait_count(m) > 0) && !done.size() && now_us() < limit) {
             thread_yield();
         }
         assertEq(0, done.size(), "disconnect() has not returned");
-        assertEq(1, cond.wait_count(m), "disconnect() waits for the reconnect thread");
+        assertTrue(waiting, "disconnect() waits for the reconnect thread");
         logger.gate.dec();
         assertEq("returned", done.get(HangGuard), "disconnect() returns once the reconnect thread released the client");
         # returns at once: nothing is left to wait for
