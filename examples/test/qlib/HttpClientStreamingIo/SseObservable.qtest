@@ -340,7 +340,7 @@ class SseObservableTest inherits Test {
         };
         server = new HttpServer(http_opts);
         server.setDefaultHandler("sse", handler);
-        port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
     }
 
     globalTearDown() {
@@ -368,7 +368,7 @@ class SseObservableTest inherits Test {
     }
 
     testObserverReceivesEvents() {
-        string url = sprintf("http://localhost:%d/sse", port);
+        string url = sprintf("http://127.0.0.1:%d/sse", port);
         HttpClientIo::HttpClientConnectionManager mgr();
 
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse");
@@ -395,7 +395,7 @@ class SseObservableTest inherits Test {
     }
 
     testObserverMultipleEvents() {
-        string url = sprintf("http://localhost:%d/sse", port);
+        string url = sprintf("http://127.0.0.1:%d/sse", port);
         HttpClientIo::HttpClientConnectionManager mgr();
 
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse");
@@ -432,7 +432,7 @@ class SseObservableTest inherits Test {
     }
 
     testStopEvents() {
-        string url = sprintf("http://localhost:%d/sse", port);
+        string url = sprintf("http://127.0.0.1:%d/sse", port);
         HttpClientIo::HttpClientConnectionManager mgr();
 
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse");
@@ -463,7 +463,7 @@ class SseObservableTest inherits Test {
     }
 
     testPostWithJsonBody() {
-        string url = sprintf("http://localhost:%d/sse", port);
+        string url = sprintf("http://127.0.0.1:%d/sse", port);
         HttpClientIo::HttpClientConnectionManager mgr();
 
         # POST with JSON body — the SSE handler doesn't check method/body,
@@ -496,7 +496,7 @@ class SseObservableTest inherits Test {
     #! the client-side idle-timeout path with no server-side heartbeat.
     private int startSilentServer(reference<bool> stop_flag) {
         Socket listener();
-        listener.bindINET("localhost", 0, True, AF_INET, SOCK_STREAM);
+        listener.bindINET("127.0.0.1", 0, True, AF_INET, SOCK_STREAM);
         listener.listen();
         int lport = listener.getSocketInfo().port;
 
@@ -549,9 +549,9 @@ class SseObservableTest inherits Test {
         });
         on_exit hb_server.stop();
         hb_server.setDefaultHandler("sse", hb_handler);
-        int hb_port = hb_server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int hb_port = hb_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-        string url = sprintf("http://localhost:%d/sse", hb_port);
+        string url = sprintf("http://127.0.0.1:%d/sse", hb_port);
         HttpClientIo::HttpClientConnectionManager mgr();
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse");
 
@@ -581,9 +581,9 @@ class SseObservableTest inherits Test {
         });
         on_exit hb_server.stop();
         hb_server.setDefaultHandler("sse", hb_handler);
-        int hb_port = hb_server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int hb_port = hb_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-        string url = sprintf("http://localhost:%d/sse", hb_port);
+        string url = sprintf("http://127.0.0.1:%d/sse", hb_port);
         HttpClientIo::HttpClientConnectionManager mgr();
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
             NOTHING, NOTHING, {"emit_heartbeat": False});
@@ -616,7 +616,7 @@ class SseObservableTest inherits Test {
         int silent_port = startSilentServer(\stop_flag);
         on_exit stop_flag = True;
 
-        string url = sprintf("http://localhost:%d/sse", silent_port);
+        string url = sprintf("http://127.0.0.1:%d/sse", silent_port);
         HttpClientIo::HttpClientConnectionManager mgr();
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
             NOTHING, NOTHING, {"idle_timeout": 500ms});
@@ -643,7 +643,7 @@ class SseObservableTest inherits Test {
     #! Starts a raw HTTP/1.1 loopback SSE server that runs \a writer on each accepted socket
     private int startRawSseServer(reference<bool> stop_flag, code<nothing(Socket)> writer) {
         Socket listener();
-        listener.bindINET("localhost", 0, True, AF_INET, SOCK_STREAM);
+        listener.bindINET("127.0.0.1", 0, True, AF_INET, SOCK_STREAM);
         listener.listen();
         int lport = listener.getSocketInfo().port;
 
@@ -698,7 +698,7 @@ class SseObservableTest inherits Test {
         });
         on_exit stop_flag = True;
 
-        string url = sprintf("http://localhost:%d/sse", raw_port);
+        string url = sprintf("http://127.0.0.1:%d/sse", raw_port);
         HttpClientIo::HttpClientConnectionManager mgr();
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
             NOTHING, NOTHING, {"idle_timeout": 1000ms});
@@ -740,7 +740,7 @@ class SseObservableTest inherits Test {
         });
         on_exit stop_flag = True;
 
-        string url = sprintf("http://localhost:%d/sse", raw_port);
+        string url = sprintf("http://127.0.0.1:%d/sse", raw_port);
         HttpClientIo::HttpClientConnectionManager mgr();
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
             NOTHING, NOTHING, {"idle_timeout": 500ms});
@@ -781,7 +781,7 @@ class SseObservableTest inherits Test {
         dropped with the stream still live and no stopEvents() call.
     */
     testTeardownWhileStreamActive() {
-        string url = sprintf("http://localhost:%d/sse", port);
+        string url = sprintf("http://127.0.0.1:%d/sse", port);
         for (int i = 0; i < 10; ++i) {
             TestObserver observer(2);
             {
@@ -818,9 +818,9 @@ class SseObservableTest inherits Test {
         });
         on_exit hb_server.stop();
         hb_server.setDefaultHandler("sse", hb_handler);
-        int hb_port = hb_server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int hb_port = hb_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-        string url = sprintf("http://localhost:%d/sse", hb_port);
+        string url = sprintf("http://127.0.0.1:%d/sse", hb_port);
         HttpClientIo::HttpClientConnectionManager mgr();
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
             NOTHING, NOTHING, {"idle_timeout": 2500ms});
@@ -857,9 +857,9 @@ class SseObservableTest inherits Test {
         });
         on_exit async_server.stop();
         async_server.setDefaultHandler("sse", async_handler);
-        int async_port = async_server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int async_port = async_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-        string url = sprintf("http://localhost:%d/sse", async_port);
+        string url = sprintf("http://127.0.0.1:%d/sse", async_port);
         HttpClientIo::HttpClientConnectionManager mgr();
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
             NOTHING, NOTHING, {
@@ -903,9 +903,9 @@ class SseObservableTest inherits Test {
         });
         on_exit invalid_server.stop();
         invalid_server.setDefaultHandler("sse", invalid_handler);
-        int invalid_port = invalid_server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int invalid_port = invalid_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-        string url = sprintf("http://localhost:%d/sse", invalid_port);
+        string url = sprintf("http://127.0.0.1:%d/sse", invalid_port);
         HttpClientIo::HttpClientConnectionManager mgr();
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse",
             NOTHING, NOTHING, {
@@ -944,9 +944,9 @@ class SseObservableTest inherits Test {
         });
         on_exit endless_server.stop();
         endless_server.setDefaultHandler("huge", new HugeEventSseHandler());
-        int endless_port = endless_server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int endless_port = endless_server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
 
-        string url = sprintf("http://localhost:%d/sse", endless_port);
+        string url = sprintf("http://127.0.0.1:%d/sse", endless_port);
         HttpClientIo::HttpClientConnectionManager mgr();
         HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/sse");
         on_exit obs.stopEvents();
@@ -972,11 +972,11 @@ class SseObservableTest inherits Test {
 
         HttpClientIo::HttpClientConnectionManager mgr();
         assertThrows("SSE-OBSERVABLE-OPTION-ERROR", sub () {
-            new HttpClientStreamingIo::SseObservable(mgr, "http://localhost:1/sse", "GET", "/sse",
+            new HttpClientStreamingIo::SseObservable(mgr, "http://127.0.0.1:1/sse", "GET", "/sse",
                 NOTHING, NOTHING, {"validator": schema});
         });
         assertThrows("SSE-OBSERVABLE-OPTION-ERROR", sub () {
-            new HttpClientStreamingIo::SseObservable(mgr, "http://localhost:1/sse", "GET", "/sse",
+            new HttpClientStreamingIo::SseObservable(mgr, "http://127.0.0.1:1/sse", "GET", "/sse",
                 NOTHING, NOTHING, {"asyncapi_channel": "events"});
         });
         assertThrows("SERVERSENTEVENTHANDLER-OPTION-ERROR", sub () {
