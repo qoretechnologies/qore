@@ -251,17 +251,19 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         delete server;
     }
 
-    private static hash<HttpListenerOptionInfo> getOptions(*hash<auto> opts) {
-        return cast<hash<HttpListenerOptionInfo>>({"node": "127.0.0.1", "service": 0} + opts);
+    #! adds a listener on the local address with the given options
+    private static hash<auto> addLocalListener(HttpServer server, *hash<auto> opts) {
+        hash<HttpListenerOptionInfo> lo = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        lo += opts;
+        return server.addListener(lo);
     }
 
     private int listen(*hash<auto> opts, bool ssl = False) {
-        hash<HttpListenerOptionInfo> lo = getOptions(opts);
         if (ssl) {
-            lo += {"cert": new SSLCertificate(TestCertificates::CertPem),
-                "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto", "enable_h3": True};
+            opts = {"cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto", "enable_h3": True} + opts;
         }
-        return server.addListener(lo).port;
+        return addLocalListener(server, opts).port;
     }
 
     private static int now() {
@@ -326,10 +328,10 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
             assertThrows("HTTPSERVER-ADDLISTENER-ERROR", opts.firstKey(), \listen(), (opts,));
         }
         # defaults
-        HttpListener l = server.getListenerObject(server.addListener(getOptions()).id);
+        HttpListener l = server.getListenerObject(addLocalListener(server).id);
         assertEq((1024, 30s, NOTHING), (l.getRequestBodyMinRate(), l.getRequestBodyMinRateWindow(),
             l.getRequestBodyTimeout()));
-        l = server.getListenerObject(server.addListener(getOptions(Limits)).id);
+        l = server.getListenerObject(addLocalListener(server, Limits).id);
         assertEq((2000, 500ms, 3000), (l.getRequestBodyMinRate(), l.getRequestBodyMinRateWindow(),
             l.getRequestBodyTimeout()));
     }
@@ -399,7 +401,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
     }
 
     defaultTotalTest() {
-        HttpListener l = server.getListenerObject(server.addListener(getOptions()).id);
+        HttpListener l = server.getListenerObject(addLocalListener(server).id);
         # HTTP/1.x and multiplexed requests, without and with a login
         assertEq((30000, 600000, 600000, 0), (RequestBodyBound::getLimits(l, False, False).total,
             RequestBodyBound::getLimits(l, False, True).total, RequestBodyBound::getLimits(l, True, False).total,
@@ -407,7 +409,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         assertEq({"min_rate": 1024, "window": 30000, "total": 600000}, RequestBodyBound::getAsyncLimits(l));
         # a value applies to all of them
         foreach timeout value in ((0, 3000)) {
-            l = server.getListenerObject(server.addListener(getOptions({"request_body_timeout": value})).id);
+            l = server.getListenerObject(addLocalListener(server, {"request_body_timeout": value}).id);
             foreach bool multiplexed in ((True, False)) {
                 foreach bool login in ((True, False)) {
                     assertEq(value, RequestBodyBound::getLimits(l, multiplexed, login).total);
@@ -950,7 +952,7 @@ class HttpServerRequestBodyLimitsTest inherits QUnit::Test {
         SmallBufferServer small(<HttpServerOptionInfo>{"logger": logger});
         on_exit delete small;
         small.setHandler("memory", "^memory", NOTHING, memory);
-        int port = small.addListener(getOptions()).port;
+        int port = addLocalListener(small).port;
         small.waitForAsyncIo();
         # a body within the limit is served
         foreach int chunks in ((4, 6)) {

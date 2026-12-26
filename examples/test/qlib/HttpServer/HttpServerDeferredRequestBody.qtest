@@ -219,10 +219,9 @@ class HttpServerDeferredRequestBodyTest inherits QUnit::Test {
     }
 
     private string listen(*hash<auto> opts, *DeferredListenerServer s) {
-        hash<HttpListenerOptionInfo> lo = cast<hash<HttpListenerOptionInfo>>({"node": "127.0.0.1", "service": 0} + opts);
-        lo += {"cert": new SSLCertificate(TestCertificates::CertPem),
-            "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto", "enable_h3": True};
-        return sprintf("https://127.0.0.1:%d", (s ?? server).addListener(lo).port);
+        opts = {"cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem), "http_version": "auto", "enable_h3": True} + opts;
+        return sprintf("https://127.0.0.1:%d", addLocalListener(s ?? server, opts).port);
     }
 
     private HttpClientIo::HttpClientConnectionManager client(string protocol) {
@@ -272,12 +271,15 @@ class HttpServerDeferredRequestBodyTest inherits QUnit::Test {
         return clock_get_monotonic_us() / 1000;
     }
 
-    private static hash<HttpListenerOptionInfo> getOptions(hash<auto> opts) {
-        return cast<hash<HttpListenerOptionInfo>>({"node": "127.0.0.1", "service": 0} + opts);
+    #! adds a listener on the local address with the given options
+    private static hash<auto> addLocalListener(HttpServer server, *hash<auto> opts) {
+        hash<HttpListenerOptionInfo> lo = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
+        lo += opts;
+        return server.addListener(lo);
     }
 
     private HttpServer::DeferredRequestBody getBody(hash<auto> opts) {
-        return new HttpServer::DeferredRequestBody(server.getListenerObject(server.addListener(getOptions(opts)).id));
+        return new HttpServer::DeferredRequestBody(server.getListenerObject(addLocalListener(server, opts).id));
     }
 
     private assertWait(int max, int wait) {
@@ -337,7 +339,7 @@ class HttpServerDeferredRequestBodyTest inherits QUnit::Test {
         assertThrows("HTTP-REQUEST-BODY-TIMEOUT", \body.hasEnded());
 
         # the time for the whole body depends on the login
-        HttpListener l = server.getListenerObject(server.addListener(getOptions({"request_body_min_rate": 0})).id);
+        HttpListener l = server.getListenerObject(addLocalListener(server, {"request_body_min_rate": 0}).id);
         body = new HttpServer::DeferredRequestBody(l);
         assertWait(30000, body.getWait());
         HttpServer::RequestBodyBound bound = body.getBound(HttpServer::RequestBodyBound::getLimits(l, True, True));
@@ -709,7 +711,7 @@ class HttpServerDeferredRequestBodyTest inherits QUnit::Test {
 
     #! a client that waits for the answer to its headers gets it at once; the frames are written here
     expectTest() {
-        int port = server.addListener(getOptions(NoLimits + {"http_version": "h2c"})).port;
+        int port = addLocalListener(server, NoLimits + {"http_version": "h2c"}).port;
         code<binary(int, int, int, binary)> frame = binary sub (int type, int flags, int sid, binary payload) {
             return parse_hex_string(sprintf("%06x%02x%02x%08x", payload.size(), type, flags, sid)) + payload;
         };
