@@ -91,6 +91,17 @@ class WebSocketClientTlsVerificationTest inherits QUnit::Test {
                 "key": new SSLPrivateKey(i.value[1])});
             urls{i.key} = sprintf("wss://localhost:%d", port);
         }
+
+        # with a forced JIT mode, the code of the client and of the server is compiled in the first connection, which is
+        # no part of what the tests check: this connection has a limit of its own
+        int hits;
+        *hash<ExceptionInfo> ex;
+        (hits, ex) = attempt("trusted", {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file,
+            "connect_timeout": 10m, "timeout": 10m});
+        if (!hits || ex) {
+            throw "TEST-SETUP-ERROR", sprintf("the first connection failed: %s",
+                ex ? tls_error_text(ex) : "no request");
+        }
     }
 
     globalTearDown() {

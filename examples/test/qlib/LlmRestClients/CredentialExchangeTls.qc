@@ -289,6 +289,17 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         cred_trusted = new CredentialEndpoint(pki.localhost_cert, pki.localhost_key);
         cred_plain = new CredentialEndpoint();
         cred_redirect = new CredentialEndpoint(TestCertificates::CertPem, TestCertificates::KeyPem, cred_plain.url);
+        # with a forced JIT mode, the code of the client and of the servers is compiled in the first request, which is
+        # no part of what the tests check, and a token exchange has a fixed time limit: these requests have their own
+        foreach TokenEndpoint endpoint in ((unknown, trusted)) {
+            int before = endpoint.getHits();
+            RestClientIo::RestClientIo rest({"url": endpoint.url, "data": "url", "timeout": 600000,
+                "connect_timeout": 600000, "max_redirects": 0, "ssl_verify_cert": False});
+            rest.restPost("/token", {"grant_type": "test"}, {"Content-Type": "application/x-www-form-urlencoded"});
+            if (endpoint.getHits() == before) {
+                throw "TEST-SETUP-ERROR", "the first request did not reach the token endpoint";
+            }
+        }
         sa_file = tmp.path + "/sa.json";
         File f();
         f.open2(sa_file, O_CREAT | O_EXCL | O_WRONLY, 0600);
@@ -630,6 +641,17 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         TlsVerifyMode mode = get_global_tls_verify_mode();
         set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
         on_exit set_global_tls_verify_mode(mode);
+        # with a forced JIT mode, the code of the client and of the server is compiled in the first request, which is no
+        # part of what the test checks: this request has a limit of its own
+        {
+            int before = trusted.getHits();
+            DocumentAiProbe dp({"gcp_project_id": "p", "url": trusted.url, "gcp_sa_json_path": sa_file,
+                "restclient_options": {"protocol": "h2", "timeout": 600000, "connect_timeout": 600000}});
+            assertThrows("REST-RESPONSE-ERROR", sub () {
+                dp.client().restPost("/v1/projects/p/locations/us/processors/x:process", {});
+            });
+            assertEq(before + 1, trusted.getHits(), "the first request");
+        }
         # given CA certificates imply the verification, also of the token endpoint, which is another origin than the
         # service: an opt-out does not apply to it; without TLS client options, the Tolerant mode applies
         foreach hash<auto> tls in ({}, {"ssl_ca_file": pki.ca_file},
@@ -769,6 +791,12 @@ class CredentialExchangeTlsBase inherits QUnit::Test {
         on_exit mgr.closeAll();
         hash<auto> opts = {"url": trusted.url, "aws_region": "us-east-1", "aws_service": "iam",
             "aws_imds_url": cred_unknown.url, "aws_imds_timeout": 30000};
+        # with a forced JIT mode, the code of the clients and of the endpoint is compiled in the first credential
+        # requests, which is no part of what the test checks: these requests have a limit of their own
+        {
+            AwsRestClient::AwsRestClientIo first_io(opts + {"aws_imds_timeout": 600000});
+            AwsRestClient::AwsRestClient first_sync(opts + {"aws_imds_timeout": 600000}, True);
+        }
         # the clients of a pinned client, or of one on a pinned shared manager, refuse the https IMDS endpoint of an
         # unknown issuer: no credential request reaches it, and the client has no credentials
         list<hash<auto>> refused = (
