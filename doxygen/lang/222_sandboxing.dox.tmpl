@@ -2492,8 +2492,12 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     for a container that no registered graph holds, see @ref weak_assignment_operator), as the process can crash
     otherwise.
     A write through the
-    owner itself (the member or the variable) stores a copy of the container in the owner, so that the container that
-    earlier weak references designate is no longer the owner's value; likewise a value that a member write, a merge
+    owner itself (the member or the variable) keeps the containers that it changes, as for an owner that is not
+    registered: earlier weak references still designate the owner's value and see the change.  A container that
+    another value holds as well is copied (copy on write), and an assignment of a new value replaces it.  When the
+    write must wait for a lock (see above), it is refused (\c SANDBOX-REGISTRATION-ERROR, changed meanwhile) if a
+    change of such a container made through a weak reference was committed in the meantime.
+    A value that a member write, a merge
     or a variable assignment of a registered graph stores, and that holds a list or a hash that a weak reference
     designates (at any depth), is stored as a copy of it (with a copy of each container on the path to it), so that no
     weak reference made outside the graph reaches what the graph holds.  Code that stores a value in a registered
@@ -2634,11 +2638,27 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     store in a registered object an object of a class that sandboxed code declared, directly, in a container or through
     a reference to one of its members, as no registration accepts one (its methods run the code of a sandboxed
     %Program): such a store is refused as the registration of the object is, with \c SANDBOX-REGISTRATION-ERROR, and the
-    object is not marked (as below, the objects that hold it and that the walk marked before it stay marked).  What code
+    object is not marked (as below, the objects that hold it and that the walk marked before it stay marked).  The same
+    applies to every other value that a registration of such code refuses, such as a closure of a sandboxed %Program,
+    also where the private data of an object of a builtin class holds it (a variable of a %Program, or the value of a
+    @ref Qore::Thread::Future "Future" or a @ref Qore::Thread::Promise "Promise"), but for the values in a
+    @ref Qore::Thread::Queue "Queue" that is stored, or in the event queue of a datasource, which are data: such a store
+    neither checks nor marks them; an object of a builtin class whose private data cannot be read is refused if
+    sandboxed code created it, and is accepted otherwise.  A value that a registered
+    @ref Qore::Thread::LazySharedValue "LazySharedValue" or @ref Qore::Thread::LazySharedMap "LazySharedMap" builds
+    after its registration is checked in the same way when it is handed out, and each request for a refused one raises
+    \c SANDBOX-REGISTRATION-ERROR.  An object that is also shared is an exception: the code of its class can store any
+    value in its members in an update scope (see
+    @ref Qore::SandboxManager::updateSharedObject() "SandboxManager::updateSharedObject()"), so the class answers for
+    these writes and must not store a value that a caller handed in; a store by a method of a builtin class, such as
+    @ref Qore::Thread::Promise::set() "Promise::set()", is refused there too.  What code
     that no sandbox governs adds to a registered object is marked in full before the change stores it, waiting for any
     lock that another thread holds on an object of it (an assignment of an element of a list or a hash that a member
-    holds marks only the new value of the element, see @ref sandbox_registered_element_writes "below"); if it cannot
-    be marked in full (the thread holds the lock of one of its objects itself, the data
+    holds marks only the new value of the element, see @ref sandbox_registered_element_writes "below"); a write of a
+    member, of a captured variable, or through a weak reference starts no new wait after 10 seconds, or after one second
+    for a lock of the private data of a builtin object, while a merge of a hash into an object, a store by a method of a
+    builtin class and a store by a binary module wait without such a limit; if it cannot
+    be marked in full (the waits took too long, the thread holds the lock of one of its objects itself, the data
     of an object cannot be read now, memory runs out, or the thread is cancelled or interrupted), the change is not made
     and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay marked, and code that a sandbox governs
     cannot use them as registered objects: storing one in another registered object with a builtin method (such as
@@ -2683,10 +2703,10 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     not registered: only the new value of the element is marked, as the rest of the member is marked already, and the
     lists and hashes on the path are changed in place unless another value holds them too, so that the cost of the
     assignment does not depend on what the member holds.  When the marking of the new value must wait for a lock that
-    another thread holds, the registered object is unlocked meanwhile, so the change is made instead to copies of the
-    lists and hashes on the path, which the member holds afterwards: its cost then grows with the size of those lists
+    another thread holds, the registered object is unlocked meanwhile, so the change is made to copies of the
+    lists and hashes on the path first: its cost then grows with the size of those lists
     and hashes.  A weak reference to one of these lists or hashes, made with the
-    @ref weak_assignment_operator "weak assignment operator", sees a change made in place, but not one made to copies,
+    @ref weak_assignment_operator "weak assignment operator", sees the change in both cases,
     while a value that holds one of them with a strong reference keeps its own copy (copy on write); a thread that
     reads one of them through a weak reference does not take the lock of the registered object, so it must synchronize
     with the threads that write the member itself, as for any object.  An operation on a list or a hash element of the member as a whole, such as

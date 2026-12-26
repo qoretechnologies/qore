@@ -336,7 +336,7 @@ struct SqlMutationEvent {
 DLLLOCAL QoreObject* qore_private_data_visit_object();
 
 //! returns true if the private-data visitor that runs now reads the values for the marking walk of a registration,
-//! not for its check (qore#6948)
+//! not for its check (qore#6948), or for a store of host code in a registered object (qore#9346)
 /** The contents of a queue are channel data, which that walk does not mark (qore#7882): a visitor of a class that
     holds a queue leaves them out then, so that they are treated as those of a queue that the value holds directly
 */

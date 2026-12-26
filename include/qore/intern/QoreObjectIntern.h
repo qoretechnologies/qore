@@ -568,6 +568,12 @@ enum QoreRegisteredMarkReason : int {
     //! registration accepts it (qore#9569; see qore_object_mark_governed_attach()); not a busy state: the change
     //! cannot be made again (but once a removal that governed code is making has ended)
     QRMR_GOVERNED_ATTACH,
+    //! a store of code that no sandbox governs in a registered object or variable: a value that a registration of such
+    //! code refuses for itself (QoreRegisteredMarkFailure::class_name describes it; qore#9346)
+    QRMR_STORE_REFUSED,
+    //! a store of code that no sandbox governs waited too often for locks of the new value that other threads hold
+    //! (qore#9346; QoreRegisteredWaitBound)
+    QRMR_WAIT_TIMEOUT,
 };
 
 //! Returns true if a marking walk failed at one of its bounds (qore#6947)
@@ -631,6 +637,10 @@ public:
     //! Describes what the walk would wait for after run() returned 1 (ex: "an object of class 'X'")
     DLLLOCAL virtual std::string blockedDesc() const = 0;
 
+    //! Returns true after run() returned 1 if the walk would wait for the lock of the private data of a builtin class,
+    //! which the calling thread can hold itself (it cannot be told), so waitBlocked() only pauses (qore#9346)
+    DLLLOCAL virtual bool blockedByPrivateData() const = 0;
+
     //! The reason why the walk cannot mark the graph, after run() returned -1
     DLLLOCAL virtual const QoreRegisteredMarkFailure& failure() const = 0;
 
@@ -645,8 +655,33 @@ public:
 //! (QRMR_NOT_DETACHED): for the reads on demand of governed code (qore#7882)
 //! \a what and \a class_name: the registration or change that the walk is made for, which the mark trace logs
 //! (QORE_REGISTERED_MARK_TRACE; nullptr if none is known)
+//! \a host_store: the walk is made for a store of code that no sandbox governs in a registered object or variable: it
+//! then reads and tests what the check of a registration of such code does (the values that the private data of every
+//! builtin class with a visitor holds, but not the contents of a queue, and the origin of call references), and fails
+//! for a value that such a registration refuses (QRMR_STORE_REFUSED; qore#9346)
 DLLLOCAL QoreRegisteredMarkWalk* qore_registered_mark_walk_new(bool governed, bool checked = false,
-        const char* what = nullptr, const char* class_name = nullptr);
+        const char* what = nullptr, const char* class_name = nullptr, bool host_store = false);
+
+//! Bounds the waits of a store in a registered object or variable for locks that its marking walk needs (qore#9346)
+/** A store releases the lock of its lvalue, waits and walks on, as often as the walk finds a lock held by another
+    thread; without a bound, threads that keep taking the locks of the value could keep the store from ever ending.
+    The wait for the lock of private data is bounded more tightly, as the calling thread can hold that lock itself.
+*/
+class QoreRegisteredWaitBound {
+public:
+    //! the longest time in milliseconds in which a store starts another wait
+    static constexpr int64 MaxWaitMs = 10000;
+    //! the longest time in milliseconds in which a store waits for the lock of private data
+    static constexpr int64 MaxPrivateDataWaitMs = 1000;
+
+    //! Returns true if the store may wait again for what \a walk would wait for; called before each wait
+    DLLLOCAL bool mayWait(const QoreRegisteredMarkWalk& walk);
+
+private:
+    //! the times of the first wait and of the first of the current run of waits for private data, or -1
+    int64 start = -1;
+    int64 pd_start = -1;
+};
 
 //! Returns the description of the reason why a marking walk could not mark a graph
 DLLLOCAL std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& fail);
@@ -668,19 +703,27 @@ DLLLOCAL void qore_registered_raise_mark_error(const QoreRegisteredMarkFailure& 
     checks them too, as they may not be in the object yet when it is checked again (qore#9569); also set if the walk
     fails
 
+    \a host_store: see qore_registered_mark_walk_new(); not with \a checked; with \a governed only for a value that a
+    registered object hands out, which keeps the limits of the caller's sandbox (qore#9346)
+
     @return 0 if the graphs are marked, -1 if not (\a fail says why; the objects marked stay marked)
 */
 DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, bool governed,
         QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait = false, bool checked = false,
         const char* what = nullptr, const char* class_name = nullptr,
-        std::vector<QoreValue>* recorded = nullptr) noexcept;
+        std::vector<QoreValue>* recorded = nullptr, bool host_store = false) noexcept;
 
 //! Marks the graphs of \a values before a change stores them in a registered object of class \a class_name, or a
 //! registration registers them (\a class_name nullptr); see qore_sandbox_mark_registered_values() (qore#7882)
-/** @return 0 if the graphs are marked, -1 with SANDBOX-REGISTRATION-ERROR raised if not (the change is not made)
+/** A store of code that no sandbox governs also refuses the values that a registration of that code refuses
+    (qore#9346), but for \a task: the values of a submission of work in an update scope that exempts it (see
+    qore_object_private::registeredCallerDecision()), whose task runs under the sandbox that it captured (qore#8245)
+
+    @return 0 if the graphs are marked, -1 with SANDBOX-REGISTRATION-ERROR raised if not (the change is not made)
 */
 DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed,
-        const char* what, const char* class_name, ExceptionSink* xsink, bool no_wait = false) noexcept;
+        const char* what, const char* class_name, ExceptionSink* xsink, bool no_wait = false,
+        bool task = false) noexcept;
 
 //! Returns true if the calling code may change \a p as if no registration had accepted it as a handle (qore#9790)
 /** That is code that no sandbox governs, the code of an update scope of \a self (the Program object, or nullptr), and the
@@ -816,6 +859,11 @@ DLLLOCAL bool qore_dbg_registered_store_fails_once();
 //! Makes the next marking walk that runs with a lock held take the lock of the first object that it reads as held by
 //! another thread (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_registration_walk_busy_once();
+
+//! Makes the marking walks of the thread that run with a lock held find the first object that they read locked by
+//! another thread until \a ms milliseconds have passed, or its private data with \a private_data (DEBUG builds;
+//! qore#9346)
+DLLLOCAL void qore_dbg_set_registration_walk_busy_for(int64 ms, bool private_data);
 class File;
 //! Runs \a code with the lock of \a f held that a read holds while it blocks (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_file_with_io_lock(File* f, const ResolvedCallReferenceNode* code, ExceptionSink* xsink);
@@ -845,6 +893,10 @@ DLLLOCAL void qore_dbg_registration_step_limit(int64 limit);
 DLLLOCAL int64 qore_dbg_publication_walk_count(bool reset);
 //! Returns true once after qore_dbg_set_registration_walk_busy_once() (DEBUG builds; qore#7882)
 DLLLOCAL bool qore_dbg_registration_walk_busy_once();
+
+//! Returns true while qore_dbg_set_registration_walk_busy_for() makes the walks of the thread find a lock held (DEBUG
+//! builds; qore#9346)
+DLLLOCAL bool qore_dbg_registration_walk_busy_now(bool private_data);
 //! Sets the code that an lvalue write of a registered object runs with the object's lock released while it waits for
 //! the lock of an object of its value (DEBUG builds; qore#7882)
 DLLLOCAL void qore_dbg_set_registered_write_wait_hook(ResolvedCallReferenceNode* hook);

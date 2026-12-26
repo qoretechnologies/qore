@@ -1836,7 +1836,11 @@ public:
         no other thread sees the change before it is made.  The change of trusted (governed) code is checked against
         the whole member, as its bound and the objects that it must not drop are those of the member
     */
+    struct OwnerCopies;
+
     struct RegisteredMemberWrite {
+        //! The copies that the write made of the containers of its value (see OwnerCopies)
+        OwnerCopies* copies = nullptr;
         //! A step of the path from the member to \a slot (descendRegisteredWrite())
         struct DescendedStep {
             //! the container of the step (the member's value for the first step)
@@ -1899,6 +1903,8 @@ public:
         //! true once the transaction that was moved down was made a copy of the member again
         //! (undescendRegisteredWrite()): the entries created from \a viv_mark on are those of the copy
         bool undescended = false;
+        //! true once the new value is in the object
+        bool committed = false;
 
         DLLLOCAL RegisteredMemberWrite(qore_object_private* obj, const char* mem, bool governed, bool reg, bool lent)
                 : obj(obj), member(mem ? mem : ""), governed(governed), reg(reg), lent(lent) {
@@ -1957,6 +1963,10 @@ public:
         //! went through to the variable, or nullptr): not an object that the path went on to after the variable
         //! (qore#9043)
         RObject* bound_robj = nullptr;
+        //! the copies that the write made of the containers of its value (see OwnerCopies)
+        OwnerCopies* copies = nullptr;
+        //! true once the new value is in the variable
+        bool committed = false;
         //! the write of a registered variable that the path went through before it reached this one by a reference
         //! that the value of that variable held, or nullptr: it is dropped (the reference designates this variable,
         //! and that variable's value is not changed), and released with this one (qore#9043)
@@ -2044,6 +2054,71 @@ public:
     //! Returns true if the copy-on-write copy of \a n is recorded (see noteWeakRegisteredCopy()), with room for the
     //! entry reserved; may throw std::bad_alloc
     DLLLOCAL __attribute__((cold)) bool reserveWeakRegisteredCopy(const AbstractQoreNode* n);
+
+    //! The copies that a write of a member of a registered object, or of a registered captured variable, made of the
+    //! lists and hashes on its path (qore#9052)
+    /** The write changes a copy of the value (see RegisteredMemberWrite), so every container that it changes is copied
+        first, and the commit would store the copies: the weak references to the originals would then designate lists
+        and hashes that the owner no longer holds.  Without the registration, a container that only its owner holds is
+        changed in place.  So the copies of the containers that nothing but the owner's value (and the transaction)
+        holds are recorded from the value itself downwards, and, if a weak reference designates one of the originals,
+        the contents of the copies are given to the originals once the write is committed, and the owner holds the
+        originals again (restoreOwnerContainers()).  A container that something else holds as well is copied by the rule
+        of a shared container, as without the registration; also one that another thread took while the write waited,
+        and then every container below it, which that thread reaches through it.
+
+        A change that was made to one of the originals through a weak reference after it was copied would be lost: the
+        write is refused then (ownerCopiesChanged()), and the commit is counted in the originals, so that a change
+        through a weak reference that waits with a copy of its own is refused in turn (see
+        markWeakRegisteredCopies()).
+    */
+    struct OwnerCopies {
+        struct Entry {
+            //! the original container, with a reference of the entry
+            AbstractQoreNode* orig;
+            //! the copy, held by the new value (or by the helper's temporaries if the operation replaced it there)
+            AbstractQoreNode* copy;
+            //! the count of the commits of changes through weak references of the original when it was copied
+            uint16_t commits;
+            //! only the owner's value held the original, and so on up to the value itself
+            bool sole;
+            //! the write keeps a second copy of the original, which holds what the original holds as well (see
+            //! copyOnWriteNode())
+            bool second = false;
+            //! set when the contents of the copy of its parent are given to the original of its parent
+            bool reached = false;
+            //! the reference count of the original once it was copied: the write itself keeps every reference that it
+            //! has until the lvalue's locks are released, so another count at the commit means that something else took
+            //! the original while the write waited with its lock released (or released it)
+            int refs = 0;
+        };
+        std::vector<Entry> list;
+
+        //! the references to the originals are released with no lock of the lvalue held, or are not the last ones
+        DLLLOCAL ~OwnerCopies();
+    };
+
+    //! Returns the place of the copies of the write that the lvalue is in, or nullptr if it is in none, or if the path
+    //! went on through a weak reference (qore#9052)
+    DLLLOCAL __attribute__((cold)) OwnerCopies** ownerCopies() const noexcept;
+
+    //! Returns true if nothing but the value that the write changes, and the write's own references, holds \a n, the
+    //! container that the lvalue holds (qore#9052)
+    DLLLOCAL __attribute__((cold)) bool ownerHoldsAlone(const OwnerCopies* c, const AbstractQoreNode* n) const noexcept;
+
+    //! Makes room to record a copy in \a c; may throw std::bad_alloc
+    DLLLOCAL __attribute__((cold)) static void reserveOwnerCopy(OwnerCopies*& c, size_t n = 1);
+
+    //! Returns true if a change of an original of \a c was made through a weak reference since it was copied
+    DLLLOCAL __attribute__((cold)) static bool ownerCopiesChanged(const OwnerCopies* c) noexcept;
+
+    //! Counts the commit of a write of the owner in the containers that weak references designate: the originals of
+    //! \a c, and the value \a old that the write replaces
+    DLLLOCAL __attribute__((cold)) static void noteOwnerCommit(const OwnerCopies* c, const QoreValue& old) noexcept;
+
+    //! Gives the contents of the copies of the committed write to the originals, if a weak reference designates one of
+    //! them, and the originals to their owner, with the lvalue's locks held (see OwnerCopies)
+    DLLLOCAL __attribute__((cold)) void restoreOwnerContainers() noexcept;
 
     //! Marks the pinned lists and hashes of the value that a write of a registered path leaves (see registered_path),
     //! with the lvalue's locks held; raises an exception if it cannot mark them for lack of memory
