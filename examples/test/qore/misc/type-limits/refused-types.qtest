@@ -404,8 +404,9 @@ main();
                     if (used) {
                         ++stack;
                     }
-                    # the value for the captured variable makes the type of later calls
-                    if (ast && s[0] != "wildcard" && s[0] != "captured") {
+                    # the value for the captured variable makes the type of later calls, and so does the error of a cast, which
+                    # looks for the type again
+                    if (ast && !{"wildcard": True, "captured": True, "cast": True}{s[0]}) {
                         assertEq(s[1] == "1", used, line);
                     }
                 }

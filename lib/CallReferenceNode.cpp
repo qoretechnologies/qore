@@ -4175,6 +4175,9 @@ int LocalFunctionCallReferenceNode::bindExplicitTypeArgs(ExceptionSink* xsink) {
                 return -1;
             }
             explicit_inst = std::make_shared<QoreTypeParamInstantiation>(std::move(resolved));
+        } else if (qore_check_call_reference_type_args(*explicit_inst, uf->getName(), xsink)) {
+            // compiled code has read the types for the running instantiation, and one of them can have been refused
+            return -1;
         }
     }
     return 0;
