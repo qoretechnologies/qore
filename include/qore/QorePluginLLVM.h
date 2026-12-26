@@ -31,6 +31,13 @@
 #include <qore/QorePluginType.h>
 
 #include <llvm/Config/llvm-config.h>
+
+// Both in-tree users must see the headers of the LLVM package selected for libqore.
+#ifdef QORE_BUILD_LLVM_MAJOR
+static_assert(LLVM_VERSION_MAJOR == QORE_BUILD_LLVM_MAJOR && LLVM_VERSION_MINOR == QORE_BUILD_LLVM_MINOR
+    && LLVM_VERSION_PATCH == QORE_BUILD_LLVM_PATCH, "LLVM headers differ from the LLVM configured for libqore");
+#endif
+
 #include <llvm/IR/Function.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LLVMContext.h>
