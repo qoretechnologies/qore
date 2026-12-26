@@ -55,7 +55,7 @@
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -177,6 +177,12 @@ sse.observersReady();
     its owner releases it.
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
+
+    @subsection serversenteventclient_v1_12 Version 1.12
+    - @ref ServerSentEventClient::ServerSentEventClient::getConstructorOptions() "getConstructorOptions()" and
+      @ref ServerSentEventClient::ServerSentEventClient::createAsyncClient() "createAsyncClient()" now use the logger
+      that the client has when called (or none if it was removed) instead of the logger given to the constructor
+      (<a href="https://github.com/qoretechnologies/qore/issues/10044">issue 10044</a>)
 
     @subsection serversenteventclient_v1_11 Version 1.11
     - a requested stop or reconnect that ends a read of the event stream is logged as information; it could be logged as

@@ -252,6 +252,10 @@ resp = rc.restGet("/api/data");
     @section restclientio_relnotes Release Notes
 
     @subsection restclientio_v1_19 Version 1.19
+    - @ref RestClientIo::RestClientIo::getConstructorOptions() "RestClientIo::getConstructorOptions()" now returns the
+      logger that the client has when the method is called (or omits \c logger if it was removed) instead of the logger
+      given to the constructor
+      (<a href="https://github.com/qoretechnologies/qore/issues/10044">issue 10044</a>)
     - an asynchronous request, one with retries and an event stream that the owner of a client starts may also go to
       another origin, to follow a redirect or with a copy of the client for another URL, when an I/O thread continues
       it; requires HttpClientIo 1.26
@@ -2393,9 +2397,12 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 the names declared sensitive for this client, also those declared later
                 with @ref addSensitiveHeaders(), so that a client created from the options
                 strips them on a redirect to another origin, also on a shared connection
-                manager; code that is sandboxed or restricted from external information gets
-                the \c logger option in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log
-                but not change the logger (see @ref Logger::LoggerWrapper::getLoggerForCaller()
+                manager; its \c logger option reflects the logger that this client
+                currently has (or is omitted if the logger was removed); code that is
+                sandboxed or restricted from external information gets the \c logger
+                option in a @ref Logger::RestrictedLogger "RestrictedLogger", with which
+                it can log but not change the logger (see
+                @ref Logger::LoggerWrapper::getLoggerForCaller()
                 "LoggerWrapper::getLoggerForCaller()"); \c update_options is given to borrowers as well
         */
         hash<auto> getConstructorOptions() {
@@ -2404,10 +2411,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             hash<auto!> rv = saved_opts;
             # the immediate caller is read in this method, as the check needs the frame of its caller
             *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
-            # restricted code gets the logger only in a RestrictedLogger (A2); update_options is given to borrowers
-            # as well (Option C)
-            if (rv.logger) {
-                rv.logger = Logger::LoggerWrapper::getLoggerForCaller(rv.logger, caller);
+            # return the logger that this client has now (or omit it if removed), not the one its constructor got
+            # (qore#10044); restricted code gets the logger only in a RestrictedLogger (A2); update_options is given to
+            # borrowers as well (Option C)
+            *LoggerInterface current_logger = Logger::LoggerWrapper::getLoggerForCaller(logger, caller);
+            if (current_logger) {
+                rv.logger = current_logger;
+            } else {
+                remove rv.logger;
             }
             if (sealed_creds) {
                 rv.oauth2_sealed_credentials = sealed_creds;

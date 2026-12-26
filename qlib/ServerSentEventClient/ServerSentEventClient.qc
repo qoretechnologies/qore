@@ -746,40 +746,51 @@ ServerSentEventClient sse(\event(), {
     }
 
     #! Returns the options the object was created with
-    /** @return the options passed to the constructor; code that is sandboxed or restricted from external
-        information gets the \c logger option in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log
-        but not change the logger (see @ref Logger::LoggerWrapper::getLoggerForCaller()
+    /** @return the options passed to the constructor, with the \c logger option reflecting the logger that this client
+        currently has (or omitted if the logger was removed); code that is sandboxed or restricted from external
+        information gets the \c logger option in a @ref Logger::RestrictedLogger "RestrictedLogger", with which it can
+        log but not change the logger (see @ref Logger::LoggerWrapper::getLoggerForCaller()
         "LoggerWrapper::getLoggerForCaller()"), as with \c RestClient::getConstructorOptions()
 
         @since
         - ServerSentEventClient 1.1
         - ServerSentEventClient 1.5 sandboxed code gets the \c logger option in a
           @ref Logger::RestrictedLogger "RestrictedLogger"
+        - ServerSentEventClient 1.12 \c logger reflects the current logger (or is omitted if removed)
     */
     hash<auto> getConstructorOptions() {
-        hash<auto> rv = saved_opts;
+        hash<auto!> rv = saved_opts;
         # the immediate caller is read in this method, as the check needs the frame of its caller
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
-        # restricted code gets the logger only in a RestrictedLogger (see LoggerWrapper::getLoggerForCaller())
-        if (rv.logger) {
-            rv.logger = Logger::LoggerWrapper::getLoggerForCaller(rv.logger, caller);
+        # return the logger that this client has now (or omit it if removed), not the one its constructor got
+        # (qore#10044); restricted code gets the logger only in a RestrictedLogger (see getLoggerForCaller())
+        *LoggerInterface current_logger = Logger::LoggerWrapper::getLoggerForCaller(logger, caller);
+        if (current_logger) {
+            rv.logger = current_logger;
+        } else {
+            remove rv.logger;
         }
         return rv;
     }
 
     #! Returns an asynchronous client created with the options and the data serialization of this client
-    /** The new client gets all the options of this client, also its logger, which it holds in a
-        @ref Logger::RestrictedLogger "RestrictedLogger" for code that @ref getConstructorOptions() gives the logger to
-        in one
+    /** The new client gets all the options of this client, including the logger that this client currently has (or
+        none if it was removed), which it holds in a @ref Logger::RestrictedLogger "RestrictedLogger" for code that
+        @ref getConstructorOptions() gives the logger to in one
 
         @return an asynchronous client created with the options and the data serialization of this client
 
         @since ServerSentEventClient 1.3
     */
     ServerSentEventClientIo createAsyncClient() {
-        hash<auto> opts = saved_opts + {
+        hash<auto!> opts = saved_opts + {
             "data": serialization,
         };
+        if (logger) {
+            opts.logger = logger;
+        } else {
+            remove opts.logger;
+        }
         # a restricted caller's async client holds the logger in a RestrictedLogger (see
         # LoggerWrapper::restrictLogger()); the calling code decides, also when library code calls this method
         return new ServerSentEventClientIo(Logger::LoggerWrapper::restrictLogger(opts));

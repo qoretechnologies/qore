@@ -355,6 +355,10 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
     @section restclientv2_32 RestClient v2.32
+    - @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" now returns the logger
+      that the client has when the method is called (or omits \c logger if it was removed) instead of the logger given
+      to the constructor
+      (<a href="https://github.com/qoretechnologies/qore/issues/10044">issue 10044</a>)
     - added @ref RestClient::AbstractRestClient::mayKeepCopy() "AbstractRestClient::mayKeepCopy()", which tells library
       code whether a copy of a client can be used for all code that uses the client
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
@@ -6881,7 +6885,8 @@ hash<auto> h = rest.getDefaultHeaders();
         @ref Qore::HTTPClient::setConnectionPath() "setConnectionPath()", are not reflected in the return value,
         except for the \c sensitive_headers option, which has all the names declared sensitive for this client, also
         those declared later with @ref addSensitiveHeaders(), so that a client created from the options strips them
-        on a redirect to another origin
+        on a redirect to another origin, and the \c logger option, which reflects the logger that this client currently
+        has (or is omitted if the logger was removed)
 
         @note code that is sandboxed or restricted from external information gets the \c logger option in a
         @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger (see
@@ -6898,10 +6903,14 @@ hash<auto> h = rest.getDefaultHeaders();
         hash<auto!> rv = saved_opts;
         # the immediate caller is read in this method, as the check needs the frame of its caller
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
-        # restricted code gets the logger only in a RestrictedLogger (A2); update_options is given to borrowers as
-        # well (Option C)
-        if (rv.logger) {
-            rv.logger = Logger::LoggerWrapper::getLoggerForCaller(rv.logger, caller);
+        # return the logger that this client has now (or omit it if removed), not the one its constructor got
+        # (qore#10044); restricted code gets the logger only in a RestrictedLogger (A2); update_options is given to
+        # borrowers as well (Option C)
+        *LoggerInterface current_logger = Logger::LoggerWrapper::getLoggerForCaller(logger, caller);
+        if (current_logger) {
+            rv.logger = current_logger;
+        } else {
+            remove rv.logger;
         }
         if (sealed_creds) {
             rv.oauth2_sealed_credentials = sealed_creds;

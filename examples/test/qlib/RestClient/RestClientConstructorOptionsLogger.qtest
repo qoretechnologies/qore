@@ -1,0 +1,271 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Clients created from getConstructorOptions() (and ServerSentEventClient::createAsyncClient()) use the logger that
+# the original client has when the options or async client are created: the replacement logger, a logger added after
+# construction, or none if the logger was removed (qore#10044).  Sandboxed callers receive the current logger in a
+# RestrictedLogger (or NOTHING when removed), never the constructor's old logger.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires ServerSentEventClient
+
+%exec-class RestClientConstructorOptionsLoggerTest
+
+#! Records log messages for verification
+class Recorder inherits LoggerAppenderWithLayout {
+    public {
+        list<string> msgs = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("rec", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == LoggerAppender::EVENT_LOG) {
+            push msgs, params.toString();
+        }
+    }
+
+    list<string> take() {
+        return remove msgs ?? ();
+    }
+}
+
+class RestClientConstructorOptionsLoggerTest inherits QUnit::Test {
+    private {
+        Recorder first_rec();
+        Recorder second_rec();
+        Logger first("first", LoggerLevel::getLevelInfo());
+        Logger second("second", LoggerLevel::getLevelInfo());
+
+        #! Non-routable addresses; tests never open a connection
+        const Url = "http://127.0.0.1:1";
+        const SseUrl = "sse://127.0.0.1:1/events";
+
+        const TenantSource = "%modern
+%requires Logger
+%requires RestClient
+%requires RestClientIo
+%requires ServerSentEventClient
+
+hash<auto> sub inspect_opts(object client) {
+    hash<auto> opts = client.getConstructorOptions();
+    return {
+        \"has_key\": opts.hasKey(\"logger\"),
+        \"kind\": !opts.logger ? \"nothing\"
+            : (opts.logger instanceof Logger::RestrictedLogger ? \"restricted\" : \"logger\"),
+        \"logger\": opts.logger,
+    };
+}
+
+nothing sub log_via_async_sse(ServerSentEventClient::ServerSentEventClient sse, string tag) {
+    ServerSentEventClient::ServerSentEventClientIo async_c = sse.createAsyncClient();
+    async_c.info(tag);
+}
+";
+    }
+
+    constructor() : QUnit::Test("RestClientConstructorOptionsLoggerTest", "1.0") {
+        first.addAppender(first_rec);
+        second.addAppender(second_rec);
+
+        addTestCase("RestClient::getConstructorOptions() reflects current logger", \testRestClient());
+        addTestCase("RestClientIo::getConstructorOptions() reflects current logger", \testRestClientIo());
+        addTestCase("RestClientIoPool::getConstructorOptions() reflects current logger", \testRestClientIoPool());
+        addTestCase("ServerSentEventClient::getConstructorOptions() and createAsyncClient()", \testSseClient());
+        addTestCase("sandboxed callers get RestrictedLogger for current logger or nothing when removed",
+            \testSandboxedCaller());
+
+        set_return_value(main());
+    }
+
+    private clearRecorders() {
+        first_rec.take();
+        second_rec.take();
+    }
+
+    private assertLogsTo(object client, string tag, bool expect_first, bool expect_second, string label) {
+        clearRecorders();
+        if (client instanceof RestClientIo::RestClientIo) {
+            *Logger::LoggerInterface l = cast<RestClientIo::RestClientIo>(client).getLogger();
+            if (l) {
+                l.info(tag);
+            }
+        } else {
+            cast<Logger::LoggerWrapper>(client).info(tag);
+        }
+        assertEq(expect_first ? (tag,) : (), first_rec.take(), label + ": first recorder");
+        assertEq(expect_second ? (tag,) : (), second_rec.take(), label + ": second recorder");
+    }
+
+    private checkClientLifecycle(string kind, string url, code make_client, code make_from_opts) {
+        # 1. Constructed with first logger -> replaced with second -> removed
+        object orig = make_client({"url": url, "logger": first});
+        on_exit {
+            if (orig instanceof RestClientIo::RestClientIo) {
+                orig.close();
+            }
+        }
+
+        hash<auto> opts1 = orig.getConstructorOptions();
+        assertTrue(opts1.logger === first, kind + ": initial logger returned");
+        object copy1 = make_from_opts(opts1);
+        on_exit if (copy1 instanceof RestClientIo::RestClientIo) { copy1.close(); }
+        assertLogsTo(copy1, kind + "-init", True, False, kind + ": copy uses initial logger");
+
+        # Replace with second logger
+        orig.setLogger(second);
+        hash<auto> opts2 = orig.getConstructorOptions();
+        assertTrue(opts2.logger === second, kind + ": replaced logger returned");
+        object copy2 = make_from_opts(opts2);
+        on_exit if (copy2 instanceof RestClientIo::RestClientIo) { copy2.close(); }
+        assertLogsTo(copy2, kind + "-replaced", False, True, kind + ": copy uses replaced logger, not constructor's");
+
+        # Remove logger
+        orig.setLogger(NOTHING);
+        hash<auto> opts3 = orig.getConstructorOptions();
+        assertFalse(opts3.hasKey("logger"), kind + ": removed logger omitted from options");
+        object copy3 = make_from_opts(opts3);
+        on_exit if (copy3 instanceof RestClientIo::RestClientIo) { copy3.close(); }
+        if (copy3 instanceof RestClientIo::RestClientIo) {
+            assertEq(NOTHING, cast<RestClientIo::RestClientIo>(copy3).getLogger(),
+                kind + ": copy has no logger after removal");
+        } else if (copy3 instanceof RestClient::RestClient) {
+            assertEq(NOTHING, cast<RestClient::RestClient>(copy3).getLogger(),
+                kind + ": copy has no logger after removal");
+        }
+        assertLogsTo(copy3, kind + "-removed", False, False, kind + ": copy logs nowhere after removal");
+
+        # 2. Constructed WITHOUT a logger (narrowed hash<string, string>) -> logger added later
+        object orig_no_log = make_client({"url": url});
+        on_exit if (orig_no_log instanceof RestClientIo::RestClientIo) { orig_no_log.close(); }
+        assertFalse(orig_no_log.getConstructorOptions().hasKey("logger"), kind + ": no logger initially");
+
+        orig_no_log.setLogger(second);
+        hash<auto> opts4 = orig_no_log.getConstructorOptions();
+        assertTrue(opts4.logger === second, kind + ": logger added after construction is returned");
+        object copy4 = make_from_opts(opts4);
+        on_exit if (copy4 instanceof RestClientIo::RestClientIo) { copy4.close(); }
+        assertLogsTo(copy4, kind + "-added", False, True, kind + ": copy uses logger added after construction");
+    }
+
+    testRestClient() {
+        checkClientLifecycle(
+            "RestClient",
+            Url,
+            RestClient sub (hash<auto> opts) { return new RestClient(opts, True); },
+            RestClient sub (hash<auto> opts) { return new RestClient(opts, True); },
+        );
+    }
+
+    testRestClientIo() {
+        checkClientLifecycle(
+            "RestClientIo",
+            Url,
+            RestClientIo sub (hash<auto> opts) { return new RestClientIo(opts); },
+            RestClientIo sub (hash<auto> opts) { return new RestClientIo(opts); },
+        );
+    }
+
+    testRestClientIoPool() {
+        checkClientLifecycle(
+            "RestClientIoPool",
+            Url,
+            RestClientIoPool sub (hash<auto> opts) { return new RestClientIoPool(opts); },
+            RestClientIo sub (hash<auto> opts) { return new RestClientIo(opts); },
+        );
+    }
+
+    testSseClient() {
+        checkClientLifecycle(
+            "ServerSentEventClient",
+            SseUrl,
+            ServerSentEventClient sub (hash<auto> opts) { return new ServerSentEventClient(opts); },
+            ServerSentEventClient sub (hash<auto> opts) { return new ServerSentEventClient(opts); },
+        );
+
+        # ServerSentEventClient::createAsyncClient() must also use the current logger, not the constructor's
+        ServerSentEventClient sse({"url": SseUrl, "logger": first});
+        sse.setLogger(second);
+        ServerSentEventClientIo async_replaced = sse.createAsyncClient();
+        assertLogsTo(async_replaced, "sse-async-replaced", False, True, "createAsyncClient: logs to replaced logger");
+
+        sse.setLogger(NOTHING);
+        ServerSentEventClientIo async_removed = sse.createAsyncClient();
+        assertLogsTo(async_removed, "sse-async-removed", False, False, "createAsyncClient: logs nowhere after removal");
+
+        ServerSentEventClient sse_bare({"url": SseUrl});
+        sse_bare.setLogger(second);
+        ServerSentEventClientIo async_added = sse_bare.createAsyncClient();
+        assertLogsTo(async_added, "sse-async-added", False, True, "createAsyncClient: logs to added logger");
+    }
+
+    testSandboxedCaller() {
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        SandboxManager sm();
+        tenant.setSandboxManager(sm);
+        tenant.parse(TenantSource, "tenant");
+
+        list<hash<auto>> clients = (
+            {"name": "RestClient", "obj": new RestClient({"url": Url, "logger": first}, True)},
+            {"name": "RestClientIo", "obj": new RestClientIo({"url": Url, "logger": first})},
+            {"name": "ServerSentEventClient", "obj": new ServerSentEventClient({"url": SseUrl, "logger": first})},
+        );
+        on_exit {
+            foreach hash<auto> row in (clients) {
+                if (row.obj instanceof RestClientIo::RestClientIo) {
+                    row.obj.close();
+                }
+            }
+        }
+
+        foreach hash<auto> row in (clients) {
+            object c = row.obj;
+            string name = row.name;
+
+            # Replace logger -> sandboxed caller gets RestrictedLogger pointing to second, not first
+            c.setLogger(second);
+            hash<auto> r = tenant.callFunction("inspect_opts", c);
+            assertEq("restricted", r.kind, name + ": sandbox gets RestrictedLogger for replaced logger");
+            clearRecorders();
+            r.logger.info(name + "-sb-replaced");
+            assertEq((), first_rec.take(), name + ": sandbox RestrictedLogger must not log to constructor's logger");
+            assertEq((name + "-sb-replaced",), second_rec.take(),
+                name + ": sandbox RestrictedLogger logs to current logger");
+
+            if (c instanceof ServerSentEventClient::ServerSentEventClient) {
+                clearRecorders();
+                tenant.callFunction("log_via_async_sse", c, "sse-sb-async-replaced");
+                assertEq((), first_rec.take(),
+                    "ServerSentEventClient::createAsyncClient: sandbox must not log to constructor's logger");
+                assertEq(("sse-sb-async-replaced",), second_rec.take(),
+                    "ServerSentEventClient::createAsyncClient: sandbox logs to current logger");
+            }
+
+            # Remove logger -> sandboxed caller sees no logger key
+            c.setLogger(NOTHING);
+            r = tenant.callFunction("inspect_opts", c);
+            assertFalse(r.has_key, name + ": sandbox sees logger omitted after removal");
+            assertEq("nothing", r.kind, name + ": sandbox gets nothing after removal");
+
+            if (c instanceof ServerSentEventClient::ServerSentEventClient) {
+                clearRecorders();
+                tenant.callFunction("log_via_async_sse", c, "sse-sb-async-removed");
+                assertEq((), first_rec.take(),
+                    "ServerSentEventClient::createAsyncClient: sandbox logs nowhere after removal (first)");
+                assertEq((), second_rec.take(),
+                    "ServerSentEventClient::createAsyncClient: sandbox logs nowhere after removal (second)");
+            }
+        }
+    }
+}
