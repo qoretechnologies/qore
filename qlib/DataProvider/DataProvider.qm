@@ -2349,6 +2349,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       with all its digits for a query or a filter that is sent as text
     - added @ref DataProvider::DataProvider::getDecimalFloatText() "DataProvider::getDecimalFloatText()", which writes
       a whole float with the digits of its exact value for a comparison with a decimal number
+    - string types convert a float with all the digits that it needs: \c 123456789.12 and \c 123456789.13 were both
+      converted to \c "123456789.0".  The text of a float with at most nine significant digits is unchanged
 
     @section dataprovider_v3_40 DataProvider v3.40
     - a \c get_output_type callback that the \c get_dynamic_options callback of an action adds is called for every

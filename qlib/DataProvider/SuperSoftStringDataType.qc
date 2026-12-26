@@ -120,8 +120,11 @@ public class SuperSoftStringDataType inherits AbstractDataProviderType {
             case NT_STRING:
                 return value;
 
-            case NT_INT:
             case NT_FLOAT:
+                # the string conversion of a float has nine significant digits
+                return DataProvider::getFloatText(value);
+
+            case NT_INT:
             case NT_NUMBER:
                 return value.toString();
 

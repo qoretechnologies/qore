@@ -123,7 +123,9 @@ public class QoreStringDataTypeBase inherits QoreDataType {
                     throw "TYPE-VALUE-ERROR", sprintf("value of type %y cannot be converted to type %y (val: %y)",
                         value.type(), getName(), value);
                 }
-                value = string(value, options."string.encoding");
+                # the string conversion of a float has nine significant digits
+                value = string(value.typeCode() == NT_FLOAT ? DataProvider::getFloatText(value) : value,
+                    options."string.encoding");
             } else if (options."string.encoding" && (value.encoding() != options."string.encoding")) {
                 value = string(value, options."string.encoding");
             }
