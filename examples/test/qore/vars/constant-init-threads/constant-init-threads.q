@@ -290,7 +290,7 @@ sub main() {
         background reader();
         l += Done.get(60s);
         l += Done.get(60s);
-        printf("later parse, same error: %y, %y, %d\n", l[0].err, l[0] == l[1] && l[1] == l[2], Calls);
+        printf("later parse, same error: %y, %d, %y, %d\n", l[0].err, l[0].line, l[0] == l[1] && l[1] == l[2], Calls);
     }
     # the parse reports the error; a later read raises it as well, also if another initializer caught it first
     printf("fails: %s\n", check("const A = f(); int sub f() { note(); throw \"FIRST\"; } "

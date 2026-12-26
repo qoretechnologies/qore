@@ -42,7 +42,7 @@ later parse, one fails: [\"FIRST\", 2, 2], 2
 later parse, destructor: True, 2, 0
 later parse, cycle: [\"RECURSIVE-CONSTANT-REFERENCE\", \"RECURSIVE-CONSTANT-REFERENCE\"]
 later parse, fails: [\"FIRST\", \"FIRST\"], 1
-later parse, same error: \"FIRST\", True, 1
+later parse, same error: \"FIRST\", 4, True, 1
 fails: FIRST, FIRST, 1
 fails, caught: FIRST, \"FIRST\", 1
 later parse, cancelled: [\"THREAD-CANCELLED\", 2, 2], 2
