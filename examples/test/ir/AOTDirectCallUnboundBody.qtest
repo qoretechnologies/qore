@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc and the program it links in child processes
+# test-platform: macos - AOT code generation and the native link of a script aggregate with its host
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires ../QoreBuildTree.qm
+%requires FsUtil
+
+%exec-class AOTDirectCallUnboundBodyTest
+
+#! A direct call of a function whose native body is not bound raises an exception (qore#9381)
+/** A function of a linked script aggregate has no parsed statements.  When the object linked for its source was
+    compiled without it, no native body is bound to it either: a call from native code that names the function returned
+    no value as if the function had run.  It raises AOT-BODY-ERROR, as the other calls of such a function do
+    (qore#9307).
+*/
+class AOTDirectCallUnboundBodyTest inherits QUnit::Test {
+    public {
+        #! the source with the function: compiled with and without the define
+        const LibSource = "%modern
+our int DirectUnboundRuns = 0;
+
+%ifdef DIRECT_UNBOUND_FUNCTION
+# not called through a direct native entry: a closure uses its local
+public *string sub direct_unbound(string t) {
+    int n = 0;
+    code add = int sub () { return ++n; };
+    add();
+    ++DirectUnboundRuns;
+    return t + n;
+}
+%endif
+
+public int sub direct_bound() {
+    return DirectUnboundRuns;
+}
+";
+
+        #! the caller
+        const MainSource = "%modern
+our bool DirectUnboundWentOn = False;
+
+nothing sub direct_unbound_caller() {
+    *string v = direct_unbound(\"x\");
+    DirectUnboundWentOn = True;
+    printf(\"value: %y\\n\", v);
+}
+
+int sub main() {
+    try {
+        direct_unbound_caller();
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"%s: %s\\n\", ex.err, (ex.desc =~ x/^([^ ]+\\(\\)):/)[0]);
+    }
+    printf(\"runs: %d, caller went on: %y\\n\", direct_bound(), DirectUnboundWentOn);
+    return 0;
+}
+";
+
+        #! a second source for the compilation without the define: the names of the objects of one source differ
+        const OtherSource = "%modern
+public int sub direct_unbound_other() {
+    return 1;
+}
+";
+
+        #! the host program that runs the linked aggregate
+        const HostSource = "#include <qore/Qore.h>
+#include <qore/QoreAOT.h>
+#include <stdio.h>
+
+extern \"C\" void init_DIRECT_UNBOUND_qo(QoreProgram*);
+
+int main(int, char**) {
+    qore_init(QL_GPL, \"UTF-8\", true);
+    QoreProgram* pgm = qore_create_program(PO_NEW_STYLE | PO_STRICT_ARGS);
+    if (!pgm) {
+        qore_cleanup();
+        return 1;
+    }
+    qore_aot_script_begin_batch(pgm);
+    init_DIRECT_UNBOUND_qo(pgm);
+    int rc = qore_aot_script_end_batch(pgm);
+    if (!rc) {
+        rc = qore_run_callable(pgm, \"main\", NULL);
+    }
+    if (rc) {
+        fprintf(stderr, \"%s\\n\", qore_last_error(pgm));
+    }
+    qore_destroy_program(pgm);
+    qore_cleanup();
+    return rc;
+}
+";
+    }
+
+    private {
+        string libqore_dir;
+        string source_root;
+        string env;
+    }
+
+    constructor() : QUnit::Test("AOTDirectCallUnboundBodyTest", "1.0", \ARGV) {
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(TestInterpreter::qore_interpreter());
+        source_root = realpath(dirname(get_script_path()) + "/../../..");
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_INCLUDE_DIR=%s", libqore_dir, libqore_dir,
+            source_root + "/include");
+
+        addTestCase("a direct call of a function without a body raises (O0)", \testO0());
+        addTestCase("a direct call of a function without a body raises (O3)", \testO3());
+        set_return_value(main());
+    }
+
+    testO0() {
+        runTest("O0");
+    }
+
+    testO3() {
+        runTest("O3");
+    }
+
+    #! runs a command; returns its exit status and output
+    private hash<ExecModeHarness::ModeRunResult> runCmd(string cmd) {
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        f.write(body);
+    }
+
+    #! runs the program with the function's body and without it
+    private runTest(string optimization) {
+        TmpDir tmp("qore-aot-direct-unbound-" + optimization.lwr() + "-");
+        string dir = tmp.path;
+        write(dir + "/direct_lib.qc", LibSource);
+        write(dir + "/direct_main.qr", MainSource);
+        write(dir + "/direct_other.qc", OtherSource);
+        write(dir + "/host.cpp", HostSource);
+        map mkdir(dir + "/" + $1), ("with", "without");
+
+        string qcc = sprintf("cd %s && %s %s -%s -c", dir, env, TestInterpreter::require_qcc_compiler(),
+            optimization);
+        string define = "--define=DIRECT_UNBOUND_FUNCTION";
+        foreach string args in (
+            define + " --output-dir=with direct_lib.qc direct_main.qr",
+            "--output-dir=without direct_lib.qc direct_other.qc",
+            define + " --script-aggregate=DIRECT_UNBOUND --script-aggregate-native-registers -o aggregate.qo"
+                " direct_lib.qc direct_main.qr",
+        ) {
+            hash<ExecModeHarness::ModeRunResult> r = runCmd(qcc + " " + args);
+            assertEq(0, r.rc, optimization + " compiled: " + args + ": " + r.out);
+        }
+
+        foreach hash<auto> i in ({
+            "with": "value: \"x1\"\nruns: 1, caller went on: True\n",
+            "without": "AOT-BODY-ERROR: direct_unbound()\nruns: 0, caller went on: False\n",
+        }.pairIterator()) {
+            string exe = dir + "/" + i.key + "_function";
+            hash<ExecModeHarness::ModeRunResult> r = runCmd(sprintf("cd %s && LD_LIBRARY_PATH=%s %s -std=c++17 -I%s"
+                " -I%s host.cpp with/*direct_main*.qo %s/*direct_lib*.qo aggregate.qo -L%s -Wl,-rpath,%s -lqore -o %s"
+                " %s", dir, libqore_dir, ENV.CXX ?? "g++", source_root + "/include", libqore_dir + "/include", i.key,
+                libqore_dir, libqore_dir, exe, targetFlags().join(" ")));
+            assertTrue(is_file(exe), optimization + " linked " + i.key + " the function: " + r.out);
+            r = runCmd(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+            assertEq(0, r.rc, optimization + " " + i.key + " the function: exit status: " + r.out);
+            assertEq("", r.stderr, optimization + " " + i.key + " the function: stderr");
+            assertEq(i.value, r.stdout, optimization + " " + i.key + " the function");
+        }
+    }
+
+    #! the compiler flags that what links with libqore needs: its macOS deployment target and its sanitizer
+    private list<string> targetFlags() {
+        *list<*string> m = (Qore::CFLAGS =~ x/(-mmacosx-version-min=\S+)/);
+        return (m ? (m[0],) : ()) + QoreBuildTree::sanitizer_flags(libqore_dir);
+    }
+}

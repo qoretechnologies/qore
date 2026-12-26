@@ -294,9 +294,20 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     /** Called by async HTTP server teardown when the transport has detected that
         the peer closed the SSE stream.
 
+        The connection-close hooks run with the cancellation of the calling thread deferred (see
+        @ref Qore::defer_thread_cancel() "defer_thread_cancel()").
+
         @param cid the SSE connection ID
     */
     deregisterConnection(softstring cid) {
+        # a cancelled thread gets no lock: without the deferral the connection would stay in the handler (qore#10106)
+        defer_thread_cancel(sub () {
+            deregisterConnectionDeferred(cid);
+        });
+    }
+
+    #! Removes a connection for deregisterConnection(), with the cancellation of the thread deferred
+    private:internal deregisterConnectionDeferred(string cid) {
         *ServerSentEventConnection conn;
         {
             rwl.writeLock();
@@ -543,9 +554,12 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             conn.registered();
         } catch (hash<ExceptionInfo> ex) {
             logError("Exception registering ServerSentEvent connection: %s", log_get_masked_exception_string(ex));
-            rwl.writeLock();
-            on_exit rwl.writeUnlock();
-            removeConnectionLocked(cid);
+            # a cancelled thread gets no lock: without the deferral the connection would stay in the handler
+            defer_thread_cancel(sub () {
+                rwl.writeLock();
+                on_exit rwl.writeUnlock();
+                removeConnectionLocked(cid);
+            });
             rethrow;
         }
         connectionRegisteredImpl(conn);

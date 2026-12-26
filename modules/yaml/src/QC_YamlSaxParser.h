@@ -46,6 +46,8 @@
 #define QY_SAX_CALLBACK_ERR "YAML-SAX-CALLBACK-ERROR"
 #define QY_SAX_STREAM_ERR "STREAM-READ-ERROR"
 
+struct YamlParseLimits;
+
 class QoreYamlSaxParser : public AbstractPrivateData {
 public:
     DLLLOCAL QoreYamlSaxParser();
@@ -53,24 +55,31 @@ public:
 
     DLLLOCAL int parse(const QoreStringNode* yaml_str,
                        ResolvedCallReferenceNode* callback,
+                       const YamlParseLimits& limits,
                        ExceptionSink* xsink);
 
     DLLLOCAL int parseStream(QoreObject* stream,
                              ResolvedCallReferenceNode* callback,
                              const QoreEncoding* encoding,
+                             const YamlParseLimits& limits,
                              ExceptionSink* xsink);
 
 private:
     struct ParseState {
         yaml_parser_t parser;
-        int depth;
+        int depth = 0;
+        const YamlParseLimits& limits;
         ResolvedCallReferenceNode* callback;
         ExceptionSink* xsink;
+
+        DLLLOCAL ParseState(const YamlParseLimits& limits, ResolvedCallReferenceNode* callback, ExceptionSink* xsink)
+                : limits(limits), callback(callback), xsink(xsink) {
+        }
     };
 
     DLLLOCAL bool emitEvent(ParseState& state, yaml_event_t& event);
     DLLLOCAL bool processEvents(ParseState& state);
-    DLLLOCAL QoreHashNode* createEventHash(yaml_event_t& event, int depth,
+    DLLLOCAL QoreHashNode* createEventHash(yaml_event_t& event, int depth, const YamlParseLimits& limits,
                                             ExceptionSink* xsink);
 };
 

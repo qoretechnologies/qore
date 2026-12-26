@@ -318,6 +318,19 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         Mutex m();
     }
 
+    # not for subclasses: it decides what the request may do (see HttpClientRequestScope)
+    private:internal {
+        #! Whom the request is made for; see HttpClientOwnerIdentity::getStarter() (qore#9992)
+        /** An I/O thread acts for this code only once it started the operation with @ref startAsync() */
+        *HttpClientOwnerIdentity starter;
+
+        #! The code that made the operation, and so chose its request
+        HttpClientOwnerIdentity maker();
+
+        #! @ref True during the first step of startAsync(), which ends when the request is sent (qore#9992)
+        bool starting = False;
+    }
+
     #! Creates the operation; no I/O is performed until @ref continuePoll() or @ref startAsync() is called
     /** @param mgr the connection manager to use; the operation does not close it
         @param url the absolute URL of the request, including any path and query (unless the \c path option gives
@@ -337,6 +350,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
     constructor(HttpClientConnectionManager mgr, string url, string method = "GET", *hash<auto> headers,
             *data body, *hash<HttpClientRequestPollOptions> opts) {
         self.mgr = mgr;
+        starter = HttpClientOwnerIdentity::getStarter(maker, self, True, False);
         self.opts = opts ?? <HttpClientRequestPollOptions>{};
         # a negative redirect limit is refused before any I/O; the limit is capped at the manager's limit when the
         # redirect follower is created (getFollower()), so that a value that a subclass changes in the options after
@@ -488,7 +502,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
 
         @throw HTTPCLIENT-TIMEOUT the response was not received in time; a timeout while connecting after a retried
         connection attempt gives the error of that attempt (\c last_attempt_error in its argument, with the origin as
-        \c url)
+        \c url); a timeout while HTTP/3 still connects gives the error of the TCP connection of the protocol race
+        that failed (\c failed_leg_error in its argument; see
+        @ref HttpClientConnectionManager::withFailedLegError())
         @note any other error that ends a request that was sent again gives the error of the attempt that was sent
         again: its description ends with <tt>"; the attempt before failed with <err>: <desc>"</tt>, and its argument
         has \c last_attempt_error (qore#9114)
@@ -507,6 +523,14 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         instead of being raised.
     */
     *hash<SocketPollInfo> continuePoll() {
+        # restricted code that had a part in the request can have methods of its own called in every step (qore#9992)
+        return HttpClientOwnerIdentity::callLimited(starter, *hash<SocketPollInfo> sub () {
+            return continuePollStep();
+        });
+    }
+
+    #! Continues the operation; see @ref continuePoll()
+    private:internal *hash<SocketPollInfo> continuePollStep() {
         # the Future is settled last, once the lock is released, and nothing of the operation is used then: the
         # caller that it wakes can delete the operation at once (qore#9101)
         *hash<HttpClientRequestSettlement> s;
@@ -527,8 +551,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
                 if (ex.err == "HTTPCLIENT-TIMEOUT" && !done) {
                     HttpClientIoSocketAccess::retireTimedOutStream(stream);
                 }
-                if (stream && !done && rf
-                        && mgr.resendRequest(rf.getOrigin(), rf.getMethod(), stream, ex, \resend)) {
+                if (stream && !done && rf && resendAfter(ex)) {
                     # the error of every earlier attempt is kept, so that the request names the first cause
                     # (qore#9114); resendRequest() forgets it, as for a new request
                     *hash<auto> before = retried_error;
@@ -556,7 +579,12 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
     }
 
     #! Starts the operation in the background with the async I/O controller of the connection manager
-    /** @return a Future for the output of the operation; canceling the Future cancels the request
+    /** The call returns at the latest when the request is sent; an I/O thread processes the response.
+
+        The request may go to another origin than that of the client of the connection manager, for example to follow a
+        redirect, only if the calling code may do so and also made the operation (qore#9992)
+
+        @return a Future for the output of the operation; canceling the Future cancels the request
 
         @par Example:
         @code{.py}
@@ -572,12 +600,21 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             if (promise) {
                 throw "HTTPCLIENT-STATE-ERROR", sprintf("operation %y was already started", opts.goal);
             }
+            starter = HttpClientOwnerIdentity::getStarter(maker, self);
             promise = new Promise();
             f = promise.getFuture();
         }
         # nobody gets the Future if the caller is stopped here, and its request can be sent already (qore#9806)
         on_error endRequest(True, HttpClientRequestPollOperation::getCanceledError(opts.goal));
-        *hash<SocketPollInfo> info = continuePoll();
+        # the first step ends when the request is sent, also if the response has already arrived: an I/O thread
+        # processes it, and follows a redirect without the rights of the calling code in a sandbox, so what the
+        # request may do does not depend on how fast the server answers (qore#9992)
+        *hash<SocketPollInfo> info;
+        {
+            starting = True;
+            on_exit starting = False;
+            info = continuePoll();
+        }
         if (info) {
             mgr.submitPollOperation(<SocketPollOperationInfo>{
                 "sock": info.socket,
@@ -790,6 +827,18 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         return rf;
     }
 
+    #! Returns @ref True if the connection manager decides that the failed request is sent again
+    private:internal bool resendAfter(hash<ExceptionInfo> ex) {
+        HttpClientRequestScope scope(mgr, starter);
+        return mgr.resendRequest(rf.getOrigin(), rf.getMethod(), stream, ex, \resend);
+    }
+
+    #! Returns the headers of the next request, for the code that started the operation
+    private:internal hash<auto> prepareHeaders() {
+        HttpClientRequestScope scope(mgr, starter);
+        return HttpClientIoSocketAccess::prepareRequestHeaders(mgr, rf, auth, \auth_state, !opts.keep_stream);
+    }
+
     #! Continues the operation; called with the lock held
     private *hash<SocketPollInfo> continuePollIntern() {
         getFollower();
@@ -818,8 +867,12 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     # the server of a target of another origin is verified whatever the opt-out of the manager
                     # (qore#9124)
                     bool verify_tls = mgr.verifiesRedirectTarget(rf);
-                    *EventNotifier notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked,
-                        verify_tls, alpn_h1_fallback_done);
+                    *EventNotifier notifier;
+                    {
+                        HttpClientRequestScope scope(mgr, starter);
+                        notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked, verify_tls,
+                            alpn_h1_fallback_done);
+                    }
                     if (!notifier && tracked && HttpClientRequestPollOperation::failed(tracked)
                         && !mgr.isUnresolvedRaceLeg(tracked)) {
                         # the connection closed synchronously; the next step counts the failure
@@ -839,13 +892,16 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     try {
                         # the operation's deadline bounds the acquisition too (#6429); checkDeadline() above raised
                         # the timeout if it has passed
-                        stream = mgr.acquireRedirectStream(rf, getDeadlineWaitMs());
+                        {
+                            HttpClientRequestScope scope(mgr, starter);
+                            stream = mgr.acquireRedirectStream(rf, getDeadlineWaitMs());
+                        }
                         # the stream's wait for its connection ends at the operation's deadline as well
                         stream.setRequestDeadline(getDeadlineUs());
                         # the cookie jar supplies the cookies for each target
                         # the body is decoded unless the stream is handed over
-                        stream.startStreaming(rf.getMethod(), target, HttpClientIoSocketAccess::prepareRequestHeaders(mgr, rf,
-                            auth, \auth_state, !opts.keep_stream), opts.body_streaming, rf.getBody(), io_notifier);
+                        stream.startStreaming(rf.getMethod(), target, prepareHeaders(), opts.body_streaming,
+                            rf.getBody(), io_notifier);
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err == "HTTPCLIENT-NOT-READY") {
                             # the connection reported itself ready and refused the request, which was not sent; retry
@@ -861,7 +917,12 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                                     "desc": ex.arg.desc ?? ex.desc,
                                     "arg": {"request_sent": False},
                                 };
-                                if (!mgr.resendRequest(origin, rf.getMethod(), refused, unsent, \resend)) {
+                                bool again;
+                                {
+                                    HttpClientRequestScope scope(mgr, starter);
+                                    again = mgr.resendRequest(origin, rf.getMethod(), refused, unsent, \resend);
+                                }
+                                if (!again) {
                                     throw unsent.err, unsent.desc, unsent.arg;
                                 }
                                 # the connection had connected: its end is not a failed connection attempt, which
@@ -883,6 +944,9 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                 }
 
                 case ST_RECEIVING: {
+                    if (starting) {
+                        return getPollInfo(io_notifier);
+                    }
                     io_notifier.acknowledge();
                     while (True) {
                         auto data = stream.readData(0);
@@ -970,7 +1034,10 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
         response.processed = True;
         # cookies set by a response are stored before a redirect is followed
-        HttpClientIoSocketAccess::storeStateCookies(mgr, auth_state, rf, response.headers);
+        {
+            HttpClientRequestScope scope(mgr, starter);
+            HttpClientIoSocketAccess::storeStateCookies(mgr, auth_state, rf, response.headers);
+        }
         # an authentication challenge is answered once for each request; the body of the response is discarded
         if (HttpClientIoSocketAccess::processAuthChallenge(mgr, response.status_code, response.headers, auth,
                 \auth_state)) {
@@ -1174,13 +1241,22 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             string desc = sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
                 ? "connection" : "response",
                 opts.connect_only ? rf.getOrigin() : http_client_diagnostic_target(rf.getRequestUrl()));
+            hash<ExceptionInfo> ex = <ExceptionInfo>{
+                "err": "HTTPCLIENT-TIMEOUT",
+                "desc": desc,
+            };
             # a connection that was not established after a retried attempt gives the errors of the attempts before
             # it: continuePoll(), which runs this check, adds them once to the error that ends the request, which keeps
             # the origin as url (qore#6849, qore#9114)
             if (state == ST_CONNECTING && retried_error) {
-                throw "HTTPCLIENT-TIMEOUT", desc, {"url": rf.getOrigin()};
+                ex.arg = {"url": rf.getOrigin()};
             }
-            throw "HTTPCLIENT-TIMEOUT", desc;
+            # while HTTP/3 still connects, the error of the TCP connection of the race is the reason that no other
+            # protocol was used (qore#9096)
+            if (state == ST_CONNECTING) {
+                ex = HttpClientConnectionManager::withFailedLegError(ex, mgr.getUnresolvedRaceError(tracked));
+            }
+            throw ex.err, ex.desc, ex.arg;
         }
         timeout io_timeout = mgr.getIoTimeout();
         if (io_timeout > 0 && state == ST_RECEIVING && stream
@@ -1225,11 +1301,12 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         if (conn.lostRace()) {
             return;
         }
-        *hash<auto> err = conn.getPollOperation().getError();
+        *hash<auto> err = HttpClientConnectionManager::addFailedLegError(conn.getPollOperation().getError(),
+            conn.getFailedLegError());
         # Certificate refusals and sandbox denials are terminal, as in HttpClientConnection::waitForReady(). A retry
         # would be refused or denied again, or replace the reason with a timeout or another connection's error.
         if (http_is_terminal_connection_error(err)) {
-            throw err.err, err.desc, err;
+            http_throw_terminal_connection_error(err);
         }
         # a proxy authentication challenge of a CONNECT request is answered once with a new connection
         if (!proxy_connect_answered

@@ -302,6 +302,11 @@ int VarRefNode::parseInitIntern(QoreParseContext& parse_context, bool is_new) {
     if (parse_context.pflag & PF_CONST_EXPRESSION) {
         parseException(*loc, "ILLEGAL-VARIABLE-REFERENCE", "variable reference '%s' used illegally in an " \
             "expression executed at parse time to initialize a constant value", name.ostr);
+        // the parse of the expression around a refused declaration goes on and reads its variable, so it has one that
+        // is in no scope: its name is not found by other code
+        if ((type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) && !ref.id) {
+            ref.id = qore_program_private::get(*getProgram())->createLocalVar(name.ostr, parse_context.typeInfo);
+        }
         return -1;
     }
 

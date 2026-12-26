@@ -25,6 +25,7 @@ class ProtobufConstructorsTest inherits QUnit::Test {
         addTestCase("content with a file name", \testFromContent());
         addTestCase("path and file name", \testPath());
         addTestCase("descriptors and definition", \testOthers());
+        addTestCase("explicit JSON field names in descriptors", \testJsonName());
         set_return_value(main());
     }
 
@@ -65,6 +66,32 @@ class ProtobufConstructorsTest inherits QUnit::Test {
         assertPoint(schema, "the file is loaded");
         assertEq(1, schema.serializeFileDescriptorByName("point.proto").size(), "the schema has the file");
         assertThrows("PROTOBUF-SCHEMA-ERROR", sub () { ProtobufSchema s(Proto, "point.proto"); });
+    }
+
+    testJsonName() {
+        ProtobufSchema schema('syntax = "proto3";
+            message Outer {
+                message Inner {
+                    string item_name = 1 [json_name = "label"];
+                    string other_name = 2;
+                }
+            }');
+        # Only the fields of descriptor.proto needed to check the wire representation. A round trip through
+        # JSON alone would not detect a serializer that also writes the implicit name "otherName".
+        ProtobufSchema wire('syntax = "proto2";
+            message File { repeated Message messages = 4; }
+            message Message { repeated Field fields = 2; repeated Message nested = 3; }
+            message Field { repeated string json_name = 10; }');
+        foreach list<binary> files in ((schema.serializeFileDescriptors(),
+                schema.serializeFileDescriptorByName("input.proto"),
+                schema.serializeFileDescriptorForSymbol("Outer.Inner"))) {
+            auto fields = wire.decode("File", files[0]).messages[0].nested[0].fields;
+            assertEq(("label",), fields[0].json_name);
+            assertEq(0, fields[1].json_name.size());
+            ProtobufSchema copy(files);
+            assertEq({"item_name": "a", "other_name": "b"},
+                copy.fromJson("Outer.Inner", '{"label":"a","otherName":"b"}'));
+        }
     }
 
     testOthers() {

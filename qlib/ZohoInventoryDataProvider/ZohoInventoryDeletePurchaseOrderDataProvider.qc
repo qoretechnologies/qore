@@ -49,7 +49,7 @@ public class ZohoInventoryDeletePurchaseOrderDataProvider inherits ZohoInventory
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryDeletePurchaseOrderRequest",
+        const RequestType = new HashDataType("ZohoInventoryDeletePurchaseOrderRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "purchaseorder_id": {
                 "display_name": "Purchase order ID",
@@ -59,7 +59,7 @@ public class ZohoInventoryDeletePurchaseOrderDataProvider inherits ZohoInventory
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryDeletePurchaseOrderResponse", {
+        const ResponseType = new HashDataType("ZohoInventoryDeletePurchaseOrderResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -111,11 +111,9 @@ public class ZohoInventoryDeletePurchaseOrderDataProvider inherits ZohoInventory
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.purchaseorder_id ?? request_options.purchaseorder_id ?? purchaseorder_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "purchaseorder_id is required for delete operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("purchaseorder_id",
+            req.purchaseorder_id ?? request_options.purchaseorder_id ?? purchaseorder_id, "delete");
         return doDelete(sprintf("/purchaseorders/%s", id), org_id);
     }
 

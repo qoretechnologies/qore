@@ -318,8 +318,23 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         @return @ref True if the notifier was signaled within the timeout, @ref False
         if the wait timed out (either the controller's \a to timeout or, when
         given, the explicit \a queue_safety_timeout)
+
+        @throw ASYNC-IO-ERROR the calling thread runs the
+        @ref Qore::AbstractPollOperation::continuePoll() "continuePoll()" method of a poll operation of the
+        process-wide controller, or is an I/O thread of it (see
+        @ref Qore::AsyncIoController::onGlobalIoExecutionPath() "AsyncIoController::onGlobalIoExecutionPath()"): the
+        controller runs one such method at a time, so the wait could not end before its time limit; the operation
+        returns a poll request for the notifier instead of waiting for it
     */
     bool waitForNotifier(EventNotifier notifier, timeout to = 30s, *timeout queue_safety_timeout) {
+        # the wait's operation is written in Qore, and the controller runs the continuePoll() methods of such operations
+        # one at a time: a wait in one of them would hold every operation of the controller until its limit (qore#9096)
+        if (Qore::AsyncIoController::onGlobalIoExecutionPath()) {
+            throw "ASYNC-IO-ERROR", "AsyncSocketIoController::waitForNotifier() cannot be called in the "
+                "continuePoll() method of a poll operation of the process-wide async I/O controller or in one of its "
+                "I/O threads, where the wait cannot end before its time limit; return a poll request for the "
+                "notifier instead";
+        }
         # the time of the submission, for the timing that a wait that returns long after its timeout reports (debug
         # builds of the library, qore#7694)
         int submit_us = clock_get_monotonic_us();

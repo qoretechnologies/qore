@@ -40,6 +40,8 @@
 #include "qore/intern/QC_HostAttestation.h"
 #include "qore/intern/QoreSandboxNetworkLease.h"
 #include "qore/intern/CallReferenceNode.h"
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -72,7 +74,12 @@ constexpr int64 QORE_PROGRAM_CACHE_MAX_VALUES = 1024;
 const char QORE_PROGRAM_CACHE_OWNER[] = "qore-program-cache";
 
 // serializes the creation of the cache of a Program
-std::mutex qore_program_cache_create_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+QoreNeverDestroyed<std::mutex> qore_program_cache_create_lock_storage;
+std::mutex& qore_program_cache_create_lock = qore_program_cache_create_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> qore_program_cache_create_fork_handler(qore_program_cache_create_lock,
+    QFLR_PROGRAM_CACHE_CREATE, "program_cache_create");
 
 // returns 0 if the code that calls the builtin may use the values of the owner in the per-Program cache: code that no
 // restricting sandbox governs (qore#7737), of the Program of a class of the owner (the source Program of the owner's
@@ -132,7 +139,12 @@ class QoreProgramObjectCache;
     released after them.  A cache leaves the registry, under its lock, before its values are released and before it
     is deleted, so the registry never refers to a cache that is being deleted.
 */
-std::mutex qore_program_cache_registry_lock;
+// never destroyed: code run at exit can use it (qore#8458)
+QoreNeverDestroyed<std::mutex> qore_program_cache_registry_lock_storage;
+std::mutex& qore_program_cache_registry_lock = qore_program_cache_registry_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> qore_program_cache_registry_fork_handler(qore_program_cache_registry_lock,
+    QFLR_LEAF, "program_caches");
 std::set<QoreProgramObjectCache*> qore_program_caches;
 
 // The per-Program cache of library classes: values that an owner object keeps for the code of one Program
@@ -2584,8 +2596,9 @@ static code SandboxManager::bindCall(code call) [flags=RET_VALUE_ONLY] {
     default encoding, as a host name in a URL that @ref Qore::HTTPClient "HTTPClient" connects to is
     @param port the TCP port of the destination
 
-    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, \a host contains a
-    NUL character, or \a port is not a valid port
+    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination (the message names
+    \a host as given, not the address that it resolves to), \a host contains a NUL character, or \a port is not a valid
+    port
     @throw ENCODING-CONVERSION-ERROR \a host cannot be converted to the default encoding
     @throw QOREADDRINFO-GETINFO-ERROR \a host cannot be resolved
 
@@ -3538,8 +3551,10 @@ static bool SandboxManager::isCodeFromRestrictedProgram(softlist<code> codes, re
     return qore_sandbox_check_with_epoch(epoch, [codes] () -> bool {
         ConstListIterator li(codes);
         while (li.next()) {
-            const ResolvedCallReferenceNode* c = li.getValue().get<const ResolvedCallReferenceNode>();
-            if (!c || qore_sandbox_code_is_restricted(c)) {
+            const QoreValue v = li.getValue();
+            // the declared type of a list does not say what its elements hold: an element that is not code fails closed
+            if ((v.getType() != NT_FUNCREF && v.getType() != NT_RUNTIME_CLOSURE)
+                    || qore_sandbox_code_is_restricted(v.get<const ResolvedCallReferenceNode>())) {
                 return true;
             }
         }

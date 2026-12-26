@@ -1,0 +1,41 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# minimum required Qore version
+%requires qore >= 2.0
+
+%modern
+
+%requires ConnectionProvider
+
+module ReplacedPathConnectionProvider {
+    version = "1.0";
+    desc = "a connection provider module with a file connection, for ReplacedPathErrors.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the functions of the connection provider module
+public namespace ReplacedPathConnectionProvider {
+    #! declares that every connection that the module returns is one that the calling code may use
+    public bool sub get_mod_caller_scoped() {
+        return True;
+    }
+
+    public ConnectionProvider::AbstractConnection sub get_mod_connection(string str) {
+        if (str != "files") {
+            throw "UNKNOWN-CONNECTION", sprintf("unknown connection %y", str);
+        }
+        return new FilesystemConnection({
+            "name": "files",
+            "desc": "a file connection",
+            "url": "file://$TEST_DIR",
+        });
+    }
+
+    public *hash<string, ConnectionProvider::AbstractConnection> sub get_mod_connections() {
+        return {"files": get_mod_connection("files")};
+    }
+}

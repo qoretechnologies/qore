@@ -41,7 +41,7 @@ public class ZohoInventoryGetInvoiceDataProvider inherits ZohoInventoryDataProvi
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryGetInvoiceRequest",
+        const RequestType = new HashDataType("ZohoInventoryGetInvoiceRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "invoice_id": {
                 "display_name": "Invoice ID",
@@ -77,8 +77,9 @@ public class ZohoInventoryGetInvoiceDataProvider inherits ZohoInventoryDataProvi
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        hash<auto> response = doGet(sprintf("/invoices/%s", req.invoice_id), NOTHING, org_id);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("invoice_id", req.invoice_id, "get");
+        hash<auto> response = doGet(sprintf("/invoices/%s", id), NOTHING, org_id);
         return response.invoice;
     }
 

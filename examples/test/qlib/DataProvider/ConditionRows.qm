@@ -1,0 +1,699 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file ConditionRows.qm the common table of conditions of updates and deletes that are evaluated locally
+
+/*  Copyright 2026 Qore Technologies, s.r.o. */
+
+%modern
+
+%requires QUnit
+%requires DataProvider
+
+module ConditionRows {
+    version = "1.0";
+    desc = "test helper with the common table of conditions of updates and deletes";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! The common table of conditions for each data provider that uses @ref DataProvider::DataProviderCondition
+public namespace ConditionRows {
+#! A field of the record that is updated or deleted
+public hashdecl ConditionField {
+    #! The name of the field; ordering operators need \c low < \c hit < \c high
+    string name;
+    #! The value of the field in the record as it is written in a condition
+    auto hit;
+    #! A smaller value of the same type
+    auto low;
+    #! A greater value of the same type
+    auto high;
+    #! The value of the field as text, if the field is not text and accepts its value as text
+    *string text;
+    #! Values that do not have the type of the field
+    *list<auto> wrong;
+    #! @ref False if the type of the field refuses "no value", so the provider's API refuses it before any request
+    bool nullable = True;
+}
+
+#! The data of one provider; the provider has exactly one record that is updated or deleted
+public hashdecl ConditionData {
+    #! A text field
+    hash<ConditionField> text;
+    #! A number field
+    *hash<ConditionField> number;
+    #! A date field
+    *hash<ConditionField> date;
+    #! The name of a declared text field that has no value in the record
+    *string unset;
+    #! A hash field, and one of its keys that has a value
+    *string hash_name;
+    *string hash_key;
+    auto hash_hit;
+    auto hash_miss;
+    #! @ref False if the provider accepts any key in the hash field
+    bool hash_typed = True;
+    #! A list field and its value
+    *string list_name;
+    *list<auto> list_hit;
+}
+
+#! One row
+public hashdecl ConditionRow {
+    string label;
+    hash<auto> cond;
+    #! The number of records that the condition fits; not set if the condition is refused
+    *int expect;
+    #! The number of template references that are resolved
+    int refs = 0;
+    #! What the error must contain
+    string error = "WHERE-ERROR";
+    #! @ref True if the condition is refused because of the value of the record, so after the record has been read
+    bool after_read = False;
+}
+
+#! Creates and runs the rows
+public class ConditionTable {
+    public {
+        #! A text that is in no error
+        const Marker = "ZQXMARKERXQZ";
+
+        #! The comparison operators that need an order
+        const OrderOps = (DP_SEARCH_OP_LT, DP_SEARCH_OP_LE, DP_SEARCH_OP_GT, DP_SEARCH_OP_GE);
+
+        #! Operators that compare for equality
+        const EqualOps = (DP_SEARCH_OP_EQ, DP_SEARCH_OP_NE);
+    }
+
+    private {
+        #! The values of the template references of the present row
+        static hash<string, auto> values;
+        static int resolved = 0;
+        static int seq = 0;
+    }
+
+    #! Returns a template reference for the value
+    static hash<auto> ref(auto val, bool typed = True) {
+        string name = "v" + string(++ConditionTable::seq);
+        ConditionTable::values{name} = val;
+        hash<DataProviderTemplateReference> rv = <DataProviderTemplateReference>{
+            "tmpl_context": "static",
+            "tmpl_value": name,
+            "raw": "$static:" + name,
+        };
+        return typed ? rv : {"tmpl_context": rv.tmpl_context, "tmpl_value": rv.tmpl_value, "raw": rv.raw};
+    }
+
+    #! Returns an operator hash without a type
+    static hash<auto> op(string op, auto arg) {
+        hash<auto!> rv = {"op": op};
+        rv.arg = arg;
+        return rv;
+    }
+
+    #! Returns the row with the operator inside "not" too
+    private static list<hash<ConditionRow>> withNot(string label, string field, code get_op, int refs = 0,
+            *int expect) {
+        *int not_expect = exists expect ? (expect ? 0 : 1) : NOTHING;
+        return (
+            <ConditionRow>{"label": label, "cond": {field: get_op()}, "refs": refs, "expect": expect},
+            <ConditionRow>{"label": "not " + label, "cond": {field: ConditionTable::op(DP_SEARCH_OP_NOT, get_op())},
+                "refs": refs, "expect": not_expect},
+        );
+    }
+
+    #! Returns the rows with the operators' arguments that no operator accepts
+    private static list<hash<ConditionRow>> getRefusedOps(hash<ConditionField> f, bool text) {
+        list<hash<ConditionRow>> rv = ();
+        # arguments that cannot be compared with one value of the field
+        list<hash<auto!>> bad = (
+            {"l": "{}", "v": {}},
+            {"l": "{x: 1}", "v": {"x": 1}},
+            {"l": "{x: NOTHING}", "v": {"x": NOTHING}},
+            {"l": "()", "v": ()},
+            {"l": "(hit)", "v": (f.hit,)},
+            {"l": "operator", "v": ConditionTable::op(DP_SEARCH_OP_EQ, f.hit)},
+        );
+        map (bad += {"l": sprintf("wrong type %y", $1), "v": $1}), f.wrong;
+        list<hash<auto!>> none = ({"l": "NOTHING", "v": NOTHING}, {"l": "NULL", "v": NULL});
+        list<hash<auto!>> blank = ({"l": "empty text", "v": ""},);
+
+        code add = sub (string o, string l, code get_arg, int refs = 0) {
+            rv += ConditionTable::withNot(sprintf("%s: %s %s", f.name, o, l), f.name,
+                hash<auto> sub () { return ConditionTable::op(o, get_arg()); }, refs);
+        };
+        # each argument directly and as the value of a typed and of an untyped template reference
+        code add_all = sub (string o, list<hash<auto>> args) {
+            foreach hash<auto> a in (args) {
+                add(o, a.l, auto sub () { return a.v; });
+                add(o, "reference to " + a.l, auto sub () { return ConditionTable::ref(a.v); }, 1);
+                add(o, "untyped reference to " + a.l, auto sub () { return ConditionTable::ref(a.v, False); }, 1);
+            }
+        };
+
+        # a reference whose value is a reference is not resolved again, and is not the hash that it looks like
+        code ref_ref = auto sub () { return ConditionTable::ref(ConditionTable::ref(f.hit, False)); };
+        code ref_hash = auto sub () { return ConditionTable::ref({"x": ConditionTable::ref(f.hit, False)}); };
+        code ref_list = auto sub () { return ConditionTable::ref((f.hit, ConditionTable::ref(f.hit, False))); };
+
+        foreach string o in (EqualOps) {
+            add_all(o, bad + (text ? () : blank));
+            add(o, "reference to a reference", ref_ref, 1);
+            add(o, "reference to a hash with a reference", ref_hash, 1);
+        }
+        foreach string o in (OrderOps) {
+            add_all(o, bad + none + blank);
+            add(o, "reference to a reference", ref_ref, 1);
+        }
+
+        string o = DP_SEARCH_OP_BETWEEN;
+        foreach hash<auto> a in (bad + none + blank) {
+            add(o, sprintf("(%s, high)", a.l), auto sub () { return (a.v, f.high); });
+            add(o, sprintf("(low, %s)", a.l), auto sub () { return (f.low, a.v); });
+            add(o, sprintf("(reference to %s, high)", a.l), auto sub () { return (ConditionTable::ref(a.v), f.high); },
+                1);
+        }
+        add_all(o, none + blank + (
+            {"l": "one value", "v": f.hit},
+            {"l": "a list of one value", "v": (f.low,)},
+            {"l": "a list of three values", "v": (f.low, f.hit, f.high)},
+            {"l": "()", "v": ()},
+            {"l": "{}", "v": {}},
+        ));
+        # the bounds in the wrong order fit nothing, and "not" would fit all
+        add(o, "(high, low)", auto sub () { return (f.high, f.low); });
+        add(o, "(hit, low)", auto sub () { return (f.hit, f.low); });
+        add(o, "(reference to high, low)", auto sub () { return (ConditionTable::ref(f.high), f.low); }, 1);
+        add(o, "(reference to a reference, high)", auto sub () { return (ref_ref(), f.high); }, 1);
+
+        o = DP_SEARCH_OP_IN;
+        foreach hash<auto> a in (bad + none + (text ? () : blank)) {
+            add(o, sprintf("(hit, %s)", a.l), auto sub () { return (f.hit, a.v); });
+            add(o, sprintf("(reference to %s)", a.l), auto sub () { return (ConditionTable::ref(a.v),); }, 1);
+        }
+        add_all(o, none + blank + (
+            {"l": "()", "v": ()},
+            {"l": "{}", "v": {}},
+            {"l": "{hit: True}", "v": {f.hit.toString(): True}},
+            {"l": "one value", "v": f.hit},
+        ));
+        add(o, "(reference to a reference)", auto sub () { return (ref_ref(),); }, 1);
+        add(o, "reference to a list with a reference", ref_list, 1);
+
+        o = DP_SEARCH_OP_REGEX;
+        add_all(o, none + blank + (
+            {"l": "{}", "v": {}},
+            {"l": "()", "v": ()},
+            {"l": "5", "v": 5},
+            {"l": "an invalid pattern", "v": "("},
+            {"l": "(empty text, 0)", "v": ("", 0)},
+            {"l": "(NOTHING, 0)", "v": (NOTHING, 0)},
+            {"l": "(pattern, text)", "v": ("a", "b")},
+            {"l": "(pattern, 0, 0)", "v": ("a", 0, 0)},
+        ));
+        if (!text) {
+            add(o, "a pattern", auto sub () { return "."; });
+        }
+
+        add_all(DP_SEARCH_OP_NOT, none + blank + (
+            {"l": "a value", "v": f.hit},
+            {"l": "{}", "v": {}},
+            {"l": "()", "v": ()},
+        ));
+        # an operator that a template reference gives is not dispatched
+        add(DP_SEARCH_OP_NOT, "reference to an operator",
+            auto sub () { return ConditionTable::ref(ConditionTable::op(DP_SEARCH_OP_EQ, f.hit)); }, 1);
+
+        foreach string known in (EqualOps + OrderOps) {
+            rv += ConditionTable::withNot(sprintf("%s: %s with an unknown key", f.name, known), f.name,
+                hash<auto> sub () { return ConditionTable::op(known, f.hit) + {"options": 1}; });
+            rv += ConditionTable::withNot(sprintf("%s: %s with a reference and an unknown key", f.name, known), f.name,
+                hash<auto> sub () { return ConditionTable::op(known, ConditionTable::ref(f.hit)) + {"argument": 1}; });
+        }
+        foreach string unknown in ("bogus", "&&", "||", "") {
+            add(unknown, "hit", auto sub () { return f.hit; });
+        }
+        foreach string known in (keys DefaultGenericSearchOpMap) {
+            rv += ConditionTable::withNot(sprintf("%s: %s without an argument", f.name, known), f.name,
+                hash<auto> sub () { return {"op": known}; });
+        }
+        return rv;
+    }
+
+    #! Returns the rows that must be refused
+    static list<hash<ConditionRow>> getRefused(hash<ConditionData> d) {
+        hash<ConditionField> t = d.text;
+        list<hash<ConditionRow>> rv = ();
+        list<hash<ConditionField>> fields = (t,);
+        if (d.number) {
+            fields += d.number;
+        }
+        if (d.date) {
+            fields += d.date;
+        }
+        # the value of a field that is given without an operator can also be refused by the field's type
+        const string Any = "WHERE-ERROR|TYPE-VALUE-ERROR|INVALID-FIELD|RUNTIME-TYPE-ERROR|FIELD-VALUE-ERROR|"
+            "MISSING-VALUE-ERROR";
+        foreach hash<ConditionField> f in (fields) {
+            list<hash<auto!>> bad = (
+                {"l": "{}", "v": {}},
+                {"l": "{x: NOTHING}", "v": {"x": NOTHING}},
+                {"l": "{x: hit}", "v": {"x": f.hit}},
+                {"l": "()", "v": ()},
+                {"l": "(hit)", "v": (f.hit,)},
+            );
+            map (bad += {"l": sprintf("wrong type %y", $1), "v": $1}), f.wrong;
+            foreach hash<auto> b in (bad) {
+                rv += <ConditionRow>{"label": f.name + ": " + b.l, "cond": {f.name: b.v}, "error": Any};
+                rv += <ConditionRow>{"label": f.name + ": reference to " + b.l,
+                    "cond": {f.name: ConditionTable::ref(b.v)}, "refs": 1};
+                rv += <ConditionRow>{"label": f.name + ": untyped reference to " + b.l,
+                    "cond": {f.name: ConditionTable::ref(b.v, False)}, "refs": 1};
+            }
+            rv += <ConditionRow>{"label": f.name + ": reference to an operator", "refs": 1,
+                "cond": {f.name: ConditionTable::ref(ConditionTable::op(DP_SEARCH_OP_EQ, f.hit))}};
+            rv += <ConditionRow>{"label": f.name + ": reference to a reference", "refs": 1,
+                "cond": {f.name: ConditionTable::ref(ConditionTable::ref(f.hit, False))}};
+            rv += ConditionTable::getRefusedOps(f, f.name == t.name);
+        }
+
+        # a relative date is smaller than each absolute one, so the comparison would fit all or none
+        if (d.date) {
+            string name = d.date.name;
+            list<hash<auto!>> ops = (map ("l": $1, "v": 5D), EqualOps + OrderOps);
+            ops += {"l": DP_SEARCH_OP_BETWEEN, "v": (1D, 5D)};
+            ops += {"l": DP_SEARCH_OP_IN, "v": (5D,)};
+            foreach hash<auto> v in (ops) {
+                map (rv += cast<hash<ConditionRow>>($1 + {"after_read": True})),
+                    ConditionTable::withNot(sprintf("%s: %s a relative date", name, v.l), name,
+                        hash<auto> sub () { return ConditionTable::op(v.l, v.v); });
+            }
+            rv += <ConditionRow>{"label": name + ": reference to a relative date", "refs": 1, "after_read": True,
+                "cond": {name: ConditionTable::ref(5D)}};
+            rv += <ConditionRow>{"label": name + ": between a relative and an absolute date",
+                "cond": {name: dp_op_between(1D, d.date.high)}};
+        }
+
+        # names: with a value, without one, with each operator, and with a reference, which is not resolved
+        list<string> names = (t.name + ".x", "no_such_field");
+        if (d.hash_name) {
+            names += d.hash_name + "." + d.hash_key;
+        }
+        foreach string name in (names) {
+            list<hash<auto!>> vals = (
+                {"l": "hit", "v": t.hit},
+                {"l": "NOTHING", "v": NOTHING},
+                {"l": "{}", "v": {}},
+                {"l": "reference", "v": ConditionTable::ref(t.hit)},
+                {"l": "between", "v": dp_op_between(t.low, t.high)},
+                {"l": "in", "v": dp_op_in(t.hit)},
+                {"l": "regex", "v": dp_op_regex(".")},
+                {"l": "not", "v": dp_op_not(dp_op_eq(t.low))},
+            );
+            map (vals += {"l": $1, "v": ConditionTable::op($1, t.hit)}), EqualOps + OrderOps;
+            map (rv += <ConditionRow>{"label": sprintf("%y: %s", name, $1.l), "cond": {name: $1.v}, "error": Any}),
+                vals;
+        }
+
+        if (d.hash_name) {
+            hash<auto> hh = {d.hash_key: d.hash_hit};
+            list<hash<auto!>> vals = (
+                {"l": "{}", "v": {}},
+                {"l": "a dotted key with NOTHING", "v": {d.hash_key + ".x": NOTHING}},
+                {"l": "a dotted key with a value", "v": {d.hash_key + ".x": d.hash_hit}},
+                {"l": "a nested {}", "v": {d.hash_key: {}}},
+                {"l": "a nested operator", "v": {d.hash_key: dp_op_eq(d.hash_hit)}},
+                {"l": "a nested untyped operator", "v": {d.hash_key: ConditionTable::op(DP_SEARCH_OP_NE, d.hash_miss)}},
+                {"l": "a nested unknown operator", "v": {d.hash_key: ConditionTable::op("bogus", NOTHING)}},
+                {"l": "a list", "v": (hh,)},
+            );
+            if (d.hash_typed) {
+                vals += (
+                    {"l": "an unknown key with NOTHING", "v": {"no_such_key": NOTHING}},
+                    {"l": "an unknown key with a value", "v": {"no_such_key": d.hash_hit}},
+                    {"l": "a hash in a field without keys", "v": {d.hash_key: {"x": NOTHING}}},
+                    {"l": "a list in a field that is not a list", "v": {d.hash_key: (d.hash_hit,)}},
+                );
+            }
+            foreach hash<auto> v in (vals) {
+                rv += <ConditionRow>{"label": d.hash_name + ": " + v.l, "cond": {d.hash_name: v.v}, "error": Any};
+                rv += <ConditionRow>{"label": d.hash_name + ": reference to " + v.l,
+                    "cond": {d.hash_name: ConditionTable::ref(v.v)}, "refs": 1};
+                rv += <ConditionRow>{"label": d.hash_name + ": != " + v.l, "cond": {d.hash_name: dp_op_ne(v.v)}};
+            }
+            # two hashes would only be equal with all keys, so "!=" with some of the keys would fit every record
+            foreach string o in (EqualOps) {
+                rv += ConditionTable::withNot(sprintf("%s: %s hit", d.hash_name, o), d.hash_name,
+                    hash<auto> sub () { return ConditionTable::op(o, hh); });
+            }
+            foreach hash<auto> v in (({"l": "{}", "v": {}}, {"l": "a dotted key", "v": {"a.b": NOTHING}},
+                    {"l": "an operator", "v": ConditionTable::op(DP_SEARCH_OP_EQ, d.hash_hit)},
+                    {"l": "a reference", "v": ConditionTable::ref(d.hash_hit, False)})) {
+                rv += <ConditionRow>{"label": sprintf("%s.%s: reference to %s", d.hash_name, d.hash_key, v.l),
+                    "cond": {d.hash_name: {d.hash_key: ConditionTable::ref(v.v)}}, "refs": 1};
+            }
+        }
+        # the value of a reference can have a reference at any level
+        if (d.hash_name) {
+            foreach auto v in ((ConditionTable::ref(d.hash_hit, False), (ConditionTable::ref(d.hash_hit),),
+                    {"k": ConditionTable::ref(d.hash_hit)})) {
+                rv += <ConditionRow>{"label": sprintf("%s: reference to a hash with %y", d.hash_name, v), "refs": 1,
+                    "cond": {d.hash_name: ConditionTable::ref({d.hash_key: v})}};
+            }
+        }
+        if (d.list_name) {
+            foreach auto v in ((ConditionTable::ref("x", False), (ConditionTable::ref("x"),),
+                    {"k": ConditionTable::ref("x")})) {
+                rv += <ConditionRow>{"label": sprintf("%s: reference to a list with %y", d.list_name, v), "refs": 1,
+                    "cond": {d.list_name: ConditionTable::ref((v,))}};
+            }
+            foreach auto v in (({}, {"x": NOTHING}, (dp_op_eq("x"),), (ConditionTable::op("bogus", "x"),))) {
+                rv += <ConditionRow>{"label": sprintf("%s: %y", d.list_name, v), "cond": {d.list_name: v},
+                    "error": Any};
+            }
+        }
+        # one value given by a reference is not a list; one that is written in the condition can be made a list by the
+        # type of the field
+        if (d.list_name) {
+            foreach auto v in ((True, False, 1, 0, 1.5, "x", "", 2026-01-15T10:00:00Z, {"x": 1})) {
+                foreach bool typed in ((True, False)) {
+                    string l = sprintf("%s: %sreference to one value %y", d.list_name, typed ? "" : "untyped ", v);
+                    rv += <ConditionRow>{"label": l, "refs": 1,
+                        "cond": {d.list_name: ConditionTable::ref(v, typed)}};
+                    foreach string o in (EqualOps) {
+                        rv += ConditionTable::withNot(sprintf("%s: %s", l, o), d.list_name,
+                            hash<auto> sub () { return ConditionTable::op(o, ConditionTable::ref(v, typed)); }, 1);
+                    }
+                    rv += ConditionTable::withNot(l + ": in", d.list_name, hash<auto> sub () {
+                        return ConditionTable::op(DP_SEARCH_OP_IN, (ConditionTable::ref(v, typed),));
+                    }, 1);
+                }
+            }
+        }
+        # a valid field does not hide an invalid one
+        rv += <ConditionRow>{"label": "a valid and an invalid field", "error": Any,
+            "cond": {t.name: t.low, (d.unset ?? "no_such_field"): {}}};
+        return rv;
+    }
+
+    #! Returns the rows that are evaluated
+    static list<hash<ConditionRow>> getValid(hash<ConditionData> d) {
+        list<hash<ConditionRow>> rv = ();
+        code add = sub (string label, string name, code get_op, *int expect, int refs = 0) {
+            rv += ConditionTable::withNot(sprintf("%s: %s", name, label), name, get_op, refs, expect);
+        };
+        hash<ConditionField> t = d.text;
+        list<hash<ConditionField>> fields = (t,);
+        if (d.number) {
+            fields += d.number;
+        }
+        if (d.date) {
+            fields += d.date;
+        }
+        foreach hash<ConditionField> f in (fields) {
+            foreach hash<auto> v in (({"l": "hit", "v": f.hit, "e": 1}, {"l": "low", "v": f.low, "e": 0},
+                    {"l": "NOTHING", "v": NOTHING, "e": 0}, {"l": "NULL", "v": NULL, "e": 0})) {
+                bool valid = f.nullable || (exists v.v && v.v !== NULL);
+                rv += <ConditionRow>{"label": f.name + ": " + v.l, "cond": {f.name: v.v},
+                    "expect": valid ? v.e : NOTHING, "error": valid ? "WHERE-ERROR" : "TYPE-VALUE-ERROR"};
+                # a missing input is not "no value"
+                *int ref_expect = exists v.v && v.v !== NULL ? v.e : NOTHING;
+                rv += <ConditionRow>{"label": f.name + ": reference to " + v.l,
+                    "cond": {f.name: ConditionTable::ref(v.v)}, "expect": ref_expect, "refs": 1};
+                rv += <ConditionRow>{"label": f.name + ": untyped reference to " + v.l,
+                    "cond": {f.name: ConditionTable::ref(v.v, False)}, "expect": ref_expect, "refs": 1};
+                add("== " + v.l, f.name, hash<auto> sub () { return dp_op_eq(v.v); }, v.e);
+                add("!= " + v.l, f.name, hash<auto> sub () { return dp_op_ne(v.v); }, 1 - v.e);
+                add("eq " + v.l, f.name, hash<auto> sub () { return ConditionTable::op("eq", v.v); }, v.e);
+                add("== reference to " + v.l, f.name,
+                    hash<auto> sub () { return dp_op_eq(ConditionTable::ref(v.v)); }, ref_expect, 1);
+                add("!= reference to " + v.l, f.name,
+                    hash<auto> sub () { return dp_op_ne(ConditionTable::ref(v.v)); },
+                    exists ref_expect ? 1 - ref_expect : NOTHING, 1);
+            }
+            list<hash<auto!>> vals = (
+                {"l": "low", "v": f.low, "o": (0, 0, 1, 1)},
+                {"l": "hit", "v": f.hit, "o": (0, 1, 0, 1)},
+                {"l": "high", "v": f.high, "o": (1, 1, 0, 0)},
+            );
+            if (f.text) {
+                vals += {"l": "hit as text", "v": f.text, "o": (0, 1, 0, 1)};
+                add("== hit as text", f.name, hash<auto> sub () { return dp_op_eq(f.text); }, 1);
+                rv += <ConditionRow>{"label": f.name + ": reference to hit as text",
+                    "cond": {f.name: ConditionTable::ref(f.text)}, "expect": 1, "refs": 1};
+            }
+            foreach hash<auto> v in (vals) {
+                foreach string o in (OrderOps) {
+                    int e = v.o[$#];
+                    add(o + " " + v.l, f.name, hash<auto> sub () { return ConditionTable::op(o, v.v); }, e);
+                    add(o + " reference to " + v.l, f.name,
+                        hash<auto> sub () { return ConditionTable::op(o, ConditionTable::ref(v.v)); }, e, 1);
+                }
+            }
+            add("between low and high", f.name, hash<auto> sub () { return dp_op_between(f.low, f.high); }, 1);
+            add("between hit and hit", f.name, hash<auto> sub () { return dp_op_between(f.hit, f.hit); }, 1);
+            add("between low and low", f.name, hash<auto> sub () { return dp_op_between(f.low, f.low); }, 0);
+            add("between references", f.name, hash<auto> sub () {
+                return dp_op_between(ConditionTable::ref(f.low), ConditionTable::ref(f.high));
+            }, 1, 2);
+            add("between reference to a list", f.name, hash<auto> sub () {
+                return ConditionTable::op(DP_SEARCH_OP_BETWEEN, ConditionTable::ref((f.low, f.high)));
+            }, 1, 1);
+            add("in (low, hit)", f.name, hash<auto> sub () { return dp_op_in(f.low, f.hit); }, 1);
+            add("in (low, high)", f.name, hash<auto> sub () { return dp_op_in(f.low, f.high); }, 0);
+            add("in (low, reference)", f.name,
+                hash<auto> sub () { return dp_op_in(f.low, ConditionTable::ref(f.hit)); }, 1, 1);
+            add("in reference to a list", f.name, hash<auto> sub () {
+                return ConditionTable::op(DP_SEARCH_OP_IN, ConditionTable::ref((f.low, f.hit)));
+            }, 1, 1);
+            add("not not == hit", f.name, hash<auto> sub () { return dp_op_not(dp_op_not(dp_op_eq(f.hit))); }, 1);
+        }
+        add("== empty text", t.name, hash<auto> sub () { return dp_op_eq(""); }, 0);
+        add("like hit", t.name, hash<auto> sub () { return dp_op_like(t.hit); }, 1);
+        add("like %", t.name, hash<auto> sub () { return dp_op_like("%"); }, 1);
+        add("like low", t.name, hash<auto> sub () { return dp_op_like(t.low); }, 0);
+        add("regex of low", t.name, hash<auto> sub () { return dp_op_regex("^" + t.low + "$"); }, 0);
+        add("regex with options", t.name, hash<auto> sub () {
+            return ConditionTable::op(DP_SEARCH_OP_REGEX, ("^" + t.hit.upr() + "$", RE_Caseless));
+        }, 1);
+        add("regex reference", t.name, hash<auto> sub () {
+            return ConditionTable::op(DP_SEARCH_OP_REGEX, ConditionTable::ref(t.hit));
+        }, 1, 1);
+
+        # a field that has no value fits NOTHING and NULL and nothing else
+        if (d.unset) {
+            rv += <ConditionRow>{"label": "no value: NOTHING", "cond": {d.unset: NOTHING}, "expect": 1};
+            rv += <ConditionRow>{"label": "no value: NULL", "cond": {d.unset: NULL}, "expect": 1};
+            rv += <ConditionRow>{"label": "no value: empty text", "cond": {d.unset: ""}, "expect": 0};
+            rv += <ConditionRow>{"label": "no value: reference to NOTHING", "refs": 1,
+                "cond": {d.unset: ConditionTable::ref(NOTHING)}};
+            add("no value == NOTHING", d.unset, hash<auto> sub () { return dp_op_eq(NOTHING); }, 1);
+            add("no value == NULL", d.unset, hash<auto> sub () { return dp_op_eq(NULL); }, 1);
+            add("no value == empty text", d.unset, hash<auto> sub () { return dp_op_eq(""); }, 0);
+            foreach string o in (OrderOps) {
+                add("no value " + o, d.unset, hash<auto> sub () { return ConditionTable::op(o, "a"); }, 0);
+            }
+            add("no value between", d.unset, hash<auto> sub () { return dp_op_between("!", "~"); }, 0);
+            add("no value in", d.unset, hash<auto> sub () { return dp_op_in("", "a"); }, 0);
+            # neither like/regex nor its negation fits a field that has no value
+            rv += <ConditionRow>{"label": d.unset + ": no value like %",
+                "cond": {d.unset: dp_op_like("%")}, "expect": 0};
+            rv += <ConditionRow>{"label": "not " + d.unset + ": no value like %",
+                "cond": {d.unset: dp_op_not(dp_op_like("%"))}, "expect": 0};
+        }
+        if (d.hash_name) {
+            foreach hash<auto> v in (({"l": "hit", "v": d.hash_hit, "e": 1}, {"l": "miss", "v": d.hash_miss, "e": 0},
+                    {"l": "NOTHING", "v": NOTHING, "e": 0})) {
+                string name = d.hash_name + "." + d.hash_key;
+                *int ref_expect = exists v.v ? v.e : NOTHING;
+                rv += <ConditionRow>{"label": name + ": " + v.l, "cond": {d.hash_name: {d.hash_key: v.v}},
+                    "expect": v.e};
+                rv += <ConditionRow>{"label": name + ": reference to " + v.l,
+                    "cond": {d.hash_name: {d.hash_key: ConditionTable::ref(v.v)}},
+                    "expect": ref_expect, "refs": 1};
+                rv += <ConditionRow>{"label": name + ": reference to a hash with " + v.l,
+                    "cond": {d.hash_name: ConditionTable::ref({d.hash_key: v.v})}, "expect": ref_expect, "refs": 1};
+            }
+        }
+        if (d.list_name) {
+            rv += <ConditionRow>{"label": "list: hit", "cond": {d.list_name: d.list_hit}, "expect": 1};
+            # the type of a list of hashes refuses a reference as an element
+            if (d.list_hit[0].typeCode() != NT_HASH) {
+                rv += <ConditionRow>{"label": "list: with a reference", "expect": 1, "refs": 1,
+                    "cond": {d.list_name: (ConditionTable::ref(d.list_hit[0]),) + d.list_hit[1..]}};
+            }
+            rv += <ConditionRow>{"label": "list: ()", "cond": {d.list_name: ()}, "expect": 0};
+            rv += <ConditionRow>{"label": "list: reference", "cond": {d.list_name: ConditionTable::ref(d.list_hit)},
+                "expect": 1, "refs": 1};
+        }
+        rv += <ConditionRow>{"label": "two fields that fit", "expect": 1,
+            "cond": {t.name: t.hit, (fields.last().name): fields.last().hit}};
+        rv += <ConditionRow>{"label": "one field of two that fits", "expect": 0,
+            "cond": {(fields.last().name): fields.last().hit}
+                + (fields.size() > 1 ? {t.name: t.low} : {(d.unset ?? "id"): t.low})};
+        return rv;
+    }
+
+    #! Refuses conditions with a unique text in each value and searches it in the whole exception
+    /** @param t the test
+        @param label the name of the provider and operation
+        @param d the data; the record's text field must have the marker in its value
+        @param change updates or deletes the records that fit the condition
+    */
+    static checkMarker(Test t, string label, hash<ConditionData> d, code<int(hash<auto>)> change) {
+        *hash<string, auto> values;
+        bool fail_ref = False;
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            if (fail_ref) {
+                throw "CALLBACK-ERROR", "cannot resolve " + Marker, {"value": Marker, "list": (Marker,)};
+            }
+            return values.v;
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+        hash<auto> ref = {"tmpl_context": "static", "tmpl_value": "v", "raw": "$static:v"};
+
+        list<string> names = (d.text.name,);
+        if (d.number) {
+            names += d.number.name;
+        }
+        if (d.date) {
+            names += d.date.name;
+        }
+        list<auto> args = (Marker, (Marker,), (Marker, Marker, Marker), {"y": {"x": Marker}}, {"x": Marker},
+            ConditionTable::op(Marker, Marker), "(" + Marker, ("(" + Marker, 0), (Marker, Marker),
+            ({"k": Marker + "("},), (ConditionTable::op(Marker, Marker),));
+        list<string> wrong = ();
+        int n = 0;
+        int refused = 0;
+        code run = sub (string row, hash<auto> cond) {
+            ++n;
+            try {
+                change(cond);
+            } catch (hash<ExceptionInfo> ex) {
+                ++refused;
+                if (sprintf("%N", ex).find(Marker) >= 0) {
+                    push wrong, sprintf("%s: %s: %s", row, ex.err, ex.desc);
+                }
+            }
+        };
+        foreach string name in (names) {
+            foreach string op in (keys DefaultGenericSearchOpMap + ("bogus",)) {
+                foreach auto arg in (args) {
+                    string row = sprintf("%s %s argument %d", name, op, $#);
+                    run(row, {name: ConditionTable::op(op, arg)});
+                    run("not " + row, {name: ConditionTable::op(DP_SEARCH_OP_NOT, ConditionTable::op(op, arg))});
+                    values.v = arg;
+                    run(row + " as a reference", {name: ConditionTable::op(op, ref)});
+                }
+                fail_ref = True;
+                run(sprintf("%s %s: a reference that fails", name, op), {name: ConditionTable::op(op, ref)});
+                fail_ref = False;
+            }
+            foreach auto arg in (args) {
+                values.v = arg;
+                run(sprintf("%s: a reference to argument %d", name, $#), {name: ref});
+            }
+        }
+        # the value of the record
+        foreach auto arg in ((5, 5.5, 5n, 2026-01-01, True, 5D)) {
+            foreach string op in (OrderOps) {
+                run(sprintf("%s %s %y", d.text.name, op, arg), {d.text.name: ConditionTable::op(op, arg)});
+            }
+        }
+        t.assertEq((), wrong, sprintf("%s: %d of %d conditions are refused and no error has a value", label, refused,
+            n));
+        t.assertGt(200, refused, label + ": number of refused conditions");
+    }
+
+    #! Returns a condition with each comparison operator, also inside "not"
+    /** @param low a value
+        @param high a greater value of the same type
+    */
+    static list<hash<auto>> getComparisons(auto low, auto high) {
+        list<hash<auto>> rv = map ConditionTable::op($1, low), EqualOps + OrderOps;
+        rv += ConditionTable::op(DP_SEARCH_OP_BETWEEN, (low, high));
+        rv += ConditionTable::op(DP_SEARCH_OP_IN, (low, high));
+        rv += map ConditionTable::op(DP_SEARCH_OP_NOT, $1), rv;
+        return rv;
+    }
+
+    #! Checks that each operator is refused, and nothing is changed, if the record's value cannot be read
+    /** @param t the test
+        @param err the error of the provider's API
+        @param name the name of the field, whose value in the record is not of the field's type
+        @param low a value of the field's type
+        @param high a greater value of the field's type
+        @param change updates or deletes the records that fit the condition and returns their number
+        @param changes returns the number of changes since the start
+    */
+    static checkUnreadable(Test t, string err, string name, auto low, auto high, code<int(hash<auto>)> change,
+            code<int()> changes) {
+        foreach hash<auto> op in (ConditionTable::getComparisons(low, high)) {
+            string label = sprintf("%s: %s %y", err, name, op);
+            t.assertThrows(err, sprintf("WHERE-ERROR: field \"%s\"", name), sub () { change({name: op}); }, NOTHING,
+                label);
+            t.assertEq(0, changes(), label);
+        }
+    }
+
+    #! Runs all rows
+    /** @param t the test
+        @param label the name of the provider and operation
+        @param d the data
+        @param change updates or deletes the records that fit the condition and returns their number
+        @param requests returns the numbers of reads and changes since the last call: \c reads and \c changes
+    */
+    static check(Test t, string label, hash<ConditionData> d, code<int(hash<auto>)> change,
+            code<hash<auto>()> requests) {
+        ConditionTable::values = {};
+        AbstractDataProvider::clearTemplateCallbacks();
+        AbstractDataProvider::setTemplateCallbacks(auto sub (string ctx, string val, *hash<auto> tc) {
+            ++ConditionTable::resolved;
+            return ConditionTable::values{val};
+        });
+        on_exit AbstractDataProvider::clearTemplateCallbacks();
+
+        # the results of all rows are compared at once: there are about a thousand
+        list<string> wrong = ();
+        int n = 0;
+        foreach hash<ConditionRow> row in (ConditionTable::getRefused(d) + ConditionTable::getValid(d)) {
+            ++n;
+            requests();
+            ConditionTable::resolved = 0;
+            string got;
+            try {
+                got = sprintf("%d changed", change(row.cond));
+            } catch (hash<ExceptionInfo> ex) {
+                string text = ex.err + ": " + ex.desc;
+                got = !exists row.expect && regex(text, row.error) ? "refused" : text;
+                # the field is named; a reference that is refused by its callback cannot get here
+                if (got == "refused" && !regex(text, "WHERE-ERROR: field \"") && regex(text, "WHERE-ERROR")) {
+                    got = "refused without the name of the field: " + text;
+                }
+            }
+            hash<auto> count = requests();
+            string expected = exists row.expect ? sprintf("%d changed", row.expect) : "refused";
+            if (got != expected || count.changes != (row.expect ?? 0)
+                    || (!exists row.expect && !row.after_read && count.reads)
+                    || (ConditionTable::resolved != row.refs && !(row.error != "WHERE-ERROR" && !row.refs))) {
+                push wrong, sprintf("%s: expected %s, got %s; %d reads, %d changes, %d references resolved (expected "
+                    "%d)", row.label, expected, got, count.reads, count.changes, ConditionTable::resolved, row.refs);
+            }
+        }
+        t.assertEq((), wrong, sprintf("%s: all of %d conditions", label, n));
+        # a value of a wrong type that is given without an operator is refused by the type of the field, whose error
+        # has the value; this is before any request too
+        requests();
+        try {
+            change({d.text.name: (1,)});
+            t.fail(label + ": a value of a wrong type is not refused");
+        } catch (hash<ExceptionInfo> ex) {
+            t.assertRegex("^TYPE-VALUE-ERROR", ex.desc, label + ": refused by the type");
+        }
+        hash<auto> none = requests();
+        t.assertEq(0, none.reads + none.changes, label + ": no request after the refusal by the type");
+        t.assertGt(500, n, label + ": number of conditions");
+    }
+}
+}

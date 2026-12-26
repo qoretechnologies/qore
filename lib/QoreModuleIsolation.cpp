@@ -36,6 +36,7 @@
 // declarations of the LLVM headers
 #include <qore/Qore.h>
 #include "qore/intern/QoreModuleIsolation.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 
 #include <dlfcn.h>
@@ -64,6 +65,9 @@ struct qore_isolated_module {
 //! the binary modules loaded with their dependencies isolated, in the order loaded
 static QoreNeverDestroyed<std::mutex> qore_isolated_modules_lock_storage;
 std::mutex& qore_isolated_modules_lock = qore_isolated_modules_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> qore_isolated_modules_fork_handler(qore_isolated_modules_lock, QFLR_LEAF,
+    "isolated_modules");
 static QoreNeverDestroyed<std::vector<qore_isolated_module>> qore_isolated_modules_storage;
 std::vector<qore_isolated_module>& qore_isolated_modules = qore_isolated_modules_storage.value;
 

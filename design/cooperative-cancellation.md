@@ -1017,6 +1017,49 @@ It carries the `THREAD_CONTROL` functional domain, like `clear_thread_cancel()`,
 `PO_NO_THREAD_CONTROL` program cannot defer at all.  In C++, use the header-inline RAII
 `QoreCancelDeferralHelper` rather than the raw push/pop.
 
+#### Module init closures: the requests and limits of the loader
+
+The `init` closure of a module runs once in a process, and a module whose closure raises an exception stays registered
+as failed: its declarations and what it registered elsewhere can be in use, so it is not run again.  A stop of the code
+that happens to load the module first must therefore not end it (qore#10144).  `QoreModuleInitCallerLimitsHelper` keeps
+these from the closure, for a module loaded from source and for a compiled one:
+
+- cancellation, interrupts and the wall and CPU time limits, with the deferral above; they are raised in the loader at
+  its first cancellation point after the closure, for a source module only once the module is registered, since an
+  exception in between would run the closure again;
+- the memory limit: the thread charges no sandbox call while the closure runs, as its data belongs to the module;
+- the stack limit: the thread has the limit from before the sandbox calls on it tightened it.  The thread's own limit
+  still holds.
+
+The network and file system policy and the thread limit of the loader do not reach the closure either: the sandbox
+barrier of the module's initialization hides them (`QoreModuleInitSandboxBarrierHelper`).
+
+The closure runs above a floor of the thread's sandbox call budgets, as a trusted build does
+(`QoreSandboxBudgetStack::suspendLoader()`): what it starts on other threads captures no budget of the loader's calls.
+Restricted code that the closure calls runs under its own limits, never deferred (see below).  Code of the loader's own
+sandbox (a callback that it registered, a destructor) has a budget below the floor: it runs under that budget again, so
+it is charged to the loader's calls and has their stack limit, also in a trusted build or in the init closure of
+another module that the closure runs.  A load whose own limits cannot be enforced
+(`QoreSandboxBudgetStack::isLost()`) fails before the closure starts, so the module can still be loaded.
+
+Two limits of this, one level deeper in the closure:
+
+- in the init closure of another module that the closure loads, and in a trusted build that it runs, the loader's code
+  is charged to the memory of its own sandbox, not also to that of a sandbox whose code called the loader.  The limit
+  of its own sandbox holds, and so do all stack limits, as the recorded limit is the tightest one;
+- the code of a trusted build itself does not get the stack limit of the loader back, also if the loader's sandbox
+  created the build (the build's own code, see `QoreSandboxBudgetStack::enterBuildOwn()`).  Without a closure the
+  thread keeps the limit there.  This needs a host that creates a trusted build for sandboxed code.
+
+A module that untrusted code chose (`QoreAbstractModule::isTenantChosen()`) is initialized under that code's limits: no
+other code can use it.  Nothing bounds a closure that does not end, so an `init` closure must not wait for something
+that may never come.
+
+A caller that undoes registrations when a load raises an exception cannot conclude from the exception that the module
+is not initialized.  `ImplicitModuleTransaction` therefore records the module of each registration and keeps those of
+the modules that `get_module_hash()` gives without `init_failed`; this covers the modules that a failed module requires.
+Its rollback runs deferred, as the pending request that ended the load would stop it too.
+
 #### Debugger callbacks: a deliberate unbounded deferral
 
 The callbacks of a `DebugProgram` (`QoreDebugProgramWithQoreObject::callMethod()`,

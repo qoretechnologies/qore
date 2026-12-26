@@ -40,7 +40,7 @@
 %requires SqlUtil >= 3.18
 
 module TableMapper {
-    version = "1.7";
+    version = "1.8";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing data mapping infrastructure to an SQL Table target";
@@ -221,6 +221,9 @@ on_error table1.rollback();
 */
 /** @page tablemapperrelnotes Release Notes
 
+
+    @section tablemapperv1_8 TableMapper v1.8
+    - percent signs in the names of fields and in values are given as they are in the texts of exceptions
 
     @section tablemapperv1_7 TableMapper v1.7
     - the errors and the bind values that the mappers log are masked, as they can carry credentials
@@ -1410,12 +1413,12 @@ on_error table_mapper.rollback();
 
         #! prepends the datasource description to the error string and calls Mapper::error()
         private error(string fmt, ...) {
-            Mapper::error(vsprintf(sprintf("datasource %y: ", table.getDatasourceDesc()) + fmt, argv));
+            Mapper::error("datasource %y: %s", table.getDatasourceDesc(), vsprintf(fmt, argv));
         }
 
         #! prepends the datasource description to the error description and calls Mapper::error2()
         private error2(string ex, string fmt, ...) {
-            Mapper::error2(ex, vsprintf(sprintf("datasource %y: ", table.getDatasourceDesc()) + fmt, argv));
+            Mapper::error2(ex, "datasource %y: %s", table.getDatasourceDesc(), vsprintf(fmt, argv));
         }
     }
 

@@ -408,7 +408,7 @@ public class HttpClientStreamHandle {
         if (cancelled) {
             throw "HTTPCLIENT-CANCELLED", "stream was cancelled during connection setup";
         }
-        if (http_is_terminal_connection_error(err)) {
+        if (http_is_connection_error_raised_as_is(err)) {
             throw err.err, err.desc, err;
         }
         if (err) {
@@ -759,7 +759,12 @@ public class HttpClientStreamHandle {
         # nobody can take the response if the thread is stopped here (qore#9806)
         on_error defer_thread_cancel(sub () { abandonSubmittedRequest(sid); });
         {
-            AutoLock al(lock);
+            try {
+                lock.lock();
+            } catch (hash<ExceptionInfo> ex) {
+                lockSubmittedStream(sid);
+            }
+            on_exit lock.unlock();
             stream_id = sid;
             cancelled = state == HttpClientStreamState::Cancelled;
             cb = remove submitted_callback;
@@ -799,6 +804,33 @@ public class HttpClientStreamHandle {
             releaseReservationIfHeldLocked();
         }
         cancelSubmittedRequest();
+    }
+
+    #! Takes @ref lock for @ref recordSubmittedStream() in a thread that has been cancelled
+    /** Such a thread gets no lock, but the stream must know its request, as its destructor releases what the connection
+        keeps for it.  The cancellation is therefore deferred for the lock; it is not deferred for a restricted caller,
+        whose request is dropped here instead.
+
+        @throw THREAD-CANCELLED the lock cannot be taken; the request has been cancelled
+    */
+    private lockSubmittedStream(int sid) {
+        try {
+            defer_thread_cancel(sub () {
+                lock.lock();
+            });
+        } catch (hash<ExceptionInfo> ex) {
+            dropUnrecordedRequest(sid);
+            rethrow;
+        }
+    }
+
+    #! Cancels a submitted request whose stream ID this stream does not have
+    private dropUnrecordedRequest(int sid) {
+        try {
+            conn.cancelRequest(sid);
+        } catch (hash<ExceptionInfo> ex) {
+            log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", sid, ex.err, log_get_masked_exception_desc(ex));
+        }
     }
 
     #! Sets the code that is called once when a request has been submitted on the stream
@@ -2857,7 +2889,12 @@ while (exists (auto item = q.get())) {
     }
 
     #! Read the next incoming QUIC datagram on this stream's channel (RFC 9221/9297)
-    /** @param timeout_ms read timeout
+    /** Up to 1024 datagrams and 1 MiB that have not been read are kept from the first call on; further ones are
+        dropped, as the network can drop them.  Before the first call, up to 4096 datagrams and 4 MiB are kept for all
+        streams of the connection together, of which the first call takes as many as those limits allow.  Datagrams can
+        be read after the response has ended.
+
+        @param timeout_ms read timeout
 
         @return the datagram payload, or NOTHING on timeout
 

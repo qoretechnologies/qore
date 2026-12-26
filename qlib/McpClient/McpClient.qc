@@ -3221,16 +3221,14 @@ public class McpClient {
     #! Internal: Logs a debug message
     private logDebug(string fmt, ...) {
         if (logger) {
-            string msg = vsprintf(fmt, argv);
-            logger.debug(msg);
+            logger.debug("%s", vsprintf(fmt, argv));
         }
     }
 
     #! Internal: Logs a warning message
     private logWarn(string fmt, ...) {
         if (logger) {
-            string msg = vsprintf(fmt, argv);
-            logger.warn(msg);
+            logger.warn("%s", vsprintf(fmt, argv));
         }
     }
 }

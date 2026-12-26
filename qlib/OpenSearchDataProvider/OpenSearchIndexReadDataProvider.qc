@@ -84,7 +84,7 @@ public class OpenSearchIndexReadDataProvider inherits OpenSearchDataProviderBase
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string uri_path = remove req.index;
+        string uri_path = OpenSearchIndexTableDataProvider::getIndexPath(remove req.index);
         bool q;
         foreach string arg in (QueryArgs) {
             if (!exists req{arg}) {
@@ -96,7 +96,7 @@ public class OpenSearchIndexReadDataProvider inherits OpenSearchDataProviderBase
             } else {
                 uri_path += "&";
             }
-            uri_path += sprintf("%s=%s", arg, remove req{arg});
+            uri_path += sprintf("%s=%s", arg, encode_url(string(remove req{arg}), True));
         }
         return rest.restGet(uri_path).body;
     }

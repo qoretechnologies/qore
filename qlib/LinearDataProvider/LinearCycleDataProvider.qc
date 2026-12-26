@@ -44,6 +44,18 @@ public class LinearCycleDataProvider inherits LinearDataProviderBase {
 
         #! Record type
         static LinearCycleDataType recordType();
+
+        #! Fields fetched by GetCycleQuery (CycleFieldsFragment), including nested object sub-fields
+        const FetchedFields = {
+            "id": True,
+            "name": True,
+            "number": True,
+            "startsAt": True,
+            "endsAt": True,
+            "team": {"id": True, "name": True, "key": True},
+            "createdAt": True,
+            "updatedAt": True,
+        };
     }
 
     #! Creates the object
@@ -67,22 +79,41 @@ public class LinearCycleDataProvider inherits LinearDataProviderBase {
         return recordType.getFields();
     }
 
+    #! Returns the cycle record from the service, if there is one
+    private *hash<auto> fetchRecord() {
+        @debug(log(LoggerLevel::DEBUG, "fetchRecord: fetching cycle id=%y", cycleId));
+        hash<auto> data = doGraphQL(GetCycleQuery, {"id": cycleId});
+        @debug(log(LoggerLevel::DEBUG, "fetchRecord: cycle found=%y", exists data.cycle));
+        return data.cycle ? normalizeRecord(data.cycle, recordType.getFields()) : NOTHING;
+    }
+
     #! Searches for the cycle record (returns single record iterator)
+    /** @throw WHERE-ERROR the condition has a field that is not fetched, or it cannot be evaluated
+    */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: fetching cycle id=%y", cycleId));
-        hash<auto> data = doGraphQL(GetCycleQuery, {"id": cycleId});
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: cycle found=%y", exists data.cycle));
-        return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(data.cycle ? (data.cycle,) : ()),
-            where_cond, search_options, recordType.getFields());
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearCycleDataProvider", True);
+        return getFetchedRecordIterator(fetchRecord(), cond, search_options, recordType.getFields());
     }
 
     #! Updates the cycle
+    /** @note When \a where_cond is non-empty, the cycle is fetched and checked client-side before sending the
+        mutation; the cycle may change on the server between reading and updating.
+    */
     private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond,
             *hash<auto> search_options) {
         @assert(set, "update data cannot be empty");
-        @debug(log(LoggerLevel::DEBUG, "updateSingleRecordImpl: updating cycle id=%y fields=%y", cycleId, keys set));
-        hash<auto> data = doGraphQL(UpdateCycleMutation, {"id": cycleId, "input": set});
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearCycleDataProvider");
+        *string id = cond
+            ? getFittingId(cycleId, fetchRecord(), cond, search_options, recordType.getFields())
+            : cycleId;
+        if (!id) {
+            return False;
+        }
+        @debug(log(LoggerLevel::DEBUG, "updateSingleRecordImpl: updating cycle id=%y fields=%y", id, keys set));
+        hash<auto> data = doGraphQL(UpdateCycleMutation, {"id": id, "input": set});
         @assert(data.cycleUpdate, "cycleUpdate response cannot be null");
         if (!data.cycleUpdate.success) {
             throw "UPDATE-ERROR", "Failed to update cycle";
@@ -92,9 +123,20 @@ public class LinearCycleDataProvider inherits LinearDataProviderBase {
     }
 
     #! Archives (soft-deletes) the cycle
+    /** @note When \a where_cond is non-empty, the cycle is fetched and checked client-side before sending the
+        mutation; the cycle may change on the server between reading and archiving.
+    */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: archiving cycle id=%y", cycleId));
-        hash<auto> data = doGraphQL(ArchiveCycleMutation, {"id": cycleId});
+        *DataProviderCondition cond = prepareCondition(where_cond, FetchedFields, recordType.getFields(),
+            "LinearCycleDataProvider");
+        *string id = cond
+            ? getFittingId(cycleId, fetchRecord(), cond, search_options, recordType.getFields())
+            : cycleId;
+        if (!id) {
+            return 0;
+        }
+        @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: archiving cycle id=%y", id));
+        hash<auto> data = doGraphQL(ArchiveCycleMutation, {"id": id});
         @assert(data.cycleArchive, "cycleArchive response cannot be null");
         @debug(log(LoggerLevel::DEBUG, "deleteRecordsImpl: archive success=%y", data.cycleArchive.success));
         return data.cycleArchive.success ? 1 : 0;

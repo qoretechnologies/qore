@@ -1,0 +1,696 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS and QUIC client certificate alerts, and connections driven by the async I/O controller
+# test-loopback: localhost - TLS host name verification needs a DNS name the test certificates are issued for; the TLS servers listen on both loopback addresses with the same port (add_loopback_listeners())
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that a connection that the server refused for its client certificate is not attempted again: the TLS alert is
+    the error of the request in every protocol, and its number is in the argument of the error (issue #9096).  Also
+    tests that the error of a request on an HTTP/3 connection that ended before it served one names the error of the
+    TCP connection that had failed in their happy-eyeballs race.
+
+    A server refuses the client's certificate after the client's part of a TLS 1.3 or QUIC handshake, so the refusal
+    can arrive before the request is submitted, while it is, or after it was sent.  Each order is made here, with the
+    hold points of a debug build and with a relay that holds the client's last handshake messages: the error has the
+    TLS alert in its argument in all of them, also for the HTTPClient class and its poll operations.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ResetServerProcess.qm
+%requires HttpClientIo
+%requires RestClient
+%requires RestClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientCertRefusalTest
+
+#! A logger that keeps its messages
+class MessageLog inherits Logger {
+    private {
+        list<string> messages();
+        Mutex m();
+    }
+
+    constructor() : Logger("client-cert-refusal", LoggerLevel::getLevelDebug()) {
+    }
+
+    log(int level, string message, ...) {
+        string formatted = argv ? vsprintf(message, argv) : message;
+        AutoLock al(m);
+        push messages, formatted;
+    }
+
+    #! Returns the messages that match the given pattern
+    list<string> getMatching(string pattern) {
+        AutoLock al(m);
+        return select messages, regex($1, pattern);
+    }
+}
+
+#! A connection manager whose happy-eyeballs race is won by an HTTP/3 connection that ends, after its HTTP/2 leg failed
+class FailedLegManager inherits HttpClientConnectionManager {
+    public {
+        #! the number of races
+        int races = 0;
+    }
+
+    private {
+        #! a port where nothing listens
+        int closed_port;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts, int closed_port) : HttpClientConnectionManager(opts) {
+        self.closed_port = closed_port;
+    }
+
+    #! Runs the race with a known outcome
+    private HttpClientConnection createConnectionHappyEyeballs(hash<auto> url_info, string key, *int deadline,
+            int claim = 0, *reference<bool> handed_over) {
+        ++races;
+        HttpClientConnection h2conn = createConnection(url_info + {"port": closed_port}, key, "h2");
+        submit(h2conn, key);
+        waitClosed(h2conn);
+        HttpClientConnection h3conn = createConnection(url_info, key, "h3");
+        submit(h3conn, key);
+        if (!h3conn.waitForReady(60s)) {
+            throw "TEST-ERROR", "the HTTP/3 connection is not ready";
+        }
+        heCommitWinner(h3conn, cast<Http3ClientConnection>(h3conn), cast<Http2ClientConnection>(h2conn), NOTHING,
+            key);
+        h3conn.close();
+        waitClosed(h3conn);
+        return h3conn;
+    }
+
+    #! Submits a candidate as a race does
+    private submit(HttpClientConnection conn, string key) {
+        conn.setControllerRef(controller);
+        conn.setManagerContext(self, key);
+        submitConnectionToController(key, conn);
+    }
+
+    #! Waits until a connection is closed, without a timing assumption
+    private waitClosed(HttpClientConnection conn) {
+        int state = conn.getConnectionState();
+        while (state != HttpClientConnectionState::Closed) {
+            int new_state = conn.waitForStateChange(state, 120s);
+            if (new_state == state) {
+                throw "TEST-ERROR", sprintf("the connection stayed in state %d", state);
+            }
+            state = new_state;
+        }
+    }
+}
+
+#! A TCP relay that keeps everything that the client sends after its first message until the client sent its request
+class HeldRelay {
+    public {
+        #! the port that the relay listens on
+        int port;
+    }
+
+    private {
+        Socket listener();
+        Socket client;
+        Socket server();
+        #! the bytes of the client's last handshake messages
+        binary held = binary();
+        #! zero once the last handshake messages are taken and the request may be sent
+        Counter taken(1);
+        #! the threads of the relay
+        Counter threads(1);
+        const HangGuard = 60s;
+    }
+
+    #! Creates the relay for the server at the given port
+    constructor(int server_port) {
+        listener.bindINET("127.0.0.1", "0", False, AF_INET);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run(server_port);
+    }
+
+    destructor() {
+        stop();
+    }
+
+    #! Ends the relay
+    stop() {
+        listener.shutdown();
+        threads.waitForZero();
+    }
+
+    #! Takes the client's last handshake messages, which a client whose connection is ready has sent, and no more
+    /** Called before the client submits its request: what the relay reads afterwards is the request
+
+        @param forward if True, the server gets the messages now, otherwise with the request
+    */
+    takeHandshake(bool forward = False) {
+        while (client.isDataAvailable(0)) {
+            held += client.recvBinary(0, HangGuard);
+        }
+        if (forward) {
+            server.send(held);
+            held = binary();
+        }
+        taken.dec();
+    }
+
+    private run(int server_port) {
+        on_exit threads.dec();
+        try {
+            client = listener.accept(HangGuard);
+            server.connectINET("127.0.0.1", server_port, HangGuard);
+            threads.inc();
+            background pump(server, client);
+            on_exit server.shutdown();
+            # the first message of the handshake
+            server.send(client.recvBinary(0, HangGuard));
+            if (taken.waitForZero(HangGuard)) {
+                return;
+            }
+            binary request = client.recvBinary(0, HangGuard);
+            server.send(held + request);
+            while (binary data = client.recvBinary(0, HangGuard)) {
+                server.send(data);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the end of a connection ends the relay; the test checks the request's error
+        }
+    }
+
+    private pump(Socket from, Socket to) {
+        on_exit threads.dec();
+        on_exit to.shutdown();
+        try {
+            while (binary data = from.recvBinary(0, HangGuard)) {
+                to.send(data);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # as above
+        }
+    }
+}
+
+class HttpClientCertRefusalTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+        *HttpServer server;
+        #! a server that requires a client certificate that its trust store verifies
+        string mtls_url;
+        #! the port of that server
+        int mtls_port;
+        #! a server that requires no client certificate
+        string url;
+
+        #! certificate_required and unknown_ca (RFC 8446 section 6)
+        const AlertCertificateRequired = 116;
+        const AlertUnknownCa = 48;
+
+        #! ends a test that hangs; no check depends on it
+        const HangGuard = 60s;
+    }
+
+    constructor() : QUnit::Test("HttpClientCertRefusal", "1.0") {
+        addTestCase("the classification of TLS alerts", \alertTest());
+        foreach string protocol in (("h1", "h2", "h3", "auto")) {
+            addTestCase(protocol + ": no client certificate", \refusalTest(), (protocol, False));
+            addTestCase(protocol + ": a client certificate of an unknown CA", \refusalTest(), (protocol, True));
+        }
+        addTestCase("RestClientIo: no client certificate", \restClientIoTest());
+        foreach bool poll in ((False, True)) {
+            string how = poll ? "a poll operation" : "a request";
+            foreach string version in (("1.1", "3")) {
+                addTestCase(sprintf("HTTPClient, HTTP/%s: refused before %s submits", version, how),
+                    \refusedBeforeSubmitTest(), (version, poll));
+            }
+            addTestCase(sprintf("HTTPClient, HTTP/3: %s submits on a session that ended", how),
+                \sessionEndedTest(), poll);
+            addTestCase(sprintf("HTTPClient: %s on a new connection that fails", how), \newConnectionTest(), poll);
+        }
+        addTestCase("HTTPClient: refused after the request was sent", \refusedAfterSendTest(), False);
+        addTestCase("HttpClientIo: refused after the request was sent", \refusedAfterSendTest(), True);
+        foreach string protocol in (("h1", "h2")) {
+            addTestCase(protocol + ": refused, and the connection was reset before the first write",
+                \resetBeforeWriteTest(), protocol);
+        }
+        addTestCase("the error of a failed race leg", \failedLegErrorTest());
+        addTestCase("a request on a race winner that ended names the TCP error", \failedLegRequestTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (*string why = ServiceTlsPki::unavailable()) {
+            return;
+        }
+        tmp = new TmpDir("client-cert-refusal-");
+        pki = new ServiceTlsPki(tmp.path);
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelOff())});
+        hash<auto> tls = {
+            "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+        };
+        mtls_port = add_loopback_listeners(server, tls + {
+            "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+            "ssl_accept_all_certs": False,
+        });
+        mtls_url = sprintf("https://localhost:%d", mtls_port);
+        url = sprintf("https://localhost:%d", add_loopback_listeners(server, tls));
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private checkPrerequisites() {
+        if (*string why = ServiceTlsPki::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! Returns the options of a manager of the given protocol
+    private hash<HttpClientConnectionManagerOptions> getOptions(string protocol, Logger log) {
+        return <HttpClientConnectionManagerOptions>{
+            "ssl_ca_file": pki.ca_file,
+            "protocol": protocol,
+            "connect_timeout": 60s,
+            "request_timeout": 120s,
+            "max_request_retries": 3,
+            "logger": log,
+        };
+    }
+
+    alertTest() {
+        foreach int alert in ((42, 43, 44, 45, 46, 48, 49, 116)) {
+            hash<auto> err = {"err": "SOCKET-SSL-ERROR", "desc": "x", "arg": {"ssl_alert": alert}};
+            assertTrue(HttpClientConnectionManager::isTerminalConnectionError(err), sprintf("alert %d", alert));
+        }
+        # close_notify, handshake_failure, protocol_version, internal_error and no_application_protocol
+        foreach auto alert in ((0, 40, 70, 80, 120, NOTHING)) {
+            hash<auto> err = {"err": "SOCKET-SSL-ERROR", "desc": "x", "arg": {"ssl_alert": alert}};
+            assertFalse(HttpClientConnectionManager::isTerminalConnectionError(err), sprintf("alert %y", alert));
+        }
+        assertFalse(HttpClientConnectionManager::isTerminalConnectionError(NOTHING), "no error");
+        assertFalse(HttpClientConnectionManager::isTerminalConnectionError({"err": "SOCKET-SSL-ERROR",
+            "desc": "alert 116", "arg": 116}), "an argument that is not a hash");
+    }
+
+    #! Returns the TLS alert in an error or in the error that it was raised for
+    private static *int getAlert(auto arg) {
+        while (arg.typeCode() == NT_HASH) {
+            if (arg.ssl_alert.typeCode() == NT_INT) {
+                return arg.ssl_alert;
+            }
+            arg = arg.arg;
+        }
+    }
+
+    refusalTest(string protocol, bool with_cert) {
+        checkPrerequisites();
+        MessageLog log();
+        hash<HttpClientConnectionManagerOptions> opts = getOptions(protocol, log);
+        if (with_cert) {
+            # the server has no trust store that verifies it
+            opts.client_cert = new SSLCertificate(pki.other_cert);
+            opts.client_pk = new SSLPrivateKey(pki.other_key);
+        }
+        HttpClientConnectionManager mgr(opts);
+        on_exit mgr.closeAll();
+        *hash<ExceptionInfo> ex;
+        try {
+            mgr.request(mtls_url, "GET", "/");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        string what = sprintf("%s: %s (argument: %y)", ex.err, ex.desc, ex.arg);
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, what);
+        assertEq(with_cert ? AlertUnknownCa : AlertCertificateRequired, HttpClientCertRefusalTest::getAlert(ex.arg),
+            what);
+        assertEq((), log.getMatching("retrying"), "the connection is not attempted again");
+        assertRegex("alert", ex.desc, "the description names the alert");
+        assertEq(-1, ex.desc.find("the attempt before failed"), "no attempt before");
+    }
+
+    restClientIoTest() {
+        checkPrerequisites();
+        MessageLog log();
+        RestClientIo rc({
+            "url": mtls_url,
+            "ssl_ca_file": pki.ca_file,
+            "protocol": "h1",
+            "connect_timeout": 60000,
+            "timeout": 120000,
+            "logger": log,
+        });
+        on_exit rc.close();
+        *hash<ExceptionInfo> ex;
+        try {
+            rc.restDoRequest("GET", "/");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
+        assertEq(AlertCertificateRequired, HttpClientCertRefusalTest::getAlert(ex.arg), ex.err + ": " + ex.desc);
+        assertEq((), log.getMatching("retrying"), "the connection is not attempted again");
+    }
+
+    private skipIfNoDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points need a debug build of the library");
+        }
+    }
+
+    #! Returns a client of the given HTTP version without a client certificate
+    private HTTPClient getClient(string version, string client_url) {
+        return new HTTPClient({
+            "url": client_url,
+            "http_version": version,
+            "ssl_ca_file": pki.ca_file,
+            "ssl_verify_mode": SSL_VERIFY_PEER,
+            "connect_timeout": HangGuard,
+            "timeout": HangGuard,
+        });
+    }
+
+    #! Drives a poll operation to its end
+    private static drive(AbstractPollOperation<auto> op) {
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            if (!Socket::poll((info,), HangGuard)) {
+                throw "TEST-HANG", "the poll operation does not end";
+            }
+        }
+    }
+
+    #! Makes a request in a thread of its own and returns a queue that gets its error, or NOTHING if it has none
+    private static Queue startRequest(HTTPClient client, bool poll) {
+        Queue rv();
+        background sub () {
+            *hash<ExceptionInfo> ex;
+            try {
+                if (poll) {
+                    HttpClientCertRefusalTest::drive(client.startPollSendRecv("GET", "/"));
+                } else {
+                    client.get("/");
+                }
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            rv.push(ex);
+        }();
+        return rv;
+    }
+
+    #! Checks that an error has the alert of a refused connection in its argument
+    private assertRefused(*hash<ExceptionInfo> ex) {
+        assertEq(AlertCertificateRequired, HttpClientCertRefusalTest::getAlert(ex.arg),
+            sprintf("%s: %s (argument: %y)", ex.err ?? "no error", ex.desc, ex.arg));
+    }
+
+    private static release(Counter c) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+
+    #! The connection is found ready, and it is closed for the refusal before the request is submitted on it
+    refusedBeforeSubmitTest(string version, bool poll) {
+        skipIfNoDebug();
+        checkPrerequisites();
+        # the refusal waits until the request has the connection: the server gets the client's last handshake messages
+        # then, or the I/O thread that found the end of the QUIC session goes on then
+        *HeldRelay relay;
+        if (version != "3") {
+            relay = new HeldRelay(mtls_port);
+        }
+        HTTPClient client = getClient(version, relay ? sprintf("https://127.0.0.1:%d", relay.port) : mtls_url);
+        Counter closed(1);
+        Counter at_submit(1);
+        Counter submit(1);
+        Counter ended(1);
+        Counter record(1);
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            call_function("dbg_http_new_connection_wait_clear");
+            call_function("dbg_http_client_hold_after_reserve", False);
+            call_function("dbg_http_client_release_after_reserve");
+            HttpClientCertRefusalTest::release(submit);
+            HttpClientCertRefusalTest::release(record);
+            if (relay) {
+                relay.stop();
+            }
+        }
+        call_function("dbg_http_hold_at", "connection-closed", closed, new Counter());
+        if (!relay) {
+            call_function("dbg_http_hold_at", "h3-session-ended", ended, record);
+        }
+        holdRequest(poll, at_submit, submit);
+        Queue result = HttpClientCertRefusalTest::startRequest(client, poll);
+        waitForHeldRequest(poll, at_submit);
+        if (relay) {
+            relay.takeHandshake(True);
+        } else {
+            assertEq(0, ended.waitForZero(HangGuard), "the I/O thread found the end of the session");
+            HttpClientCertRefusalTest::release(record);
+        }
+        assertEq(0, closed.waitForZero(HangGuard), "the connection is closed");
+        HttpClientCertRefusalTest::releaseRequest(poll, submit);
+        assertRefused(result.get(HangGuard));
+    }
+
+    #! Holds the next request when it has a connection that is ready, before the submit
+    private holdRequest(bool poll, Counter at_submit, Counter submit) {
+        if (poll) {
+            # the operation finds the connection ready
+            call_function("dbg_http_new_connection_wait");
+            call_function("dbg_http_hold_at", "submit", at_submit, submit);
+        } else {
+            call_function("dbg_http_client_hold_after_reserve", True);
+        }
+    }
+
+    #! Waits until the request is held
+    private waitForHeldRequest(bool poll, Counter at_submit) {
+        if (poll) {
+            assertEq(0, at_submit.waitForZero(HangGuard), "the operation is held");
+        } else {
+            assertTrue(call_function("dbg_http_client_wait_held_after_reserve", HangGuard), "the request is held");
+        }
+    }
+
+    #! Lets the held request go on
+    private static releaseRequest(bool poll, Counter submit) {
+        if (poll) {
+            HttpClientCertRefusalTest::release(submit);
+        } else {
+            call_function("dbg_http_client_release_after_reserve");
+        }
+    }
+
+    #! The I/O thread found the end of the QUIC session and has not recorded its error when the request is submitted
+    sessionEndedTest(bool poll) {
+        skipIfNoDebug();
+        checkPrerequisites();
+        HTTPClient client = getClient("3", mtls_url);
+        Counter ended(1);
+        Counter record(1);
+        Counter submitted(1);
+        Counter at_submit(1);
+        Counter submit(1);
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            call_function("dbg_http_new_connection_wait_clear");
+            call_function("dbg_http_client_hold_after_reserve", False);
+            call_function("dbg_http_client_release_after_reserve");
+            HttpClientCertRefusalTest::release(submit);
+            HttpClientCertRefusalTest::release(record);
+        }
+        call_function("dbg_http_hold_at", "h3-session-ended", ended, record);
+        holdRequest(poll, at_submit, submit);
+        Queue result = HttpClientCertRefusalTest::startRequest(client, poll);
+        waitForHeldRequest(poll, at_submit);
+        assertEq(0, ended.waitForZero(HangGuard), "the I/O thread found the end of the session");
+        # the request is made in an I/O thread: the one that is held, or another
+        call_function("dbg_http_hold_at", "sync-exec-submitted", submitted, new Counter());
+        HttpClientCertRefusalTest::releaseRequest(poll, submit);
+        assertEq(0, submitted.waitForZero(HangGuard), "the request is submitted before the error is recorded");
+        HttpClientCertRefusalTest::release(record);
+        *hash<ExceptionInfo> ex = result.get(HangGuard);
+        assertRefused(ex);
+        assertEq("HTTP3-PEER-CLOSE", ex.err, ex.desc);
+    }
+
+    #! The connect of a new connection has failed when the request gets the connection
+    newConnectionTest(bool poll) {
+        skipIfNoDebug();
+        # bound and not listening: a connection to it is refused, and no other process can take the port
+        Socket unused();
+        unused.bindINET("127.0.0.1", "0", False, AF_INET);
+        HTTPClient client({
+            "url": sprintf("http://127.0.0.1:%d", unused.getSocketInfo().port),
+            "connect_timeout": HangGuard,
+            "timeout": HangGuard,
+        });
+        call_function("dbg_http_new_connection_wait");
+        on_exit call_function("dbg_http_new_connection_wait_clear");
+        *hash<ExceptionInfo> ex = HttpClientCertRefusalTest::startRequest(client, poll).get(HangGuard);
+        assertEq("SOCKET-CONNECT-ERROR", ex.err, ex.desc);
+        assertEq(ECONNREFUSED, ex.arg, "the argument is the error number");
+    }
+
+    #! The server gets the client's last handshake messages, which it refuses, only after the request was sent
+    refusedAfterSendTest(bool io) {
+        skipIfNoDebug();
+        checkPrerequisites();
+        HeldRelay relay(mtls_port);
+        on_exit relay.stop();
+        string relay_url = sprintf("https://127.0.0.1:%d", relay.port);
+        *hash<ExceptionInfo> ex;
+        if (io) {
+            call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook",
+                sub (HttpClientConnection conn) {
+                    relay.takeHandshake();
+                });
+            on_exit call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook");
+            HttpClientConnectionManager mgr(getOptions("h1", new MessageLog()));
+            on_exit mgr.closeAll();
+            try {
+                mgr.request(relay_url, "GET", "/");
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
+        } else {
+            HTTPClient client = getClient("1.1", relay_url);
+            on_exit {
+                call_function("dbg_http_client_hold_after_reserve", False);
+                call_function("dbg_http_client_release_after_reserve");
+            }
+            call_function("dbg_http_client_hold_after_reserve", True);
+            Queue result = HttpClientCertRefusalTest::startRequest(client, False);
+            assertTrue(call_function("dbg_http_client_wait_held_after_reserve", HangGuard), "the request is held");
+            relay.takeHandshake();
+            call_function("dbg_http_client_release_after_reserve");
+            ex = result.get(HangGuard);
+            assertEq("SOCKET-SSL-ERROR", ex.err, ex.desc);
+        }
+        assertRefused(ex);
+    }
+
+    #! The client's first write fails, as the server refused the certificate and reset the connection
+    resetBeforeWriteTest(string protocol) {
+        skipIfNoDebug();
+        checkPrerequisites();
+        if (!Option::HAVE_TLS_READ_AFTER_WRITE_FAILURE) {
+            testSkip("the alert cannot be read after the failed write with this OpenSSL version");
+        }
+        # a process of its own: a socket of this process could need the I/O thread that is held here
+        ServerProcess server(get_script_path(), get_script_dir() + "reset-server.qr", ("refuse",
+            pki.dir + "/localhost.pem", pki.dir + "/localhost.key", protocol == "h2" ? "h2" : "http/1.1"));
+        Counter at_write(1);
+        Counter write(1);
+        on_exit {
+            call_function("dbg_http_hold_clear");
+            HttpClientCertRefusalTest::release(write);
+        }
+        call_function("dbg_http_hold_at", "client-first-write", at_write, write);
+        MessageLog log();
+        HttpClientConnectionManager mgr(getOptions(protocol, log));
+        on_exit mgr.closeAll();
+        Queue result();
+        background sub () {
+            *hash<ExceptionInfo> ex;
+            try {
+                mgr.request(sprintf("https://127.0.0.1:%d", server.port), "GET", "/");
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            result.push(ex);
+        }();
+        assertEq(0, at_write.waitForZero(HangGuard), "the client is about to write");
+        server.answer();
+        assertEq(0, server.wait(), "the connection was reset");
+        HttpClientCertRefusalTest::release(write);
+        *hash<ExceptionInfo> ex = result.get(HangGuard);
+        assertRefused(ex);
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
+        assertEq((), log.getMatching("retrying"), "the connection is not attempted again");
+    }
+
+    failedLegErrorTest() {
+        hash<ExceptionInfo> ex = <ExceptionInfo>{"err": "HTTP3-CLOSED", "desc": "closed", "arg": {"a": 1}};
+        hash<auto> leg = {"err": "SOCKET-CONNECT-ERROR", "desc": "refused", "arg": 111, "other": 2};
+        hash<ExceptionInfo> full = HttpClientConnectionManager::withFailedLegError(ex, leg);
+        assertEq("HTTP3-CLOSED", full.err);
+        assertEq("closed; the TCP connection of its protocol race had failed with SOCKET-CONNECT-ERROR: refused",
+            full.desc);
+        assertEq({"a": 1, "failed_leg_error": {"err": "SOCKET-CONNECT-ERROR", "desc": "refused", "arg": 111}},
+            full.arg);
+        assertEq({"a": 1}, ex.arg, "the error given is not changed");
+        # other arguments
+        assertEq({"failed_leg_error": {"err": "E", "desc": "d"}},
+            HttpClientConnectionManager::withFailedLegError(<ExceptionInfo>{"err": "X", "desc": "x"},
+                {"err": "E", "desc": "d"}).arg);
+        assertEq("text", HttpClientConnectionManager::withFailedLegError(<ExceptionInfo>{"err": "X", "desc": "x",
+            "arg": "text"}, leg).arg);
+        assertEq(ex, HttpClientConnectionManager::withFailedLegError(ex, NOTHING), "no TCP error");
+        # the error hash of a poll operation
+        hash<auto> conn_err = {"err": "HTTP3-CLOSED", "desc": "closed", "x": 1};
+        assertEq({"err": "HTTP3-CLOSED", "desc": full.desc, "x": 1, "arg": {"failed_leg_error":
+            {"err": "SOCKET-CONNECT-ERROR", "desc": "refused", "arg": 111}}},
+            HttpClientConnectionManager::addFailedLegError(conn_err, leg));
+        assertEq(conn_err, HttpClientConnectionManager::addFailedLegError(conn_err, NOTHING));
+        assertNothing(HttpClientConnectionManager::addFailedLegError(NOTHING, leg));
+    }
+
+    failedLegRequestTest() {
+        checkPrerequisites();
+        MessageLog log();
+        # bound and not listening: a connection to it is refused, and no other process can take the port
+        Socket closed();
+        closed.bindINET("127.0.0.1", "0", False, AF_INET);
+        hash<HttpClientConnectionManagerOptions> opts = getOptions("auto", log);
+        opts.max_request_retries = 0;
+        FailedLegManager mgr(opts, closed.getSocketInfo().port);
+        on_exit mgr.closeAll();
+        *hash<ExceptionInfo> ex;
+        try {
+            mgr.request(url, "GET", "/");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq(1, mgr.races, "one race");
+        assertRegex("the TCP connection of its protocol race had failed with SOCKET-CONNECT-ERROR", ex.desc,
+            ex.err ?? "no error");
+        assertEq("SOCKET-CONNECT-ERROR", ex.arg.failed_leg_error.err);
+    }
+}

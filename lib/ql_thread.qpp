@@ -2775,6 +2775,8 @@ struct ChannelSelectCase {
     QoreChannel* channel;
     bool is_send;
     QoreValue send_value;
+    //! the object of the channel; referenced by the list of cases
+    const QoreObject* channel_obj;
 };
 
 //! Waits on multiple Channel operations, returning when one succeeds
@@ -2866,6 +2868,8 @@ auto result = channel_select((
 
     @throw CHANNEL-SELECT-ERROR invalid case specification, or the thread's random generator cannot be allocated
     @throw PROGRAM-INTERRUPTED interrupted by SandboxManager
+    @throw SANDBOX-REGISTRATION-ERROR the value of a \c "send" case is refused by a registered channel; see
+    @ref Qore::Thread::Channel::send() "Channel::send()"
 
     @see @ref Qore::Thread::Channel "Channel"
 
@@ -2972,7 +2976,7 @@ auto channel_select(list<auto> cases, timeout timeout = 0) [flags=NAMED_ARGS,CUR
             send_val = h->getKeyValue("value").refSelf();
         }
 
-        case_info.push_back({channel, is_send, send_val});
+        case_info.push_back({channel, is_send, send_val, ch_obj});
     }
 
     // Create randomized index order for fairness
@@ -3009,14 +3013,19 @@ auto channel_select(list<auto> cases, timeout timeout = 0) [flags=NAMED_ARGS,CUR
                     continue;  // send to closed channel can never succeed
                 }
                 any_alive = true;
+                // as Channel::trySend(): a refused value ends the call with the exception and nothing stored (qore#9746)
+                QoreStoredValueCheck check(ci.channel_obj, ci.send_value, "send a value to");
                 QoreValue ref_val = ci.send_value.refSelf();
-                if (ci.channel->trySend(ref_val)) {
+                if (ci.channel->trySend(ref_val, &check, xs)) {
                     ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xs);
                     result->setKeyValue("index", idx, xs);
                     result->setKeyValue("value", QoreValue(), xs);
                     return result.release();
                 }
                 ref_val.discard(xs);
+                if (*xs) {
+                    return nullptr;
+                }
             } else {
                 bool has_value = false;
                 QoreValue rv = ci.channel->tryRecv(has_value);

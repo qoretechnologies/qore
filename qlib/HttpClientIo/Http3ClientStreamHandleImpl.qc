@@ -224,6 +224,19 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         return conn.submitRequestWithNotifier(method, path, headers, body, notifier);
     }
 
+    #! Cancels a submitted request whose stream ID this stream does not have, and releases its records
+    /** @see HttpClientStreamHandle::dropUnrecordedRequest()
+    */
+    private dropUnrecordedRequest(int sid) {
+        HttpClientStreamHandle::dropUnrecordedRequest(sid);
+        try {
+            # the destructor cannot do this without the stream ID
+            h3conn.releaseStream(sid);
+        } catch () {
+            # best-effort cleanup; the connection may already be closed
+        }
+    }
+
     #! Protocol-specific async request + datagram submission for HTTP/3
     /** Queues both the HTTP/3 request (with suppress_wake) and a QUIC datagram
         before issuing a single wake, ensuring both are written in the same
@@ -249,15 +262,13 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         # Queue the datagram (both request and datagram are now pending)
         int qsid = h3conn.getSessionId();
         if (!qsid) {
-            # Cancel the request we just submitted
-            try { conn.cancelRequest(sid); } catch () {}
+            dropUnrecordedRequest(sid);
             throw "HTTPCLIENT-STATE-ERROR", "QUIC session not yet established";
         }
         try {
             (HttpClientIoSocketAccess::socketOf(h3conn.getPollOperation())).submitQuicDatagram(qsid, sid, datagram);
         } catch (hash<ExceptionInfo> ex) {
-            # Cancel the request we just submitted
-            try { conn.cancelRequest(sid); } catch () {}
+            dropUnrecordedRequest(sid);
             rethrow;
         }
 
@@ -883,6 +894,10 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         The Queue is created and registered on the first call; it stays registered
         for the lifetime of this stream handle and is unregistered by the destructor.
 
+        The Queue holds up to 1024 datagrams and 1 MiB that have not been read; further ones are dropped.  Before the
+        first call, up to 4096 datagrams and 4 MiB are kept for all streams of the connection together, of which the
+        Queue takes as many as it has room for.  Datagrams can be read after the response has ended.
+
         @param timeout_ms maximum wait time (default 30 seconds)
         @return the datagram payload as binary data, or @ref nothing on timeout or
         when the QUIC session has closed (the session pushes a @c NOTHING sentinel).
@@ -895,9 +910,9 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         if (!sid) {
             throw "HTTPCLIENT-STATE-ERROR", "QUIC session not yet established";
         }
-        # Lazy-register the per-stream delivery Queue.  max=-1 is required: the
-        # I/O thread's recvDatagramCallback runs in a ngtcp2 C callback and cannot
-        # block on a bounded Queue.
+        # Lazy-register the per-stream delivery Queue.  Without a maximum size, the
+        # session's limits for unread datagrams apply (1024 values and 1 MiB); the
+        # I/O thread never blocks on the Queue: it drops a datagram above a limit.
         if (!exists datagram_queue) {
             datagram_queue = new Queue(-1);
             (HttpClientIoSocketAccess::socketOf(h3conn.getPollOperation())).registerQuicDatagramQueue(sid, stream_id, datagram_queue);

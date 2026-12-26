@@ -1,0 +1,1190 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - condition variable wake-ups of channel waits, and stores in poll operations of live sockets and QUIC
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires HttpServerAsyncIo
+%requires ../../TestCertificates.qm
+
+%exec-class SandboxRegisteredOpStoresTest
+
+#! the bound of every wait: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! what the host lends its tenant
+our hash<auto> lent;
+
+hash<auto> sub lent_get() {
+    return lent;
+}
+
+#! an object of the host with the method of a stream listener and the methods of a completion controller
+class HostObject {
+    public {
+        int notified = 0;
+        list<string> results();
+    }
+
+    notifyIo() {
+        ++notified;
+    }
+
+    handleQuicAcceptResult(auto r, auto l, auto t, string owner, auto op) {
+        results += "accept " + owner;
+    }
+
+    handleConnectionResult(auto r, string uh, string state) {
+        results += sprintf("connection %s %s", uh, state);
+    }
+}
+
+#! runs code in its destructor
+class DestructorHook {
+    private {
+        code c;
+    }
+
+    constructor(code c) {
+        self.c = c;
+    }
+
+    destructor() {
+        c();
+    }
+}
+
+#! a stream that runs code when it is destroyed
+class HookStream inherits InputStream, private DestructorHook {
+    constructor(code hook) : DestructorHook(hook) {
+    }
+
+    *binary read(int limit) {
+        return NOTHING;
+    }
+
+    int peek() {
+        return -1;
+    }
+}
+
+#! an operation without an HTTP/2 session, whose watches succeed or fail as the test wants
+class WatchOperation inherits HttpServerAsyncIo::Http2PollOperation {
+    public {
+        bool fail = False;
+    }
+
+    constructor(Socket sock) : HttpServerAsyncIo::Http2PollOperation(sock) {
+    }
+
+    nothing registerResponseSendWatch(int stream_id) {
+        if (fail) {
+            throw "HTTP2-ERROR", "test";
+        }
+    }
+}
+
+#! a stream listener that runs code when it is destroyed
+class HookListener inherits private DestructorHook {
+    constructor(code hook) : DestructorHook(hook) {
+    }
+
+    notifyIo() {
+    }
+}
+
+#! returns a closure that captures only the value
+code sub capture(auto v) {
+    return auto sub () { return v; };
+}
+
+#! returns a frame callback of the host
+code sub host_callback() {
+    return sub (auto frame) {};
+}
+
+#! The values that the methods of Channel and of the server poll operations store in a registered object (qore#9746)
+/** Host code can register an object that reaches a running HTTP server.  Code that a sandbox governs then stores in
+    the channels and operations that it reaches only what it can store in any registered object, and removes nothing
+    that they use; host code and objects that are not registered work as before.
+
+    A debug build of the library reports when a thread is blocked in a wait; no test waits for a fixed time.
+*/
+class SandboxRegisteredOpStoresTest inherits QUnit::Test {
+    private {
+        Program tenant;
+        hash<string, bool> reg_keys;
+        int key_seq = 0;
+        #! the channels with calls that wait
+        list<auto> channels();
+
+        const Refused = "SANDBOX-REGISTRATION-ERROR";
+        const RaceRounds = 300;
+    }
+
+    public {
+        const TenantSource = "
+code sub tenant_closure() {
+    return auto sub () { return 1; };
+}
+
+auto sub value(string kind) {
+    switch (kind) {
+        case 'code': return tenant_closure();
+        case 'result_callback': return sub (bool sent) {};
+        case 'data': return {'a': (1, 'x')};
+    }
+    # a value that the host lends
+    return lent_get(){kind};
+}
+
+class TenantListener {
+    notifyIo() {
+    }
+}
+
+object sub tenant_listener() {
+    return new TenantListener();
+}
+
+#! calls a method of the object lent; the last argument is the value of the given kind, if any
+string sub call(string method, *string kind, *softlist<auto> args) {
+    if (kind) {
+        args = (args ?? ()) + (value(kind),);
+    }
+    try {
+        auto rv = call_object_method_args(lent_get().target, method, args);
+        return rv === False ? 'False' : 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub send(string kind, timeout limit) {
+    try {
+        lent_get().target.send(value(kind), limit);
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub select(string kind, timeout limit) {
+    try {
+        *hash<auto> h = channel_select(({'channel': lent_get().target, 'op': 'send', 'value': value(kind)},), limit);
+        return h ? 'OK' : 'NOTHING';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub set_context(string kind0, string kind1, string kind2) {
+    try {
+        lent_get().target.setCompletionContext(value(kind0), value(kind1), value(kind2), 'owner');
+        return 'OK';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredOpStoresTest", "1.0", \ARGV) {
+        tenant = new Program(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        tenant.setSandboxManager(sm);
+        tenant.importFunction("lent_get");
+        tenant.parse(TenantSource, "tenant");
+
+        addTestCase("Channel: values that a sandbox stores", \channelStoreTest());
+        addTestCase("Channel: values that the host stores", \channelHostTest());
+        addTestCase("Channel: close()", \channelCloseTest());
+        addTestCase("Channel: a send that waits when the channel is registered", \channelWaitTest());
+        addTestCase("Channel: the timeout of a waiting send", \channelTimeoutTest());
+        addTestCase("Channel: closed or deleted while a send waits", \channelEndTest());
+        addTestCase("Channel: channel_select() with a send case", \selectTest());
+        addTestCase("Channel: channel_select() that waits when the channel is registered", \selectWaitTest());
+        addTestCase("Channel: channel_select() is told when a sender takes its value back", \selectTakeBackTest());
+        addTestCase("Channel: a registration at the same time as a send", \channelRaceTest());
+        addTestCase("Channel and operations held by a shared lazy value", \lazyTest());
+        addTestCase("HttpWebSocketPollOperationBase: the frame callback", \wsTest());
+        addTestCase("HttpWebSocketPollOperationBase: the callback replaced is released after the store",
+            \wsReleaseTest());
+        addTestCase("Http2PollOperationBase: the session queue", \h2SessionQueueTest());
+        addTestCase("Http2PollOperationBase: the read and send operations", \h2InjectTest());
+        addTestCase("Http2PollOperationBase: clearStreamQueues()", \h2ClearTest());
+        addTestCase("Http2PollOperationBase: abort()", \h2AbortTest());
+        addTestCase("Http2PollOperationBase: queues are released after the operation's lock", \h2ReleaseTest());
+        addTestCase("Http2PollOperation: listeners are released after the operation's lock", \h2ListenerTest());
+        addTestCase("Http2PollOperation: the callbacks of responses", \h2WatchTest());
+        addTestCase("Http2PollOperation: a refused store keeps the value before it", \h2RefusedTest());
+        addTestCase("Http3ServerPollOperation: the session queue", \h3SessionQueueTest());
+        addTestCase("Http3ServerPollOperation: the completion context", \h3ContextTest());
+        addTestCase("Http3ServerPollOperation: abort()", \h3AbortTest());
+        addTestCase("Http3ServerPollOperation: a response that is not sent", \h3StreamTest());
+        addTestCase("Http3ServerPollOperation: values are released after the operation's locks", \h3ReleaseTest());
+        addTestCase("Http3ServerPollOperation: the socket while it reads and while it sends", \h3SocketTest());
+        addTestCase("Http3ServerPollOperation: a live session", \h3LiveTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        # ends the calls that a failed test left waiting; a test deletes its channel
+        foreach auto ch in (channels) {
+            try {
+                ch.close();
+            } catch (hash<ExceptionInfo> ex) {
+                # deleted by its test
+            }
+        }
+        lent = {};
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+    }
+
+    #! ----- Channel -----
+
+    channelStoreTest() {
+        # the capacity: not limited, and one
+        foreach int cap in (-1, 1) {
+            foreach string method in ("send", "trySend") {
+                string label = sprintf("%s, capacity %d", method, cap);
+                Channel ch(cap);
+                lend(ch);
+                foreach string kind in ("code", "object", "data") {
+                    assertEq("OK", tenant.callFunction("call", method, kind), label + ": not registered: " + kind);
+                    assertTrue(exists ch.recv(HangGuard), label);
+                }
+                assertAccepted(ch, label);
+                foreach string kind in ("code", "object") {
+                    assertEq(Refused, tenant.callFunction("call", method, kind), label + ": " + kind);
+                    assertEq(0, ch.size(), label + ": nothing was stored");
+                }
+                assertEq("OK", tenant.callFunction("call", method, "data"), label);
+                assertEq({"a": (1, "x")}, ch.recv(HangGuard), label);
+                assertEq("OK", tenant.callFunction("call", method, "registered"), label);
+                assertEq(lent.registered, ch.recv(HangGuard), label);
+            }
+        }
+        # a full channel
+        Channel ch(1);
+        lend(ch);
+        ch.send("host");
+        assertAccepted(ch, "full");
+        assertEq("False", tenant.callFunction("call", "trySend", "data"), "full");
+        assertEq(Refused, tenant.callFunction("send", "code", 0), "refused before it waits");
+        assertEq(1, ch.size());
+    }
+
+    channelHostTest() {
+        foreach int cap in (-1, 1) {
+            Channel ch(cap);
+            code c = tenant.callFunction("tenant_closure");
+            assertAccepted(ch, "control");
+            # as with a Queue: host code stores what it wants
+            ch.send(c);
+            assertEq(c, ch.recv(HangGuard));
+            assertTrue(ch.trySend(c));
+            assertRefused(ch, "a registration reads the value sent");
+            assertEq(c, ch.recv(HangGuard));
+            HostObject o();
+            ch.send(o);
+            assertEq(o, ch.recv(HangGuard));
+            assertFalse(SandboxManager::isRegisteredObject(o), "a value sent is not registered");
+        }
+    }
+
+    channelCloseTest() {
+        Channel ch(-1);
+        lend(ch);
+        assertAccepted(ch, "control");
+        # the data of a registered object can be changed by code that a sandbox without an isolation domain governs
+        assertEq("OK", tenant.callFunction("call", "close"));
+        assertTrue(ch.isClosed());
+
+        Program isolated(PO_NEW_STYLE);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setIsolationDomain("tenant-1");
+        isolated.setSandboxManager(sm);
+        isolated.importFunction("lent_get");
+        isolated.parse(TenantSource, "isolated");
+        Channel ch1(-1);
+        lend(ch1);
+        assertAccepted(ch1, "control");
+        assertEq(Refused, isolated.callFunction("call", "close"));
+        assertFalse(ch1.isClosed(), "the channel is still open");
+        assertEq(Refused, isolated.callFunction("call", "send", "data"));
+        assertEq(0, ch1.size());
+        ch1.close();
+        assertTrue(ch1.isClosed(), "the host closes it");
+    }
+
+    #! a sandboxed send that waits does not delay the registration, and is checked when it can store its value
+    channelWaitTest() {
+        needDebug();
+        foreach hash<auto> i in ({"code": Refused, "object": Refused, "data": "OK", "registered": "OK"}.pairIterator()) {
+            Channel ch(1);
+            lend(ch);
+            ch.send("host");
+            Queue<string> result = startTenant(ch, i.key);
+            assertAccepted(ch, i.key);
+            assertEq("host", ch.recv(HangGuard));
+            assertEq(i.value, result.get(HangGuard), i.key);
+            assertEq(i.value == "OK" ? 1 : 0, ch.size(), i.key);
+        }
+        # an unbuffered channel hands every value over in its slot, also to a receiver that waits: a sender that waits
+        # for the slot is checked when it gets it
+        foreach hash<auto> i in ({"code": Refused, "data": "OK"}.pairIterator()) {
+            Channel ch(0);
+            lend(ch);
+            Queue<string> first = start(string sub () { ch.send("host"); return "OK"; });
+            Queue<string> result = startTenant(ch, i.key);
+            assertAccepted(ch, i.key);
+            assertEq("host", ch.recv(HangGuard));
+            assertEq("OK", first.get(HangGuard));
+            if (i.value == "OK") {
+                assertEq({"a": (1, "x")}, ch.recv(HangGuard));
+            }
+            assertEq(i.value, result.get(HangGuard), i.key);
+            assertEq(0, ch.size());
+        }
+        # the room that a refused sender was woken for goes to the next one
+        Channel ch(1);
+        lend(ch);
+        ch.send("host");
+        Queue<string> result = startTenant(ch, "code");
+        Queue<string> host = start(string sub () { ch.send("next"); return "OK"; });
+        assertAccepted(ch, "two senders");
+        assertEq("host", ch.recv(HangGuard));
+        assertEq(Refused, result.get(HangGuard));
+        assertEq("OK", host.get(HangGuard));
+        assertEq("next", ch.recv(HangGuard));
+        # a value in the slot before the registration was stored in a channel that was not registered
+        Channel ch0(0);
+        lend(ch0);
+        result = startTenant(ch0, "code");
+        assertEq(1, ch0.size());
+        assertRefused(ch0, "the registration reads the slot");
+        assertTrue(ch0.recv(HangGuard).callp());
+        assertEq("OK", result.get(HangGuard));
+    }
+
+    channelTimeoutTest() {
+        needDebug();
+        # a machine that is too slow to register the channel before the timeout gets a longer one
+        Channel ch;
+        bool registered_in_wait = False;
+        for (int limit = 500; !registered_in_wait && limit < 60000; limit *= 4) {
+            ch = new Channel(1);
+            lend(ch);
+            ch.send("host");
+            channels += ch;
+            Queue<int> tids();
+            Queue<string> result();
+            background sub () {
+                tids.push(gettid());
+                result.push(tenant.callFunction("send", "data", limit));
+            }();
+            bool waits = call_function("dbg_wait_for_cancellable_wait", tids.get(HangGuard), limit);
+            assertAccepted(ch, "control");
+            registered_in_wait = waits && result.empty();
+            assertEq("CHANNEL-TIMEOUT", result.get(HangGuard), sprintf("a timeout of %d ms", limit));
+        }
+        assertTrue(registered_in_wait, "registered during the wait");
+        assertEq("CHANNEL-TIMEOUT", tenant.callFunction("send", "data", 10ms), "registered before the call");
+        assertEq(1, ch.size());
+    }
+
+    channelEndTest() {
+        needDebug();
+        Channel ch(1);
+        lend(ch);
+        ch.send("host");
+        Queue<string> result = startTenant(ch, "data");
+        assertAccepted(ch, "control");
+        ch.close();
+        assertEq("CHANNEL-CLOSED", result.get(HangGuard));
+
+        Channel ch1(1);
+        lend(ch1);
+        ch1.send("host");
+        result = startTenant(ch1, "data");
+        assertAccepted(ch1, "control");
+        *string err;
+        try {
+            delete ch1;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("CHANNEL-ERROR", err, "the deletion reports the waiting call");
+        assertRegex("^CHANNEL-", result.get(HangGuard));
+    }
+
+    selectTest() {
+        Channel ch(1);
+        lend(ch);
+        assertEq("OK", tenant.callFunction("select", "code", 1s), "not registered");
+        assertTrue(exists ch.recv(HangGuard));
+        assertAccepted(ch, "control");
+        assertEq(Refused, tenant.callFunction("select", "code", 1s));
+        assertEq(Refused, tenant.callFunction("select", "object", 1s));
+        assertEq(0, ch.size(), "nothing was stored");
+        assertEq("OK", tenant.callFunction("select", "data", 1s));
+        assertEq({"a": (1, "x")}, ch.recv(HangGuard));
+        code c = tenant.callFunction("tenant_closure");
+        assertEq(0, channel_select(({"channel": ch, "op": "send", "value": c},), 1s).index, "the host");
+        assertEq(c, ch.recv(HangGuard));
+        # a full channel: the refusal comes before a wait, and the channel works after it
+        ch.send("host");
+        assertEq(Refused, tenant.callFunction("select", "code", 0));
+        assertEq("NOTHING", tenant.callFunction("select", "data", 10ms));
+        assertEq("host", ch.recv(HangGuard));
+        ch.send(1);
+        assertEq(1, ch.recv(HangGuard));
+    }
+
+    selectWaitTest() {
+        needDebug();
+        foreach hash<auto> i in ({"code": Refused, "data": "OK"}.pairIterator()) {
+            Channel ch(1);
+            lend(ch);
+            ch.send("host");
+            Queue<string> result = start(string sub () { return tenant.callFunction("select", i.key, 0); });
+            assertAccepted(ch, i.key);
+            assertEq("host", ch.recv(HangGuard));
+            assertEq(i.value, result.get(HangGuard), i.key);
+            assertEq(i.value == "OK" ? 1 : 0, ch.size(), i.key);
+            # no waiter of the call is left in the channel
+            map ch.recv(HangGuard), xrange(ch.size());
+            ch.send(1);
+            assertEq(1, ch.recv(HangGuard));
+        }
+    }
+
+    #! the value of a cancelled sender leaves the slot: a select that waits for the slot goes on, and is checked then
+    selectTakeBackTest() {
+        needDebug();
+        Channel ch();
+        lend(ch);
+        channels += ch;
+        Queue<int> tids();
+        Queue<string> sender();
+        background sub () {
+            tids.push(gettid());
+            try {
+                ch.send("host");
+                sender.push("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                sender.push(ex.err);
+            }
+        }();
+        int tid = tids.get(HangGuard);
+        assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, 60000), "the sender waits for a receiver");
+        Queue<string> result = start(string sub () { return tenant.callFunction("select", "code", 0); });
+        assertAccepted(ch, "registered while both wait");
+        cancel_thread(tid);
+        assertEq("THREAD-CANCELLED", sender.get(HangGuard));
+        assertEq(Refused, result.get(HangGuard), "the select is told that the slot is free");
+    }
+
+    #! whatever the order is, a registered channel never holds the code of the sandbox
+    channelRaceTest() {
+        int both = 0;
+        int neither = 0;
+        for (int i = 0; i < RaceRounds; ++i) {
+            Channel ch(-1);
+            lend(ch);
+            Counter ready(2);
+            Queue<string> result();
+            string method = i % 2 ? "send" : "trySend";
+            background sub () {
+                ready.dec();
+                ready.waitForZero(HangGuard);
+                result.push(tenant.callFunction("call", method, "code"));
+            }();
+            ready.dec();
+            ready.waitForZero(HangGuard);
+            bool registered = !exists register(ch);
+            bool stored = result.get(HangGuard) == "OK";
+            if (stored && registered) {
+                ++both;
+            } else if (!stored && !registered) {
+                ++neither;
+            }
+        }
+        assertEq(0, both, "no registered channel has the value");
+        assertEq(0, neither, "one of the two succeeds");
+    }
+
+    #! a lazy value that the host publishes, and its registration
+    lazyTest() {
+        SocketPair p();
+        on_exit p.close();
+        foreach hash<auto> i in ({
+            "Channel": {"make": object sub () { return new Channel(-1); }, "method": "send"},
+            "WebSocket": {
+                "make": object sub () { return new HttpWebSocketPollOperationBase(p.server); },
+                "method": "setFrameCallback",
+            },
+            "HTTP/2": {
+                "make": object sub () { return h2Operation(p); },
+            },
+        }.pairIterator()) {
+            object o = i.value.make();
+            LazySharedValue v(capture(o), True);
+            assertEq(o, v.get(), i.key);
+            assertAccepted(v, i.key + ": a lazy value with the object");
+            assertTrue(SandboxManager::isRegisteredObject(o), i.key);
+            if (i.value.method) {
+                lend(o);
+                assertEq(Refused, tenant.callFunction("call", i.value.method, "code"), i.key);
+            }
+        }
+        Channel ch(-1);
+        ch.send(tenant.callFunction("tenant_closure"));
+        LazySharedValue v(capture(ch), True);
+        v.get();
+        assertRefused(v, "a lazy value with a channel that holds sandboxed code");
+    }
+
+    #! ----- WebSocket -----
+
+    wsTest() {
+        SocketPair p();
+        on_exit p.close();
+        HttpWebSocketPollOperationBase op(p.server);
+        lend(op);
+        code host = host_callback();
+        lent.registered_code = host;
+        assertEq("OK", tenant.callFunction("call", "setFrameCallback", "code"), "not registered");
+        assertRefused(op, "the callback of the sandbox was stored");
+        assertEq("OK", tenant.callFunction("call", "setFrameCallback"), "not registered: a removal");
+        op.setFrameCallback(host);
+        assertAccepted(op, "control");
+        assertEq(Refused, tenant.callFunction("call", "setFrameCallback", "code"));
+        assertAccepted(op, "the callback was not stored");
+        assertEq(Refused, tenant.callFunction("call", "setFrameCallback"), "a removal");
+        # the host
+        op.setFrameCallback();
+        op.setFrameCallback(host_callback());
+        assertAccepted(op, "the callback of the host");
+        assertThrows(Refused, \op.setFrameCallback(), tenant.callFunction("tenant_closure"));
+        assertAccepted(op, "the callback of the sandbox was not stored for the host");
+    }
+
+    #! a destructor that runs when the callback is replaced can register the operation: the store holds nothing then
+    wsReleaseTest() {
+        SocketPair p();
+        on_exit p.close();
+        HttpWebSocketPollOperationBase op(p.server);
+        Queue<auto> done();
+        {
+            DestructorHook hook(sub () { done.push(register(op) ?? "accepted"); });
+            op.setFrameCallback(callbackWith(hook));
+        }
+        assertTrue(done.empty(), "the operation holds the callback");
+        op.setFrameCallback(host_callback());
+        assertEq("accepted", done.get(HangGuard));
+    }
+
+    #! ----- HTTP/2 -----
+
+    h2SessionQueueTest() {
+        SocketPair p();
+        on_exit p.close();
+        Http2PollOperationBase op = h2Operation(p);
+        lend(op);
+        assertEq("OK", tenant.callFunction("call", "registerPersistentSessionQueue", "queue"), "not registered");
+        assertHolds(op, True, "not registered: stored");
+        assertEq("OK", tenant.callFunction("call", "deregisterPersistentSessionQueue"), "not registered");
+        assertHolds(op, False, "not registered: removed");
+
+        assertAccepted(op, "control");
+        assertEq(Refused, tenant.callFunction("call", "registerPersistentSessionQueue", "queue"));
+        assertHolds(op, False, "not stored");
+        assertEq("OK", tenant.callFunction("call", "registerPersistentSessionQueue", "registered_queue"));
+        # the host
+        op.registerPersistentSessionQueue(lent.queue);
+        assertHolds(op, True, "stored for the host");
+        assertEq(Refused, tenant.callFunction("call", "deregisterPersistentSessionQueue"));
+        assertHolds(op, True, "not removed");
+        op.deregisterPersistentSessionQueue();
+        assertHolds(op, False, "removed for the host");
+    }
+
+    h2InjectTest() {
+        foreach string method in ("injectReadOp", "injectSendOp") {
+            SocketPair p();
+            on_exit p.close();
+            # the sockets of the operations lent: a socket has one read operation at a time
+            SocketPair p1();
+            on_exit p1.close();
+            Http2PollOperationBase op = h2Operation(p);
+            lend(op);
+            lent.op = p1.server.startPollRecvData();
+            lent.registered_op = p1.client.startPollRecvData();
+            assertAccepted(lent.registered_op, "control");
+            # the operation reads: a call that passes the check gives the error of the state
+            assertEq("HTTP2-STATE-ERROR", tenant.callFunction("call", method, "op"), method + ": not registered");
+            assertAccepted(op, "control");
+            assertEq(Refused, tenant.callFunction("call", method, "op"), method);
+            assertEq("HTTP2-STATE-ERROR", tenant.callFunction("call", method, "registered_op"), method);
+            assertThrows("HTTP2-STATE-ERROR", sub () { call_object_method(op, method, lent.op); });
+        }
+    }
+
+    h2ClearTest() {
+        SocketPair p();
+        on_exit p.close();
+        Http2PollOperationBase op = h2Operation(p);
+        lend(op);
+        op.registerStreamQueue(1, lent.queue, new EventNotifier());
+        assertEq("OK", tenant.callFunction("call", "clearStreamQueues"), "not registered");
+        assertHolds(op, False, "not registered: removed");
+        # an operation takes no stream queues after they were cleared
+        SocketPair p1();
+        on_exit p1.close();
+        op = h2Operation(p1);
+        lend(op);
+        op.registerStreamQueue(1, lent.queue, new EventNotifier());
+        assertAccepted(op, "control");
+        assertEq(Refused, tenant.callFunction("call", "clearStreamQueues"));
+        assertHolds(op, True, "not removed");
+        op.clearStreamQueues();
+        assertHolds(op, False, "removed for the host");
+    }
+
+    #! the async I/O controller cancels an operation in the sandbox of the code that submitted it
+    h2AbortTest() {
+        SocketPair p();
+        on_exit p.close();
+        Http2PollOperationBase op = h2Operation(p);
+        lend(op);
+        op.registerStreamQueue(1, lent.queue, new EventNotifier());
+        assertAccepted(op, "control");
+        assertEq("OK", tenant.callFunction("call", "abort"));
+        assertEq("closed", op.getState());
+        assertHolds(op, False, "the queues of a closed operation are released");
+    }
+
+    #! a destructor of a value in a queue can use the operation and register it
+    h2ReleaseTest() {
+        foreach string method in ("clearStreamQueues", "deregisterPersistentSessionQueue",
+            "registerPersistentSessionQueue", "abort") {
+            SocketPair p();
+            on_exit p.close();
+            Http2PollOperationBase op = h2Operation(p);
+            Queue<auto> done();
+            {
+                Queue q();
+                q.push(new DestructorHook(sub () {
+                    string state = op.getState();
+                    done.push({"state": state, "err": register(op)});
+                }));
+                if (method =~ /Stream|abort/) {
+                    op.registerStreamQueue(1, q, new EventNotifier());
+                } else {
+                    op.registerPersistentSessionQueue(q);
+                }
+            }
+            assertTrue(done.empty(), method);
+            if (method == "registerPersistentSessionQueue") {
+                op.registerPersistentSessionQueue(new Queue());
+            } else {
+                call_object_method(op, method);
+            }
+            hash<auto> h = done.get(HangGuard);
+            assertNothing(h.err, method + ": the operation can be registered");
+            assertEq(method == "abort" ? "closed" : "reading", h.state, method);
+        }
+    }
+
+    #! the same for the listeners of the class of HttpServerAsyncIo
+    h2ListenerTest() {
+        SocketPair p();
+        on_exit p.close();
+        HttpServerAsyncIo::Http2PollOperation op(p.server);
+        on_exit op.abort();
+        Queue<string> done();
+        code hook = sub () {
+            try {
+                op.deregisterStreamListener(99);
+                done.push("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        };
+        op.registerStreamListener(1, new HookListener(hook));
+        assertTrue(done.empty(), "the operation holds the listener");
+        op.registerStreamListener(1, new HookListener(hook));
+        assertEq("OK", done.get(HangGuard), "replaced");
+        op.deregisterStreamListener(1);
+        assertEq("OK", done.get(HangGuard), "removed");
+    }
+
+    #! callbacks that are replaced or removed are released after the lock, also if the watch fails
+    h2WatchTest() {
+        SocketPair p();
+        on_exit p.close();
+        WatchOperation op(p.server);
+        on_exit op.abort();
+        Queue<string> done();
+        code hook = sub () {
+            try {
+                op.deregisterStreamListener(99);
+                done.push("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        };
+        op.watchResponseSend(1, callbackWith(new DestructorHook(hook)));
+        assertTrue(done.empty(), "the operation holds the callback");
+        op.watchResponseSend(1, callbackWith(new DestructorHook(hook)));
+        assertEq("OK", done.get(HangGuard), "replaced");
+        op.fail = True;
+        # two callbacks are released: the one replaced, and that of the watch that fails
+        assertThrows("HTTP2-ERROR", sub () {
+            op.watchResponseSend(1, callbackWith(new DestructorHook(hook)));
+        });
+        assertEq("OK", done.get(HangGuard), "the watch fails: the first callback");
+        assertEq("OK", done.get(HangGuard), "the watch fails: the second callback");
+        op.onStreamSendResult("1", True);
+        assertTrue(done.empty());
+    }
+
+    h2RefusedTest() {
+        SocketPair p();
+        on_exit p.close();
+        WatchOperation op(p.server);
+        on_exit op.abort();
+        lend(op);
+        HostObject listener();
+        op.registerStreamListener(1, listener);
+        Queue<bool> sent();
+        op.watchResponseSend(1, sub (bool b) { sent.push(b); });
+        assertAccepted(op, "control");
+        assertEq(Refused, tenant.callFunction("call", "registerStreamListener", "object", 1));
+        assertEq(0, lent.object.notified);
+        # its registration can have notified it too
+        int count = listener.notified;
+        op.onStreamData("1");
+        assertEq(count + 1, listener.notified, "the first listener is still notified");
+        # the host stores an object of the sandbox: only the store itself is refused, after the value before it was read
+        assertThrows(Refused, \op.registerStreamListener(), (1, tenant.callFunction("tenant_listener")));
+        op.onStreamData("1");
+        assertEq(count + 2, listener.notified, "the first listener is still notified after the call of the host");
+        assertEq(Refused, tenant.callFunction("call", "watchResponseSend", "result_callback", 1));
+        assertThrows(Refused, \op.watchResponseSend(), (1, tenant.callFunction("value", "result_callback")));
+        op.onStreamSendResult("1", True);
+        assertTrue(sent.get(HangGuard), "the first callback still gets its result");
+    }
+
+    #! ----- HTTP/3 -----
+
+    h3SessionQueueTest() {
+        hash<auto> env = h3Operation();
+        on_exit env.udp.close();
+        Http3ServerPollOperation op = env.op;
+        on_exit op.abort();
+        lend(op);
+        assertEq("OK", tenant.callFunction("call", "registerPersistentSessionQueue", "queue", 1), "not registered");
+        assertHolds(op, True, "not registered: stored");
+        assertEq("OK", tenant.callFunction("call", "deregisterPersistentSessionQueue", NOTHING, 1));
+        assertHolds(op, False, "not registered: removed");
+
+        assertAccepted(op, "control");
+        assertEq(Refused, tenant.callFunction("call", "registerPersistentSessionQueue", "queue", 1));
+        assertHolds(op, False, "not stored");
+        op.registerPersistentSessionQueue(1, lent.queue);
+        assertHolds(op, True, "stored for the host");
+        assertEq(Refused, tenant.callFunction("call", "deregisterPersistentSessionQueue", NOTHING, 1));
+        assertHolds(op, True, "not removed");
+        op.deregisterPersistentSessionQueue(1);
+        assertHolds(op, False, "removed for the host");
+    }
+
+    #! each refused member write ends the call: what comes after it is not stored
+    h3ContextTest() {
+        hash<auto> env = h3Operation();
+        on_exit env.udp.close();
+        Http3ServerPollOperation op = env.op;
+        on_exit op.abort();
+        lend(op);
+        HostObject host = lent.registered;
+        assertEq("OK", tenant.callFunction("set_context", "object", "object", "object"), "not registered");
+        op.setCompletionContext(host, host, host, "host");
+        assertAccepted(op, "control");
+        # one refused value in each position
+        foreach list<auto> l in (
+            ("object", "registered", "registered"),
+            ("registered", "object", "registered"),
+            ("registered", "registered", "object"),
+        ) {
+            assertEq(Refused, call_function_args(\tenant.callFunction(), ("set_context",) + l), sprintf("%y", l));
+            op.onComplete(<SocketPollResultInfo>{});
+            assertEq("accept host", host.results.last(), "nothing after the refused value is stored");
+        }
+        host.results = ();
+        assertEq("OK", tenant.callFunction("set_context", "registered", "registered", "registered"));
+        assertEq(Refused, tenant.callFunction("call", "setConnectionCompletionContext", NOTHING,
+            (lent.object, "uh", "state")));
+        # the connection context was not set: the result goes to the accept handler
+        op.onComplete(<SocketPollResultInfo>{});
+        assertEq(("accept owner",), host.results);
+        assertEq((), lent.object.results, "the refused controller gets no result");
+        assertEq("OK", tenant.callFunction("call", "setConnectionCompletionContext", NOTHING,
+            (host, "uh", "state")));
+        op.onComplete(<SocketPollResultInfo>{});
+        assertEq(("accept owner", "connection uh state"), host.results);
+        # the host
+        HostObject other();
+        op.setCompletionContext(other, other, other, "other");
+        op.onComplete(<SocketPollResultInfo>{});
+        assertEq(("connection uh state",), other.results);
+        assertTrue(SandboxManager::isRegisteredObject(other), "what the host stores is registered with the operation");
+    }
+
+    #! abort() of a sandbox ends the operation without an exception
+    h3AbortTest() {
+        hash<auto> env = h3Operation();
+        on_exit env.udp.close();
+        Http3ServerPollOperation op = env.op;
+        lend(op);
+        op.registerPersistentSessionQueue(1, lent.queue);
+        assertAccepted(op, "control");
+        assertEq("OK", tenant.callFunction("call", "abort"));
+        assertTrue(op.isClosed());
+        op.abort();
+        assertHolds(op, False, "the host's abort removes the queue");
+
+        # an operation that is not registered
+        env = h3Operation();
+        lend(env.op);
+        env.op.registerPersistentSessionQueue(1, lent.queue);
+        assertEq("OK", tenant.callFunction("call", "abort"));
+        assertHolds(env.op, False, "not registered");
+        env.udp.close();
+    }
+
+    #! an operation without a request does not send the response: the stream is released
+    h3StreamTest() {
+        hash<auto> env = h3Operation();
+        on_exit env.udp.close();
+        Http3ServerPollOperation op = env.op;
+        on_exit op.abort();
+        int released = 0;
+        HookStream stream(sub () { ++released; });
+        assertThrows("HTTP3-STATE-ERROR", \op.startSendStreamingResponse(), (200, {}, stream));
+        assertEq(0, released, "the caller still has the stream");
+        remove stream;
+        assertEq(1, released, "the call kept no reference");
+    }
+
+    #! a destructor of a value that is replaced can use the operation: no lock of it is held then
+    h3ReleaseTest() {
+        hash<auto> env = h3Operation();
+        on_exit env.udp.close();
+        Http3ServerPollOperation op = env.op;
+        HttpClientConnectionManager mgr = h3Client();
+        Queue<auto> client = startRequest(mgr, env.udp.getSocketInfo(False).port);
+        on_exit {
+            op.abort();
+            # the client is told, or gives up at its own timeout
+            client.get(HangGuard);
+        }
+        runUntil(op, \op.goalReached());
+        hash<auto> req = op.getOutput();
+        list<int> ids = (req.session_id, req.stream_id);
+        Queue<auto> done();
+        # takes both locks of the operation, and registers it, which walks its values
+        code hook = sub () {
+            hash<auto> info = op.getStreamRegistrationInfo();
+            done.push({"state": op.getState(), "listeners": info.listeners, "err": register(op)});
+        };
+
+        op.watchResponseSend(ids[0], ids[1], callbackWith(new DestructorHook(hook)));
+        assertTrue(done.empty(), "the operation holds the callback");
+        op.watchResponseSend(ids[0], ids[1], sub (bool sent) {});
+        assertEq({"state": "reading", "listeners": 0, "err": NOTHING}, done.get(HangGuard), "a callback");
+
+        op.registerStreamListener(ids[0], ids[1], new HookListener(hook));
+        assertTrue(done.empty(), "the operation holds the listener");
+        op.registerStreamListener(ids[0], ids[1], new HostObject());
+        assertEq({"state": "reading", "listeners": 1, "err": NOTHING}, done.get(HangGuard), "a listener");
+    }
+
+    #! an operation leads to its socket and what the socket holds, in each state
+    h3SocketTest() {
+        foreach bool tenant_value in ((False, True)) {
+            hash<auto> env = h3Operation();
+            on_exit env.udp.close();
+            Http3ServerPollOperation op = env.op;
+            env.udp.setEventQueue(new Queue(), tenant_value ? tenant.callFunction("tenant_closure") : 1);
+            code check = sub (string label) {
+                if (tenant_value) {
+                    assertRefused(op, label);
+                } else {
+                    assertAccepted(op, label);
+                }
+            };
+            check("reading");
+            HttpClientConnectionManager mgr = h3Client();
+            Queue<auto> client = startRequest(mgr, env.udp.getSocketInfo(False).port);
+            on_exit {
+                op.abort();
+                # the client is told, or gives up at its own timeout
+                client.get(HangGuard);
+            }
+            runUntil(op, \op.goalReached());
+            op.startSendResponse(200, {}, "abc");
+            assertEq("sending", op.getState());
+            check("sending");
+        }
+    }
+
+    #! the queues, listeners and callbacks of a stream belong to a session with a client
+    h3LiveTest() {
+        hash<auto> env = h3Operation();
+        on_exit env.udp.close();
+        Http3ServerPollOperation op = env.op;
+        HttpClientConnectionManager mgr = h3Client();
+        Queue<auto> client = startRequest(mgr, env.udp.getSocketInfo(False).port);
+        on_exit {
+            op.abort();
+            # the client is told, or gives up at its own timeout
+            client.get(HangGuard);
+        }
+        runUntil(op, \op.goalReached());
+        hash<auto> req = op.getOutput();
+        list<int> ids = (req.session_id, req.stream_id);
+        assertGt(0, req.session_id);
+
+        # not registered
+        lend(op);
+        assertEq("OK", tenant.callFunction("call", "registerStreamQueue", "queue", ids));
+        assertHolds(op, True, "not registered: the queue");
+        assertEq("OK", tenant.callFunction("call", "registerStreamListener", "object", ids));
+        # returns False, as the stream can still carry data to the client
+        assertEq("False", tenant.callFunction("call", "deregisterStreamListener", NOTHING, ids));
+        op.registerStreamQueue(ids[0], ids[1], new Queue());
+        # registers the operation
+        assertHolds(op, False, "the queue was replaced");
+
+        assertAccepted(op, "a live session");
+        # stream queue
+        assertEq(Refused, tenant.callFunction("call", "registerStreamQueue", "queue", ids));
+        assertHolds(op, False, "the queue was not stored");
+        op.registerStreamQueue(ids[0], ids[1], lent.queue);
+        assertHolds(op, True, "stored for the host");
+        # listener
+        assertEq(Refused, tenant.callFunction("call", "registerStreamListener", "object", ids));
+        HostObject listener();
+        op.registerStreamListener(ids[0], ids[1], listener);
+        assertTrue(SandboxManager::isRegisteredObject(listener), "stored for the host");
+        hash<auto> info = op.getStreamRegistrationInfo();
+        assertEq(1, info.close_notify, "the listener is told when the session closes");
+        assertEq(Refused, tenant.callFunction("call", "deregisterStreamListener", NOTHING, ids));
+        assertEq(info, op.getStreamRegistrationInfo(), "nothing was removed");
+        int count = listener.notified;
+        # callback of the response; the listeners are told when the connection closes
+        Queue<bool> sent();
+        assertEq(Refused, tenant.callFunction("call", "watchResponseSend", "code", ids));
+        assertTrue(op.watchResponseSend(ids[0], ids[1], sub (bool b) { sent.push(b); }));
+        string skey = sprintf("%d:%d", ids[0], ids[1]);
+        assertEq(Refused, tenant.callFunction("call", "onStreamSendResult", NOTHING, (skey, True)));
+        assertTrue(sent.empty(), "the callback was not called");
+        # does not raise an exception; it removes no callback and so calls none
+        assertEq("OK", tenant.callFunction("call", "notifyStreamListenersClosed"));
+        assertTrue(sent.empty(), "the callback was not called");
+        assertEq(count + 1, listener.notified, "the listener is still registered");
+        op.onStreamSendResult(skey, True);
+        assertTrue(sent.get(HangGuard), "the host's call runs the callback");
+        op.deregisterStreamListener(ids[0], ids[1]);
+        op.notifyStreamListenersClosed();
+        assertEq(count + 1, listener.notified, "the host removed the listener");
+        # the body of a response: the state of the operation is judged after the value
+        lent.stream = new BinaryInputStream(<616263>);
+        assertEq(Refused, tenant.callFunction("call", "startSendStreamingResponse", "stream", (200, {})));
+        assertThrows("HTTP3-STATE-ERROR", \op.startSendStreamingResponse(), (200, {}, lent.stream));
+        # the session queue of the host still gets the end of the session
+        Queue session();
+        op.registerPersistentSessionQueue(ids[0], session);
+        assertEq(Refused, tenant.callFunction("call", "deregisterPersistentSessionQueue", NOTHING, ids[0]));
+        mgr.closeAll();
+        runUntil(op, bool sub () { return !session.empty(); });
+        assertEq("close", session.get(HangGuard).type);
+    }
+
+    #! ----- helpers -----
+
+    private needDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+    }
+
+    #! lends the object to the tenant, with values of the host that are registered and that are not
+    private lend(object target) {
+        lent = {
+            "target": target,
+            "object": new HostObject(),
+            "registered": new HostObject(),
+            "queue": new Queue(),
+            "registered_queue": new Queue(),
+            # values of other types are added
+            "types": "auto",
+        };
+        assertNothing(register(lent.registered));
+        assertNothing(register(lent.registered_queue));
+    }
+
+    #! returns NOTHING if host code can register the value, or the error
+    private *string register(auto v) {
+        string k = sprintf("q9746-%d-%d", ++key_seq, getpid());
+        reg_keys{k} = True;
+        try {
+            set_app_registry(k, capture(v));
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        set_app_registry(k, NOTHING);
+    }
+
+    private assertAccepted(auto v, string label) {
+        assertNothing(register(v), label + ": registered");
+    }
+
+    private assertRefused(auto v, string label) {
+        *string err = register(v);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", err, label);
+        assertFalse(err =~ /cannot be (walked|checked)/, label + ": refused for the value: " + err);
+    }
+
+    #! checks if the operation holds the queue lent: a registration then finds the sandbox's code in the queue
+    private assertHolds(object op, bool holds, string label) {
+        lent.queue.push(tenant.callFunction("tenant_closure"));
+        on_exit lent.queue.clear();
+        if (holds) {
+            assertRefused(op, label);
+        } else {
+            assertAccepted(op, label);
+        }
+    }
+
+    #! returns a frame callback that holds the object
+    private static code callbackWith(object o) {
+        return sub (auto frame) { o.getClassName(); };
+    }
+
+    #! starts a call in a thread of its own, and returns its result queue when the call waits
+    private Queue<string> start(code c) {
+        Queue<int> tids();
+        Queue<string> result();
+        background sub () {
+            tids.push(gettid());
+            try {
+                result.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        int tid = tids.get(HangGuard);
+        if (lent.target instanceof Channel) {
+            channels += lent.target;
+        }
+        assertTrue(call_function("dbg_wait_for_cancellable_wait", tid, 60000), "the call waits");
+        return result;
+    }
+
+    private Queue<string> startTenant(Channel ch, string kind, timeout limit = 0) {
+        return start(string sub () { return tenant.callFunction("send", kind, limit); });
+    }
+
+    private Http2PollOperationBase h2Operation(SocketPair p) {
+        return new Http2PollOperationBase(p.server, new DelegatingPollOperation(p.server.startPollRecvData()), False);
+    }
+
+    private hash<auto> h3Operation() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        Socket udp();
+        udp.bindINET("127.0.0.1", 0, False, AF_INET, SOCK_DGRAM);
+        udp.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        udp.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        return {"udp": udp, "op": new Http3ServerPollOperation(udp, 1s)};
+    }
+
+    private static HttpClientConnectionManager h3Client() {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": 30s,
+            "connect_timeout": 30s,
+        });
+    }
+
+    #! sends a request on an HTTP/3 connection; returns a queue that gets its result or its error
+    private Queue<auto> startRequest(HttpClientConnectionManager mgr, int port) {
+        Queue<auto> result();
+        background sub () {
+            on_exit mgr.closeAll();
+            try {
+                result.push(mgr.acquireStream(sprintf("https://127.0.0.1:%d", port)).request("GET", "/").status_code);
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        return result;
+    }
+
+    #! runs the operation until the code returns True
+    private runUntil(Http3ServerPollOperation op, code done) {
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(HangGuard);
+        while (!done()) {
+            if (op.isClosed() || op.hasError() || clock_get_monotonic_us() > deadline) {
+                throw "TEST-ERROR", sprintf("the operation ended (state: %s): %y", op.getState(), op.getError());
+            }
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info && !done()) {
+                Socket::poll((info,), 1s);
+            }
+        }
+    }
+}
+
+#! a connected TCP socket pair
+class SocketPair {
+    public {
+        Socket client();
+        Socket server;
+        Socket listener();
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port, HangGuard);
+        *Socket s = listener.accept(HangGuard);
+        if (!s) {
+            throw "TEST-ERROR", "the connection was not accepted";
+        }
+        server = s;
+    }
+
+    close() {
+        client.close();
+        server.close();
+        listener.close();
+    }
+}

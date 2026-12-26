@@ -498,6 +498,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         # the server logs the error; there is no "called" event
         hash<auto> ev = events.get();
         assertEq("error", ev.event, sprintf("%y", ev));
+        assertRegex("POST /buffered is not handled: HTTP-BODY-INCOMPLETE", ev.msg);
     }
 
     private abort(HttpClientIo::HttpClientStreamHandle stream, bool close_connection) {

@@ -118,10 +118,15 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         int retries = 0;
         while (True) {
             try {
-                if (streaming) {
-                    return sock.submitQuicRequestStreaming(method, path, req_headers, suppress_wake: True);
-                }
-                return sock.submitQuicRequest(method, path, req_headers, body, suppress_wake: True);
+                # the I/O thread opens the stream while this thread waits for its ID: a cancelled thread would leave
+                # without it, and nothing could cancel or release the stream.  The wait is one step of the I/O thread,
+                # which a cancelled thread waits for as well (the cancel of the operation).  The cancellation is not
+                # deferred for a restricted caller, whose stream can stay until the connection ends
+                return defer_thread_cancel(int sub () {
+                    return streaming
+                        ? sock.submitQuicRequestStreaming(method, path, req_headers, suppress_wake: True)
+                        : sock.submitQuicRequest(method, path, req_headers, body, suppress_wake: True);
+                });
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "QUIC-ERROR" && ex.desc =~ /STREAM_ID_BLOCKED/
                         && retries < MaxStreamBlockedRetries) {
@@ -162,7 +167,7 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
                         || ex.err == "HTTP3-PEER-UNRESPONSIVE"
                         || ex.err == "HTTP3-STATELESS-RESET"
                         || ex.err == "HTTP3-LOCAL-CLOSE" || ex.err == "HTTP3-PEER-CLOSE") {
-                    self.setSubmitError(ex.err, ex.desc);
+                    self.setSubmitError(ex.err, ex.desc, ex.arg.typeCode() == NT_HASH ? ex.arg.ssl_alert : NOTHING);
                 }
                 rethrow;
             }
@@ -726,9 +731,10 @@ public class Http3ClientPollOperation inherits Http3ClientPollOperationBase, Htt
         if (sid) {
             Socket sock = Http3ClientPollOperationBase::getSocket();
             try {
+                # also releases the records of the stream's resets (qore#9829); the datagrams that arrived before can be
+                # read until the caller releases the stream
                 sock.cancelQuicStream(sid, stream_id);
             } catch () {}
-            self.releaseStream(stream_id);
         }
 
         log(LoggerLevel::DEBUG, "cancelled request: stream_id=%d", stream_id);

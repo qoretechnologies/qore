@@ -804,6 +804,63 @@ static bool AsyncIoController::onIoExecutionPath() [flags=RET_VALUE_ONLY] {
     return SocketSyncPoll::onIoExecutionPath();
 }
 
+//! Returns @ref True "True" if the calling thread runs the continuePoll() of a poll operation for the global singleton, or is an I/O thread of it
+/** As @ref onIoExecutionPath(), but limited to the global singleton, the controller that the static methods of this
+    class use: it is @ref False "False" in a poll operation of another async I/O controller, where a wait for an
+    operation submitted with @ref submit() can end.  Code that waits for such an operation checks with this method that
+    the wait can end:
+    @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "AsyncSocketIoController::waitForNotifier()" raises
+    an exception when it is @ref True "True".
+
+    @par Example:
+    @code{.py}
+if (AsyncIoController::onGlobalIoExecutionPath()) {
+    throw "NOT-READY", "the operation continues in its next step";
+}
+    @endcode
+
+    @return @ref True "True" if the calling thread runs a poll operation's continuePoll() for the global singleton or
+    is an I/O thread of it, @ref False "False" if not
+
+    @see @ref onIoExecutionPath()
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::onGlobalIoExecutionPath() {
+    // the global singleton is not created for the check: a thread on a controller's path has a controller already
+    if (!SocketSyncPoll::onIoExecutionPath()) {
+        return false;
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl(qore_get_async_io_controller_if_exists(), xsink);
+    return ctrl && ctrl->onOwnIoExecutionPath();
+}
+
+//! Returns @ref True "True" if the global singleton discards the callbacks of the calling code's @ref Qore::Program "Program", as the Program is being deleted
+/** When a @ref Qore::Program "Program" is deleted (the Program of a module at the end of the process, for example), its
+    poll operations are canceled and released one after the other, and no callback of them runs, such as
+    @ref Qore::AbstractPollOperation::onComplete() "AbstractPollOperation::onComplete()".  A destructor that runs then,
+    and that normally waits for work that a callback of its own operations does, must not wait for it: it checks with
+    this method.
+
+    @par Example:
+    @code{.py}
+destructor() {
+    if (!AsyncIoController::callbacksDiscarded()) {
+        steps.waitForZero();
+    }
+}
+    @endcode
+
+    @return @ref True "True" while the operations of the calling code's Program are canceled for its deletion,
+    @ref False "False" if not
+
+    @since %Qore 3.0
+*/
+static bool AsyncIoController::callbacksDiscarded() [flags=RET_VALUE_ONLY] {
+    ReferenceHolder<AsyncIoControllerPriv> ctrl(qore_get_async_io_controller_if_exists(), xsink);
+    return ctrl && ctrl->isCancelingProgram(getProgram());
+}
+
 //! Calls code during which the flushes of the callbacks of the global singleton made by one thread do not wait for the callback that the calling thread runs
 /** For code that runs in a callback and must wait for work of another thread that flushes the callbacks, for example
     the destructor of an object whose stop runs in another thread: the stop's @ref flushCallbacks() would wait for the

@@ -1261,6 +1261,8 @@ public class NamedArgumentsTest inherits QUnit::Test {
             "s.startPollConnectSsl(target: \"example.com:443\"); "
             "s.startPollSend(data: text); s.startPollSend(data: bin); "
             "s.startPollRecvString(size: 1); s.startPollRecvBinary(size: 1); "
+            "s.startPollRecvAvailableBinary(max_size: 1); "
+            "s.startPollReadQuicStreamData(session_id: 1, stream_id: 0); "
             "s.startPollReadHttpBody(content_length: 0, chunked: False, connection_close: False); "
             "s.startPollRecvUntilBytesString(pattern: \"\\r\\n\"); "
             "s.startPollRecvUntilBytesBinary(pattern: \"\\r\\n\"); "
@@ -1545,7 +1547,7 @@ public class NamedArgumentsTest inherits QUnit::Test {
             "h3.registerStreamWithQueue(stream_id: 1, queue: queue, notifier: notifier); "
             "h3.cancelStream(stream_id: 1); "
             "h3.waitStreamCapacity(timeout_ms: 10); "
-            "h3.setSubmitError(error_code: \"HTTP3-ERROR\", description: \"failure\"); "
+            "h3.setSubmitError(error_code: \"HTTP3-ERROR\", description: \"failure\", ssl_alert: 116); "
             "h3.registerStreamNotify(stream_id: 1); "
             "h3.installFrameState(stream_id: 1, message_queue: queue); "
             "h3.installSseState(stream_id: 1, queue: queue, notifier: notifier, initial_body: NOTHING); }",

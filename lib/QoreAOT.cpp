@@ -3248,8 +3248,7 @@ static int tryLowerFunction(UserVariantBase* uvb, const char* name, QoreProgram*
     // Set source identity before QoreIRBuilder lowers statements; direct-call
     // self-recursion detection requires exact variant identity because
     // overloads share the same QoreFunction family.
-    ir_func->source_qf = source_qf;
-    ir_func->source_variant = uvb->getAbstractFunctionVariant();
+    ir_func->setSource(source_qf, uvb->getAbstractFunctionVariant());
     const bool private_locals = !(uvb->getParseOptions(pgm->getParseOptions()) & PO_ALLOW_DEBUGGER);
     if (private_locals) {
         ir_func->aot_private_root_scope = statements->getLVList();
@@ -6754,6 +6753,7 @@ bool qore_jit_split_function(QoreIRFunction& fn, std::string& why) {
         helper.display_name = fn.getDisplayName();
         helper.source_qf = fn.source_qf;
         helper.source_variant = fn.source_variant;
+        helper.source_class_ctx = fn.source_class_ctx;
         helper.source_statement_block = fn.source_statement_block;
         helper.source_dpgm_addr = fn.source_dpgm_addr;
         helper.pgm = fn.pgm;
@@ -6836,6 +6836,7 @@ static int tryLowerInitExpression(const QoreValue& init_expr, const char* name,
 
     // Create return with the expression result
     builder.createReturn(result);
+    assert(!qore_ir_function_may_deopt(*ir_func));
 
     if (!QoreIRVerifier::verify(*ir_func, error)) {
         if (QORE_ENV_IS_SET("QORE_AOT_DUMP_IR")) {
@@ -42042,6 +42043,8 @@ void extractAOTSlotIdentities(const QoreIRFunction& func, const AOTSlotMap& slot
         lvid.binary_mut_op = static_cast<uint8_t>(pi->binary_mut_op);
         lvid.ternary_op = pi->getTernaryByte();
         lvid.ref_rv = pi->ref_rv ? 1 : 0;
+        // the defining write of a read-only local (a typed local const) must be allowed at runtime (qore#9952)
+        lvid.initial_assignment = pi->initial_assignment ? 1 : 0;
         // Extract pattern info for RegexSubst / Transliterate binary_mut ops —
         // without this, the AOT-reconstructed instruction has an empty pattern_expr
         // and the runtime regex substitute / transliterate is a no-op.

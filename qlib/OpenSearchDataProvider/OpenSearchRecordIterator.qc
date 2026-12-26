@@ -66,7 +66,7 @@ public class OpenSearchRecordIterator inherits DataProvider::AbstractDataProvide
         self.index = index;
         self.record_type = record_type;
 
-        string uri = sprintf("%s/_search", name);
+        string uri = sprintf("%s/_search", OpenSearchIndexTableDataProvider::getIndexPath(name));
 
         if (search_options) {
             uri = OpenSearchIndexTableDataProvider::getQueryOptions(uri, search_options,

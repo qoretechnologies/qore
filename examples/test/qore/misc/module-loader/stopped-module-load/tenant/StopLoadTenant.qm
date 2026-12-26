@@ -1,0 +1,27 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# fixture of stopped-module-load.qtest: a module that sandboxed code chooses
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module StopLoadTenant {
+    version = "1.0";
+    desc = "a module that sandboxed code chooses";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,THREAD_CLASS";
+    init = sub () {
+        # more than the memory limit of one case; the time limit of the other one ends the loop
+        string s = strmul("x", 20000000);
+        int i = s.size();
+        while (True) {
+            ++i;
+        }
+    };
+}
+
+public namespace StopLoadTenant {
+    public const Loaded = True;
+}

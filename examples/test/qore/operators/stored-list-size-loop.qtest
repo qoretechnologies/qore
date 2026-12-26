@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT code generation of the loops over a list
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class StoredListSizeLoopTest
+
+#! Loops over a local list up to a size read before the loop give the AST interpreter's result in every mode
+/** Each function of stored-list-size-loop/rows.q reads the elements of a local list of ints, floats, bools or strings
+    in a for or while loop, up to a size that it read before the loop (in a variable, as the start of an index that
+    counts down, or before an outer loop, also one that an inner loop in a nested block takes over), up to the size
+    that the loop's condition reads, or with a step of two;
+    each runs once without and once with code before the loop that changes the list (shift, pop, splice, extract,
+    remove, a new value, elements added).  stored-list-size-loop/toplevel.q reads a top-level list in loops of
+    top-level code and of functions up to the size that the loop's condition reads, without and with an object
+    released in the loop or in an outer loop whose destructor changes the list.
+
+    The first case checks the compiled form: only the loops whose condition reads the size, with a step of one, read
+    the elements without an index check; and the results without a change, in each execution mode, with tiered
+    execution at the IR tier and promoted to native code, and of qcc-compiled executables (-O0, -O3), against known
+    values; the loops over the top-level list read the elements with an index check, the same loop in a function
+    without.  The second case, which runs only if the first one passed, checks the results with the change against
+    those of the AST interpreter in the same modes, and that the top-level rows with the change run to the end.
+*/
+class StoredListSizeLoopTest inherits QUnit::Test {
+    public {
+        const ExecModes = ("ir", "jit", "tiered");
+        const Passes = 4;
+        #! the results of a loop over the whole list once
+        const Whole = {"int": "21", "float": "24.0", "bool": "14", "string": "\"abbcccddddeeeeeffffff\""};
+        #! the results of the functions for an unchanged list, by kind of loop and element type
+        const Unchanged = {
+            "for_bound": Whole,
+            "while_bound": Whole,
+            "for_down": Whole + {"string": "\"ffffffeeeeeddddcccbba\""},
+            "while_down": Whole + {"string": "\"ffffffeeeeeddddcccbba\""},
+            "outer_bound": {"int": "42", "float": "48.0", "bool": "28",
+                "string": "\"abbcccddddeeeeeffffffabbcccddddeeeeeffffff\""},
+            "for_size": Whole,
+            "while_size": Whole,
+            "nested_size": Whole,
+            "nested_own": Whole,
+            "step_size": {"int": "9", "float": "10.5", "bool": "4", "string": "\"accceeeee\""},
+        };
+        #! the number of functions in the program
+        const Functions = 316;
+        #! the results of the loops of top-level code without a change, by row
+        const TopLevelUnchanged = {
+            "in_loop_1": "21 reads=6", "in_loop_2": "21 reads=6", "in_loop_3": "21 reads=6",
+            "outer_loop_1": "42 reads=12", "outer_loop_2": "42 reads=12", "outer_loop_3": "42 reads=12",
+            "in_function_loop_1": "21 reads=6", "in_function_loop_2": "21 reads=6", "in_function_loop_3": "21 reads=6",
+            "outer_function_loop_1": "42 reads=12", "outer_function_loop_2": "42 reads=12",
+            "outer_function_loop_3": "42 reads=12",
+            "in_function": "21",
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string env;
+        TmpDir tmp("qore-stored-list-size-loop-");
+        string file;
+        string toplevel_file;
+        #! True if the first case passed
+        bool first_passed = False;
+    }
+
+    constructor() : QUnit::Test("StoredListSizeLoop", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("QORE_JIT_SYNC_COMPILE=1 QORE_JIT_THRESHOLD=1 QORE_IR_THRESHOLD=1 LD_LIBRARY_PATH=%s "
+            "DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        file = writeProgram();
+        toplevel_file = tmp.path + DirSep + "toplevel.q";
+        File f();
+        f.open2(toplevel_file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(programHeader() + ReadOnlyFile::readTextFile(get_script_dir() + DirSep + "stored-list-size-loop"
+            + DirSep + "toplevel.q"));
+        f.close();
+
+        addTestCase("compiled form and unchanged lists", \testUnchanged());
+        addTestCase("lists changed before the loop", \testChanged());
+        set_return_value(main());
+    }
+
+    #! writes the program: it runs the rows several times, so that the functions also run in the tiers that they are
+    #! promoted to, and prints the output of the last run; with the argument "changed" the rows change their lists
+    private string writeProgram() {
+        string path = tmp.path + DirSep + "rows.q";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(programHeader()
+            + ReadOnlyFile::readTextFile(get_script_dir() + DirSep + "stored-list-size-loop" + DirSep + "rows.q")
+            + sprintf("\nbool changed = ARGV[0] == \"changed\";\nfor (int i = 0; i < %d; ++i) {\n"
+                "    list<string> out = rows(changed);\n    if (i == %d) {\n"
+                "        printf(\"%%s\\n\", out.join(\"\\n\"));\n    }\n}\n", Passes, Passes - 1));
+        f.close();
+        return path;
+    }
+
+    #! returns the first lines of the program
+    private string programHeader() {
+        return "%modern\n";
+    }
+
+    testUnchanged() {
+        bool ok = checkForms();
+        ok = checkTopLevelForms() && ok;
+        # the results without a change: the AST interpreter's and every other mode's are the known values
+        foreach list<string> run in (runs(file, "unchanged")) {
+            ok = checkUnchanged(run[0], run[1]) && ok;
+        }
+        foreach list<string> run in (runs(toplevel_file, "unchanged")) {
+            ok = checkTopLevelUnchanged(run[0], run[1]) && ok;
+        }
+        first_passed = ok;
+    }
+
+    testChanged() {
+        if (!first_passed) {
+            testSkip("not run: the compiled form or the results without a change are wrong");
+        }
+        list<list<string>> results = runs(file, "changed");
+        string expected = results[0][1];
+        assertEq(Functions, (select expected.split("\n"), $1.val()).size(), "ast: lines");
+        foreach list<string> run in (results[1..]) {
+            assertEq(expected, run[1], run[0]);
+        }
+        # the top-level rows with the change: each mode runs them to the end (exit status in runs()), and each loop
+        # reads no more elements than the list had when it started (6 in each round); the values are not compared,
+        # as the value may be the one before the change
+        foreach list<string> run in (runs(toplevel_file, "changed")) {
+            list<string> lines = (select run[1].split("\n"), $1.val());
+            assertEq(TopLevelUnchanged.size(), lines.size(), "top level, " + run[0] + ": lines");
+            foreach string line in (lines) {
+                *list<*string> m = (line =~ x/^(in|outer)_(?:function_)?loop_[0-9]\.changed=-?[0-9]+ reads=([0-9]+)$/);
+                if (!m) {
+                    assertRegex("^in_function=21$", line, "top level, " + run[0]);
+                    continue;
+                }
+                int max = m[0] == "in" ? 6 : 12;
+                assertTrue(m[1].toInt() <= max, sprintf("top level, %s: %s: at most %d reads", run[0], line, max));
+            }
+        }
+    }
+
+    #! returns the label and the output of each run of the program, the AST interpreter's first
+    private list<list<string>> runs(string file, string arg) {
+        list<list<string>> rv = ();
+        list<list<string>> cmds = (("ast", sprintf("%s %s --exec-mode=ast %s %s", env, qore_bin, file, arg)),);
+        cmds += map ($1, sprintf("%s %s --exec-mode=%s %s %s", env, qore_bin, $1, file, arg)), ExecModes;
+        push cmds, ("tiered, IR tier", sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 "
+            "--jit-jit-threshold=1000000 %s %s", env, qore_bin, file, arg));
+        push cmds, ("tiered, promoted", sprintf("%s %s --exec-mode=tiered --jit-ir-threshold=1 --jit-jit-threshold=1 "
+            "%s %s", env, qore_bin, file, arg));
+        foreach list<string> cmd in (cmds) {
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(cmd[1]);
+            assertEq(0, res.rc, sprintf("%s, %s: exit status (output: %y)", arg, cmd[0], res.out));
+            push rv, (cmd[0], res.stdout);
+        }
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in (("-O0", "-O3")) {
+            string exe = file + opt;
+            if (!is_file(exe)) {
+                string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, opt, exe,
+                    file));
+                assertTrue(is_file(exe), sprintf("qcc %s compiled the executable: %s", opt, out));
+            }
+            hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("%s %s %s",
+                exeEnv(exe), exe, arg));
+            assertEq(0, res.rc, sprintf("%s, qcc %s: exit status (output: %y)", arg, opt, res.out));
+            push rv, ("qcc " + opt, res.stdout);
+        }
+        return rv;
+    }
+
+    #! returns the environment of a run of an executable that qcc built
+    private string exeEnv(string exe) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+    }
+
+    #! only the loops whose condition reads the size, with a step of one, read the elements without an index check
+    private bool checkForms() {
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("QORE_IR_OPT_STATS=1 %s %s "
+            "--exec-mode=jit %s unchanged", env, qore_bin, file));
+        bool ok = res.rc == 0;
+        assertEq(0, res.rc, "jit exit status");
+        hash<string, int> bounded = {};
+        foreach string line in (res.stderr.split("\n")) {
+            *list<*string> m = (line =~ x/^IR-OPT: ([a-z_]+): .* bounded-list=([0-9]+) /);
+            if (m) {
+                # a function may be compiled more than once: the last form counts
+                bounded{m[0]} = m[1].toInt();
+            }
+        }
+        foreach string type in (("int", "float", "bool", "string")) {
+            foreach string change in (("none", "shift", "clear", "grow")) {
+                # control: the size read in the condition keeps the reads without a check (not for a list assigned
+                # twice, as by the clear change)
+                list<string> own_size = change == "clear" ? () : ("for_size", "while_size", "nested_own");
+                # the outer loop of nested_size changes the list with shift, so that no size is read before it: the
+                # inner loop reads the size where it starts, after the change (#9879)
+                if (change == "shift") {
+                    own_size += "nested_size";
+                }
+                foreach string kind in (own_size) {
+                    string name = sprintf("%s_%s_%s", kind, type, change);
+                    ok = (bounded{name} ?? 0) > 0 && ok;
+                    assertGt(0, bounded{name} ?? 0, name + ": reads without a check (control)");
+                }
+                foreach string kind in (("for_bound", "while_bound", "for_down", "while_down", "outer_bound",
+                        "step_size", "nested_size")) {
+                    # the inner loop of nested_size takes the size of an outer loop that does not change the list (see
+                    # above for shift); it has no row with a list that grows
+                    if (kind == "nested_size" && change =~ /^(shift|grow)$/) {
+                        continue;
+                    }
+                    string name = sprintf("%s_%s_%s", kind, type, change);
+                    ok = bounded{name} === 0 && ok;
+                    assertEq(0, bounded{name}, name + ": every read checks its index");
+                }
+            }
+        }
+        return ok;
+    }
+
+    #! the loops over the top-level list read with an index check, the same loop in a function without
+    private bool checkTopLevelForms() {
+        hash<ExecModeHarness::ModeRunResult> res = ExecModeHarness::run_command(sprintf("QORE_IR_OPT_STATS=1 %s %s "
+            "--exec-mode=jit %s unchanged", env, qore_bin, toplevel_file));
+        bool ok = res.rc == 0;
+        assertEq(0, res.rc, "top level, jit exit status");
+        hash<string, int> bounded = {};
+        foreach string line in (res.stderr.split("\n")) {
+            *list<*string> m = (line =~ x/^IR-OPT: ([^ ]+): .* bounded-list=([0-9]+) /);
+            if (m) {
+                bounded{m[0]} = m[1].toInt();
+            }
+        }
+        ok = (bounded.size_in_function ?? 0) > 0 && ok;
+        assertGt(0, bounded.size_in_function ?? 0, "a loop over a list of the function's own: reads without a check "
+            "(control)");
+        # the loops of functions over the top-level list are compiled, and read with an index check (as does
+        # everything else, top-level code included when it is compiled)
+        foreach string f in (("in_function_loop", "outer_function_loop")) {
+            ok = exists bounded{f} && ok;
+            assertTrue(exists bounded{f}, f + ": compiled");
+        }
+        foreach hash<auto> i in ((bounded - "size_in_function").pairIterator()) {
+            ok = i.value == 0 && ok;
+            assertEq(0, i.value, i.key + ": every read of a top-level list checks its index");
+        }
+        return ok;
+    }
+
+    #! checks the results of the loops of top-level code without a change
+    private bool checkTopLevelUnchanged(string label, string out) {
+        hash<string, string> got = map {$1[0]: $1[1]}, (map ($1 =~ x/^([^=]+)=(.*)$/), (select out.split("\n"),
+            $1.val()));
+        hash<string, string> exp = map {$1.key + ($1.key == "in_function" ? "" : ".unchanged"): $1.value},
+            TopLevelUnchanged.pairIterator();
+        assertEq(exp, got, "top level, " + label);
+        return exp == got;
+    }
+
+    #! checks the number of lines and the results of the rows without a change
+    private bool checkUnchanged(string label, string out) {
+        list<string> lines = (select out.split("\n"), $1.val());
+        bool ok = lines.size() == Functions;
+        assertEq(Functions, lines.size(), label + ": lines");
+        foreach string line in (lines) {
+            *list<*string> m = (line =~ x/^([a-z]+_[a-z]+)_(int|float|bool|string)_[a-z]+\.unchanged=(.*)$/);
+            *string exp = m ? Unchanged{m[0]}{m[1]} : NOTHING;
+            ok = (exists exp && exp == m[2]) && ok;
+            assertEq(exp, m ? m[2] : line, sprintf("%s: %s", label, line));
+        }
+        return ok;
+    }
+}

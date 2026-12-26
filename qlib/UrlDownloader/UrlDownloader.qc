@@ -443,7 +443,15 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
         FileLocationHandler::checkCallerLocation(url);
         InputStream is = FileLocationHandler::getBinaryStreamFromLocation(url);
         if (scheme == "file" && path) {
-            res.total = hstat(substitute_env_vars(path)).size;
+            string used = substitute_env_vars(path);
+            try {
+                res.total = hstat(used).size;
+            } catch (hash<ExceptionInfo> ex) {
+                if (*hash<auto> e = get_expanded_path_error(path, used, ex)) {
+                    throw e.err, e.desc, e.arg;
+                }
+                rethrow;
+            }
         }
         if (opts.output == "-") {
             target.setStream(output);

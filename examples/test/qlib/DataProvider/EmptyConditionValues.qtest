@@ -1,0 +1,759 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+%requires SqlUtil
+%requires DbDataProvider
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%exec-class EmptyConditionValuesTest
+
+class SoftRecordProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "type": "SoftRecordProvider",
+            "supports_read": True,
+            "supports_request": True,
+            "supports_update": True,
+            "supports_delete": True,
+            "has_record": True,
+            "supports_search_expressions": False,
+        };
+
+        list<hash<auto>> rows;
+        *hash<string, AbstractDataField> fields;
+    }
+
+    constructor() {
+        fields = {
+            "i": new QoreDataField("i", "softint", AbstractDataProviderTypeMap."softint"),
+            "i_opt": new QoreDataField("i_opt", "opt softint", AbstractDataProviderTypeMap."*softint"),
+            "f": new QoreDataField("f", "softfloat", AbstractDataProviderTypeMap."softfloat"),
+            "n": new QoreDataField("n", "softnumber", AbstractDataProviderTypeMap."softnumber"),
+            "b": new QoreDataField("b", "softbool", new QoreDataType(SoftBoolType)),
+            "d": new QoreDataField("d", "softdate", AbstractDataProviderTypeMap."softdate"),
+            "ids": new QoreDataField("ids", "list of softint", AbstractDataProviderType::get(new Type("list<softint>"))),
+            "ll_str": new QoreDataField("ll_str", "list of list of string",
+                AbstractDataProviderType::get(new Type("list<list<string>>"))),
+            "ll_int": new QoreDataField("ll_int", "list of list of softint",
+                AbstractDataProviderType::get(new Type("list<list<softint>>"))),
+            "u_list_str": new QoreDataField("u_list_str", "list of string or list of softint",
+                new QoreUnionDataType((AbstractDataProviderType::get(new Type("list<string>")),
+                    AbstractDataProviderType::get(new Type("list<softint>"))))),
+            "u_list_num": new QoreDataField("u_list_num", "list of softint or list of softfloat",
+                new QoreUnionDataType((AbstractDataProviderType::get(new Type("list<softint>")),
+                    AbstractDataProviderType::get(new Type("list<softfloat>"))))),
+            "s": new QoreDataField("s", "string", AbstractDataProviderTypeMap."string"),
+            "s_opt": new QoreDataField("s_opt", "opt string", AbstractDataProviderTypeMap."*string"),
+            "ss": new QoreDataField("ss", "softstring", AbstractDataProviderTypeMap."softstring"),
+            "ss_opt": new QoreDataField("ss_opt", "opt softstring", AbstractDataProviderTypeMap."*softstring"),
+            "u_text_num": new QoreDataField("u_text_num", "string or softint",
+                new QoreUnionDataType((AbstractDataProviderTypeMap."string", AbstractDataProviderTypeMap."softint"))),
+            "u_num_only": new QoreDataField("u_num_only", "softint or softfloat",
+                new QoreUnionDataType((AbstractDataProviderTypeMap."softint", AbstractDataProviderTypeMap."softfloat"))),
+            "any_f": new QoreDataField("any_f", "auto", AbstractDataProviderTypeMap."auto"),
+            "label": new QoreDataField("label", "label", AbstractDataProviderTypeMap."string"),
+        };
+        resetRows();
+    }
+
+    resetRows() {
+        rows = (
+            {
+                "i": 0,
+                "i_opt": 0,
+                "f": 0.0,
+                "n": 0n,
+                "b": False,
+                "d": 1970-01-01T00:00:00Z,
+                "ids": (0, 99),
+                "ll_str": (("",),),
+                "ll_int": ((0,),),
+                "u_list_str": ("",),
+                "u_list_num": (0,),
+                "s": "",
+                "s_opt": "",
+                "ss": "",
+                "ss_opt": "",
+                "u_text_num": "",
+                "u_num_only": 0,
+                "any_f": "",
+                "label": "zero",
+            },
+            {
+                "i": 1,
+                "i_opt": NOTHING,
+                "f": 1.5,
+                "n": 2.5n,
+                "b": True,
+                "d": 2026-01-01T00:00:00Z,
+                "ids": (1, 99),
+                "ll_str": (("one",),),
+                "ll_int": ((1,),),
+                "u_list_str": (1,),
+                "u_list_num": (1,),
+                "s": "one",
+                "s_opt": "one",
+                "ss": "one",
+                "ss_opt": "one",
+                "u_text_num": 1,
+                "u_num_only": 1,
+                "any_f": "one",
+                "label": "one",
+            },
+        );
+    }
+
+    string getName() {
+        return "soft_record";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return fields;
+    }
+
+    private bool matchesRow(hash<auto> row, *hash<auto> where_cond) {
+        foreach hash<auto> i in (where_cond.pairIterator()) {
+            if (row{i.key} !== i.value) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        list<hash<auto>> matched = select rows, matchesRow($1, where_cond);
+        return new DefaultRecordIterator(new ListHashIterator(matched), where_cond, search_options, fields);
+    }
+
+    private AbstractDataProviderRecordIterator requestSearchRecordsImpl(auto req, *hash<auto> where_cond,
+            *hash<auto> search_options) {
+        return searchRecordsImpl(where_cond, search_options);
+    }
+
+    private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        int count = updateRecordsImpl(set, where_cond, search_options);
+        return count > 0;
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        int count = 0;
+        for (int idx = 0; idx < rows.size(); ++idx) {
+            if (matchesRow(rows[idx], where_cond)) {
+                rows[idx] += set;
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        list<hash<auto>> kept = ();
+        int count = 0;
+        foreach hash<auto> row in (rows) {
+            if (matchesRow(row, where_cond)) {
+                ++count;
+            } else {
+                push kept, row;
+            }
+        }
+        rows = kept;
+        return count;
+    }
+}
+
+#! a provider that limits every condition to the record with the label "one"
+class NarrowingProvider inherits SoftRecordProvider {
+    public {
+        int calls = 0;
+    }
+
+    *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        ++calls;
+        return AbstractDataProvider::getSearchExpression(where_cond + {"label": "one"}, search_options);
+    }
+}
+
+#! a table provider that limits every condition to the row with the ID 1
+class NarrowingTableProvider inherits DbTableDataProvider {
+    public {
+        int calls = 0;
+    }
+
+    constructor(AbstractTable table) : DbTableDataProvider(table) {
+    }
+
+    *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        ++calls;
+        return DbTableDataProvider::getSearchExpression(where_cond + {"id": 1}, search_options);
+    }
+}
+
+#! a provider with an implementation method for expressions and one for hashes; it does not override getSearchExpression()
+class LoggingProvider inherits SoftRecordProvider {
+    public {
+        list<string> log = ();
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<DataProviderExpression> where_cond,
+            *hash<auto> search_options) {
+        push log, "expression";
+        return SoftRecordProvider::updateRecordsImpl(set, where_cond, search_options);
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        push log, "hash";
+        return SoftRecordProvider::updateRecordsImpl(set, where_cond, search_options);
+    }
+
+    private int deleteRecordsImpl(*hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
+        push log, "expression";
+        return SoftRecordProvider::deleteRecordsImpl(where_cond, search_options);
+    }
+
+    private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        push log, "hash";
+        return SoftRecordProvider::deleteRecordsImpl(where_cond, search_options);
+    }
+}
+
+#! a provider that limits the records in processSearchParameters(), which is also called without a condition
+class ExpressionProvider inherits LoggingProvider {
+    public {
+        *hash<auto> got;
+    }
+
+    *hash<DataProviderExpression> processSearchParameters(*hash<DataProviderExpression> exp,
+            *hash<auto> search_options) {
+        return exp ?? <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_EQ,
+            "args": (<DataProviderFieldReference>{"field": "label"}, "one"),
+        };
+    }
+
+    private int updateRecordsImpl(hash<auto> set, *hash<DataProviderExpression> where_cond,
+            *hash<auto> search_options) {
+        got = where_cond;
+        return 1;
+    }
+
+    private int deleteRecordsImpl(*hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
+        got = where_cond;
+        return 1;
+    }
+}
+
+public class EmptyConditionValuesTest inherits QUnit::Test {
+    constructor() : Test("EmptyConditionValuesTest", "1.0") {
+        addTestCase("soft data types update/delete/list/search", \softDataTypesTest());
+        addTestCase("overridden getSearchExpression()", \overrideTest());
+        addTestCase("updates and deletes without a condition", \noConditionTest());
+        addTestCase("searches without a condition", \noConditionSearchTest());
+        addTestCase("overridden getSearchExpression() with sqlite", \overrideSqliteTest());
+        addTestCase("sqlite in-memory update/delete/list/upsert", \sqliteTest());
+        addTestCase("postgresql update/delete/list/upsert", \pgsqlTest());
+        set_return_value(main());
+    }
+
+    private softDataTypesTest() {
+        SoftRecordProvider dp();
+
+        # Non-text fields: empty and blank strings in UPDATE and DELETE conditions must fail
+        # naming the field and indicating a missing value, without touching any rows
+        foreach string col in ("i", "i_opt", "f", "n", "b", "d", "u_num_only") {
+            foreach string val in ("", "   ", "\t\n") {
+                dp.resetRows();
+                assertThrows("UPDATE-RECORDS-ERROR",
+                    sprintf("FIELD-VALUE-ERROR.*%s.*missing value|missing value.*%s", col, col),
+                    \dp.updateRecords(), ({"label": "mutated"}, {col: val}));
+                assertEq("zero", dp.rows[0].label, sprintf("updateRecords %s=%y left zero row untouched", col, val));
+
+                assertThrows("UPDATE-RECORDS-ERROR",
+                    sprintf("FIELD-VALUE-ERROR.*%s.*missing value|missing value.*%s", col, col),
+                    \dp.updateSingleRecord(), ({"label": "mutated"}, {col: val}));
+                assertEq("zero", dp.rows[0].label,
+                    sprintf("updateSingleRecord %s=%y left zero row untouched", col, val));
+
+                assertThrows("DELETE-RECORDS-ERROR",
+                    sprintf("FIELD-VALUE-ERROR.*%s.*missing value|missing value.*%s", col, col),
+                    \dp.deleteRecords(), ({col: val},));
+                assertEq(2, dp.rows.size(), sprintf("deleteRecords %s=%y left all rows untouched", col, val));
+            }
+        }
+
+        # List values in conditions (both list-typed field and scalar field given a list)
+        foreach string val in ("", "   ") {
+            dp.resetRows();
+            assertThrows("UPDATE-RECORDS-ERROR", "missing value.*\"ids\"|\"ids\".*missing value",
+                \dp.updateRecords(), ({"label": "mutated"}, {"ids": (val, 99)}));
+            assertEq("zero", dp.rows[0].label);
+
+            assertThrows("DELETE-RECORDS-ERROR", "missing value.*\"ids\"|\"ids\".*missing value",
+                \dp.deleteRecords(), ({"ids": (val, 99)},));
+            assertEq(2, dp.rows.size());
+
+            assertThrows("UPDATE-RECORDS-ERROR", "missing value.*\"i\"|\"i\".*missing value",
+                \dp.updateRecords(), ({"label": "mutated"}, {"i": (val, 99)}));
+            assertThrows("DELETE-RECORDS-ERROR", "missing value.*\"i\"|\"i\".*missing value",
+                \dp.deleteRecords(), ({"i": (val, 99)},));
+        }
+
+        # Nested list<list<string>> and union with list<string> allow ""; non-text counterparts refuse ""
+        dp.resetRows();
+        assertEq(1, dp.updateRecords({"label": "hit_ll_str"}, {"ll_str": (("",),)}));
+        assertEq("hit_ll_str", dp.rows[0].label);
+        dp.resetRows();
+        assertEq(1, dp.updateRecords({"label": "hit_u_list_str"}, {"u_list_str": ("",)}));
+        assertEq("hit_u_list_str", dp.rows[0].label);
+        dp.resetRows();
+        assertThrows("UPDATE-RECORDS-ERROR", "missing value.*\"ll_int\"|\"ll_int\".*missing value",
+            \dp.updateRecords(), ({"label": "mutated"}, {"ll_int": (("",),)}));
+        assertEq("zero", dp.rows[0].label);
+        assertThrows("DELETE-RECORDS-ERROR", "missing value.*\"u_list_num\"|\"u_list_num\".*missing value",
+            \dp.deleteRecords(), ({"u_list_num": ("",)},));
+        assertEq(2, dp.rows.size());
+
+        # Positive controls: NOTHING, NULL, and real values still work
+        dp.resetRows();
+        assertEq(1, dp.updateRecords({"label": "hit_zero"}, {"i": 0}));
+        assertEq("hit_zero", dp.rows[0].label);
+        dp.resetRows();
+        assertEq(1, dp.updateRecords({"label": "hit_str0"}, {"i": "0"}));
+        assertEq("hit_str0", dp.rows[0].label);
+        dp.resetRows();
+        assertEq(1, dp.updateRecords({"label": "hit_nothing"}, {"i_opt": NOTHING}));
+        assertEq("hit_nothing", dp.rows[1].label);
+        # NULL in condition and "" in set hash are unchanged
+        dp.resetRows();
+        assertEq(1, dp.updateRecords({"label": "hit_null"}, {"i_opt": NULL}));
+        assertEq("hit_null", dp.rows[1].label);
+        dp.resetRows();
+        assertEq(1, dp.updateRecords({"i": ""}, {"label": "one"}));
+        assertEq(0, dp.rows[1].i);
+
+        # Positive controls: text fields, or-nothing text fields, text|number union, and auto still accept "" and "   "
+        foreach string col in ("s", "s_opt", "ss", "ss_opt", "u_text_num", "any_f") {
+            dp.resetRows();
+            assertEq(1, dp.updateRecords({"label": "hit_" + col}, {col: ""}),
+                sprintf("text-accepting field %y still accepts empty string", col));
+            assertEq(0, dp.updateRecords({"label": "hit_blank"}, {col: "   "}),
+                sprintf("text-accepting field %y still accepts blank string", col));
+        }
+
+        # Positive controls: real 0, False, 0n, epoch date still work
+        dp.resetRows();
+        assertEq(1, dp.updateRecords({"label": "hit_false"}, {"b": False}));
+        assertEq("hit_false", dp.rows[0].label);
+        dp.resetRows();
+        assertEq(1, dp.updateRecords({"label": "hit_0n"}, {"n": 0n}));
+        assertEq("hit_0n", dp.rows[0].label);
+        dp.resetRows();
+        assertEq(1, dp.updateRecords({"label": "hit_epoch"}, {"d": 1970-01-01T00:00:00Z}));
+        assertEq("hit_epoch", dp.rows[0].label);
+
+        # Searches are unchanged (softint/softnumber/softbool/softdate still coerce "" in searchRecords)
+        dp.resetRows();
+        list<hash<auto>> found = map $1, dp.searchRecords({"i": ""});
+        assertEq(1, found.size());
+        assertEq(0, found[0].i);
+        assertEq(1, (map $1, dp.searchRecords({"n": ""})).size());
+        assertEq(1, (map $1, dp.searchRecords({"b": ""})).size());
+        assertEq(1, (map $1, dp.searchRecords({"d": ""})).size());
+    }
+
+    # a provider that overrides getSearchExpression() processes the conditions of updates and deletes too, after the check
+    private overrideTest() {
+        NarrowingProvider dp();
+        # both records match each condition without the limit of the provider
+        dp.rows[1].i = 0;
+        list<hash<auto>> rows = dp.rows;
+
+        assertTrue(dp.updateSingleRecord({"f": 7.0}, {"i": 0}));
+        assertEq((0.0, 7.0), (map $1.f, dp.rows));
+        assertEq(1, dp.calls);
+
+        dp.rows = rows;
+        assertEq(1, dp.updateRecords({"f": 7.0}, {"i": 0}));
+        assertEq((0.0, 7.0), (map $1.f, dp.rows));
+        assertEq(2, dp.calls);
+
+        dp.rows = rows;
+        assertEq(1, dp.deleteRecords({"i": 0}));
+        assertEq(("zero",), (map $1.label, dp.rows));
+        assertEq(3, dp.calls);
+
+        # an empty condition is limited in the same way
+        dp.rows = rows;
+        assertEq(1, dp.updateRecords({"f": 7.0}, {}));
+        assertEq((0.0, 7.0), (map $1.f, dp.rows));
+        assertEq(1, dp.deleteRecords({}));
+        assertEq(("zero",), (map $1.label, dp.rows));
+        assertEq(5, dp.calls);
+
+        # empty text is refused before the method of the provider is called
+        dp.rows = rows;
+        dp.calls = 0;
+        assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateSingleRecord(), ({"f": 7.0}, {"i": ""}));
+        assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.updateRecords(), ({"f": 7.0}, {"i": ""}));
+        assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR", \dp.deleteRecords(), ({"i": ""},));
+        assertEq(0, dp.calls);
+        assertEq(rows, dp.rows);
+
+        # the check raises no error for a field that the record type does not have
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD", \dp.updateSingleRecord(), ({"f": 7.0}, {"none": ""}));
+        assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD", \dp.updateRecords(), ({"f": 7.0}, {"none": ""}));
+        assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD", \dp.deleteRecords(), ({"none": ""},));
+        assertEq(3, dp.calls);
+        assertEq(rows, dp.rows);
+    }
+
+    # an update or delete without a condition asks a provider that overrides getSearchExpression()
+    private noConditionTest() {
+        NarrowingProvider dp();
+        list<hash<auto>> rows = dp.rows;
+        *hash<auto> none;
+        list<code> updates = (
+            int sub () { return dp.updateRecords({"f": 7.0}); },
+            int sub () { return dp.updateRecords({"f": 7.0}, NOTHING); },
+            int sub () { return dp.updateRecords({"f": 7.0}, none); },
+            int sub () { return dp.updateRecords({"f": 7.0}, {}); },
+            int sub () { return dp.updateRecordsWithOptions({"set": {"f": 7.0}}); },
+            int sub () { return dp.updateRecordsAsync({"f": 7.0}).get(); },
+        );
+        foreach code update in (updates) {
+            dp.rows = rows;
+            dp.calls = 0;
+            assertEq(1, update(), sprintf("update %d", $#));
+            assertEq((0.0, 7.0), (map $1.f, dp.rows), sprintf("update %d", $#));
+            assertEq(1, dp.calls, sprintf("update %d", $#));
+        }
+        list<code> deletes = (
+            int sub () { return dp.deleteRecords(); },
+            int sub () { return dp.deleteRecords(NOTHING); },
+            int sub () { return dp.deleteRecords(none); },
+            int sub () { return dp.deleteRecords({}); },
+            int sub () { return dp.deleteRecordsWithOptions(); },
+            int sub () { return dp.deleteRecordsAsync().get(); },
+        );
+        foreach code del in (deletes) {
+            dp.rows = rows;
+            dp.calls = 0;
+            assertEq(1, del(), sprintf("delete %d", $#));
+            assertEq(("zero",), (map $1.label, dp.rows), sprintf("delete %d", $#));
+            assertEq(1, dp.calls, sprintf("delete %d", $#));
+        }
+
+        # other providers change all records, with the same implementation methods as before
+        SoftRecordProvider plain();
+        assertEq(2, plain.updateRecords({"f": 7.0}));
+        assertEq((7.0, 7.0), (map $1.f, plain.rows));
+        assertEq(2, plain.deleteRecords());
+        assertEq((), plain.rows);
+        LoggingProvider logging();
+        assertEq(2, logging.updateRecords({"f": 7.0}));
+        assertEq(2, logging.deleteRecords());
+        assertEq(("expression", "expression"), logging.log);
+
+        # a limit of processSearchParameters() is still used
+        ExpressionProvider limited();
+        assertEq(1, limited.updateRecords({"f": 7.0}));
+        assertEq("one", limited.got.args[1]);
+        limited.got = NOTHING;
+        assertEq(1, limited.deleteRecords());
+        assertEq("one", limited.got.args[1]);
+    }
+
+    # a search without a condition asks a provider that overrides getSearchExpression(), once
+    private noConditionSearchTest() {
+        foreach hash<auto> i in (({"dp": new NarrowingProvider(), "calls": 1, "labels": ("one",)},
+                {"dp": new SoftRecordProvider(), "calls": NOTHING, "labels": ("zero", "one")})) {
+            SoftRecordProvider dp = i.dp;
+            list<code> searches = (
+                auto sub () { return map $1.label, dp.searchRecords(); },
+                auto sub () { return map $1.label, dp.searchRecords(NOTHING); },
+                auto sub () { return map $1.label, dp.searchRecords({}); },
+                auto sub () { return map $1.label, dp.searchRecordsWithOptions(); },
+                auto sub () { return map $1.label, dp.searchRecordsAsync().get(); },
+                auto sub () { return map $1.label, dp.requestSearchRecords({"q": 1}); },
+                auto sub () { return map $1.label, dp.requestSearchRecords({"q": 1}, {}); },
+                auto sub () { return dp.searchRecordsBulk(10).getValue().label; },
+                auto sub () { return dp.searchRecordsBulk(10, {}).getValue().label; },
+                auto sub () { return dp.searchRecordsBulkWithOptions({"block_size": 10}).getValue().label; },
+                auto sub () { return map $1.label, dp.getRecordIterator(); },
+                auto sub () { return dp.getBulkRecordInterface(10).getValue().label; },
+            );
+            foreach code search in (searches) {
+                if (exists i.calls) {
+                    cast<NarrowingProvider>(dp).calls = 0;
+                }
+                assertEq(i.labels, search(), sprintf("%s search %d", dp.className(), $#));
+                if (exists i.calls) {
+                    assertEq(i.calls, cast<NarrowingProvider>(dp).calls, sprintf("search %d", $#));
+                }
+            }
+        }
+    }
+
+    # the same with a class derived from the table provider
+    private overrideSqliteTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_narrow (id integer not null primary key, grp integer not null, s text not null)");
+        Table t(ds, "t_narrow");
+        NarrowingTableProvider dp(t.getTable());
+        code reset = sub () {
+            ds.exec("delete from t_narrow");
+            ds.exec("insert into t_narrow values (0, 5, 'a')");
+            ds.exec("insert into t_narrow values (1, 5, 'b')");
+            ds.commit();
+            dp.calls = 0;
+        };
+        code values = list<auto> sub () {
+            return map $1.s, ds.selectRows("select s from t_narrow order by id");
+        };
+
+        # both rows match each condition without the limit of the provider
+        foreach hash<auto> cond in ({"grp": 5}, {"grp": op_ge(5)}, wop_or({"grp": 5}, {"grp": 6}),
+                wop_or(wop_or({"grp": 5}, {"grp": 6}), {"grp": 7})) {
+            reset();
+            assertTrue(dp.updateSingleRecord({"s": "x"}, cond), sprintf("updateSingleRecord() %y", cond));
+            assertEq(("a", "x"), values());
+            assertEq(1, dp.updateRecords({"s": "y"}, cond), sprintf("updateRecords() %y", cond));
+            assertEq(("a", "y"), values());
+            assertEq(1, dp.deleteRecords(cond), sprintf("deleteRecords() %y", cond));
+            assertEq(("a",), values());
+            assertEq(3, dp.calls);
+        }
+
+        # no condition
+        reset();
+        assertEq(("b",), (map $1.s, dp.searchRecords()));
+        assertEq(("b",), dp.searchRecordsBulk().getValue().s);
+        assertEq(2, dp.calls);
+        reset();
+        assertEq(1, dp.updateRecords({"s": "x"}));
+        assertEq(("a", "x"), values());
+        assertEq(1, dp.deleteRecords());
+        assertEq(("a",), values());
+        assertEq(2, dp.calls);
+        reset();
+        DbTableDataProvider plain(t.getTable());
+        assertEq(2, plain.updateRecords({"s": "x"}));
+        assertEq(("x", "x"), values());
+        assertEq(2, plain.deleteRecords());
+        assertEq((), values() ?? ());
+
+        # empty text is refused before the method of the provider is called
+        reset();
+        foreach hash<auto> cond in ({"grp": ""}, {"s": op_ge("a"), "grp": ""}, wop_or({"grp": ""}, {"grp": 5}),
+                wop_or(wop_or({"1:grp": " "}, {"grp": 6}), {"grp": 5})) {
+            assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR.*grp", \dp.updateSingleRecord(),
+                ({"s": "x"}, cond));
+            assertThrows("UPDATE-RECORDS-ERROR", "FIELD-VALUE-ERROR.*grp", \dp.updateRecords(), ({"s": "x"}, cond));
+            assertThrows("DELETE-RECORDS-ERROR", "FIELD-VALUE-ERROR.*grp", \dp.deleteRecords(), (cond,));
+        }
+        assertEq(0, dp.calls);
+        assertEq(("a", "b"), values());
+
+        # the check raises no error for a column that the table does not have
+        foreach hash<auto> cond in ({"none": ""}, {"none": "", "s": op_ge("a")}) {
+            assertThrows("UPDATE-RECORDS-ERROR", "INVALID-FIELD.*none", \dp.updateRecords(), ({"s": "x"}, cond));
+            assertThrows("DELETE-RECORDS-ERROR", "INVALID-FIELD.*none", \dp.deleteRecords(), (cond,));
+        }
+        assertEq(4, dp.calls);
+        assertEq(("a", "b"), values());
+%endif
+    }
+
+    private sqliteTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+%else
+        Datasource ds("sqlite3:@:memory:");
+        ds.exec("create table t_empty (id integer not null primary key, f real not null, s text not null, "
+            "id_opt integer, f_opt real, s_opt text)");
+        ds.exec("insert into t_empty values (0, 0.0, '', 0, 0.0, '')");
+        ds.exec("insert into t_empty values (1, 1.5, 'one', null, null, 'one')");
+        ds.commit();
+
+        Table t(ds, "t_empty");
+        DbTableDataProvider dp(t.getTable());
+
+        foreach string col in ("id", "f", "id_opt", "f_opt") {
+            foreach string val in ("", "   ") {
+                assertThrows("UPDATE-RECORDS-ERROR",
+                    sprintf("missing value.*%s|%s.*missing value", col, col),
+                    \dp.updateRecords(), ({"s": "mutated"}, {col: val}));
+                assertThrows("UPDATE-RECORDS-ERROR",
+                    sprintf("missing value.*%s|%s.*missing value", col, col),
+                    \dp.updateSingleRecord(), ({"s": "mutated"}, {col: val}));
+                assertThrows("DELETE-RECORDS-ERROR",
+                    sprintf("missing value.*%s|%s.*missing value", col, col),
+                    \dp.deleteRecords(), ({col: val},));
+            }
+            assertThrows("UPDATE-RECORDS-ERROR",
+                sprintf("missing value.*%s|%s.*missing value", col, col),
+                \dp.updateRecords(), ({"s": "mutated"}, {col: ("", 99)}));
+            assertThrows("DELETE-RECORDS-ERROR",
+                sprintf("missing value.*%s|%s.*missing value", col, col),
+                \dp.deleteRecords(), ({col: ("   ", 99)},));
+        }
+
+        # Upsert with empty key fails and does not touch row 0
+        assertThrows("SQLITE3-EXEC", \dp.upsertRecord(), ({"id": "", "f": 9.9, "s": "up"},));
+        assertEq("", ds.selectRow("select s from t_empty where id = 0").s);
+        assertEq(2, ds.selectRow("select count(*) c from t_empty").c);
+
+        # Positive controls: text fields and real values work
+        assertEq(1, dp.updateRecords({"s": "updated_empty_s"}, {"s": ""}));
+        assertEq(1, dp.updateRecords({"s": ""}, {"id": 0}));
+        assertEq(1, dp.updateRecords({"s_opt": "updated_null"}, {"id_opt": NOTHING}));
+        assertEq(1, dp.updateRecords({"s_opt": "updated_null2"}, {"id_opt": NULL}));
+        assertEq(1, dp.updateRecords({"s_opt": "one"}, {"id": 1}));
+        # Search unchanged
+        list<hash<auto>> sr = map $1, dp.searchRecords({"id_opt": ""});
+        assertEq(1, sr.size());
+
+        # SqlUtil wop_or() branches, nested wop_or(), numbered keys, rekeyed OR (real column key and 1:id key, in both
+        # branches, and nested once more), and tx preservation
+        hash<auto> or_cond = wop_or({"id_opt": ""}, {"id": 99});
+        hash<auto> or_cond_second = wop_or({"id": 99}, {"id_opt": ""});
+        hash<auto> nested_or = wop_or(wop_or({"id_opt": ""}, {"id": 98}), {"id": 99});
+        hash<auto> numbered_or = wop_or({"1:id_opt": ""}, {"2:id": 99});
+        hash<auto> rekeyed_or = {"id": or_cond.firstValue()};
+        hash<auto> rekeyed_or_second = {"id": or_cond_second.firstValue()};
+        hash<auto> rekeyed_or_numbered = {"1:id": or_cond.firstValue()};
+        hash<auto> nested_rekeyed_or = wop_or({"id": or_cond.firstValue()}, {"id": 99});
+        hash<auto> double_nested_rekeyed = {"id": wop_or({"1:id": or_cond_second.firstValue()}, {"id": 99}).firstValue()};
+        foreach hash<auto> cond in (or_cond, or_cond_second, nested_or, numbered_or, rekeyed_or, rekeyed_or_second,
+                rekeyed_or_numbered, nested_rekeyed_or, double_nested_rekeyed) {
+            assertThrows("UPDATE-RECORDS-ERROR", "missing value.*id_opt|id_opt.*missing value",
+                \dp.updateSingleRecord(), ({"s": "or_mutated"}, cond));
+            assertThrows("UPDATE-RECORDS-ERROR", "missing value.*id_opt|id_opt.*missing value",
+                \dp.updateRecords(), ({"s": "or_mutated"}, cond));
+            assertThrows("DELETE-RECORDS-ERROR", "missing value.*id_opt|id_opt.*missing value",
+                \dp.deleteRecords(), (cond,));
+        }
+        assertEq("", ds.selectRow("select s from t_empty where id = 0").s);
+        assertEq("one", ds.selectRow("select s from t_empty where id = 1").s);
+        assertEq(2, ds.selectRow("select count(*) c from t_empty").c);
+
+        # Earlier work in an active transaction stays intact when a wop_or() or rekeyed-OR mutation is refused
+        ds.exec("insert into t_empty values (50, 5.0, 'tx_row', 50, 5.0, 'tx_row')");
+        assertThrows("UPDATE-RECORDS-ERROR", "missing value.*id_opt|id_opt.*missing value",
+            \dp.updateRecords(), ({"s": "or_mutated"}, rekeyed_or));
+        assertThrows("DELETE-RECORDS-ERROR", "missing value.*id_opt|id_opt.*missing value",
+            \dp.deleteRecords(), (rekeyed_or_numbered,));
+        ds.commit();
+        assertEq("tx_row", ds.selectRow("select s from t_empty where id = 50").s);
+        assertEq(3, ds.selectRow("select count(*) c from t_empty").c);
+        ds.exec("delete from t_empty where id = 50");
+        ds.commit();
+
+        # Reading with wop_or(), rekeyed OR, and nested wop_or() stays unchanged:
+        # nested wop_or() with real values matches a hand-written condition, and with an empty value in a branch
+        # matches a simple search with an empty value
+        foreach hash<auto> rcond in (or_cond, rekeyed_or, rekeyed_or_numbered) {
+            list<hash<auto>> or_sr = map $1, dp.searchRecords(rcond);
+            assertEq(1, or_sr.size());
+            assertEq(1, or_sr[0].id);
+        }
+        list<hash<auto>> nested_real_sr = map $1, dp.searchRecords(wop_or(wop_or({"id": 0}, {"id": 98}), {"id": 99}));
+        list<hash<auto>> direct_real_sr = map $1, dp.searchRecords({"id": 0});
+        assertEq(direct_real_sr, nested_real_sr);
+        list<hash<auto>> nested_empty_sr = map $1, dp.searchRecords(nested_or);
+        assertEq(sr, nested_empty_sr);
+%endif
+    }
+
+    private pgsqlTest() {
+%ifdef NoPgsql
+        testSkip("no pgsql module");
+%else
+        *string connstr = ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!connstr) {
+            testSkip("no QORE_DB_CONNSTR_PGSQL set");
+        }
+        Datasource ds(connstr);
+        string tname = sprintf("t_empty_cond_%d_%d", getpid(), rand() % 100000);
+        on_exit {
+            try {
+                ds.exec("drop table if exists " + tname);
+                ds.commit();
+            } catch () {
+            }
+        }
+        ds.exec(sprintf("create table %s (id integer not null primary key, f double precision not null, "
+            "n numeric(10,2) not null, b boolean not null, d timestamp not null, s text not null, "
+            "id_opt integer, f_opt double precision, n_opt numeric(10,2), b_opt boolean, d_opt timestamp, "
+            "s_opt text)", tname));
+        ds.exec(sprintf("insert into %s values (0, 0.0, 0.00, false, timestamp '1970-01-01 00:00:00', '', "
+            "0, 0.0, 0.00, false, timestamp '1970-01-01 00:00:00', '')", tname));
+        ds.exec(sprintf("insert into %s values (1, 1.5, 2.50, true, timestamp '2026-01-01 00:00:00', 'one', "
+            "null, null, null, null, null, 'one')", tname));
+        ds.commit();
+
+        Table t(ds, tname);
+        DbTableDataProvider dp(t.getTable());
+
+        # All 5 non-text column types (integer, float, number, boolean, date), both NOT NULL and nullable
+        foreach string col in ("id", "f", "n", "b", "d", "id_opt", "f_opt", "n_opt", "b_opt", "d_opt") {
+            foreach string val in ("", "   ") {
+                assertThrows("UPDATE-RECORDS-ERROR",
+                    sprintf("missing value.*%s|%s.*missing value", col, col),
+                    \dp.updateRecords(), ({"s": "mutated"}, {col: val}));
+                assertThrows("UPDATE-RECORDS-ERROR",
+                    sprintf("missing value.*%s|%s.*missing value", col, col),
+                    \dp.updateSingleRecord(), ({"s": "mutated"}, {col: val}));
+                assertThrows("DELETE-RECORDS-ERROR",
+                    sprintf("missing value.*%s|%s.*missing value", col, col),
+                    \dp.deleteRecords(), ({col: val},));
+            }
+            assertThrows("UPDATE-RECORDS-ERROR",
+                sprintf("missing value.*%s|%s.*missing value", col, col),
+                \dp.updateRecords(), ({"s": "mutated"}, {col: ("", 99)}));
+            assertThrows("DELETE-RECORDS-ERROR",
+                sprintf("missing value.*%s|%s.*missing value", col, col),
+                \dp.deleteRecords(), ({col: ("   ", 99)},));
+        }
+
+        # Upsert with empty key fails and does not touch row 0
+        assertThrows("DBI:PGSQL:ERROR", \dp.upsertRecord(),
+            ({"id": "", "f": 9.9, "n": 9.9, "b": True, "d": 2026-06-01, "s": "up"},));
+        assertEq("", ds.selectRow(sprintf("select s from %s where id = 0", tname)).s);
+        assertEq(2, ds.selectRow(sprintf("select count(*) c from %s", tname)).c);
+
+        # Positive controls: text fields, NOTHING, and real values work
+        assertEq(1, dp.updateRecords({"s": "updated_empty_s"}, {"s": ""}));
+        assertEq(1, dp.updateRecords({"s": ""}, {"id": 0}));
+        assertEq(1, dp.updateRecords({"s_opt": "updated_null"}, {"id_opt": NOTHING}));
+        assertEq(1, dp.updateRecords({"s_opt": "updated_null2"}, {"id_opt": NULL}));
+        assertEq(1, dp.updateRecords({"s_opt": "one"}, {"id": 1}));
+        # Search unchanged
+        list<hash<auto>> sr = map $1, dp.searchRecords({"b": ""});
+        assertEq(1, sr.size());
+        assertEq(0, sr[0].id);
+%endif
+    }
+}

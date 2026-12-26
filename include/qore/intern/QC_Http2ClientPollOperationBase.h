@@ -176,6 +176,8 @@ public:
 
     DLLLOCAL QoreHashNode* continuePoll(ExceptionSink* xsink) override;
     DLLLOCAL void abort(ExceptionSink* xsink) override;
+    //! Fails the requests in progress if the controller ended the operation with an error of its own (qore#9096)
+    DLLLOCAL bool handleCompletion(bool canceled, const QoreHashNode* ex_hash, ExceptionSink* xsink) override;
     DLLLOCAL QoreValue getOutput() const override;
 
     // --- Stream management (called from Qore app thread) ---
@@ -372,9 +374,12 @@ public:
         }
     }
 
-    DLLLOCAL void setIdleTimeout(int64_t timeout_us) {
-        idle_timeout_us = timeout_us;
-    }
+    //! Sets the idle timeout; one that is shorter also applies to an idle period that has started
+    /** The connections of a retired manager get a timeout of a microsecond: a connection that is idle, except that a
+        request body is still sent on it, has its deadline already, and would stay open for the earlier timeout
+        otherwise (qore#9919)
+    */
+    DLLLOCAL void setIdleTimeout(int64_t timeout_us);
 
     //! Sets the connect-phase timeout for this connection (microseconds)
     /** Bounds the time the connection may spend establishing itself — TCP connect,
@@ -608,6 +613,10 @@ private:
 
     //! Connection state (atomic for lock-free reads from app threads)
     std::atomic<H2State> h2_state{H2State::CONNECTING};
+    //! true after an error of the I/O controller itself: the controller decides whether the socket is closed
+    /** The descriptor that the operation waited for may have been replaced; the new one is not the operation's
+    */
+    std::atomic<bool> controller_error{false};
 
     //! True once the peer's SETTINGS frame has been processed; the connection is ready from then on
     std::atomic<bool> h2_confirmed{false};
@@ -783,7 +792,8 @@ private:
     //! Deadline for the current idle period (epoch us); 0 = not yet armed
     /** Armed on the first handleReading() cycle that observes
         active_stream_count == 0; cleared whenever active_stream_count > 0 so
-        the next idle period starts fresh.  I/O thread only.
+        the next idle period starts fresh.  Guarded by stream_lock, as a shorter
+        timeout set by another thread also shortens it.
     */
     int64_t idle_deadline_us = 0;
 

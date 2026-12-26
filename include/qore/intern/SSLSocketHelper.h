@@ -102,6 +102,19 @@ enum class SslCall : unsigned char {
     Write,
 };
 
+//! What a read does when the connection fails, as with a reset by the peer (qore#9962)
+enum class SslReadFailure : unsigned char {
+    //! a failure of the transport is reported as the end of the connection, and the socket is closed
+    AsClose,
+    //! a failure of the transport raises an exception, and the socket is closed
+    Raise,
+    //! any failure raises an exception, and the socket is left open
+    /** For a read that has data already: it returns the data and keeps the error for the next read
+        (qore_socket_private::deferRecvError())
+    */
+    RaiseKeepOpen,
+};
+
 class QoreStringNode;
 
 //! Returns why a certificate failed verification, for the error raised for the refused TLS handshake
@@ -200,7 +213,8 @@ public:
         - < 0 = error (exception raised)
     */
     DLLLOCAL int doNonBlockingIo(ExceptionSink* xsink, const char* mname, void* buf, size_t size, SslAction action,
-            size_t& real_io, size_t* awaiting_drain = nullptr);
+            size_t& real_io, size_t* awaiting_drain = nullptr,
+            SslReadFailure read_failure = SslReadFailure::AsClose);
 
     //! A write is acknowledged to its owner only after the record reaches the transport.
     DLLLOCAL int sendNonBlocking(ExceptionSink* xsink, const char* mname, void* buf, size_t size,

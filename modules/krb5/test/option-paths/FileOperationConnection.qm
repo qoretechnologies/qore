@@ -1,0 +1,76 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# For lent-connections.q: a poll operation of a module that opens the file of a connection's option
+
+%modern
+%requires ConnectionProvider
+%requires RestClient
+
+module FileOperationConnection {
+    version = "1.0";
+    desc = "a connection with a poll operation that opens a file";
+    author = "David Nichols <david@qore.org>";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace FileOperationConnection {
+    #! an operation that opens a file when it is continued
+    public class FileOperation inherits Qore::AbstractPollOperation<auto>, ConnectionProvider::GivenPathsUser {
+        private {
+            string path;
+        }
+
+        constructor(string path) {
+            self.path = path;
+        }
+
+        string getGoal() {
+            return "open";
+        }
+
+        string getState() {
+            return "opening";
+        }
+
+        bool goalReached() {
+            return False;
+        }
+
+        *hash<SocketPollInfo> continuePoll() {
+            try {
+                File f();
+                f.open2(path);
+            } catch (hash<ExceptionInfo> ex) {
+                throwGivenPathError(ex);
+                rethrow;
+            }
+        }
+    }
+
+    #! a connection class of the host that returns such an operation
+    public class OperationConnection inherits RestConnection {
+        constructor(hash<auto> config) : RestConnection(config) {
+        }
+
+        object getOperation() {
+            return givePathErrors(new FileOperation(opts.negotiate_keytab));
+        }
+    }
+
+    #! a connection class of the host that creates its operation when it is created itself
+    public class EarlyOperationConnection inherits RestConnection {
+        private {
+            FileOperation op;
+        }
+
+        constructor(hash<auto> config) : RestConnection(config) {
+            op = new FileOperation(opts.negotiate_keytab);
+        }
+
+        object getOperation() {
+            return givePathErrors(op);
+        }
+    }
+}

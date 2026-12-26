@@ -2960,6 +2960,8 @@ int qore_registered_object_store_args(const QoreObject* self, const QoreListNode
     return 0;
 }
 
+static bool qore_governed_attach_by_name(const char* what) noexcept;
+
 //! An entry of the table of the objects that builtin methods pin while they store values that they did not check
 //! (qore#6948; see QoreRegisteredStore): the stores of the objects whose address selects the entry, in a list
 struct QoreRegisteredStorePinStripe {
@@ -2985,6 +2987,40 @@ struct QoreRegisteredStorePinStripe {
         }
         rs->pin_prev = rs->pin_next = nullptr;
     }
+
+    //! drops the pins of all threads but \a tid, in a child of fork(), where the other threads do not exist
+    /** The pins are on the stacks of their threads, which new threads of the child can get.  A change that code that a
+        sandbox governs was making is recorded in the object, as when it ends: it can have been made in part.  Allocates
+        no memory, so the change has no description
+    */
+    void keepThread(int tid) noexcept {
+        QoreRegisteredStore* rs = head;
+        head = nullptr;
+        while (rs) {
+            QoreRegisteredStore* next = rs->pin_next;
+            if (rs->pin_tid == tid) {
+                rs->pin_prev = rs->pin_next = nullptr;
+                link(rs);
+            } else if (rs->governed_attach) {
+                const_cast<qore_object_private*>(qore_object_private::get(*rs->self))->setGovernedAttach(
+                    qore_governed_attach_by_name(rs->attach_what));
+            }
+            rs = next;
+        }
+    }
+
+#ifdef DEBUG
+    //! returns the number of pins of \a obj; the lock must be held
+    int dbgCount(const QoreObject* obj) const {
+        int rv = 0;
+        for (const QoreRegisteredStore* rs = head; rs; rs = rs->pin_next) {
+            if (rs->self == obj) {
+                ++rv;
+            }
+        }
+        return rv;
+    }
+#endif
 };
 
 namespace {
@@ -2998,11 +3034,64 @@ unsigned qore_registered_store_pin_stripe_index(const QoreObject* obj) {
     return (h >> 4) % QoreRegisteredStorePinStripes;
 }
 
-QoreRegisteredStorePinStripe& qore_registered_store_pin_stripe(const QoreObject* obj) {
+//! the pin table
+QoreRegisteredStorePinStripe* qore_registered_store_pin_stripes() {
     // never destroyed: a thread can store while the process exits
     static QoreRegisteredStorePinStripe* stripes = new QoreRegisteredStorePinStripe[QoreRegisteredStorePinStripes];
-    return stripes[qore_registered_store_pin_stripe_index(obj)];
+    return stripes;
 }
+
+QoreRegisteredStorePinStripe& qore_registered_store_pin_stripe(const QoreObject* obj) {
+    return qore_registered_store_pin_stripes()[qore_registered_store_pin_stripe_index(obj)];
+}
+
+//! the fork handler of the locks of the entries of the pin table, which are never held together (see
+//! QoreForkHandlers.h)
+/** A child created with fork() while another thread held one of them would wait for it forever at the first store of a
+    builtin method in an object that uses the entry.  The child keeps only the pins of the thread that called fork()
+*/
+class QoreRegisteredStorePinsForkHandler : public QoreForkHandler {
+public:
+    QoreRegisteredStorePinsForkHandler() : QoreForkHandler(QFLR_REGISTERED_STORE_PINS, "registered_store_pins"),
+            stripes(qore_registered_store_pin_stripes()) {
+    }
+
+    void prepare() noexcept override {
+        if (QFLM_STRIPED == QFLM_ACQUIRE) {
+            for (unsigned i = 0; i < QoreRegisteredStorePinStripes; ++i) {
+                stripes[i].m.lock();
+            }
+        }
+    }
+
+    void parent() noexcept override {
+        if (QFLM_STRIPED == QFLM_ACQUIRE) {
+            for (unsigned i = QoreRegisteredStorePinStripes; i; --i) {
+                stripes[i - 1].m.unlock();
+            }
+        }
+    }
+
+    void child() noexcept override {
+        int tid = qore_fork_get_tid();
+        for (unsigned i = QoreRegisteredStorePinStripes; i; --i) {
+            QoreRegisteredStorePinStripe& st = stripes[i - 1];
+            st.keepThread(tid);
+            if (QFLM_STRIPED == QFLM_ACQUIRE) {
+                // acquired by this thread in prepare()
+                st.m.unlock();
+            } else {
+                new (&st.m) std::mutex();
+            }
+        }
+    }
+
+private:
+    QoreRegisteredStorePinStripe* const stripes;
+};
+
+// never destroyed, like the locks that it handles (qore#8458)
+QoreNeverDestroyed<QoreRegisteredStorePinsForkHandler> registered_store_pins_fork_handler;
 }
 
 QoreRegisteredStore::QoreRegisteredStore(const QoreObject* self) : self(self) {
@@ -3486,6 +3575,12 @@ bool qore_registered_store_governed_attach(const QoreObject* obj, std::string* a
 int qore_dbg_registered_store_stripe(const QoreObject* obj) {
     return (int)qore_registered_store_pin_stripe_index(obj);
 }
+
+int qore_dbg_registered_store_pins(const QoreObject* obj) {
+    QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(obj);
+    std::lock_guard<std::mutex> lk(st.m);
+    return st.dbgCount(obj);
+}
 #endif
 
 #ifdef DEBUG
@@ -3563,6 +3658,9 @@ struct QoreGovernedAttachRecord {
 QoreNeverDestroyed<std::mutex> qore_governed_attach_lock_storage;
 std::mutex& qore_governed_attach_lock = qore_governed_attach_lock_storage.value;
 std::unordered_map<const QoreObject*, QoreGovernedAttachRecord>* qore_governed_attach_records = nullptr;
+// the destructor of every object that is destroyed takes the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> governed_attach_records_fork_handler(qore_governed_attach_lock,
+    QFLR_GOVERNED_ATTACH_RECORDS, "governed_attach_records");
 }
 
 void qore_object_mark_governed_attach(const QoreObject* obj, const char* what) noexcept {

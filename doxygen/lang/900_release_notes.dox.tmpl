@@ -90,10 +90,29 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par A Static Method Cannot Be Named copy
+    A class that declares a static method with the name \c copy is refused with \c ILLEGAL-STATIC-METHOD when it is
+    parsed; give the method another name (see @ref static_methods).
+
+    @par The Text of an API Schema Is Told from Its Location by One Rule
+    The options of data providers that take the text of an API schema or its location (\c schema, \c openapi3 and
+    \c swagger) take a string with a line break, or with a byte order mark at its start, as a text (see
+    @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()").
+
+    @par Compression Functions Return a Valid Empty Stream for Empty Input
+    @ref Qore::compress() "compress()" and @ref Qore::gzip() "gzip()" now return a valid compressed stream for empty
+    data, as @ref Qore::bzip2() "bzip2()" does, instead of an empty binary. Decompressing an empty binary that an
+    earlier version wrote still raises an error
+    (<a href="https://github.com/qoretechnologies/qore/issues/10123">issue 10123</a>).
+
     @par References in API Documents Are Taken as Written
     The @ref openapi3intro "OpenApi3" and @ref swaggerintro "Swagger" modules replace no environment variables in the
     external references of a document; give the directory of relative references with the \c def_path option (see
     @ref openapi3_1_9 and @ref swagger_2_17).
+
+    @par API Documents from a Server Read Local Files Only Below def_path
+    The external references of an OpenAPI or Swagger document that comes from a location other than a local file read
+    files only below the directory in the \c def_path option (see @ref openapi3_1_11 and @ref swagger_2_19).
 
     @par Swagger Validates Declared Properties When Only allOf or additionalProperties: true Is Set
     @ref Swagger::SchemaObject "Swagger::SchemaObject" now converts and validates declared properties even with only
@@ -148,6 +167,17 @@
     @par OpenAI Assistants API Removed
     OpenAiDataProvider removes the retired Assistants API providers and actions. See @ref openaidataprovidermigration
     for migration to Responses and Conversations (<a href="https://github.com/qoretechnologies/qore/issues/9733">issue 9733</a>).
+
+    @par YAML Parsers Enforce Limits for Aliases, Nesting Depth, and Number Exponents
+    @parblock
+    @ref Qore::YAML::parse_yaml() "parse_yaml()" and the other YAML readers have default limits for aliases in YAML
+    documents (500,000 values, 64 MiB), for the nesting depth (256), and for the exponents of arbitrary-precision
+    numbers (10,000), and raise \c YAML-LIMIT-ERROR if a document exceeds one; see @ref yamlreleasehistory.
+
+    Modules that receive YAML from another process or host, and those that load API documents, use the limits that
+    @ref Qore::YAML::yaml_peer_parse_options() "yaml_peer_parse_options()" returns for the size of the document; an API
+    document can have at least 100,000 values from aliases.
+    @endparblock
 
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
@@ -226,6 +256,12 @@
     control characters in user information (percent-encode as \c "%5C") and in hosts with a non-\c file scheme,
     userinfo, or port; decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" also refuse WHATWG-forbidden host
     characters (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
+
+    @par URLs of UNIX Domain Sockets Need the Absolute Path of the Socket
+    @ref Qore::parse_url() "parse_url()" and the clients refuse a relative path, a path with a port and a path with
+    control characters after \c "socket=" in every URL parse mode (see @ref url_socket_hosts "socket hosts").  A
+    ClickFunnels token response whose workspace host has no valid team name before \c ".myclickfunnels.com" is refused
+    (see @ref clickfunnelsrestclientv1_3 "ClickFunnelsRestClient 1.3").
 
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
@@ -703,6 +739,12 @@
     limit is set (a body that a handler reads as a stream is not limited); set the
     @ref HttpServer::HttpServerOptionInfo::max_request_body_size "max_request_body_size" option to \c 0 for no limit.
 
+    @par HttpServer Reads a Request Body After the Authentication and Within a Time Limit
+    @ref HttpServer::HttpServer "HttpServer" authenticates a request before it gives the body to the handler (a signature
+    over the body must be checked there), over HTTP/2 and HTTP/3 once 1 MiB of a slow body is there, and refuses a slow
+    body with HTTP 408; see @ref HttpServer::HttpListenerOptionInfo::request_body_timeout "request_body_timeout" and
+    @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "request_body_min_rate".
+
     @par Library Code Gives Restricted Code No Other Host Information
     @parblock
     For code restricted from external information, the functions listed in @ref sandbox_ambient_host_data (ex:
@@ -726,6 +768,12 @@
     for a client taking less than 1 KiB/s while the server waits; see
     @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate"
     (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>, <a href="https://github.com/qoretechnologies/qore/issues/9520">issue 9520</a>).
+
+    @par HTTP/3 Requests Made Without a Stream Handle Must Be Released
+    Code that makes requests with @ref Qore::Http3ClientPollOperationBase "Http3ClientPollOperationBase" itself, without
+    a stream handle, must call
+    @ref Qore::Http3ClientPollOperationBase::releaseStream() "Http3ClientPollOperationBase::releaseStream()" for each
+    request; what the connection keeps for it otherwise stays until the connection ends.
 
     @par Server-Sent Events Clients Below the Minimum Send Rate Are Dropped
     An SSE stream on any HTTP version, also HTTP/1.x, now drops a client that takes less than the listener's
@@ -1992,6 +2040,12 @@
     and a name that is not valid in its encoding is described without its bytes (see
     @ref DataProvider::AbstractDataProvider::getErrorName() "getErrorName()") (issue #9006).
 
+    @par The Boolean Options of the HTTP and REST Clients Accept Only Booleans, Integers and Boolean Strings
+    The other boolean options of @ref Qore::HTTPClient "HTTPClient", \c RestClient and \c RestClientIo, such as
+    \c error_passthru, take the values that \c ssl_verify_cert takes: \c "false" and \c "no" are
+    @ref False "False", and another value raises an error, also an empty string, which was @ref False "False" for some
+    options; see @ref httpclient_bool_strings (issue #9045).
+
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
     The \c ssl_verify_cert option of @ref Qore::HTTPClient "HTTPClient" and of the clients that give it to one
@@ -2422,6 +2476,12 @@
     \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
     thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
 
+    @par OAuth2 Token Requests of the REST Clients Are Encrypted
+    A token server without TLS on another host, also in a private network, can no longer be used, and no option allows
+    it: @ref restclientintro "RestClient", @ref restclientiointro "RestClientIo" and the clients based on them refuse
+    the OAuth2 token request with \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED.  Give the token server a certificate and use a
+    token URL that starts with \c "https://" (see @ref restclient_token_encryption).
+
     @par The Type Caches of REST Schema Objects Are Private
     The \c dataType and \c orNothingDataType members of REST schema objects are private: read the cached types with
     @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType() "AbstractRestSchemaObject::getCachedDataType()"
@@ -2648,9 +2708,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/8539">issue 8539</a>).
 
     @par JIT Compilation for Regular Expressions
-    %Qore uses PCRE2 JIT when available and disables it under Valgrind when detected (on Linux and on other
-    platforms built with <tt>valgrind/valgrind.h</tt>). The @ref environment_variables "QORE_PCRE2_NO_JIT" setting
-    overrides the default (1 disables JIT, 0 enables it when available).
+    %Qore uses PCRE2 JIT on runtime PCRE2 10.43 and later (disabling it before 10.43, for variable-length lookbehinds
+    and backtracking control verbs, and under Valgrind when detected). On PCRE2 10.43 and later,
+    @ref environment_variables "QORE_PCRE2_NO_JIT" overrides the default (\c 1 disables JIT, \c 0 enables it when
+    available).
 
     @par Checked Method Overrides (\@override)
     Instance methods can be marked with \c \@override to require at parse time that an accessible inherited variant
@@ -3698,6 +3759,9 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref connectionproviderintro "ConnectionProvider" 3.26 gives code that may not receive the values of the host an
+      error of a file of a connection's option with the path as the option was written, and reads the CA certificates of
+      such options when it creates a client for sandboxed code (see @ref connectionprovider_3_26)
     - @ref restclientintro "RestClient" 2.29 normalizes explicit target requests once and dispatches via per-request
       \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overloads on opt-in while preserving unencoded paths and
       override signatures for subclasses (see @ref restclientv2_29;
@@ -3753,7 +3817,7 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/5573">issue 5573</a>)
       - see @ref astparser_3_0 for all changes
 
-    - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.3)
+    - @ref asyncsocketiointro "AsyncSocketIo" module (version 3.4)
       - runs its operations in the native @ref Qore::AsyncIoController "AsyncIoController"; \c submit() requires an
         \c owner and \c exec() is removed (see @ref qore_3_0_0_compatibility)
       - in debug builds, @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "waitForNotifier()" logs
@@ -3872,6 +3936,10 @@
         @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
+      - a failed module load no longer removes the registrations of the modules that the failed module requires and that
+        were initialized (see @ref DataProvider::ImplicitModuleTransaction::rollback()
+        "ImplicitModuleTransaction::rollback()";
+        <a href="https://github.com/qoretechnologies/qore/issues/10144">issue 10144</a>)
       - the process-wide type cache refuses a type, or the information of its entry, that reaches an object that is
         not frozen, as every caller of the cache would share it (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/8992">issue 8992</a>)
@@ -4265,8 +4333,8 @@
         9539</a>)
       - the logger that a server sets on the process-wide async I/O controller is checked and marked as registered
         (see @ref http1_16; <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>)
-      - see @ref http1_17, @ref http1_16, @ref http1_15, @ref http1_14, @ref http1_13, @ref http1_12, @ref http1_11,
-        @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_18, @ref http1_17, @ref http1_16, @ref http1_15, @ref http1_14, @ref http1_13, @ref http1_12,
+        @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - added @ref HttpServer::http_mask_host_headers() "http_mask_host_headers()", which masks a host that can hold
@@ -4518,7 +4586,8 @@
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
       - explicit request targets (see @ref restclienttargets), and credential headers are redacted in exceptions
-        and logs
+        and logs; harmless fields of an error that an application returned, such as \c auth_state, are kept
+        (see @ref restclientv2_33; <a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
       - the values of headers that carry a URL, such as \c Location, are masked in exceptions and in the request
         information of a failed request, as a server can send a URL with credentials there
         (see @ref restclientv2_9; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -4897,8 +4966,12 @@
       - the \c max_queue_bytes option limits the bytes queued for a client on HTTP/1.1 that does not read fast enough
         (see @ref WebSocketHandler::WebSocketHandler::setMaxQueueBytes() "setMaxQueueBytes()";
         <a href="https://github.com/qoretechnologies/qore/issues/9878">issue 9878</a>)
-      - see @ref websockethandler_v2_13, @ref websockethandler_v2_12, @ref websockethandler_v2_11,
-        @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
+      - @ref WebSocketHandler::WebSocketConnection::flush() "WebSocketConnection::flush()" returns when the connection
+        ends, also if a message is left that cannot be sent any more
+        (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
+      - see @ref websockethandler_v2_15, @ref websockethandler_v2_13, @ref websockethandler_v2_12,
+        @ref websockethandler_v2_11, @ref websockethandler_v2_10, @ref websockethandler_v2_9 and
+        @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework
@@ -5277,6 +5350,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - Expressions of @ref parse_if "%if" and @ref elif "%elif" that are nested too deeply raise a parse exception
+      (\c PARSE-STACK-LIMIT-EXCEEDED); their nesting had no limit.
+    - Code with a refused variable declaration always gives its parse error.
+
     - An HTTP/2 client connection that a TLS server refuses with the alert \c no_application_protocol now fails with
       \c HTTP2-ALPN-ERROR, so that the asynchronous automatic protocol selection of
       @ref httpclientiointro "HttpClientIo" falls back to HTTP/1.1 (@ref Qore::Http2ClientPollOperationBase; #10086).
@@ -5293,6 +5370,10 @@
       @ref Qore::SQL::Datasource::inTransaction() "Datasource::inTransaction()" false, sends mutation observers
       one outcome per execution without a transaction start and raises no rollback warning on close (#9797).
 
+    - an error of the connection that @ref Qore::Socket::recv() "Socket::recv()" or
+      @ref Qore::Socket::recvBinary() "recvBinary()" with size \c <= \c 0 finds after data is raised by the next read,
+      and an HTTP response body that ends with the connection fails with it instead of looking complete
+      (<a href="https://github.com/qoretechnologies/qore/issues/9962">issue 9962</a>)
     - @ref Qore::Socket::connect() "Socket::connect()" and @ref Qore::Socket::startPollConnect() "Socket::startPollConnect()"
       no longer fail with \c SOCKET-CONNECT-ERROR (<tt>Broken pipe</tt>) when the server accepts and closes the
       connection before the non-blocking connect confirmation runs; the connect now succeeds and the next I/O
@@ -5373,6 +5454,9 @@
       shared it since, which left the earlier weak references, also of other threads, with a freed, empty container
       (<a href="https://github.com/qoretechnologies/qore/issues/9615">issue 9615</a>)
 
+    - @ref Qore::Thread::Queue::clear() "Queue::clear()" wakes as many waiting writers as entries became free; before,
+      it woke only one, and the others went on waiting although the queue had room
+      (<a href="https://github.com/qoretechnologies/qore/issues/9772">issue 9772</a>)
     - @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" sends
       <tt>Accept: text/event-stream</tt>, so that a server that requires it no longer refuses its request
       (<a href="https://github.com/qoretechnologies/qore/issues/9583">issue 9583</a>)
@@ -5528,6 +5612,13 @@
       and mappers and the error logs of HTTP handlers only masked, with the masking functions of the
       @ref loggerintro "Logger" module (see @ref logger_masking; each module's release notes list its changes)
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - a percent sign in a text that the library modules log, such as the error of a remote service, is no longer taken
+      for a format specifier: the messages of the clients of A2A and MCP, of the data providers and of the connections
+      were formatted twice
+    - @ref googledataproviderintro "GoogleDataProvider": updating or patching a calendar event or calendar list entry
+      changes only the values in the request; before, values that were not given were reset to their defaults
+      (<a href="https://github.com/qoretechnologies/qore/issues/10158">issue 10158</a>); default values of fields have
+      the types of their fields (<a href="https://github.com/qoretechnologies/qore/issues/10159">issue 10159</a>)
 
     - @ref Qore::rtrim() "rtrim()" (and the trailing-trim pass of @ref Qore::trim() "trim()") now leave trailing
       characters unchanged instead of partially trimmed when raising \c INVALID-ENCODING on an invalid trailing
@@ -6024,6 +6115,12 @@
     - @ref datastreamclientintro "DataStreamClient" now includes the HTTP response status in \c ex.arg.status_code
       when rethrowing a server-defined error (issue #8114)
 
+    - @ref httpserverintro "HttpServer": a response with both a \c body and a \c chunked_body now always sends the
+      \c chunked_body alone, also with an error status, and neither of them in a response without a message body (see
+      @ref http1_21; <a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
+    - @ref httpserverintro "HttpServer": the context of a request now has \c root_path also for the handlers that were
+      added to one listener only, and no longer the path of a disabled dynamic handler that did not get the request
+      (<a href="https://github.com/qoretechnologies/qore/issues/9959">issue 9959</a>)
     - @ref HttpServer::HttpServer::stopListener() "HttpServer::stopListener()" and the other methods that find a
       listener by its name or bind address find the first listener of a server (ID 0), and the stop of a listener
       added on a random port releases its bind address, so that the port can be bound again

@@ -1,0 +1,148 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a ServerSentEventHandler keeps no connection whose setup raised an exception, also when the exception is the
+# cancellation of the thread that sets the connection up: that thread gets no lock (qore#10106)
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires ServerSentEventHandler
+
+%exec-class SseCancelledSetupTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! where the setup of the connection ends
+enum SetupPlace {
+    #! in ServerSentEventConnection::registered()
+    Registered = 0,
+    #! in ServerSentEventHandler::connectionRegisteredImpl()
+    HandlerHook = 1,
+    #! in ServerSentEventHandler::replayEventsSince()
+    Replay = 2,
+}
+
+class SetupConnection inherits ServerSentEventConnection {
+    private {
+        SetupHandler setup_handler;
+    }
+
+    constructor(SetupHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid)
+            : ServerSentEventConnection(handler, sock, cx, hdr, cid) {
+        setup_handler := handler;
+    }
+
+    registered() {
+        setup_handler.endSetup(SetupPlace::Registered);
+    }
+
+    connectionClosed() {
+        # needs a lock, as real hooks do
+        setup_handler.connectionHasEnded();
+    }
+}
+
+class SetupHandler inherits ServerSentEventHandler {
+    public {
+        #! where the setup ends
+        SetupPlace place;
+        #! True if the thread of the setup is cancelled
+        bool cancel;
+        #! the number of connections when the setup ends
+        int connected = 0;
+        #! the number of calls of connectionClosed()
+        int closed = 0;
+    }
+
+    private {
+        Mutex closed_lock();
+    }
+
+    constructor(SetupPlace place, bool cancel) {
+        self.place = place;
+        self.cancel = cancel;
+    }
+
+    ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr, string cid) {
+        return new SetupConnection(self, sock, cx, hdr, cid);
+    }
+
+    connectionRegisteredImpl(ServerSentEventConnection conn) {
+        endSetup(SetupPlace::HandlerHook);
+    }
+
+    private replayEventsSince(ServerSentEventConnection conn, auto id) {
+        endSetup(SetupPlace::Replay);
+    }
+
+    connectionHasEnded() {
+        AutoLock al(closed_lock);
+        ++closed;
+    }
+
+    #! ends the setup with an exception if it is to end at the given place
+    endSetup(SetupPlace here) {
+        if (here != place) {
+            return;
+        }
+        connected = getConnectionIds().size();
+        if (cancel) {
+            int setup_tid = gettid();
+            Counter cancelled(1);
+            background sub () {
+                on_exit cancelled.dec();
+                cancel_thread(setup_tid, "the setup takes too long");
+            }();
+            # the cancellation can end this wait already
+            cancelled.waitForZero(HangGuard);
+            Mutex m();
+            AutoLock al(m);
+        }
+        throw "TEST-SETUP-ERROR", "the setup of the connection fails";
+    }
+}
+
+class SseCancelledSetupTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SseCancelledSetup", "1.0") {
+        foreach hash<auto> i in ({
+            "registered()": SetupPlace::Registered,
+            "connectionRegisteredImpl()": SetupPlace::HandlerHook,
+            "replayEventsSince()": SetupPlace::Replay,
+        }.pairIterator()) {
+            addTestCase(i.key + ": a setup that fails leaves no connection", \setupTest(), (i.value, False));
+            addTestCase(i.key + ": a setup that is cancelled leaves no connection", \setupTest(), (i.value, True));
+        }
+        set_return_value(main());
+    }
+
+    setupTest(SetupPlace place, bool cancel) {
+        SetupHandler handler(place, cancel);
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        server.setDefaultHandler("sse", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        Socket c();
+        c.connect("127.0.0.1:" + port, HangGuard);
+        c.send("GET /sse HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n"
+            "Last-Event-ID: 1\r\n\r\n");
+        # the server answers with an error or closes the connection: either way, the setup has ended when it stops
+        try {
+            c.readHTTPHeader(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        server.stop();
+        assertEq(1, handler.connected, "the connection was registered while it was set up");
+        assertEq(0, handler.getConnectionIds().size(), "the handler keeps no connection");
+        # a connection whose registered() raised an exception was never open for its hooks
+        assertEq(place == SetupPlace::Registered ? 0 : 1, handler.closed, "the calls of connectionClosed()");
+    }
+}

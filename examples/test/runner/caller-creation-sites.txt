@@ -157,9 +157,11 @@ scoped lib/QC_Regex.qpp Regex::matchIterator 1
 scoped lib/QC_SQLStatement.qpp SQLStatement::fetchColumnar 1
 no-receiver lib/QC_SSLCertificate.qpp SSLCertificate::createSelfSigned 1
 no-receiver lib/QC_SSLPrivateKey.qpp SSLPrivateKey::generate 1
+no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::fromCaLocations 1
 no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::fromDirectory 1
 no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::fromFile 1
 no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::getDefault 1
+no-receiver lib/QC_SSLTrustStore.qpp SSLTrustStore::getEmpty 1
 helper lib/QC_SSLTrustStore.qpp trust_store_object 1 # creates the SSLTrustStore of the static SSLTrustStore factories
 no-receiver lib/QC_SandboxManager.qpp SandboxManager::createHostAttestation 1
 no-receiver lib/QC_SandboxManager.qpp SandboxManager::createLockdown 1
@@ -185,6 +187,8 @@ scoped lib/QC_Socket.qpp Socket::startPollQuicSendStreamingResponse 1
 scoped lib/QC_Socket.qpp Socket::startPollReadHttp2Request 1
 scoped lib/QC_Socket.qpp Socket::startPollReadHttpBody 1
 scoped lib/QC_Socket.qpp Socket::startPollReadHttpHeader 1
+scoped lib/QC_Socket.qpp Socket::startPollReadQuicStreamData 1
+scoped lib/QC_Socket.qpp Socket::startPollRecvAvailableBinary 1
 scoped lib/QC_Socket.qpp Socket::startPollRecvBinary 1
 scoped lib/QC_Socket.qpp Socket::startPollRecvData 1
 scoped lib/QC_Socket.qpp Socket::startPollRecvFrom 1
@@ -713,6 +717,8 @@ state lib/QC_Socket.qpp Socket::startPollQuicSendStreamingResponse shared-held #
 state lib/QC_Socket.qpp Socket::startPollReadHttp2Request shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollReadHttpBody shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollReadHttpHeader shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollReadQuicStreamData shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
+state lib/QC_Socket.qpp Socket::startPollRecvAvailableBinary shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollRecvBinary shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollRecvData shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)
 state lib/QC_Socket.qpp Socket::startPollRecvFrom shared-held # the operation has the socket as its member "sock": the registration checks judge the socket with it (qore#9732)

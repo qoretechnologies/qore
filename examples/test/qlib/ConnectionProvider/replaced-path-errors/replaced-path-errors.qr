@@ -1,0 +1,521 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Run by ReplacedPathErrors.qtest: prints one "caller|files|case|error" line per check.  TEST_DIR is a directory that
+# does not exist, and TEST_REAL one that has the file "f", for some cases "api.json", the links "outside" and
+# "dangling" and the directory "sub"; the paths of both hold TEST_NAME.  TEST_WORD is also the host of the URLs,
+# TEST_HOST is a host that is never found, TEST_DOT is a path that begins with "./", TEST_CYCLE names itself, and the
+# directory TEST_PLAIN has a file with the value of TEST_CYCLE as its name
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires DataProvider
+%requires ConnectionProvider
+%requires FileDataProvider
+%requires FileLocationHandler
+%requires RestClient
+%requires WebSocketClient
+%requires ServerSentEventClient
+%requires FilePoller
+%requires UrlDownloader
+%requires JsonRpcConnection
+%requires HttpClientIo
+%requires RestClientIo
+%requires ../../../LiveProviderTest.qm
+
+const ConnInfo = {"name": "c", "display_name": "c", "short_desc": "c", "desc": "c"};
+
+AbstractConnection sub file_conn(*hash<auto> opts, string path = "$TEST_DIR") {
+    return new FilesystemConnection(ConnInfo + {"url": "file://" + path, "opts": opts});
+}
+
+#! a connection to the directory that one of the policies denies
+AbstractConnection sub sub_conn(*hash<auto> opts) {
+    return new FilesystemConnection(ConnInfo + {"url": "file://$TEST_REAL/sub", "opts": opts});
+}
+
+AbstractConnection sub http_conn(hash<auto> opts, string scheme = "https") {
+    return new HttpConnection(ConnInfo + {"url": scheme + "://127.0.0.1:1/", "opts": opts});
+}
+
+#! a connection with an existing directory in an option to a server that answers with an error
+AbstractConnection sub answer_conn(string cls, string scheme) {
+    return create_object(cls, ConnInfo + {
+        "url": sprintf("%s://127.0.0.1:%d/", scheme, server_port),
+        "opts": {
+            "ssl_ca_path": "$TEST_PLAIN",
+            "http_version": "1.1",
+            "ping_method": "GET",
+            "ping_path": dirname(ENV.TEST_PLAIN),
+        },
+    });
+}
+
+#! creates a connection of the given class with an option that names a file that does not exist
+AbstractConnection sub client_conn(string cls, string scheme, *hash<auto> opts) {
+    return create_object(cls, ConnInfo + {
+        "url": scheme + "://127.0.0.1:1/",
+        "opts": {"ssl_ca_path": "$TEST_DIR/ca", "http_version": "1.1"} + opts,
+    });
+}
+
+#! creates a connection of the given class that pings its server through a proxy
+AbstractConnection sub proxy_conn(string cls, string scheme) {
+    return create_object(cls, ConnInfo + {
+        "url": scheme + "://127.0.0.1:1/",
+        "opts": {"ssl_ca_path": "$TEST_DIR/ca", "http_version": "1.1", "proxy": "https://127.0.0.1:1"},
+    });
+}
+
+#! runs a poll operation until it raises its error
+sub run_poll(AbstractPollOperation op) {
+    while (!op.goalReached()) {
+        if (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 1000);
+        }
+    }
+}
+
+#! returns the options with which a client connection has a ping operation of its own
+hash<auto> sub ping_opts() {
+    return {"ping_method": "GET", "ping_path": "/"};
+}
+
+#! raises the status of a connection after its use failed
+sub throw_status(AbstractConnection c, bool ping = False) {
+    try {
+        if (ping) {
+            c.ping();
+        } else {
+            c.get();
+        }
+    } catch (hash<ExceptionInfo> ex) {
+    }
+    throw "STATUS", c.status;
+}
+
+#! a connection whose option holds a variable with the value that its URL has as the host
+AbstractConnection sub word_conn(string cls, string scheme, string path, *hash<auto> opts) {
+    return create_object(cls, ConnInfo + {
+        "url": scheme + "://" + ENV.TEST_WORD + ":1/",
+        "opts": {"ssl_ca_file": path} + opts,
+    });
+}
+
+#! copies a client after the file of its schema, which the host has written, was removed
+sub copy_client(bool settings) {
+    RestClient::RestClient client = cast<RestClient::RestClient>(create_object("RestConnection", ConnInfo + {
+        "url": "rest://127.0.0.1:1/",
+        "opts": {"swagger": "$TEST_REAL/api.json", "http_version": "1.1"},
+    }).get(False));
+    unlink(ENV.TEST_REAL + "/api.json");
+    if (settings) {
+        client.copyWithSettings(False);
+    } else {
+        client.copyWithUrl("http://127.0.0.1:1/other");
+    }
+}
+
+#! a poll operation as that of an older version of a module, which gives its errors as they are
+class PlainOperation inherits AbstractPollOperation {
+    string getGoal() {
+        return "none";
+    }
+
+    string getState() {
+        return "none";
+    }
+
+    bool goalReached() {
+        return False;
+    }
+
+    *hash<SocketPollInfo> continuePoll() {
+        throw "PLAIN-ERROR", ENV.TEST_DIR;
+    }
+}
+
+#! a connection that can have an error with any text
+class TextConnection inherits HttpConnection {
+    constructor(hash<auto> opts) : HttpConnection(ConnInfo + {"url": "https://127.0.0.1:1/", "opts": opts}) {
+    }
+
+    AbstractPollOperation give(AbstractPollOperation op) {
+        return givePathErrors(op);
+    }
+
+    #! raises the error for the calling code, or AS-IS if it gets the error as it is
+    raise(string text) {
+        try {
+            throw "TEXT-ERROR", text;
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+        }
+        throw "AS-IS", "";
+    }
+}
+
+#! a text that is not valid in its encoding
+string sub invalid_text(string text) {
+    return binary_to_string(<ff20> + binary(text), "UTF-8");
+}
+
+AbstractDataProvider sub locked_provider() {
+    return new FileDataProvider({"root": "$TEST_REAL", "lock": True});
+}
+
+sub request(AbstractDataProvider dp, string child, hash<auto> req) {
+    dp.getChildProviderEx(child).doRequest(req);
+}
+
+const Cases = {
+    "text": sub () { FileLocationHandler::getTextFileFromLocation("file://$TEST_DIR/x"); },
+    "text, bare path": sub () { FileLocationHandler::getTextFileFromLocation("${TEST_DIR}/x"); },
+    "text, relative": sub () { FileLocationHandler::getTextFileFromLocation("no-such-$TEST_NAME"); },
+    "binary": sub () { FileLocationHandler::getBinaryFileFromLocation("file://$(TEST_DIR)/x"); },
+    "binary stream": sub () { FileLocationHandler::getBinaryStreamFromLocation("file://$TEST_DIR/x"); },
+    "stream reader": sub () { FileLocationHandler::getStreamReaderFromLocation("file://$TEST_DIR/x"); },
+    "resource": sub () { FileLocationHandler::getResourceFromLocation("file://$TEST_DIR/x"); },
+    "text resource": sub () { FileLocationHandler::getTextResourceFromLocation("file://$TEST_DIR/x"); },
+    "write": sub () { FileLocationHandler::writeFileToLocation("file://$TEST_DIR/x", "data"); },
+    "no variable": sub () { FileLocationHandler::getTextFileFromLocation("file:///no-such/plain"); },
+    "url file": sub () { get_file_from_url("file://$TEST_DIR/x"); },
+    "download": sub () {
+        UrlDownloader d(<UrlDownloadOptions>{"output": "-"});
+        d.download("file://$TEST_DIR/x", NOTHING, new StringOutputStream());
+    },
+    "provider list": sub () { request(new FileDataProvider({"root": "$TEST_DIR"}), "list", {"path": "."}); },
+    "provider stat": sub () { request(new FileDataProvider({"root": "$TEST_DIR"}), "stat", {"path": "x"}); },
+    "locked provider stat": sub () {
+        request(new FileDataProvider({"root": "$TEST_DIR", "lock": True}), "stat", {"path": "x"});
+    },
+    "locked provider, outside": sub () {
+        request(new FileDataProvider({"root": "$TEST_DIR", "lock": True}), "stat", {"path": "../x"});
+    },
+    "file connection": sub () { file_conn().get(); },
+    "read-only file connection": sub () { file_conn({"readonly": True}).get(); },
+    "file connection provider": sub () { request(file_conn().getDataProvider(), "list", {"path": "."}); },
+    "conn location": sub () { FileLocationHandler::getTextFileFromLocation("conn://files/x"); },
+    "option ssl_ca_file": sub () { http_conn({"ssl_ca_file": "$TEST_DIR/ca.pem"}).get(False); },
+    "option ssl_ca_path": sub () { http_conn({"ssl_ca_path": "$TEST_DIR"}).get(False); },
+    "option ssl_cert_path": sub () { http_conn({"ssl_cert_path": "$TEST_DIR/c.pem"}).get(False); },
+    "option, status": sub () { throw_status(http_conn({"ssl_ca_file": "$TEST_DIR/ca.pem"})); },
+    "option, status of a ping": sub () { throw_status(http_conn({"ssl_ca_file": "$TEST_DIR/ca.pem"}), True); },
+    "option, get": sub () { http_conn({"ssl_ca_file": "$TEST_DIR/ca.pem"}).get(); },
+    "option, longest path": sub () {
+        http_conn({"ssl_ca_path": "$TEST_REAL", "ssl_ca_file": "$TEST_REAL/ca.pem"}).get();
+    },
+    "word, status": sub () { throw_status(word_conn("HttpConnection", "http", "/etc/$TEST_WORD/ca.pem")); },
+    "word, status, whole option": sub () { throw_status(word_conn("HttpConnection", "http", "$TEST_WORD")); },
+    "word, status of a ping": sub () {
+        throw_status(word_conn("HttpConnection", "http", "/etc/$TEST_WORD/ca.pem", ping_opts()), True);
+    },
+    "word, REST status": sub () { throw_status(word_conn("RestConnection", "rest", "/etc/$TEST_WORD/ca.pem")); },
+    "word, poll": sub () {
+        run_poll(word_conn("HttpConnection", "http", "/etc/$TEST_WORD/ca.pem", {"http_version": "1.1"} + ping_opts())
+            .startPollConnect());
+    },
+    "option, ping": sub () {
+        hash<PingInfo> h = http_conn({"ssl_ca_file": "$TEST_DIR/ca.pem"}).ping();
+        throw "PING", h.info;
+    },
+    "option, ping that throws": sub () {
+        http_conn({"ssl_ca_file": "$TEST_DIR/ca.pem"}).ping(PF_THROW_EXCEPTION);
+    },
+    "option, HTTP poll client": sub () { client_conn("HttpConnection", "https").getPollImpl(); },
+    "option, HTTP poll": sub () { run_poll(client_conn("HttpConnection", "https").startPollConnect()); },
+    "option, HTTP ping poll": sub () {
+        run_poll(client_conn("HttpConnection", "https", ping_opts()).startPollConnect());
+    },
+    "option, HTTP request poll": sub () {
+        run_poll(client_conn("HttpConnection", "https").startPollRequest("GET", "/"));
+    },
+    "option, REST poll client": sub () { client_conn("RestConnection", "rests").getPollImpl(); },
+    "option, REST poll": sub () { run_poll(client_conn("RestConnection", "rests").startPollConnect()); },
+    "option, REST ping poll": sub () {
+        run_poll(client_conn("RestConnection", "rests", ping_opts()).startPollConnect());
+    },
+    "option, JSON-RPC ping poll": sub () {
+        run_poll(client_conn("JsonRpcConnection", "jsonrpcs", ping_opts()).startPollConnect());
+    },
+    "option, REST request poll": sub () {
+        run_poll(client_conn("RestConnection", "rests").startPollRequest("GET", "/"));
+    },
+    "option, WebSocket poll": sub () {
+        run_poll(client_conn("WebSocketConnectionObject", "wss").startPollConnect());
+    },
+    "option, WebSocket async": sub () { client_conn("WebSocketConnectionObject", "wss").getAsync(); },
+    "option, SSE poll": sub () { run_poll(client_conn("ServerSentEventConnection", "sses").startPollConnect()); },
+    "option, SSE async": sub () { client_conn("ServerSentEventConnection", "sses").getAsync(); },
+    # clients that connect later
+    "option, WebSocket client": sub () {
+        cast<WebSocketClient::WebSocketClient>(client_conn("WebSocketConnectionObject", "wss").get(False)).connect();
+    },
+    "option, HTTP request async": sub () {
+        cast<HttpClientConnectionManager>(client_conn("HttpConnection", "https").getAsync())
+            .request("https://127.0.0.1:1", "GET", "/");
+    },
+    "option, REST request async": sub () {
+        cast<RestClientIo::RestClientIo>(client_conn("RestConnection", "rests").getAsync(False)).restGet("/");
+    },
+    "option, HTTP provider async": sub () {
+        request(client_conn("HttpConnection", "https").getDataProvider(), "get", {"path": "/"});
+    },
+    "option, REST provider async": sub () {
+        request(client_conn("RestConnection", "rests").getDataProvider(), "get", {"path": "/"});
+    },
+    "option, WebSocket provider async": sub () {
+        cast<DataProvider::DelayedObservable>(client_conn("WebSocketConnectionObject", "wss").getDataProvider())
+            .observersReady();
+    },
+    "option, SSE provider async": sub () {
+        cast<DataProvider::DelayedObservable>(client_conn("ServerSentEventConnection", "sses").getDataProvider())
+            .observersReady();
+    },
+    "file poller": sub () { file_conn().getDataProvider("filepoller", {"path": "/other"}); },
+    "conn binary": sub () { FileLocationHandler::getBinaryFileFromLocation("conn://files/x"); },
+    "conn binary stream": sub () { FileLocationHandler::getBinaryStreamFromLocation("conn://files/x"); },
+    "conn stream reader": sub () { FileLocationHandler::getStreamReaderFromLocation("conn://files/x"); },
+    "conn resource": sub () { FileLocationHandler::getResourceFromLocation("conn://files/x"); },
+    "conn text resource": sub () { FileLocationHandler::getTextResourceFromLocation("conn://files/x"); },
+    "conn write": sub () { FileLocationHandler::writeFileToLocation("conn://files/x", "data"); },
+    "conn output stream": sub () { FileLocationHandler::getOutputStreamForLocation("conn://files/x"); },
+    "conn resource poller": sub () {
+        run_poll(FileLocationHandler::getResourcePollerForLocation("conn://files/x"));
+    },
+    "conn poller": sub () { run_poll(FileLocationHandler::getIoPollerForLocation("conn://files/x")); },
+    "url file, value that names itself": sub () {
+        get_file_from_url("file://$TEST_CYCLE", <UrlRetrievalOptions>{"default_path": ENV.TEST_PLAIN});
+    },
+    "url file, default path": sub () {
+        get_file_from_url("file://$TEST_NAME", <UrlRetrievalOptions>{"default_path": "/no-such"});
+    },
+    "locked, file": sub () { request(locked_provider(), "stat", {"path": "f"}); },
+    "locked, below a file": sub () { request(locked_provider(), "stat", {"path": "f/x"}); },
+    "locked, link outside": sub () { request(locked_provider(), "stat", {"path": "outside/passwd"}); },
+    "locked, dangling link": sub () { request(locked_provider(), "stat", {"path": "dangling"}); },
+    "locked, denied stat": sub () { request(locked_provider(), "stat", {"path": "sub/x"}); },
+    "locked, denied get": sub () { request(locked_provider(), "get", {"path": "sub/x"}); },
+    "locked, denied list": sub () { request(locked_provider(), "list", {"path": "sub"}); },
+    "locked, denied delete": sub () { request(locked_provider(), "delete", {"path": "sub/none"}); },
+    "no root, stat": sub () { request(new FileDataProvider({}), "stat", {"path": "/"}); },
+    "no root, list": sub () { request(new FileDataProvider({}), "list", {"path": "/"}); },
+    "no root, no such file": sub () { request(new FileDataProvider({}), "stat", {"path": "/no-such/plain"}); },
+    "client ping": sub () {
+        hash<PingInfo> h = http_conn({"ssl_ca_file": "$TEST_DIR/ca.pem"} + ping_opts()).ping();
+        throw "PING", h.info;
+    },
+    "client ping that throws": sub () {
+        http_conn({"ssl_ca_file": "$TEST_DIR/ca.pem"} + ping_opts()).ping(PF_THROW_EXCEPTION);
+    },
+    "client ping, status": sub () {
+        throw_status(http_conn({"ssl_ca_file": "$TEST_DIR/ca.pem"} + ping_opts()), True);
+    },
+    "async, not connected": sub () { client_conn("WebSocketConnectionObject", "wss").getAsync(False); },
+    "connection options": sub () {
+        cast<HttpConnection>(http_conn({"ssl_ca_file": "file://$TEST_DIR/ca.pem"})).getConnectionOptions();
+    },
+    "option with a location": sub () { http_conn({"ssl_ca_file": "file://$TEST_DIR/ca.pem"}).get(False); },
+    "option with a location, HTTP poll": sub () {
+        run_poll(http_conn({"ssl_ca_file": "file://$TEST_DIR/ca.pem"}).startPollConnect());
+    },
+    "option with a location, REST poll": sub () {
+        run_poll(client_conn("RestConnection", "rests", {"ssl_ca_file": "file://$TEST_DIR/ca.pem", "ssl_ca_path": ""})
+            .startPollConnect());
+    },
+    "denied directory, connection": sub () { sub_conn().get(); },
+    "denied directory, provider": sub () { request(sub_conn().getDataProvider(), "list", {"path": "."}); },
+    "denied directory, file poller": sub () { sub_conn().getDataProvider("filepoller"); },
+    "missing directory, file poller": sub () { file_conn().getDataProvider("filepoller"); },
+    "denied directory, locked provider": sub () {
+        request(new FileDataProvider({"root": "$TEST_REAL/sub", "lock": True}), "list", {"path": "."});
+    },
+    "denied directory, provider, no lock": sub () {
+        request(new FileDataProvider({"root": "$TEST_REAL/sub"}), "stat", {"path": "x"});
+    },
+    "download, denied directory": sub () {
+        UrlDownloader d(<UrlDownloadOptions>{"output": "-"});
+        d.download("file://$TEST_REAL/sub/x", NOTHING, new StringOutputStream());
+    },
+    # the copy reads the file of the option again
+    "client copy": sub () { copy_client(False); },
+    "client copy with other settings": sub () { copy_client(True); },
+    "proxy ping poll": sub () { run_poll(proxy_conn("HttpConnection", "http").startPollConnect()); },
+    "proxy ping poll, REST": sub () { run_poll(proxy_conn("RestConnection", "rest").startPollConnect()); },
+    "proxy ping poll, JSON-RPC": sub () { run_poll(proxy_conn("JsonRpcConnection", "jsonrpc").startPollConnect()); },
+    "proxy ping": sub () { proxy_conn("HttpConnection", "http").ping(PF_THROW_EXCEPTION); },
+    "status after an error of the host": sub () { throw "STATUS", failed_conns.dir.status; },
+    "status after a ping of the host": sub () { throw "STATUS", failed_conns.ping.status; },
+    "status, ./": sub () { throw "STATUS", failed_conns."./".status; },
+    "status, ../": sub () { throw "STATUS", failed_conns."../".status; },
+    "status, value with ./": sub () { throw "STATUS", failed_conns.dot.status; },
+    "status, quoted value": sub () { throw "STATUS", failed_conns.quote.status; },
+    "status, name of a directory": sub () { throw "STATUS", failed_conns.name.status; },
+    "file connection, ./": sub () { file_conn(NOTHING, "./$TEST_NAME").get(); },
+    "option, path with //": sub () { http_conn({"ssl_ca_file": "/no-such//./$TEST_NAME/ca.pem"}).get(); },
+    # the error names a file in a directory above the path of the other option
+    "option, file of another option": sub () {
+        http_conn({"ssl_ca_file": "/no-such/plain", "ssl_ca_path": "$TEST_DIR"}).get();
+    },
+    # the answer of the server names the path of the option and the directory above it
+    "answer, option": sub () { answer_conn("RestConnection", "rest").ping(PF_THROW_EXCEPTION); },
+    "answer, option, status": sub () { throw_status(answer_conn("RestConnection", "rest"), True); },
+    # the text of the error has the word that is the path of the option
+    "refused, status": sub () { throw "STATUS", refused_conn.status; },
+    "refused, REST status": sub () { throw "STATUS", refused_rest_conn.status; },
+    # the host has the name that the option gives, and only the resolver's error names it
+    "name, unknown host": sub () { throw "STATUS", unknown_host_conn.status; },
+    # a variable in a host name is never replaced
+    "host, own connection": sub () { host_conn().get(); },
+    "host, lent connection": sub () { lent_host_conn.get(); },
+    "host, lent connection, poll": sub () { run_poll(lent_host_conn.startPollConnect()); },
+    "host, own REST connection": sub () { host_conn("RestConnection", "rest").get(); },
+    "host, proxy": sub () { http_conn({"proxy": "http://$TEST_NAME:1"}).get(); },
+    "host, location": sub () { FileLocationHandler::getTextFileFromLocation("http://$TEST_NAME:1/x"); },
+    "given, operation without support": sub () {
+        run_poll(new TextConnection({"ssl_ca_file": "$TEST_DIR/ca.pem"}).give(new PlainOperation()));
+    },
+    "given, text not valid": sub () {
+        new TextConnection({"ssl_ca_file": "$TEST_DIR/ca.pem"}).raise(invalid_text(ENV.TEST_DIR + "/ca.pem: bad"));
+    },
+    # the name is only a part of a longer one
+    "given, text not valid, other name": sub () {
+        new TextConnection({"ssl_ca_file": "$TEST_ERROR"}).raise(invalid_text("an error-code"));
+    },
+    "given, name in memory": sub () {
+        new TextConnection({"negotiate_credential_cache": "MEMORY:$TEST_ERROR"})
+            .raise("cache qore-sandbox-p1-error: not found");
+    },
+    "given, name in memory, text not valid": sub () {
+        new TextConnection({"negotiate_credential_cache": "MEMORY:$TEST_ERROR"})
+            .raise(invalid_text("cache qore-sandbox-p1-error: not found"));
+    },
+    # TEST_WORD begins with a digit
+    "given, collection of the host": sub () {
+        new TextConnection({"negotiate_credential_cache": "KEYRING:process:$TEST_WORD"})
+            .raise(sprintf("keyring 'process:%s:%s' not found", ENV.TEST_WORD, ENV.TEST_WORD));
+    },
+    "given, longer name in memory": sub () {
+        new TextConnection({"negotiate_credential_cache": "MEMORY:$TEST_ERROR"})
+            .raise("cache qore-sandbox-p1-errors: not found");
+    },
+    "given, name without the prefix": sub () {
+        new TextConnection({"negotiate_credential_cache": "MEMORY:$TEST_ERROR"}).raise("a client-error occurred");
+    },
+};
+
+#! returns the connection after its use by the host failed
+AbstractConnection sub fail_conn(AbstractConnection c, bool ping = False) {
+    try {
+        if (ping) {
+            c.ping(PF_THROW_EXCEPTION);
+        } else {
+            c.get();
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return c;
+    }
+    throw "TEST-ERROR", "no error";
+}
+
+#! a connection whose URL has a variable as its host
+AbstractConnection sub host_conn(string cls = "HttpConnection", string scheme = "http") {
+    return create_object(cls, ConnInfo + {"url": scheme + "://$TEST_NAME:1/", "opts": {"http_version": "1.1"}});
+}
+
+our AbstractConnection lent_host_conn = host_conn();
+# the resolver refuses names of this domain without a query
+our AbstractConnection unknown_host_conn = fail_conn(create_object("HttpConnection", ConnInfo + {
+    "url": "https://" + ENV.TEST_HOST + ":1/",
+    "opts": {"ssl_ca_path": "$TEST_HOST", "http_version": "1.1"},
+}));
+our AbstractConnection refused_conn = fail_conn(http_conn({"ssl_ca_path": "$TEST_ERROR"}, "http"));
+# the request of a ping gives the error of the connection as the description of its own
+our AbstractConnection refused_rest_conn = fail_conn(create_object("RestConnection", ConnInfo + {
+    "url": "rest://127.0.0.1:1/",
+    "opts": {"ssl_ca_path": "$TEST_ERROR", "http_version": "1.1"} + ping_opts(),
+}), True);
+our hash<string, AbstractConnection> failed_conns = {
+    "dir": fail_conn(file_conn()),
+    "ping": fail_conn(file_conn(), True),
+    "./": fail_conn(file_conn(NOTHING, "./$TEST_NAME")),
+    "../": fail_conn(file_conn(NOTHING, "../$TEST_NAME")),
+    "dot": fail_conn(file_conn(NOTHING, "$TEST_DOT")),
+    "quote": fail_conn(file_conn(NOTHING, "$TEST_QUOTE")),
+    "name": fail_conn(file_conn(NOTHING, "$TEST_NAME")),
+};
+
+#! prints the error of a case, with everything that it holds
+sub report(string caller, string files, string name, code c) {
+    if (name =~ /^client copy/) {
+        File f();
+        f.open2(ENV.TEST_REAL + "/api.json", O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        f.write("{\"swagger\": \"2.0\", \"info\": {\"title\": \"t\", \"version\": \"1\"}, \"paths\": {}}");
+    }
+    try {
+        c();
+        printf("%s|%s|%s|no error\n", caller, files, name);
+    } catch (hash<ExceptionInfo> ex) {
+        string rest;
+        *hash<ExceptionInfo> i = ex;
+        while (i) {
+            rest += sprintf("%y %y %y", i.err, i.desc, i.arg);
+            i = i.next;
+        }
+        printf("%s|%s|%s|%s|%s: %s\n", caller, files, name, rest.find(ENV.TEST_NAME) == -1 ? "hidden" : "shown",
+            ex.err, ex.desc);
+    }
+}
+
+#! answers every request with an error that names the directory of the option and the one above it, until the test ends
+sub serve() {
+    while (True) {
+        Socket s = server.accept();
+        if (server_done) {
+            break;
+        }
+        try {
+            s.readHTTPHeader(10s);
+            s.sendHTTPResponse(404, "Not Found", "1.1", {"Connection": "close", "Content-Type": "text/html"},
+                sprintf("<a href=\"%s\">here</a> <a href=\"%s\">up</a>", ENV.TEST_PLAIN, dirname(ENV.TEST_PLAIN)));
+        } catch (hash<ExceptionInfo> ex) {
+            # the client reports the error
+        }
+    }
+    server_ended.dec();
+}
+
+our Socket server();
+server.bindINET("127.0.0.1", "0");
+server.listen();
+our int server_port = server.getSocketInfo().port;
+our bool server_done = False;
+our Counter server_ended(1);
+background serve();
+on_exit {
+    server_done = True;
+    Socket s();
+    s.connectINET("127.0.0.1", server_port, 10s);
+    server_ended.waitForZero();
+}
+
+foreach hash<auto> i in (Cases.pairIterator()) {
+    code c = i.value;
+    report("host", "-", i.key, c);
+    foreach string files in (("refused", "allowed", "partial")) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(files != "refused");
+        if (files == "partial") {
+            sm.addFilesystemDeniedPath(ENV.TEST_REAL + "/sub");
+        }
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(False);
+        Program p(PO_NEW_STYLE | PO_NO_EXTERNAL_INFO);
+        p.setSandboxManager(sm);
+        p.parse("sub call(code c) { c(); }", "sandbox");
+        report("governed", files, i.key, sub () { SandboxManager::callGoverned(c, p); });
+        report("sandbox", files, i.key, sub () { p.callFunction("call", c); });
+    }
+}

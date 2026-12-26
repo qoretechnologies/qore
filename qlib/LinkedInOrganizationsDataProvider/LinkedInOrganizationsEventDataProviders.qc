@@ -214,8 +214,8 @@ public class LinkedInNewPostDataProvider inherits LinkedInOrganizationsDataProvi
             # "error(string err, string fmt, ...)", which throws rather than logging and wins
             # overload resolution, so a bare call would raise an exception from the handler
             # reporting the error
-            LoggerWrapper::error(sprintf("Error polling for %s events: %s: %s", EVENT_NEW_POST,
-                ex.err, log_get_masked_exception_desc(ex)));
+            LoggerWrapper::error("Error polling for %s events: %s: %s", EVENT_NEW_POST,
+                ex.err, log_get_masked_exception_desc(ex));
         }
     }
 

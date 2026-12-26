@@ -310,6 +310,11 @@ class GetMaskedUrlTest inherits QUnit::Test {
             "http://socket=x%u#%00fakeuser:" + pw + ":80/",
             "http://socket=%00#x#" + pw,
             "h t://socket=8080%00" + pw,
+            # the host of the compatibility reading is masked also if it is not valid after "socket="
+            "http://socket=%2Frun%2Fa.sock#fakeuser:" + pw + ":80/",
+            # hosts that are not valid after "socket="
+            "http://socket=%5Bx/p",
+            "http://socket=%00name/p",
             # a stray '[' or ']' and no ':': the text after a raw '#' is part of the host in the compatibility reading
             "http://h.example#x[" + pw + "]",
             "http://h.example#[" + pw,
@@ -322,9 +327,9 @@ class GetMaskedUrlTest inherits QUnit::Test {
             "http://[::1]:8080/": "http://[::1]:8080/",
             "http://[fe80::1%25lo]:8080/": "http://[fe80::1%25lo]:8080/",
             # a "socket=" host that starts with '[', which the strict reading gives too
-            "http://socket=%5Bx/p": "http://socket=%5Bx/p",
-            # a "socket=" host with a NUL character that the strict reading gives too (an abstract socket name)
-            "http://socket=%00name/p": "http://socket=%00name/p",
+            "http://socket=%5B::1%5D:80/p": "http://socket=%5B::1%5D:80/p",
+            # the path of a UNIX domain socket
+            "http://socket=%2Frun%2Fa.sock/p": "http://socket=%2Frun%2Fa.sock/p",
             "/path?a=1": "/path?a=1",
             # a bracket that is not in the host in any reading
             "http://h.example/x?ids[]=3": "http://h.example/x?ids[]=3",
@@ -336,11 +341,10 @@ class GetMaskedUrlTest inherits QUnit::Test {
                 "Strict": UrlParseMode::Strict}.pairIterator()) {
             set_global_url_parse_mode(mi.value);
             # a host with a NUL character is masked: all of its bytes are checked
-            string nul_host = parse_url("http://socket=%00name/p").host ?? "";
-            assertEq(5, nul_host.size(), mi.key + ": the decoded host has the NUL character");
+            string nul_host = "\x00name";
+            assertEq(5, nul_host.size(), mi.key + ": the host has the NUL character");
             assertEq("<masked>", get_masked_host(nul_host), mi.key + ": get_masked_host(): a NUL character");
-            assertEq("<masked>", get_masked_host(parse_url("http://socket=x%u%00:1").host),
-                mi.key + ": get_masked_host(): a NUL character before a ':'");
+            assertEq("<masked>", get_masked_host("x%u\x00"), mi.key + ": get_masked_host(): a final NUL character");
             foreach string u in (masked) {
                 string label = sprintf("%s: %s: ", mi.key, replace(u, pw, "<pw>"));
                 assertEq("<masked>", get_masked_url(u), label + "get_masked_url()");

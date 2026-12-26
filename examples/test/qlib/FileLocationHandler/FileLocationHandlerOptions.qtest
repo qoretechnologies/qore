@@ -68,6 +68,37 @@ class OptionsProbeHandler inherits AbstractFileLocationHandler {
 }
 
 #! The options of a location are literal values, and get_location_options() gives those that are used
+#! gives the source text of the function of FileLocationHandler that reads the options, with its constants
+class OptionsReaderSource {
+    static string get() {
+        *string loaded = get_module_hash(){"FileLocationHandler"}.filename;
+        string dir = (loaded =~ /\.qm$/)
+            ? dirname(loaded)
+            : get_script_dir() + "../../../../qlib/FileLocationHandler";
+        list<string> lines = ReadOnlyFile::readTextFile(dir + "/FileLocationHandler.qc").split("\n");
+        string rv;
+        bool found;
+        bool copy;
+        foreach string line in (lines) {
+            if (line =~ /^const LocationOption\w+ = \{/) {
+                copy = True;
+            } else if (line =~ /^hash<auto> sub read_location_options\(/) {
+                copy = found = True;
+            }
+            if (copy) {
+                rv += line + "\n";
+                if (line =~ /^\};?$/) {
+                    copy = False;
+                }
+            }
+        }
+        if (!found) {
+            throw "TEST-ERROR", dir + ": read_location_options() is not found";
+        }
+        return rv;
+    }
+}
+
 class FileLocationHandlerOptionsTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -87,7 +118,11 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
             "$yaml<xyz>", "$bin<xyz>", "$base64<xyz>", "$xyz<a>", "(1,{b=($<xyz>)})");
 
         #! text that cannot be read; the error has no reason, as that could have the text
-        const Unreadable = ("%STR=xyz", "\"xyz", "$hexdata<xyz>", "$base64data<xyz!>", "\"xyz\"xyz");
+        const Unreadable = ("%STR=xyz", "\"xyz", "$hexdata<xyz>", "$base64data<xyz!>", "\"xyz\"xyz", "2020-13-01");
+
+        #! options that can be read, but not in a thread that is stopped or is at the end of its stack; "xyz" is in no
+        #! error
+        const NestedLocation = "xoptions://x{a=" + strmul("(1,", 80) + "2" + strmul(")", 80) + ",b=xyz}";
 
         #! each way to read a location; the result is the text or the error code
         const Code = "%requires FileLocationHandler\n"
@@ -107,10 +142,19 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
         const Ways = ("text", "binary", "reader", "options");
     }
 
+    private {
+        #! the results of readNested()
+        hash<string, int> nested;
+    }
+
     constructor() : QUnit::Test("FileLocationHandlerOptions", "1.0", \ARGV) {
         addTestCase("literal values", \validTest());
         addTestCase("other forms", \refusedTest());
         addTestCase("no options, one word and other values", \wordTest());
+        addTestCase("cancelled while the options are read", \cancelledTest());
+        addTestCase("cancelled in the parser of the options", \cancelledInParserTest());
+        addTestCase("stack limit while the options are read", \stackLimitTest());
+        addTestCase("another error while the options are read", \otherErrorTest());
         addTestCase("main program", \mainTest());
         addTestCase("for a restricted program", \governedTest());
         addTestCase("in a restricted program", \restrictedTest());
@@ -192,6 +236,135 @@ class FileLocationHandlerOptionsTest inherits QUnit::Test {
             assertThrows("LOCATION-ERROR", "^the option string of file location \"xoptions://x\" cannot be parsed$",
                 \FileLocationHandler::getTextFileFromLocation(), "xoptions://x" + opts);
         }
+    }
+
+    #! Reads the location in each way; an error is counted as its code, or as "text" if it shows the options
+    private readNested(string way) {
+        try {
+            if (way == "options") {
+                get_location_options(NestedLocation);
+            } else {
+                FileLocationHandler::getTextFileFromLocation(NestedLocation);
+            }
+            ++nested.ok;
+        } catch (hash<ExceptionInfo> ex) {
+            ++nested{ex.desc =~ /xyz/ ? "text" : ex.err};
+        }
+    }
+
+    #! Calls readNested() on the way back from the end of the stack, first where nothing can be called
+    private readAtStackEnd(string way) {
+        try {
+            readAtStackEnd(way);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "STACK-LIMIT-EXCEEDED") {
+                rethrow;
+            }
+        }
+        readNested(way);
+    }
+
+    #! Runs the code in a new thread and returns what readNested() counted
+    private hash<string, int> inThread(code<nothing()> c) {
+        nested = {};
+        Counter running(1);
+        background sub () {
+            on_exit running.dec();
+            try {
+                c();
+            } catch (hash<ExceptionInfo> ex) {
+                ++nested{"thread: " + ex.err};
+            }
+        }();
+        running.waitForZero();
+        return nested;
+    }
+
+    #! Cancels the calling thread; the cancellation stays set after an error was raised for it
+    private static cancelThisThread() {
+        int tid = gettid();
+        Counter done(1);
+        background sub () {
+            cancel_thread(tid, "test");
+            done.dec();
+        }();
+        try {
+            done.waitForZero();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "THREAD-CANCELLED") {
+                rethrow;
+            }
+        }
+    }
+
+    #! The cancellation arrives as it is, and the location is not used; the same options can be read after it
+    cancelledTest() {
+        foreach string way in ("options", "text") {
+            OptionsProbeHandler::last = {"none": True};
+            assertEq({"THREAD-CANCELLED": 1}, inThread(sub () {
+                cancelThisThread();
+                readNested(way);
+            }), way);
+            assertEq({"none": True}, OptionsProbeHandler::last, way + ": the handler is not called");
+        }
+        assertEq("xyz", get_location_options(NestedLocation).b);
+    }
+
+    #! The same for a cancellation that arrives when the text of the options is known and is parsed
+    /** The search for the options in the location reports a cancellation as well, so that this step is not reached with
+        the public functions: its source text is taken from the module and parsed into a Program of the test
+    */
+    cancelledInParserTest() {
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        p.parse("%requires Util\n" + OptionsReaderSource::get() + "
+string sub test_read(code<nothing()> cancel, string text) {
+    cancel();
+    try {
+        read_location_options(text);
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ex.desc;
+    }
+}
+", "options reader");
+        string text = NestedLocation.substr(NestedLocation.find("{"));
+        assertEq("ok", p.callFunction("test_read", sub () {}, text));
+        assertRegex("^THREAD-CANCELLED", string sub () {
+            Queue q();
+            background sub () {
+                string rv = p.callFunction("test_read", \cancelThisThread(), text);
+                q.push(rv);
+            }();
+            return q.get();
+        }());
+    }
+
+    #! The limit arrives as it is wherever in the parser it is reached
+    stackLimitTest() {
+        foreach string way in ("options", "text") {
+            hash<string, int> results = inThread(sub () {
+                readAtStackEnd(way);
+            });
+            assertEq(("STACK-LIMIT-EXCEEDED", "ok"), sort(keys results), way + sprintf(": %y", results));
+        }
+    }
+
+    #! An error that is neither one of the text nor a stop keeps its code; its description is fixed text
+    otherErrorTest() {
+        string location = "xoptions://x{a\0b=xyz}";
+        OptionsProbeHandler::last = {"none": True};
+        assertThrows("HASH-KEY-ERROR", "^the options of the location cannot be parsed$", \get_location_options(),
+            location);
+        hash<ExceptionInfo> info;
+        try {
+            FileLocationHandler::getTextFileFromLocation(location);
+        } catch (hash<ExceptionInfo> ex) {
+            info = ex;
+        }
+        assertEq("HASH-KEY-ERROR", info.err);
+        assertRegex("cannot be parsed$", info.desc);
+        assertNRegex("xyz", info.desc);
+        assertEq({"none": True}, OptionsProbeHandler::last, "the handler is not called");
     }
 
     #! returns a program that may use the network

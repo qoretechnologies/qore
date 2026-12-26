@@ -339,6 +339,94 @@ auto sub dp_num_operand(auto value, auto other) {
         : value;
 }
 
+#! Returns an operand of a comparison with the other operand
+/** This is the only place where the digits of a number stand for a float: a float is compared as with dp_num_operand(),
+    but a number with a fraction and exactly the digits of the float written with up to 17 digits, such as
+    \c number(0.1) for \c 0.1, is equal to the float.  A whole float is compared with its exact value, also
+    with an integer.
+
+    A string with a number that has an exponent or more digits than a float holds is compared as a number: the
+    conversion to the type of the other operand would make it another number, such as \c 0 for \c "1e-400".
+
+    @since DataProvider 3.44
+*/
+auto sub dp_cmp_operand(auto value, auto other) {
+    if (value.typeCode() == NT_STRING) {
+        return dp_cmp_text(value, other);
+    }
+    if (value.typeCode() != NT_FLOAT) {
+        return value;
+    }
+    if (other.typeCode() == NT_STRING) {
+        other = dp_cmp_text(other, value);
+    }
+    if (other.typeCode() != NT_NUMBER && (other.typeCode() != NT_INT || value.abs() < 1e15)) {
+        return value;
+    }
+    # a whole float with more than 15 digits is compared with its exact value; an infinite float has none
+    if (value.abs() >= 1e15 && value == floor(value) && value - value == 0.0) {
+        return number(DataProvider::getDecimalFloatText(value));
+    }
+    # an infinite float and NaN are compared with an integer as they are
+    if (other.typeCode() == NT_INT) {
+        return value;
+    }
+    if (other.toFloat() == value && other != floor(other)) {
+        # the texts are compared, as a number near the limits of a float is not read back exactly from its text
+        string text = DataProvider::getExactNumberText(other);
+        foreach string format in ("%.16g", "%.17g") {
+            if (text == DataProvider::getExactNumberText(number(sprintf(format, value)))) {
+                return other;
+            }
+        }
+    }
+    return dp_num_operand(value, other);
+}
+
+#! Returns a string as a number if it is compared with a number that its conversion could change
+auto sub dp_cmp_text(string value, auto other) {
+    switch (other.typeCode()) {
+        case NT_INT:
+        case NT_FLOAT:
+        case NT_NUMBER:
+            # a float holds each number with 15 digits
+            if ((value.size() > 15 || value.find("e") >= 0 || value.find("E") >= 0)
+                    && DataProvider::isNumberText(value)) {
+                return number(trim(value));
+            }
+    }
+    return value;
+}
+
+#! Returns the order of two values if one is a string with a number that no number can hold, and the other is a number
+/** Such a string is nearer to zero than each number that is not zero, or farther from zero than each finite number, so
+    its sign gives the order.  It is equal to no number.
+
+    @return -1 if \a a is less than \a b, 1 if it is greater, 0 if \a b is NaN or \a a is, which have no order, or
+    @ref nothing if neither value is such a string
+
+    @since DataProvider 3.44
+*/
+*int sub dp_range_order(auto a, auto b) {
+    if (b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(b, a);
+        return exists order ? -order : NOTHING;
+    }
+    if (a.typeCode() != NT_STRING || (a.find("e") < 0 && a.find("E") < 0)
+            || !DataProvider::isNumberText(a) || !DataProvider::isOutsideNumberRange(a)) {
+        return;
+    }
+    if (b != b) {
+        return 0;
+    }
+    int sign = trim(a)[0] == "-" ? -1 : 1;
+    if (number(trim(a)) != 0n) {
+        # only an infinite number with the same sign is farther from zero
+        return b - b != 0 && (b > 0) == (sign > 0) ? -sign : sign;
+    }
+    return b == 0 ? sign : (b > 0 ? -1 : 1);
+}
+
 #! Adds two values, converting a float to a number when the other value is a number
 auto sub dp_add(auto a, auto b) {
     return dp_num_operand(a, b) + dp_num_operand(b, a);
@@ -364,29 +452,82 @@ auto sub dp_mod(auto a, auto b) {
     return dp_num_operand(a, b) % dp_num_operand(b, a);
 }
 
+#! The type codes of the values that can need a conversion for a comparison with a value of another one of these types
+const DpCmpTypeCodes = {
+    NT_INT: True,
+    NT_FLOAT: True,
+    NT_NUMBER: True,
+    NT_STRING: True,
+};
+
 #! Compares two values for equality, converting a float to a number when the other value is a number
 bool sub dp_eq(auto a, auto b) {
-    return dp_num_operand(a, b) == dp_num_operand(b, a);
+    if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
+        return a == b;
+    }
+    if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(a, b);
+        if (exists order) {
+            return False;
+        }
+    }
+    return dp_cmp_operand(a, b) == dp_cmp_operand(b, a);
 }
 
 #! Returns True if a < b, converting a float to a number when the other value is a number
 bool sub dp_lt(auto a, auto b) {
-    return dp_num_operand(a, b) < dp_num_operand(b, a);
+    if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
+        return a < b;
+    }
+    if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(a, b);
+        if (exists order) {
+            return order < 0;
+        }
+    }
+    return dp_cmp_operand(a, b) < dp_cmp_operand(b, a);
 }
 
 #! Returns True if a <= b, converting a float to a number when the other value is a number
 bool sub dp_le(auto a, auto b) {
-    return dp_num_operand(a, b) <= dp_num_operand(b, a);
+    if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
+        return a <= b;
+    }
+    if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(a, b);
+        if (exists order) {
+            return order < 0;
+        }
+    }
+    return dp_cmp_operand(a, b) <= dp_cmp_operand(b, a);
 }
 
 #! Returns True if a > b, converting a float to a number when the other value is a number
 bool sub dp_gt(auto a, auto b) {
-    return dp_num_operand(a, b) > dp_num_operand(b, a);
+    if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
+        return a > b;
+    }
+    if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(a, b);
+        if (exists order) {
+            return order > 0;
+        }
+    }
+    return dp_cmp_operand(a, b) > dp_cmp_operand(b, a);
 }
 
 #! Returns True if a >= b, converting a float to a number when the other value is a number
 bool sub dp_ge(auto a, auto b) {
-    return dp_num_operand(a, b) >= dp_num_operand(b, a);
+    if (a.typeCode() == b.typeCode() || !DpCmpTypeCodes{a.typeCode()} || !DpCmpTypeCodes{b.typeCode()}) {
+        return a >= b;
+    }
+    if (a.typeCode() == NT_STRING || b.typeCode() == NT_STRING) {
+        *int order = dp_range_order(a, b);
+        if (exists order) {
+            return order > 0;
+        }
+    }
+    return dp_cmp_operand(a, b) >= dp_cmp_operand(b, a);
 }
 
 #! Returns True if the value equals an element of the list, as with inlist(), comparing with dp_eq()
@@ -2722,7 +2863,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
                 opts = foldl $1 | $2, (map RegexOpts{$1}, options);
             }
-            return regex(str, pattern, opts);
+            return regex(str, dp_optimize_like_regex(pattern, opts), opts);
         },
     },
     DP_OP_REGEX_NMATCH: {
@@ -2747,7 +2888,7 @@ public const hash<auto> ExtendedExpressionImplementations = {
             if (*list<auto> options = dp_eval_arg(rec, exp, 2, tc)) {
                 opts = foldl $1 | $2, (map RegexOpts{$1}, options);
             }
-            return !regex(str, pattern, opts);
+            return !regex(str, dp_optimize_like_regex(pattern, opts), opts);
         },
     },
     DP_OP_REGEX_SUBST: {
@@ -5856,7 +5997,12 @@ public const hash<auto> YamlExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."any",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return parse_yaml(dp_eval_arg(rec, exp, 0, tc));
+            auto text = dp_eval_arg(rec, exp, 0, tc);
+            if (text.typeCode() != NT_STRING) {
+                return parse_yaml(text);
+            }
+            # the string can come from any data source
+            return parse_yaml(text, yaml_peer_parse_options(text.size()));
         },
     },
 };

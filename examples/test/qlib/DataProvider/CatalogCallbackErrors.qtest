@@ -118,8 +118,9 @@ class CancelPoint {
         Queue gate();
     }
 
-    arm(int tid) {
-        self.tid = target = tid;
+    #! the calling thread waits; called by the thread itself, so that it is armed before it can call wait()
+    arm() {
+        tid = target = gettid();
     }
 
     #! the first thread that calls wait() waits (a catalog worker, whose TID the test does not know)
@@ -1980,7 +1981,8 @@ code sub make_inner_reader(string a) {
         int id = DataProviderActionCatalog::addCatalogChangeListener(l);
         Counter done(1);
         hash<auto> res;
-        l.point.arm(background sub () {
+        background sub () {
+            l.point.arm();
             try {
                 newApp();
                 res.err = "none";
@@ -1991,7 +1993,7 @@ code sub make_inner_reader(string a) {
             res.pending = thread_cancelled();
             clear_thread_cancel();
             done.dec();
-        }());
+        }();
         l.point.cancel(StopWait);
         assertEq(0, done.waitForZero(StopWait), "the catalog change returns");
         assertTrue(res.err == "THREAD-CANCELLED" || res.pending, sprintf("the stop is not dropped: %y", res));
@@ -2035,7 +2037,8 @@ code sub make_inner_reader(string a) {
         }));
         Counter done(1);
         hash<auto> res;
-        point.arm(background sub () {
+        background sub () {
+            point.arm();
             try {
                 DataProviderActionCatalog::checkAppActionOptions(app, "opts");
                 res.err = "none";
@@ -2045,7 +2048,7 @@ code sub make_inner_reader(string a) {
             res.pending = thread_cancelled();
             clear_thread_cancel();
             done.dec();
-        }());
+        }();
         point.cancel(StopWait);
         assertEq(0, done.waitForZero(StopWait), "the call returns");
         assertEq("STOP-OPTIONS-ERROR", res.err, "the host gets its own error");

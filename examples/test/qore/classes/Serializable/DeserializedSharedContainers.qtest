@@ -1,0 +1,621 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%allow-weak-references
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class DeserializedSharedContainersTest
+
+hashdecl PairRecord {
+    *list<int> first;
+    *list<int> second;
+    *hash plain;
+}
+
+class PairObject inherits Serializable {
+    public {
+        *list<int> first;
+        *list<int> second;
+        *hash plain;
+    }
+}
+
+hashdecl TypedRecord {
+    *list<int> ints;
+    *hash<string, list<int>> lists;
+}
+
+#! An iterator that counts the calls of its methods; %Qore does not write it, as AbstractIterator is not Serializable
+class CountedIterator inherits AbstractIterator, Serializable {
+    public {
+        static int calls = 0;
+    }
+
+    bool next() {
+        ++calls;
+        return False;
+    }
+
+    auto getValue() {
+        ++calls;
+        return 1;
+    }
+
+    bool valid() {
+        ++calls;
+        return False;
+    }
+}
+
+#! Lists and hashes that are in more than one place, as elements of the types hash and list
+/** A value of these types has no element types: a list or hash with one is converted by a copy when it is assigned.  A
+    list or hash that the index of the data holds is never converted (see DeserializedElementTypes.qtest); a value in
+    its place is, if it does not hold containers of the index
+*/
+class DeserializedSharedContainersTest inherits QUnit::Test {
+    private {
+        #! The element types with the serialized type of a container that each of them converts
+        const Types = {
+            "hash": "hash",
+            "*hash": "hash",
+            "list": "list",
+            "*list": "list",
+        };
+
+        #! The lists and hashes that weak references in the data refer to; they exist until the program ends
+        static hash<auto!> targets = {};
+
+        #! The iterator in the data; it exists until the program ends
+        static *CountedIterator iterator;
+
+        #! Data that is read after each refusal
+        hash<SerializationInfo> good = Serializable::serializeToData({"list": (1, 2), "hash": {"a": 1}});
+    }
+
+    constructor() : Test("Containers in the index of serialized data", "1.0") {
+        addTestCase("data that Qore wrote", \writtenTest());
+        addTestCase("nested values of every element type", \typeTableTest());
+        addTestCase("a value that holds a list of the index", \convertedTest());
+        addTestCase("nested containers, each in one place", \ordinaryTest());
+        addTestCase("converted values that hold an object", \objectTest());
+        addTestCase("one list in two members of another type", \memberTest());
+        addTestCase("values that hold weak references to lists and hashes", \weakTest());
+        addTestCase("values that hold an iterator", \iteratorTest());
+        addTestCase("containers of the index in others of the index", \nestedTest());
+        addTestCase("containers that hold themselves", \selfTest());
+        set_return_value(main());
+    }
+
+    #! Returns a container in the form of serialized data that holds the values
+    private hash<auto> container(string kind, string type, list<auto> values) {
+        return kind == "list"
+            ? {"_list": type, "_elements": values}
+            : {"_hash": "^" + type, "_members": map {"k" + $#: $1}, values};
+    }
+
+    #! Returns a container as an entry of the index
+    private hash<auto> entry(hash<auto> c) {
+        return exists c._list
+            ? <ListSerializationInfo>{"_list": c._list, "_elements": c._elements}
+            : <HashSerializationInfo>{"_hash": c._hash, "_members": c._members};
+    }
+
+    #! Returns data with a container that holds the values; the containers of \a index are read before it
+    private hash<SerializationInfo> data(string kind, string type, list<auto> values, hash<auto> index, bool indexed) {
+        hash<SerializationInfo> info = Serializable::serializeToData(1);
+        hash<auto> main = container(kind, type, values);
+        hash<auto!> entries = map {$1.key: entry($1.value)}, index.pairIterator();
+        if (indexed) {
+            entries.main = entry(main);
+            info._data = {"_index": "main"};
+        } else {
+            info._data = main;
+        }
+        info._index = entries;
+        return info;
+    }
+
+    private refused(hash<SerializationInfo> info, string what) {
+        assertThrows("RUNTIME-TYPE-ERROR", "expects type", \Serializable::deserialize(), (info,), what);
+        assertEq({"list": (1, 2), "hash": {"a": 1}}, Serializable::deserialize(good), what + ": the next call");
+    }
+
+    private writtenTest() {
+        list l = (1, "x");
+        hash h = {"a": 1, "b": "x"};
+        hash<string, hash> hashes = {"a": h, "b": h};
+        hash<string, *hash> opt_hashes = {"a": h, "b": h};
+        hash<string, list> lists = {"a": l, "b": l};
+        hash<string, *list> opt_lists = {"a": l, "b": l};
+        list<list> list_of_lists = (l, l);
+        list<hash> list_of_hashes = (h, h);
+        hash<string, hash<auto>> nested = {"a": {"x": lists, "y": lists}, "b": {"x": list_of_lists}};
+        # lists and hashes without an element type that hold other ones
+        list deep_list = (l, h, (l, (h,)));
+        hash deep_hash = {"a": l, "b": h, "c": {"d": (h, l)}};
+        hash<string, *list> opt_deep = {"a": deep_list, "b": deep_list};
+        list<*list> list_opt_deep = (deep_list, deep_list);
+        hash<string, softlist> soft_deep = {"a": deep_list, "b": deep_list};
+        list<softlist> list_soft_deep = (deep_list, deep_list);
+        hash<string, *softlist> opt_soft_deep = {"a": deep_list, "b": deep_list};
+        list<*softlist> list_opt_soft_deep = (deep_list, deep_list);
+        # auto! is written as auto, with another name of the hash type
+        hash<string, list<auto!>> auto_deep = {"a": deep_list, "b": deep_list};
+        list<list<auto!>> list_auto_deep = (deep_list, deep_list);
+        hash<string, *hash> opt_deep_hash = {"a": deep_hash, "b": deep_hash};
+        list<*hash> list_opt_deep_hash = (deep_hash, deep_hash);
+        hash<string, hash<auto!>> auto_deep_hash = {"a": deep_hash, "b": deep_hash};
+        list<hash<auto!>> list_auto_deep_hash = (deep_hash, deep_hash);
+        foreach auto v in ((hashes, opt_hashes, lists, opt_lists, list_of_lists, list_of_hashes, nested, opt_deep,
+                list_opt_deep, soft_deep, list_soft_deep, opt_soft_deep, list_opt_soft_deep, auto_deep, list_auto_deep,
+                opt_deep_hash, list_opt_deep_hash, auto_deep_hash, list_auto_deep_hash)) {
+            string type = v.fullType();
+            hash<SerializationInfo> info = Serializable::serializeToData(v);
+            auto copy = Serializable::deserialize(info);
+            assertEq(v, copy, type);
+            assertEq(replace(type, "<string, auto>", "<auto>"),
+                replace(copy.fullType(), "<string, auto>", "<auto>"), type + ": type");
+            copy = Serializable::deserialize(Serializable::serialize(v));
+            assertEq(v, copy, type + " as a stream");
+            assertEq(replace(type, "<string, auto>", "<auto>"), replace(copy.fullType(), "<string, auto>", "<auto>"),
+                type + " as a stream: type");
+        }
+        # a container with an element type is stored without it, so the data needs no conversion
+        list<int> ints = (1, 2);
+        lists = {"a": ints, "b": ints};
+        auto copy = Serializable::deserialize(Serializable::serializeToData(lists));
+        assertEq({"a": (1, 2), "b": (1, 2)}, copy);
+        assertEq("list", copy.a.fullType());
+    }
+
+    #! Values of up to three levels, plain and typed, that each element type takes as they are
+    private typeTableTest() {
+        hash<auto> list_values = {
+            "plain": container("list", "any", (1, "x")),
+            "plain in plain": container("list", "any",
+                (container("list", "any", (1, container("hash", "any", (2,)))),)),
+            "generic": container("list", "auto", (1, container("list", "int", (1, 2)))),
+            "generic, two levels": container("list", "auto",
+                (container("hash", "list<int>", (container("list", "int", (1, 2)),)),)),
+        };
+        hash<auto> hash_values = {
+            "plain": container("hash", "any", (1, "x")),
+            "plain in plain": container("hash", "any",
+                (container("hash", "any", (1, container("list", "any", (2,)))),)),
+            "generic": container("hash", "auto", (1, container("hash", "int", (1, 2)))),
+            "generic, two levels": container("hash", "auto",
+                (container("list", "hash<string, int>", (container("hash", "int", (1, 2)),)),)),
+        };
+        # plain values for the types without element types, any value for the generic ones
+        hash<string, bool> types = {
+            "list": False, "*list": False, "softlist": False, "*softlist": False, "hash": False, "*hash": False,
+            "list<auto>": True, "*list<auto>": True, "hash<string, auto>": True, "*hash<string, auto>": True,
+            "auto": True, "union<*list, string>": False, "union<hash, int>": False, "union<list, hash>": False,
+        };
+        int rows = 0;
+        foreach hash<auto> i in (types.pairIterator()) {
+            foreach string kind in ("list", "hash") {
+                # auto and the unions take values of both kinds, softlist only lists as they are
+                if (i.key != "auto" && i.key.find(kind) < 0) {
+                    continue;
+                }
+                foreach hash<auto> v in ((kind == "list" ? list_values : hash_values).pairIterator()) {
+                    if (!i.value && v.key !~ /^plain/) {
+                        continue;
+                    }
+                    foreach string outer in ("list", "hash") {
+                        string what = sprintf("%s of %s: %s", outer, i.key, v.key);
+                        # each container in its place, and each one in the index
+                        auto expected = Serializable::deserialize(data(outer, "auto", (v.value,), {}, False));
+                        hash<auto> index = {};
+                        auto indexed = toIndex(v.value, \index);
+                        foreach bool main_indexed in (False, True) {
+                            foreach bool in_index in (False, True) {
+                                string form = sprintf(", outer %s, value %s", main_indexed ? "index" : "in place",
+                                    in_index ? "index" : "in place");
+                                auto copy = Serializable::deserialize(data(outer, i.key,
+                                    (in_index ? indexed : v.value,), in_index ? index : {}, main_indexed));
+                                ++rows;
+                                assertEq(expected, copy, what + form);
+                                assertEq((outer == "list" ? expected[0] : expected.k0).fullType(),
+                                    (outer == "list" ? copy[0] : copy.k0).fullType(), what + form + ": type");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertEq(352, rows, "the number of rows");
+    }
+
+    #! Moves each container of a value to the index, the inner ones first, and returns the reference to it
+    private auto toIndex(auto v, reference<hash<auto>> index) {
+        if (v.typeCode() != NT_HASH) {
+            return v;
+        }
+        list<auto> values = exists v._list ? v._elements : v._members.values();
+        values = map toIndex($1, \index), values;
+        string key = "e" + index.size();
+        index{key} = exists v._list ? container("list", v._list, values)
+            : container("hash", v._hash.substr(1), values);
+        return {"_index": key};
+    }
+
+    #! A value that holds a list of the index is refused if its type would have to be converted
+    private convertedTest() {
+        hash<auto> index = {"twice": container("list", "int", (1, 2))};
+        hash<auto> ref = {"_index": "twice"};
+        foreach hash<auto> i in (Types.pairIterator()) {
+            foreach string outer in ("list", "hash") {
+                foreach bool indexed in (False, True) {
+                    string what = sprintf("%s of %s, %s", outer, i.key, indexed ? "index" : "in place");
+                    refused(data(outer, i.key, (container(i.value, "auto", (ref, ref)),), index, indexed), what);
+                    refused(data(outer, i.key, (container(i.value, "auto", (ref,)),), index, indexed),
+                        what + ", in one place");
+                    # a type that converts nothing
+                    auto copy = Serializable::deserialize(data(outer, i.value == "list" ? "list<auto>"
+                        : "hash<string, auto>", (container(i.value, "auto", (ref, ref)),), index, indexed));
+                    auto inner = outer == "list" ? copy[0] : copy.k0;
+                    assertEq(i.value == "list" ? ((1, 2), (1, 2)) : {"k0": (1, 2), "k1": (1, 2)}, inner,
+                        what + ", not converted");
+                }
+            }
+        }
+    }
+
+    #! A list in a hash in a list, or a hash in a list in a hash, that the element type converts
+    private ordinaryTest() {
+        foreach hash<auto> i in (Types.pairIterator()) {
+            string other = i.value == "list" ? "hash" : "list";
+            hash<auto> inner = container(i.value, "int", (1, 2));
+            hash<auto> middle = container(other, "auto", (inner,));
+            hash<auto> index = {
+                "inner": inner,
+                "middle": container(other, "auto", ({"_index": "inner"},)),
+                "outer": container(i.value, "auto", ({"_index": "middle"},)),
+            };
+            foreach string outer in ("list", "hash") {
+                string what = sprintf("%s of %s", outer, i.key);
+                # each container in the place of the value, as Qore wrote them before the index held containers
+                auto copy = Serializable::deserialize(data(outer, i.key, (container(i.value, "auto", (middle,)),), {},
+                    False));
+                auto value = outer == "list" ? copy[0] : copy.k0;
+                assertEq(i.value, value.fullType(), what + ", all in place: type");
+                assertEq(i.value == "list" ? ({"k0": (1, 2)},) : {"k0": ({"k0": 1, "k1": 2},)}, value,
+                    what + ", all in place");
+                # each container in the index, as Qore writes them: with the type that the element type takes as it is
+                copy = Serializable::deserialize(data(outer, i.value == "list" ? "list<auto>" : "hash<string, auto>",
+                    ({"_index": "outer"},), index, True));
+                assertEq(i.value == "list" ? ({"k0": (1, 2)},) : {"k0": ({"k0": 1, "k1": 2},)},
+                    outer == "list" ? copy[0] : copy.k0, what + ", all in the index");
+                # a container of the index is not converted
+                refused(data(outer, i.key, ({"_index": "outer"},), index, True), what + ", all in the index");
+                # Qore does not write a value in its place that holds containers of the index
+                refused(data(outer, i.key, (container(i.value, "auto", ({"_index": "middle"},)),), index, False),
+                    what + ", both forms");
+            }
+        }
+    }
+
+    #! Qore wrote objects to the index before it wrote lists and hashes to it, which were in their places
+    private objectTest() {
+        PairObject obj();
+        obj.first = (3,);
+        hash<SerializationInfo> info = Serializable::serializeToData(obj);
+        hash<auto> ref = info._data;
+        hash<auto> weak = {"_weak": ref._index};
+        foreach hash<auto> i in (Types.pairIterator()) {
+            foreach string outer in ("list", "hash") {
+                string what = sprintf("%s of %s", outer, i.key);
+                hash<SerializationInfo> d = data(outer, i.key, (container(i.value, "auto", (ref, weak)),), {}, False);
+                d._index = info._index;
+                auto copy = Serializable::deserialize(d);
+                auto value = outer == "list" ? copy[0] : copy.k0;
+                assertEq(i.value, value.fullType(), what + ": type");
+                PairObject first = i.value == "list" ? value[0] : value.k0;
+                PairObject second = i.value == "list" ? value[1] : value.k1;
+                assertEq((3,), first.first, what);
+                assertTrue(first === second, what + ": one object");
+            }
+        }
+    }
+
+    #! The members of a hashdecl or an object are converted to the type that they have when the data is read
+    private memberTest() {
+        hash<auto> index = {
+            "shared": container("list", "auto", (1, 2)),
+            "outer": container("list", "auto", ({"_index": "shared"}, {"_index": "shared"})),
+        };
+        hash<auto> members = {
+            "first": {"_index": "shared"},
+            "second": {"_index": "shared"},
+            "plain": container("hash", "auto", ({"_index": "outer"}, {"_index": "outer"})),
+        };
+        hash<auto> expected = {
+            "first": (1, 2),
+            "second": (1, 2),
+            "plain": {"k0": ((1, 2), (1, 2)), "k1": ((1, 2), (1, 2))},
+        };
+        foreach bool indexed in (False, True) {
+            string form = indexed ? "index" : "in place";
+            hash<SerializationInfo> info = data("list", "hash<PairRecord>",
+                ({"_hash": "PairRecord", "_members": members},), index, indexed);
+            list<hash<PairRecord>> copy = Serializable::deserialize(info);
+            assertEq(expected, {} + copy[0], form + ": hashdecl");
+            assertEq("list<int>", copy[0].first.fullType(), form + ": hashdecl: type");
+        }
+        PairObject obj();
+        obj.first = (3,);
+        hash<SerializationInfo> info = Serializable::serializeToData(obj);
+        string key = info._data._index;
+        hash<auto> entry = info._index{key};
+        string cls = entry._class_data.firstKey();
+        entry._class_data{cls} = members;
+        hash<SerializationInfo> other = data("list", "auto", (), index, False);
+        info._index = other._index + {key: entry};
+        PairObject copy = Serializable::deserialize(info);
+        assertEq(expected, {"first": copy.first, "second": copy.second, "plain": copy.plain}, "object");
+        assertEq("list<int>", copy.first.fullType(), "object: type");
+    }
+
+    #! Returns data as data() does, with the value as it is, so that weak references stay in it
+    private hash<SerializationInfo> valueData(string kind, string type, auto value, bool indexed) {
+        return data(kind, type, (value,), {}, indexed);
+    }
+
+    #! A value that holds a weak reference to a list or hash is refused if its type would have to be converted
+    private weakTest() {
+        # each target is an entry of a structure that exists until the program ends, and is not changed after this; one
+        # that refers to others has its key before them, so that it is released before them
+        foreach string key in ("list4", "hash4", "list3", "hash3", "list2", "hash2", "list1", "hash1", "list0", "hash0",
+                "lists") {
+            targets{key} = False;
+        }
+        list<auto!> l = (1, 2);
+        targets.list1 = l;
+        hash<auto!> h = {"a": 1, "b": 2};
+        targets.hash1 = h;
+        l = (NOTHING, NOTHING);
+        l[0] := targets.list1;
+        l[1] := targets.list1;
+        targets.list2 = l;
+        h = {};
+        h.a := targets.hash1;
+        h.b := targets.hash1;
+        targets.hash2 = h;
+        l = (NOTHING, NOTHING);
+        l[0] := targets.list2;
+        l[1] := targets.list2;
+        targets.list3 = l;
+        h = {};
+        h.a := targets.hash2;
+        h.b := targets.hash2;
+        targets.hash3 = h;
+        l = (NOTHING, NOTHING);
+        l[0] := targets.list3;
+        l[1] := targets.list3;
+        targets.list4 = l;
+        h = {};
+        h.a := targets.hash3;
+        h.b := targets.hash3;
+        targets.hash4 = h;
+        h = {"a": (1, 2)};
+        targets.lists = h;
+
+        # element types with a list or hash type inside, for a list and for a hash, by the levels of the target
+        list<hash<auto>> rows = (
+            {"kind": "list", "types": (
+                ("list<list<int>>", "*list<list<int>>", "list<softlist<int>>", "list<list>"),
+                ("list<list<list<int>>>",),
+                ("list<list<list<list<int>>>>",),
+            )},
+            {"kind": "hash", "types": (
+                ("hash<string, hash<string, int>>", "*hash<string, hash<string, int>>", "hash<string, hash>"),
+                ("hash<string, hash<string, hash<string, int>>>",),
+                ("hash<string, hash<string, hash<string, hash<string, int>>>>",),
+            )},
+        );
+        int refusals = 0;
+        int accepted = 0;
+        foreach hash<auto> row in (rows) {
+            string plain = row.kind == "list" ? "list<auto>" : "hash<string, auto>";
+            foreach list<auto> types in (row.types) {
+                int level = $# + 1;
+                foreach string type in (types) {
+                    foreach string outer in ("list", "hash") {
+                        foreach bool indexed in (False, True) {
+                            string what = sprintf("%s of %s, %d levels, %s", outer, type, level,
+                                indexed ? "index" : "in place");
+                            # in a value in its place, in one place and in two, and one level deeper
+                            refused(valueData(outer, type, weakContainer(row.kind, level, 1), indexed), what);
+                            refused(valueData(outer, type, weakContainer(row.kind, level, 2), indexed),
+                                what + ", twice");
+                            refused(valueData(outer, sprintf(row.kind == "list" ? "list<%s>" : "hash<string, %s>",
+                                type), container(row.kind, "auto", (weakContainer(row.kind, level, 1),)), indexed),
+                                what + ", one level deeper");
+                            # the element itself, whose target holds weak references
+                            refused(weakElement(outer, type, row.kind + (level + 1), indexed), what + ", the element");
+                            refusals += 4;
+                            # a type that converts nothing
+                            foreach hash<SerializationInfo> info in ((
+                                valueData(outer, plain, weakContainer(row.kind, level, 2), indexed),
+                                weakElement(outer, plain, row.kind + level, indexed),
+                            )) {
+                                auto copy = Serializable::deserialize(info);
+                                assertEq(1, copy.size(), what + ", not converted: size");
+                                auto value = outer == "list" ? copy[0] : copy.k0;
+                                assertEq(row.kind, value.type(), what + ", not converted: type");
+                                assertEq(2, value.size(), what + ", not converted: elements");
+                                ++accepted;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        # a hash in a list that is converted to a list of a hashdecl with such members
+        foreach string outer in ("list", "hash") {
+            foreach bool indexed in (False, True) {
+                string what = sprintf("%s of list<hash<TypedRecord>>, %s", outer, indexed ? "index" : "in place");
+                hash<auto!> members = {};
+                members.ints := targets.list1;
+                refused(valueData(outer, "list<hash<TypedRecord>>", recordValue(members), indexed), what + ": a list");
+                members = {};
+                members.lists := targets.lists;
+                refused(valueData(outer, "list<hash<TypedRecord>>", recordValue(members), indexed), what + ": a hash");
+                refusals += 2;
+                # without a weak reference the hash is converted
+                auto copy = Serializable::deserialize(valueData(outer, "list<hash<TypedRecord>>",
+                    recordValue({"ints": container("list", "auto", (1, 2))}), indexed));
+                auto record = (outer == "list" ? copy[0] : copy.k0)[0];
+                assertEq("hash<TypedRecord>", record.fullType(), what + ": converted");
+                assertEq((1, 2), record.ints, what + ": the member");
+                ++accepted;
+            }
+        }
+        # targets of the types that the data gives need no conversion: as an element, and in a value in its place
+        list<int> ints = (1, 2);
+        targets.list0 = ints;
+        hash<string, int> counts = {"a": 1, "b": 2};
+        targets.hash0 = counts;
+        foreach hash<string, string> row in (({"kind": "list", "type": "list<int>", "outer": "list<list<int>>"},
+                {"kind": "hash", "type": "hash<string, int>", "outer": "hash<string, hash<string, int>>"})) {
+            foreach string outer in ("list", "hash") {
+                foreach bool indexed in (False, True) {
+                    string what = sprintf("%s of %s, %s", outer, row.type, indexed ? "index" : "in place");
+                    auto copy = Serializable::deserialize(weakElement(outer, row.type, row.kind + "0", indexed));
+                    assertEq(row.type, (outer == "list" ? copy[0] : copy.k0).fullType(), what + ", right type");
+                    hash<auto!> value = weakContainer(row.kind, 0, 2);
+                    if (row.kind == "list") {
+                        value._list = row.type;
+                    } else {
+                        value._hash = "^" + row.type;
+                    }
+                    copy = Serializable::deserialize(valueData(outer, row.outer, value, indexed));
+                    auto inner = outer == "list" ? copy[0] : copy.k0;
+                    assertEq(row.outer, inner.fullType(), what + ", right type inside");
+                    assertEq(2, inner.size(), what + ", right type inside: elements");
+                    accepted += 2;
+                }
+            }
+        }
+        assertEq(184, refusals, "refused");
+        assertEq(108, accepted, "accepted");
+    }
+
+    #! Returns a list without an element type in the form of serialized data that holds a hash with the members
+    private hash<auto!> recordValue(hash<auto!> members) {
+        hash<auto!> record = {"_hash": "^auto", "_members": members};
+        list<auto!> values = (record,);
+        return {"_list": "auto", "_elements": values};
+    }
+
+    #! Returns a container without an element type in the form of serialized data that holds a target \a count times
+    private hash<auto!> weakContainer(string kind, int level, int count) {
+        string key = kind + level;
+        if (kind == "list") {
+            list<auto!> values = map NOTHING, xrange(1, count);
+            for (int i = 0; i < count; ++i) {
+                values[i] := targets{key};
+            }
+            return {"_list": "auto", "_elements": values};
+        }
+        hash<auto!> members = {};
+        for (int i = 0; i < count; ++i) {
+            members{"k" + i} := targets{key};
+        }
+        return {"_hash": "^auto", "_members": members};
+    }
+
+    #! Returns data with a container whose element is a weak reference to a target
+    private hash<SerializationInfo> weakElement(string outer, string type, string key, bool indexed) {
+        if (outer == "list") {
+            list<auto!> values = (NOTHING,);
+            values[0] := targets{key};
+            return data(outer, type, values, {}, indexed);
+        }
+        hash<SerializationInfo> info = data(outer, type, (), {}, indexed);
+        hash<auto!> members = {};
+        members.k0 := targets{key};
+        if (indexed) {
+            info._index = {"main": <HashSerializationInfo>{"_hash": "^" + type, "_members": members}};
+        } else {
+            info._data = {"_hash": "^" + type, "_members": members};
+        }
+        return info;
+    }
+
+    #! A value that holds an iterator is refused if its type would have to be converted; no method is called
+    private iteratorTest() {
+        iterator = new CountedIterator();
+        assertThrows("SERIALIZATION-ERROR", "AbstractIterator", \Serializable::serializeToData(), (iterator,));
+        foreach string outer in ("list", "hash") {
+            foreach bool indexed in (False, True) {
+                string what = sprintf("%s, %s", outer, indexed ? "index" : "in place");
+                refused(valueData(outer, "list<list<int>>", container("list", "auto", (iterator,)), indexed), what);
+                refused(valueData(outer, "hash<string, list<int>>", container("hash", "auto", (iterator,)), indexed),
+                    what + ", hash");
+                refused(valueData(outer, "list<hash<TypedRecord>>", recordValue({"ints": iterator}), indexed),
+                    what + ", hashdecl");
+                refused(valueData(outer, "list<int>", iterator, indexed), what + ", the element");
+                # a type that converts nothing
+                auto copy = Serializable::deserialize(valueData(outer, "list<auto>",
+                    container("list", "auto", (iterator,)), indexed));
+                assertTrue((outer == "list" ? copy[0] : copy.k0)[0] === iterator, what + ": not converted");
+            }
+        }
+        assertEq(0, CountedIterator::calls, "no method was called");
+    }
+
+    #! Containers of the index that refer to each other are accepted or refused as any other ones
+    private nestedTest() {
+        foreach hash<auto> i in (Types.pairIterator()) {
+            foreach int levels in ((2, 10)) {
+                hash<auto> index = {"l0": container(i.value, "auto", (1, 2))};
+                for (int level = 1; level < levels; ++level) {
+                    hash<auto> ref = {"_index": "l" + (level - 1)};
+                    index{"l" + level} = container(i.value, "auto", (ref, ref));
+                }
+                hash<auto> ref = {"_index": "l" + (levels - 1)};
+                foreach string outer in ("list", "hash") {
+                    foreach bool indexed in (False, True) {
+                        string what = sprintf("%s of %s, %d levels, %s", outer, i.key, levels,
+                            indexed ? "index" : "in place");
+                        refused(data(outer, i.key, (ref,), index, indexed), what);
+                        refused(data(outer, i.key, (container(i.value, "auto", (ref,)),), index, indexed),
+                            what + ", one level deeper");
+                        # a type that converts nothing
+                        auto copy = Serializable::deserialize(data(outer, i.value + (i.value == "list" ? "<auto>"
+                            : "<string, auto>"), (ref,), index, indexed));
+                        assertEq(1, copy.size(), what + ": not converted");
+                    }
+                }
+            }
+        }
+    }
+
+    private selfTest() {
+        foreach hash<auto> i in (Types.pairIterator()) {
+            int n = 0;
+            hash<auto> self_ref = {"_index": "self"};
+            list<hash<auto>> indexes = (
+                {"self": container(i.value, "auto", (self_ref,))},
+                {"self": container(i.value, "auto", (1, container(i.value, "auto", (self_ref,))))},
+                {"other": container(i.value, "auto", (self_ref,)),
+                    "self": container(i.value, "auto", ({"_index": "other"},))},
+            );
+            foreach hash<auto> index in (indexes) {
+                ++n;
+                foreach string outer in ("list", "hash") {
+                    foreach bool indexed in (False, True) {
+                        string what = sprintf("%s of %s, data %d, %s", outer, i.key, n, indexed ? "index" : "in place");
+                        refused(data(outer, i.key, (self_ref,), index, indexed), what);
+                        refused(data(outer, i.key, (container(i.value, "auto", (self_ref,)),), index, indexed),
+                            what + ", one level deeper");
+                    }
+                }
+            }
+        }
+    }
+}

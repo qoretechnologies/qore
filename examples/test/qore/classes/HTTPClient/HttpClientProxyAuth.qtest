@@ -294,6 +294,11 @@ DlzqJCYj569YNnMxXATrUXWlZKA2gUadYwrQYdoIe4eI8pAa5q2BgY7PsaqyFN0q
         assertEq("http://secure-proxy:8080", get_proxy_url_from_environment("[2001:db8::1]:8443/x"));
         assertEq(NOTHING, get_proxy_url_from_environment("socket=%2Ftmp%2Fapp.sock/x"));
         assertEq(NOTHING, get_proxy_url_from_environment("http://socket=%2Ftmp%2Fapp.sock/x"));
+        # the host of a URL that names a UNIX domain socket must be the path of a socket
+        foreach string url in ("socket=tmp%2Fapp.sock/x", "http://socket=tmp%2Fapp.sock/x") {
+            assertThrows("PARSE-URL-ERROR", "invalid host for a UNIX domain socket", \get_proxy_url_from_environment(),
+                url, url);
+        }
         unsetenv("http_proxy");
         assertEq("http://secure-proxy:8080", get_proxy_url_from_environment("example.com:8443/x"));
         assertEq(NOTHING, get_proxy_url_from_environment("socket=%2Ftmp%2Fapp.sock/x"));

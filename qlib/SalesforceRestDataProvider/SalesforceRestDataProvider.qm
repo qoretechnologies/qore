@@ -30,7 +30,7 @@
 # strict argument handling
 # enable all warnings
 
-%requires(reexport) DataProvider >= 3.27
+%requires(reexport) DataProvider >= 3.44
 %requires(reexport) SalesforceRestClient >= 2.2
 # all Salesforce REST I/O runs on the async socket I/O controller
 %requires RestClientIo
@@ -46,7 +46,7 @@
 module SalesforceRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.6";
+    version = "2.8";
     desc = "user module providing a data provider API for Salesforce instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -260,6 +260,53 @@ module SalesforceRestDataProvider {
     because dynamic children are exposed only when this provider was constructed from a connection.
 
     @section salesforcerestdataprovider_relnotes Release Notes
+
+    @subsection salesforcerestdataprovider_v2_8 SalesforceRestDataProvider v2.8
+    - an update or a delete addresses a record directly by its ID only if the ID is the whole condition
+    - a condition with a value that does not have the type of the field, such as text or a list for a number, no value,
+      or a template reference, which is not resolved, is refused with \c WHERE-ERROR before the query is sent; the
+      query was sent with \c 0 or \c true in place of the value
+    - numbers are written in a query with all the digits that they need and without an exponent; numbers with more than
+      nine significant digits, such as \c 123456789.12 and \c 123456789.13, were written as the same number.  A number
+      that is not finite is refused with \c WHERE-ERROR
+    - numbers are also accepted in the conditions for \c currency and \c percent fields
+    - \c currency, \c double and \c percent fields keep a number with more digits than a float has, such as
+      \c 1234567890123456.12n, in a condition without an operator and in the values of a record; it was rounded to a
+      float
+    - fixed conditions with @ref SalesforceRestDataProvider::soql_op_not() "soql_op_not()" and
+      @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" that are given directly to
+      @ref SalesforceRestDataProvider::SalesforceRestRecordIterator "SalesforceRestRecordIterator", which failed for
+      most arguments; one without a condition is refused with \c WHERE-ERROR
+    - conditions with @ref SalesforceRestDataProvider::soql_op_not() "soql_op_not()" and
+      @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" in searches, updates and deletes, which refused
+      them, and expressions with the logical "not" operator
+    - an update or a delete without a condition, or with a condition that has an empty part, such as an empty list of
+      values, is refused with \c WHERE-ERROR; to change all records, give a condition that all of them match
+    - texts in conditions are written in the query in UTF-8 with the escape sequences of SOQL for backslashes, single
+      quotes, line breaks and tabs, so that the service compares with the text as given; a text with another control
+      character is refused with \c WHERE-ERROR.  In a pattern of the \c "like" operator, a backslash before \c "%",
+      \c "_" or another backslash still makes the next character stand for itself (see
+      @ref SalesforceRestDataProvider::soql_escape_string() "soql_escape_string()" and
+      @ref SalesforceRestDataProvider::soql_escape_like() "soql_escape_like()")
+    - an update or a delete with an empty text for a field that does not take text, such as a date, is also refused in
+      the conditions of @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" and
+      @ref SalesforceRestDataProvider::soql_op_not() "soql_op_not()"
+    - names, IDs and the values of external IDs are encoded in the URI path of a request, so that each one is always
+      one segment of the path; one that is empty, \c "." or \c ".." is refused with \c PATH-ERROR, and an upsert with
+      an external ID field that the object does not have is refused with \c UPSERT-ERROR
+
+    @subsection salesforcerestdataprovider_v2_7 SalesforceRestDataProvider v2.7
+    - fixed serializing Qore \c date values for Salesforce \c datetime, \c date, and \c time fields across create,
+      upsert, update, and bulk operations: \c datetime values are now formatted in ISO 8601 with offset
+      (\c YYYY-MM-DDTHH:mm:SS.msZ) instead of being silently dropped on create/upsert, \c time values are formatted as
+      wall-clock time with a literal \c Z (\c HH:mm:SS.msZ) and nullable \c time fields accept \c NULL on update,
+      \c time conditions in search, update, and delete format the same wall-clock time with milliseconds
+      (\c HH:mm:SS.ms+00:00) so conditions match written values regardless of the process time zone, \c date values
+      for text fields use the field's soft string conversion across create, upsert, and update (create and upsert
+      previously dropped them), \c updateRecords() serializes values to set the same way as create and upsert without
+      changing \c date or \c datetime condition handling, and relative dates for date/datetime/time fields or date
+      values for other non-date fields raise \c SALESFORCE-FIELD-ERROR naming the field
+      (<a href="https://github.com/qoretechnologies/qore/issues/10102">issue 10102</a>)
 
     @subsection salesforcerestdataprovider_v2_6 SalesforceRestDataProvider v2.6
     - added @ref SalesforceRestDataProvider::SalesforceRestDataProvider::deregisterChild() "SalesforceRestDataProvider::deregisterChild()"

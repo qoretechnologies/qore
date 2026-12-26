@@ -1,0 +1,81 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - each case runs in a child process that sets its own --exec-mode
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A process that ends while a connection manager has a happy-eyeballs race in flight ends at once (issue #9091): the
+    teardown of the manager does not wait for the step of the race's watch, which the I/O controller does not run for a
+    Program that is deleted.  The managers are held by a module, whose Program is deleted after the script's.  Their
+    connect timeout is a minute, and a teardown that waits for a race waits longer than that.
+*/
+
+%modern
+
+%requires QUnit
+%requires Util
+%requires ../../TestInterpreter.qm
+
+%exec-class ExitWithRaceInFlightTest
+
+class ExitWithRaceInFlightTest inherits QUnit::Test {
+    private {
+        const ExecModes = ("ast", "ir", "jit", "tiered");
+        const Kinds = ("async", "background");
+        const Ends = ("exit", "close", "delete");
+
+        #! the connect timeout of the managers in milliseconds; a teardown that waits for a race takes longer
+        const ConnectTimeout = 60000;
+
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("ExitWithRaceInFlight", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        foreach string mode in (ExecModes) {
+            foreach string kind in (Kinds) {
+                foreach string end in (Ends) {
+                    list<string> args = (mode, kind, end);
+                    addTestCase(sprintf("%s: %s race, %s", mode, kind, end), \raceTest(), args);
+                }
+            }
+        }
+        set_return_value(main());
+    }
+
+    raceTest(string mode, string kind, string end) {
+        int status;
+        string out = backquote(sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s %s "
+            "--exec-mode=%s --enable-debug %s/ExitWithRaceInFlight/race.qr %s %s %d 2>&1", libqore_dir, libqore_dir,
+            qore_bin, mode, get_script_dir(), kind, end, ConnectTimeout), \status);
+        int end_us = clock_getmicros();
+        assertEq(0, status, out);
+        # warnings of the load path (ex: a stale AOT module) can precede the output
+        *string start = (out =~ x/(?:^|\n)teardown from: ([0-9]+)\n$/)[0];
+        assertTrue(exists start, "the child ran to its end: " + out);
+        # only the teardown is measured: the start of the child can take long on a busy host
+        int ms = (end_us - int(start)) / 1000;
+        assertLt(ConnectTimeout, ms, "the teardown does not wait for the race");
+    }
+}

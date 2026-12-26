@@ -25,6 +25,11 @@
 #! Contains all public definitions in the GoogleDataProvider module
 public namespace GoogleDataProvider {
 #! The Google generic API data provider class
+/** An \c update action (ex: \c "events/update") replaces the resource, so the resource is read first, and a member that
+    is not in the request keeps its existing value; a default value is only sent for a member that is in neither of
+    them.  An action that uses HTTP PATCH, such as \c "events/patch", sends only the members in the request.  A member
+    that is given without a value is sent without a value in both, which clears it.
+*/
 public class GoogleApiDataProvider inherits GoogleDataProviderBase {
     private {
         #! The Google API name (ex: "calendar")
@@ -124,17 +129,21 @@ public class GoogleApiDataProvider inherits GoogleDataProviderBase {
 
     #! If the request body should be populated with missing values
     private bool needsBackfillRequestBody() {
-        return name == "update";
+        return isCompletedUpdate(resource_action, http_method);
     }
 
     #! Used to set attributes in the request body that are not set in the request
+    /** Returns the values of the existing resource, and the documented default values of the members that it does not
+        have.  If the resource cannot be read, the exception is raised and the update is not sent.
+    */
     private hash<auto> backfillRequestBody(auto req) {
         string get_action = category + "/get";
         hash<auto> req_info = prepareRequestForSchema(api, get_action, req, True);
 
         try {
-            return rest.restDoRequestTarget("GET", <RestClient::RestRequestTarget>{
+            hash<auto> existing = rest.restDoRequestTarget("GET", <RestClient::RestRequestTarget>{
                 "mode": RestClient::RestPathMode::OriginAbsolute, "path": req_info.pathstr}, NOTHING, NOTHING).body;
+            return getRequestInfo(api){resource_action}.body_defaults + existing;
         } catch (hash<ExceptionInfo> ex) {
             # ensure that any error response body is included in the exception
             # only the argument that is a hash gets the legacy members; any other one (a string from
@@ -161,6 +170,10 @@ public class GoogleApiDataProvider inherits GoogleDataProviderBase {
         }
 
         AbstractDataProviderType request_type = path_args ? getGoogleRequestType() : info.request_type;
+        if (in_backfill) {
+            # the request that reads the resource takes only its own arguments, not the values of the update
+            req = req{keys info.request_type.getFields()};
+        }
 
         *hash<auto> req_info = prepareRequestIntern(request_type, req, path_args,
             in_backfill ? False : needsBackfillRequestBody());

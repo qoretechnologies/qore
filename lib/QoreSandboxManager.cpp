@@ -1605,6 +1605,19 @@ struct qore_net_security_private {
         return rv;
     }
 
+    //! Returns the destination of a connection for the message of a denial: as the caller named it
+    /** A host name, or a form of an address that only the resolver reads, is given as it was written: the address that
+        it stands for is not known to the caller.  An address given as such is described with describeAddr()
+    */
+    std::string describeDestination(const char* hostname, const struct sockaddr* orig, const struct sockaddr* addr)
+            const {
+        struct sockaddr_storage numeric;
+        if (!hostname || orig->sa_family == AF_UNIX || parseNumericAddr(hostname, numeric)) {
+            return describeAddr(orig, addr);
+        }
+        return "'" + qore_msg_text(hostname) + "'";
+    }
+
     // Get port from sockaddr
     int getPort(const struct sockaddr* addr) const {
         if (addr->sa_family == AF_INET) {
@@ -2272,13 +2285,13 @@ bool QoreNetworkSecurityManager::checkConnect(const char* hostname, const struct
             decision = rules->defaultAllow() ? QoreNetDecision::Allowed : QoreNetDecision::DefaultDeny;
         }
     }
-    // the address is described only for a denial whose message names it, as an allowed check is on the path of
+    // the destination is described only for a denial whose message names it, as an allowed check is on the path of
     // every connection
     if (decision == QoreNetDecision::Allowed) {
         return true;
     }
     return qore_net_apply_decision(decision, "Connection to", decision == QoreNetDecision::DeniedPort
-        ? std::string() : priv->describeAddr(orig, addr), port, xsink);
+        ? std::string() : priv->describeDestination(hostname, orig, addr), port, xsink);
 }
 
 bool QoreNetworkSecurityManager::checkBind(const struct sockaddr* addr, socklen_t len,
@@ -2604,6 +2617,9 @@ namespace {
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> untrusted_creators_lock_storage;
 std::mutex& untrusted_creators_lock = untrusted_creators_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> untrusted_creators_fork_handler(untrusted_creators_lock, QFLR_SANDBOX_CREATORS,
+    "sandbox_untrusted_creators");
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<const QoreSandboxManager*, qore_program_id_t>> untrusted_creators_storage;
 std::unordered_map<const QoreSandboxManager*, qore_program_id_t>& untrusted_creators = untrusted_creators_storage.value;
@@ -2851,6 +2867,9 @@ namespace {
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> enforcement_level_lock_storage;
 std::mutex& enforcement_level_lock = enforcement_level_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> enforcement_level_fork_handler(enforcement_level_lock, QFLR_LEAF,
+    "sandbox_enforcement_level");
 }
 
 int QoreSandboxManager::setEnforcementLevel(QoreSandboxEnforcementLevel level, ExceptionSink* xsink) {
@@ -2885,13 +2904,20 @@ int QoreSandboxManager::setEnforcementLevel(QoreSandboxEnforcementLevel level, E
     if (qore_sandbox_manager_check_change(this, "SandboxManager::setEnforcementLevel()", xsink)) {
         return -1;
     }
-    std::lock_guard<std::mutex> lck(enforcement_level_lock);
-    if (p->enforcement_level_fixed.load(std::memory_order_acquire)) {
+    bool fixed;
+    {
+        std::lock_guard<std::mutex> lck(enforcement_level_lock);
+        fixed = p->enforcement_level_fixed.load(std::memory_order_acquire);
+        if (!fixed) {
+            p->enforcement_level.store(QSEL_CODE_SAFETY, std::memory_order_release);
+        }
+    }
+    // raised without the lock: making an exception takes other locks
+    if (fixed) {
         xsink->raiseException("SANDBOX-ACCESS-ERROR", "SandboxManager::setEnforcementLevel(): the enforcement level "
             "of the sandbox was raised to tenant isolation and can no longer be lowered");
         return -1;
     }
-    p->enforcement_level.store(QSEL_CODE_SAFETY, std::memory_order_release);
     return 0;
 }
 
@@ -3420,6 +3446,9 @@ int qore_sandbox_manager_ops::waitOsThreadCountImpl(QoreSandboxManager* b, int m
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> slot_waiters_lock_storage;
 static std::mutex& slot_waiters_lock = slot_waiters_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+static QoreNeverDestroyed<QoreForkStdMutex> slot_waiters_fork_handler(slot_waiters_lock, QFLR_LEAF,
+    "sandbox_slot_waiters");
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::multimap<QoreSandboxManager*, ThreadPool*>> slot_waiters_storage;
 static std::multimap<QoreSandboxManager*, ThreadPool*>& slot_waiters = slot_waiters_storage.value;
@@ -5668,6 +5697,9 @@ namespace {
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::shared_mutex> private_data_rule_lock_storage;
 std::shared_mutex& private_data_rule_lock = private_data_rule_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkSharedMutex> private_data_rule_fork_handler(private_data_rule_lock,
+    QFLR_PRIVATE_DATA_RULES, "private_data_rules");
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::unordered_map<qore_classid_t, q_private_data_values_t>> private_data_rules_storage;
 std::unordered_map<qore_classid_t, q_private_data_values_t>& private_data_rules = private_data_rules_storage.value;

@@ -90,8 +90,8 @@ public class AwsS3WatchDataProviderBase inherits AwsS3DataProviderBase,
         # resolution here -- so a bare call would turn a logged poll error into an exception raised from the
         # handler that exists to report it, and this one escapes the polling thread's own catch and stops the
         # watch permanently
-        LoggerWrapper::error(sprintf("Error polling for %s events: %s: %s", getEventName(), ex.err,
-            log_get_masked_exception_desc(ex)));
+        LoggerWrapper::error("Error polling for %s events: %s: %s", getEventName(), ex.err,
+            log_get_masked_exception_desc(ex));
     }
 
     #! Logs an informational message about a polling cycle

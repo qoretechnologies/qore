@@ -653,6 +653,12 @@ class HttpClientInFlightCalls {
         int count = 0;
         #! The number of the threads waiting for the count to fall
         int waiting = 0;
+        #! The watches of races whose step has not begun; the count of each belongs to the step (see armWatch())
+        hash<string, bool> watches;
+        #! The source of the IDs of the watches
+        int watch_id = 0;
+        #! @ref True once dropWatches() was called: the manager closes, and no watch is armed anymore
+        bool watches_closed = False;
     }
 
     #! Counts work that another thread may end with dec()
@@ -702,6 +708,37 @@ class HttpClientInFlightCalls {
         defer_thread_cancel(\disownIntern());
     }
 
+    #! Gives work counted with inc() to the step of a watch of a race (qore#9091)
+    /** The step, which the completion of the watch or its safety timer calls, takes the count over with takeWatch().
+        The async I/O controller drops the watches without completing them when this module's %Program is deleted, at
+        the exit of the process.  The teardown of a manager that runs then therefore takes back the counts of the steps
+        that have not begun with dropWatches(), and does not wait for them.
+
+        @return the ID of the watch
+
+        @throw HTTPCLIENT-SHUTDOWN the manager is closing and dropped its watches; the count stays the caller's
+    */
+    string armWatch() {
+        return defer_thread_cancel(\armWatchIntern());
+    }
+
+    #! Takes over the count of a watch; called before anything of the manager is used
+    /** @param id the ID of the watch
+
+        @return @ref True if the caller has the count now; @ref False if it was taken over or dropped before: the
+        caller has nothing to do then, and the manager may have been deleted
+    */
+    bool takeWatch(string id) {
+        return defer_thread_cancel(\takeWatchIntern(), id);
+    }
+
+    #! Ends the counts of all watches whose step has not begun; their steps do nothing, and no watch is armed anymore
+    /** @return a hash with the IDs of the watches dropped as keys, or nothing if there were none
+    */
+    *hash<string, bool> dropWatches() {
+        return defer_thread_cancel(\dropWatchesIntern());
+    }
+
     #! Returns the count
     int getCount() {
         return defer_thread_cancel(\getCountIntern());
@@ -745,6 +782,42 @@ class HttpClientInFlightCalls {
             cond.broadcast();
         }
         return --count;
+    }
+
+    #! Registers a watch; called with the cancellation of the thread deferred
+    private:internal string armWatchIntern() {
+        m.lock();
+        on_exit m.unlock();
+        if (watches_closed) {
+            throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
+        }
+        @assert(count > watches.size());
+        string id = (++watch_id).toString();
+        watches{id} = True;
+        return id;
+    }
+
+    #! Takes over the count of a watch; called with the cancellation of the thread deferred
+    private:internal bool takeWatchIntern(string id) {
+        m.lock();
+        on_exit m.unlock();
+        return remove watches{id} ?? False;
+    }
+
+    #! Ends the counts of the registered watches; called with the cancellation of the thread deferred
+    private:internal *hash<string, bool> dropWatchesIntern() {
+        m.lock();
+        on_exit m.unlock();
+        watches_closed = True;
+        if (!watches) {
+            return;
+        }
+        hash<string, bool> dropped = remove watches;
+        count -= dropped.size();
+        if (waiting) {
+            cond.broadcast();
+        }
+        return dropped;
     }
 
     #! Counts a call of the current thread; called with the cancellation of the thread deferred
@@ -1118,7 +1191,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             \c "h2" after an H3 fallback or a winning H2 candidate; \c "h1" only
             when the endpoint gave a definitive negative for HTTP/2 over TLS
             (@ref isDefinitiveH2AlpnRefusal()): by the I/O thread when the HTTP/2
-            connection is refused, and by a winning H1 candidate, which the race
+            connection is refused, by a request that saw the refusal before it
+            goes on with HTTP/1.1, and by a winning H1 candidate, which the race
             starts at that refusal (see @ref heStartH1Leg()); a winning H3 candidate
             replaces it.
         */
@@ -1904,9 +1978,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @return the new connection manager
 
-        @throw PERMISSION-DENIED this manager is bound to the target of its client for the calling code; or the calling
-        code may not create a connection manager (see
-        @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
+        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own this manager; or this
+        manager is bound to the target of its client for the calling code; or the calling code may not create a
+        connection manager (see @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
         @throw HTTPCLIENT-OPTION-ERROR the value of \c ssl_pinned_cert in \a tls_opts is not a certificate
 
         @since %HttpClientIo 1.0 (qore#8723)
@@ -1952,6 +2026,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             throw "PERMISSION-DENIED", "a connection manager that was created for a client whose target was given by "
                 "trusted code cannot be copied by the code that it was lent to";
         }
+        checkStateCaller("copy");
         hash<HttpClientConnectionManagerOptions> new_opts = opts;
         remove new_opts.ssl_verify_mode;
         new_opts.accept_all_certs = False;
@@ -2054,15 +2129,29 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         hash<UrlInfo> url_info = parseRequestUrl(url);
 
         bool from_pool = False;
-        bool unreserved;
+        bool unreserved = False;
         HttpClientConnection conn = getConnection(url_info, \from_pool, non_blocking, \unreserved);
+        bool leased_set = False;
+        bool released_res = unreserved;
+        on_error {
+            defer_thread_cancel(sub () {
+                if (leased_set) {
+                    conn.setLeased(False);
+                }
+                if (!released_res) {
+                    conn.releaseStreamReservation();
+                }
+            });
+        }
         # Exclude the connection from the pool reuse rotation for the session's lifetime.  The
         # stream reservation held by getConnection() blocks concurrent reuse until leased is set
         # (an HTTP/1.1 connection has exactly one stream slot), so there is no reuse window.
         conn.setLeased(True);
+        leased_set = True;
         conn.setAllowGetBody(opts.allow_get_body);
         # a reservation that getConnection() did not take is not released (#6193)
-        if (!unreserved) {
+        if (!released_res) {
+            released_res = True;
             conn.releaseStreamReservation();
         }
         log(LoggerLevel::DEBUG, "leased %s connection %d to %s:%d for a persistent session",
@@ -2087,18 +2176,34 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     #! Releases a leased connection; see releaseConnection(), whose caller check is made by the caller
     private:internal releaseConnectionIntern(HttpClientConnection conn, *bool discard) {
         if (discard) {
+            # Remove from pool, record close without logging, close, and clear leased state under
+            # defer_thread_cancel before any logging so an always-throwing logger or pending thread
+            # cancellation cannot leave a discarded leased connection wedged in the pool.
+            *hash<auto> close_entry;
+            defer_thread_cancel(sub () {
+                on_exit conn.setLeased(False);
+                *string key = conn.getPoolKey();
+                if (key) {
+                    removeConnectionFromPool(key, conn);
+                }
+                try {
+                    close_entry = recordClose(conn, "the leased connection was discarded", False);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                try {
+                    conn.close();
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            });
+            if (close_entry) {
+                logRecordedClose(close_entry);
+            }
             log(LoggerLevel::DEBUG, "discarding leased %s connection %d",
                 conn.getProtocol(), conn.getConnectionId());
-            *string key = conn.getPoolKey();
-            if (key) {
-                recordClose(conn, "the leased connection was discarded");
-                evictConnections(key, (conn,));
-            } else {
-                recordClose(conn, "the leased connection was discarded");
-                try { conn.close(); } catch (hash<ExceptionInfo> ex) {}
-            }
         } else {
-            conn.setLeased(False);
+            defer_thread_cancel(sub () {
+                conn.setLeased(False);
+            });
             log(LoggerLevel::DEBUG, "released leased %s connection %d back to the pool",
                 conn.getProtocol(), conn.getConnectionId());
         }
@@ -2522,7 +2627,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
             }
         } catch () {
             if (!unreserved) {
-                conn.releaseStreamReservation();
+                defer_thread_cancel(sub () { conn.releaseStreamReservation(); });
             }
             rethrow;
         }
@@ -2873,7 +2978,12 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     }
                     attempt_headers = HttpClientConnectionManager::mergeHeaderFields(attempt_headers, extra);
                 }
-                stream.startStreaming(method, path, attempt_headers, body_streaming, body);
+                try {
+                    stream.startStreaming(method, path, attempt_headers, body_streaming, body);
+                } catch (hash<ExceptionInfo> ex) {
+                    hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
+                    rethrow full.err, full.desc, full.arg;
+                }
                 return stream;
             } catch (hash<ExceptionInfo> ex) {
                 if (ready_cb_failed) {
@@ -3072,7 +3182,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                 stream = acquireStreamUntil(url, NOTHING, request_deadline, \expired_before_wait);
                 stream.setRequestDeadline(request_deadline, opts.request_timeout);
                 stream.setDecodeText(decode_text);
-                hash<auto> result = stream.submitAsync(method, path, headers, body);
+                hash<auto> result;
+                try {
+                    result = stream.submitAsync(method, path, headers, body);
+                } catch (hash<ExceptionInfo> ex) {
+                    hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
+                    rethrow full.err, full.desc, full.arg;
+                }
                 # Wrap the Future so Set-Cookie extraction happens when
                 # the caller resolves it — no extra threads
                 if (cookie_jar) {
@@ -4115,9 +4231,15 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
                 stream.setDecodeText(decode_text);
                 # a request with a limit of its own receives its body as a poll operation does: limited as it arrives,
                 # without the limit of the connection, which applies to a body received whole (qore#8896)
-                hash<auto> resp = exists max_body
-                    ? stream.requestWithBodyLimit(method, path, headers, body, timeout_ms, max_body, discarded)
-                    : stream.request(method, path, headers, body, timeout_ms);
+                hash<auto> resp;
+                try {
+                    resp = exists max_body
+                        ? stream.requestWithBodyLimit(method, path, headers, body, timeout_ms, max_body, discarded)
+                        : stream.request(method, path, headers, body, timeout_ms);
+                } catch (hash<ExceptionInfo> ex) {
+                    hash<ExceptionInfo> full = withStreamConnectionError(stream, ex);
+                    rethrow full.err, full.desc, full.arg;
+                }
                 checkAltSvc(url, resp);
                 return resp;
             } catch (hash<ExceptionInfo> ex) {
@@ -4640,6 +4762,14 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # The ceiling is positive whatever the connect timeout is (a connect timeout of zero or less waits without a
         # limit), so that the drain of the destructor's deferred retry, which the time limit of a sandbox cannot end,
         # is bounded (qore#8913).
+        #
+        # When this module's Program is deleted, at the end of the process, the controller cancels the Program's
+        # operations and releases them without calling their onComplete(), and the release of one of them can delete the
+        # manager here.  The steps of the watches of the races never run then, and the drain does not wait for them
+        # (qore#9091); the races were ended above.
+        if (AsyncIoController::callbacksDiscarded()) {
+            dropRaceWatches();
+        }
         int drain_timeout_ms = (opts.connect_timeout > 0 ? opts.connect_timeout : 0) + 5000;
         callAsyncRaceStepHook("", "draining");
         if (in_flight.waitForOthers(drain_timeout_ms)) {
@@ -4694,6 +4824,24 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         # the teardown is complete here: an exception of a test hook at this point is raised from a complete teardown
         # (the destructor then runs the teardown again)
         callAsyncRaceStepHook("", "closed");
+    }
+
+    #! Ends the watches of races whose step has not begun, with the races that go on in the background (qore#9091)
+    /** Called by closeAllIntern() when it has closed the candidates of the races
+    */
+    private:internal dropRaceWatches() {
+        # the watches that are dropped have no step, which would remove their races; see heEndBackgroundRace()
+        *hash<string, bool> dropped = in_flight.dropWatches();
+        if (!dropped) {
+            return;
+        }
+        Mutex al = HttpClientDeferredLog::lock(create_mutex);
+        on_exit HttpClientDeferredLog::unlock(al);
+        foreach string claim in (keys bg_races) {
+            if (bg_races{claim}.watch && dropped{bg_races{claim}.watch}) {
+                remove bg_races{claim};
+            }
+        }
     }
 
     #! Returns the description of a timeout of a request that retried a connection error before it
@@ -4757,6 +4905,100 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         rv.desc = getRetriedTimeoutDesc(ex.desc, retried_error);
         rv.arg = addRetriedError(ex.arg, retried_error);
         return rv;
+    }
+
+    #! Returns an error of an HTTP/3 connection with the error of the TCP connection that had failed before it
+    /** In a happy-eyeballs race that HTTP/3 won, the error of an HTTP/2 connection that had failed is not reported.
+        When the HTTP/3 connection then ends before it served a request, this error is the reason that no other
+        protocol was used, so the error of the request names it: the description of \a ex gets
+        <tt>"; the TCP connection of its protocol race had failed with <err>: <desc>"</tt>, and its argument
+        \c failed_leg_error with the keys \c err, \c desc and \c arg.
+
+        @param ex the error of the HTTP/3 connection, or of the request on it
+        @param leg_error the error of the TCP connection, if any; see
+        @ref HttpClientConnection::getFailedLegError()
+
+        @return \a ex with the error of the TCP connection, or \a ex as it is without one
+
+        @since HttpClientIo 1.28 (qore#9096)
+    */
+    static hash<ExceptionInfo> withFailedLegError(hash<ExceptionInfo> ex, *hash<auto> leg_error) {
+        if (!leg_error.err) {
+            return ex;
+        }
+        hash<ExceptionInfo> rv = ex;
+        rv.desc = sprintf("%s; the TCP connection of its protocol race had failed with %s: %s", ex.desc, leg_error.err,
+            leg_error.desc ?? "unknown");
+        # an argument that is not a hash is the caller's to interpret, and stays as it is
+        if (!exists ex.arg || ex.arg.typeCode() == NT_HASH) {
+            # a copy that takes any key (the argument can be a typed hash)
+            hash<auto> arg = {};
+            if (exists ex.arg) {
+                arg += ex.arg;
+            }
+            arg.failed_leg_error = leg_error{"err", "desc", "arg"};
+            rv.arg = arg;
+        }
+        return rv;
+    }
+
+    #! Returns the error of a connection's poll operation as withFailedLegError() does
+    /** @param conn_error the error hash of the poll operation of the connection that failed, if any
+        @param leg_error the error of the TCP connection, if any
+
+        @return \a conn_error with the error of the TCP connection in its description and argument
+
+        @since HttpClientIo 1.28 (qore#9096)
+    */
+    static *hash<auto> addFailedLegError(*hash<auto> conn_error, *hash<auto> leg_error) {
+        if (!conn_error.err || !leg_error.err) {
+            return conn_error;
+        }
+        hash<ExceptionInfo> full = withFailedLegError(<ExceptionInfo>{
+            "err": conn_error.err,
+            "desc": conn_error.desc ?? "unknown",
+            "arg": conn_error.arg,
+        }, leg_error);
+        # a copy that takes any key (the error can be a typed hash)
+        hash<auto> rv = {} + conn_error;
+        rv.desc = full.desc;
+        rv.arg = full.arg;
+        return rv;
+    }
+
+    #! Internal: returns the error of a request with what its connection knows, if the connection never served one
+    /** The error is given as withFailedLegError() does.  The server's refusal of the client's certificate is
+        \c HTTPCLIENT-CONNECT-ERROR with the error of the connection as its argument, as when it arrives before the
+        connection is ready: with TLS 1.3 and QUIC it can arrive at any time after the client's handshake, also when
+        the request is sent already (qore#9096)
+    */
+    private static hash<ExceptionInfo> withStreamConnectionError(HttpClientStreamHandle stream,
+            hash<ExceptionInfo> ex) {
+        HttpClientConnection conn = HttpClientIoSocketAccess::connectionOf(stream);
+        if (stream.wasConnectionServed()
+                || (conn.getConnectionState() == HttpClientConnectionState::Ready
+                    && !conn.getPollOperation().hasError()
+                    && !http_is_client_certificate_refusal(ex))) {
+            return ex;
+        }
+        hash<ExceptionInfo> rv = ex;
+        if (ex.err != "HTTPCLIENT-CONNECT-ERROR" && ex.err != "HTTPCLIENT-TIMEOUT"
+                && (http_is_client_certificate_refusal(ex) || isConnectionErrorStatic(ex.err))) {
+            *hash<auto> refusal = http_is_client_certificate_refusal(ex)
+                ? ex{"err", "desc", "arg"}
+                : conn.getPollOperation().getError();
+            if (http_is_client_certificate_refusal(refusal)) {
+                rv.err = "HTTPCLIENT-CONNECT-ERROR";
+                rv.desc = sprintf("connection closed: %s: %s", refusal.err, refusal.desc ?? "unknown");
+                # a copy that takes any key (the error can be a typed hash)
+                hash<auto> arg = {} + refusal;
+                if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("request_sent")) {
+                    arg.request_sent = ex.arg.request_sent;
+                }
+                rv.arg = arg;
+            }
+        }
+        return withFailedLegError(rv, conn.getFailedLegError());
     }
 
     #! Returns the argument of an error with the error of a retried attempt at the end of its chain of attempts
@@ -5411,17 +5653,40 @@ printf("%d connection(s) migrated\n", migrated);
         if (!lent_proof) {
             return NOTHING;
         }
-        if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+        # restricted code had a part in the request that the caller, or the thread, continues (qore#9992)
+        if (http_client_request_limit || SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             return lent_proof;
         }
-        # code that a sandbox governs and that is not the owner is a restricted borrower too (qore#7862)
+        # code that a sandbox governs and that is not the owner is a restricted borrower too (qore#7862); an I/O thread
+        # has no caller: a request that it continues is one of the code that started it (qore#9992)
         if (SandboxManager::isRestricted()) {
-            *int caller = SandboxManager::getCallerProgramId();
+            *int caller = SandboxManager::getCallerProgramId()
+                ?? (http_client_request_manager === self ? http_client_request_program_id : NOTHING);
             if (!exists caller || caller != owner_pgm_id) {
                 return lent_proof;
             }
         }
         return NOTHING;
+    }
+
+    #! Refuses the target of a request that library code makes with another manager in a limited step (qore#9992)
+    /** Library code calls this before it makes a client of its own for a part of a request of this manager's client,
+        such as the token request before it: the client can have another manager, which the limit does not bind
+
+        @param request_url the URL of the request
+
+        @throw PERMISSION-DENIED the calling thread is in a call of
+        @ref HttpClientIo::HttpClientOwnerIdentity::callLimited() "HttpClientOwnerIdentity::callLimited()" that limits
+        it, and the URL is on another origin than the client that this manager belongs to
+
+        In a limited step, the errors of an invalid URL are raised as for a request with this manager.
+
+        @since HttpClientIo 1.26
+    */
+    checkLimitedTarget(string request_url) {
+        if (http_client_request_limit) {
+            parseRequestUrl(request_url);
+        }
     }
 
     #! Refuses a request target that a manager bound to its client's target does not allow (qore#7262)
@@ -5524,6 +5789,15 @@ printf("%d connection(s) migrated\n", migrated);
     */
     bool hasOtherProxy(*string proxy_url) {
         return (opts.proxy_url ?? "") != (proxy_url ?? "");
+    }
+
+    #! Returns @ref True if this manager connects through a proxy on another host; its proxy is not given out
+    /** @see @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()"
+
+        @since HttpClientIo 1.26
+    */
+    bool hasRemoteProxy() {
+        return HttpUtil::HttpRedirectFollower::isRemoteProxy(opts.proxy_url);
     }
 
     #! Returns @ref True if this manager has TLS options that apply only to the origin that they are given for
@@ -6666,6 +6940,17 @@ printf("%d connection(s) migrated\n", migrated);
         } else {
             log(LoggerLevel::DEBUG, "happy eyeballs: %s won for %s", proto, http_client_msg_key(key));
         }
+        # the race succeeded, so nothing reports the error of a TCP candidate that failed before HTTP/3 won: it is kept
+        # for the error of a request on a winner that ends before it served one (qore#9096); read before the losers
+        # are closed, which records an error as well
+        if (proto == "h3") {
+            foreach *HttpClientConnection conn in ((h1conn, h2conn)) {
+                if (conn && heSettled(conn) && (*hash<auto> leg_err = conn.getPollOperation().getError())) {
+                    HttpClientIoSocketAccess::setFailedLegError(winner, leg_err);
+                    break;
+                }
+            }
+        }
         # Close the losers before the winner is pool-inserted.  H3 is the only
         # candidate during the stagger phase, so there is no loser to close then.
         foreach *HttpClientConnection conn in ((h3conn, h2conn, h1conn)) {
@@ -6898,9 +7183,10 @@ printf("%d connection(s) migrated\n", migrated);
         one refused it; the argument is the connection's error, with \c ssl_verify_error in its \c arg key
         @throw SOCKET-CONNECT-ERROR the TCP connection of HTTP/1.1 or HTTP/2 was refused and no other protocol
         connected either
-        @throw HTTPCLIENT-CONNECT-ERROR no protocol connected; the argument has the \c err and \c desc of the
-        error of the HTTP/1.1 connection, else of the HTTP/2 connection, else of the HTTP/3 connection: the first one
-        that reported an error, as for a connection that is not raced
+        @throw HTTPCLIENT-CONNECT-ERROR no protocol connected, or the server refused the client's certificate (the
+        argument is the connection's error then, with \c ssl_alert in its \c arg key); otherwise, the argument has the
+        \c err and \c desc of the error of the HTTP/1.1 connection, else of the HTTP/2 connection, else of the HTTP/3
+        connection: the first one that reported an error, as for a connection that is not raced
     */
     private heThrowConnectError(Http3ClientConnection h3conn, Http2ClientConnection h2conn,
             *Http1ClientConnection h1conn, string key) {
@@ -6925,8 +7211,8 @@ printf("%d connection(s) migrated\n", migrated);
             }
         }
         foreach *hash<auto> err in ((h1_err, h2_err, h3_err)) {
-            if (http_is_certificate_refusal(err)) {
-                throw err.err, err.desc, err;
+            if (http_is_certificate_refusal(err) || http_is_client_certificate_refusal(err)) {
+                http_throw_terminal_connection_error(err);
             }
         }
 
@@ -7102,13 +7388,17 @@ printf("%d connection(s) migrated\n", migrated);
                 "in the background", http_client_msg_key(key));
             # the background race owns the claim from here on, whether or not it could be watched
             handed_over = True;
+            # while HTTP/3 still connects, the error of the TCP connection of the race is the reason that no other
+            # protocol was used (qore#9096); read before the race is handed over, as its end closes the losers, which
+            # records an error as well
+            *hash<auto> leg_error = heGetTcpError(h2conn, h1conn);
             heHandOverRace(url_info, key, h3conn, h2conn, h1conn, race_notifier, race_deadline, claim);
             log(LoggerLevel::DEBUG, "happy eyeballs: handed the race for %s over to the background",
                 http_client_msg_key(key));
             throwAcquireTimeout(key, "no protocol connected in the happy-eyeballs race", {
                 "stages": stages,
                 "total_ms": (clock_get_monotonic_us() - race_start_us) / 1000,
-            });
+            }, leg_error);
         }
 
         # No candidate connected: collect error details, clean up all of them, and throw
@@ -7279,27 +7569,71 @@ printf("%d connection(s) migrated\n", migrated);
         the operation's timeout.  Each watch has a sequence number, so that a race is stepped once per watch, by
         whichever of the completion and the timer comes first.
 
+        An exception means that the race's count in @ref in_flight is still the caller's, which ends the race; without
+        one, the count belongs to the step of the watch, or was dropped with it (dropRaceWatches()).
+
         @param claim the race's claim (its key in @ref bg_races)
         @param race_notifier the race's notifier
         @param race_deadline the race's bound on the monotonic clock in microseconds
     */
     private heWatchBackgroundRace(int claim, EventNotifier race_notifier, int race_deadline) {
-        ownerStep("watch-background-race", (claim, race_notifier, race_deadline));
+        # with the cancellation of the thread deferred, so that it is not raised after the watch has the race's count
+        defer_thread_cancel(sub () {
+            ownerStep("watch-background-race", (claim, race_notifier, race_deadline));
+        });
     }
 
     #! Internal: watches the notifier of a background race as the manager's own code; see heWatchBackgroundRace()
     private:internal heWatchBackgroundRaceIntern(int claim, EventNotifier race_notifier, int race_deadline) {
+        # the steps use the counter first, which is not deleted with the manager
+        HttpClientInFlightCalls calls = in_flight;
         int seq;
+        string watch;
         {
             Mutex al = HttpClientDeferredLog::lock(create_mutex);
             on_exit HttpClientDeferredLog::unlock(al);
             if (!bg_races{claim}) {
                 return;
             }
+            # the count of the race is the step's from here on (qore#9091)
+            watch = calls.armWatch();
             seq = ++bg_races{claim}.watch_seq;
+            bg_races{claim}.watch = watch;
         }
+        try {
+            heSubmitBackgroundRaceWatch(calls, watch, claim, seq, race_notifier, race_deadline);
+        } catch (hash<ExceptionInfo> ex) {
+            # a watch that fails leaves the count to the caller, which ends the race
+            if (calls.takeWatch(watch)) {
+                rethrow;
+            }
+            # the step of the watch has the count already and goes on with the race, or the closing manager dropped the
+            # watch with its count: the caller must neither end the race nor release the count again (qore#9091), so
+            # an error of the logger, or of a manager that was deleted meanwhile, must not reach it either
+            try {
+                log(LoggerLevel::DEBUG, "happy eyeballs: an error after the watch of a race in the background ended: "
+                    "%s: %s", ex.err, log_get_masked_exception_desc(ex));
+            } catch () {
+            }
+        }
+    }
+
+    #! Internal: submits an armed watch of a background race and its safety timer; see heWatchBackgroundRaceIntern()
+    /** @param calls the counter of the manager's in-flight calls
+        @param watch the ID of the watch (HttpClientInFlightCalls::armWatch())
+        @param claim the race's claim
+        @param seq the sequence number of the watch
+        @param race_notifier the race's notifier
+        @param race_deadline the race's bound on the monotonic clock in microseconds
+    */
+    private:internal heSubmitBackgroundRaceWatch(HttpClientInFlightCalls calls, string watch, int claim, int seq,
+            EventNotifier race_notifier, int race_deadline) {
         int wait_ms = ceilMs(race_deadline - clock_get_monotonic_us());
-        HttpClientRaceWatchOperation op(race_notifier, sub () { heStepBackgroundRace(claim, seq, False); });
+        HttpClientRaceWatchOperation op(race_notifier, sub () {
+            if (calls.takeWatch(watch)) {
+                heStepBackgroundRace(claim, seq, False);
+            }
+        });
         controller.submit(<SocketPollOperationInfo>{
             "sock": race_notifier,
             "spop": op,
@@ -7310,7 +7644,11 @@ printf("%d connection(s) migrated\n", migrated);
         int timer_id;
         try {
             timer_id = controller.addTimerDelay(wait_ms + AsyncQueueSafetyGraceMs, sub () {
-                HttpClientRaceWatchOperation::runStep(sub () { heStepBackgroundRace(claim, seq, True); });
+                HttpClientRaceWatchOperation::runStep(sub () {
+                    if (calls.takeWatch(watch)) {
+                        heStepBackgroundRace(claim, seq, True);
+                    }
+                });
             }, owner_id);
         } catch (hash<ExceptionInfo> ex) {
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline (see
@@ -7365,6 +7703,8 @@ printf("%d connection(s) migrated\n", migrated);
             race = bg_races{claim};
             # one step per watch: the completion of the watch or its safety timer, whichever comes first
             if (!race || race.watch_seq != seq || race.stepped_seq == seq) {
+                # the caller took the count of the watch over
+                in_flight.dec();
                 return;
             }
             bg_races{claim}.stepped_seq = seq;
@@ -8009,7 +8349,16 @@ printf("%d connection(s) migrated\n", migrated);
                 if (shutdown) {
                     throw "HTTPCLIENT-SHUTDOWN", "connection manager is shutting down";
                 }
-                protocol = alpn_h1_fallback ? "h1" : resolveProtocol(url_info, key);
+                if (alpn_h1_fallback) {
+                    # record the refusal before the request goes on, as handleProtocolFallback() does for the other
+                    # requests: the completion callback of the refused connection can come after the response
+                    if (protocol_cache{key} != "h1") {
+                        cacheProtocol(key, "h1");
+                    }
+                    protocol = "h1";
+                } else {
+                    protocol = resolveProtocol(url_info, key);
+                }
                 # a race is not started for a full pool, as a connection is not created for one in
                 # startSingleConnectionAsync(): the caller gets the pooled connection that can take a request or the
                 # error of a full pool, as a synchronous request would; a race whose winner the full pool refuses would
@@ -8690,6 +9039,7 @@ printf("%d connection(s) migrated\n", migrated);
     private:internal heWatchAsyncRaceIntern(AsyncRace race) {
         int seq;
         int wait_ms;
+        string watch;
         {
             Mutex al = HttpClientDeferredLog::lock(async_race_lock);
             on_exit HttpClientDeferredLog::unlock(al);
@@ -8704,14 +9054,22 @@ printf("%d connection(s) migrated\n", migrated);
             # on a callback worker before the callback barrier of closeAll(), also for a watch submitted after
             # closeAll() cancelled the manager's operations
             in_flight.inc();
+            on_error in_flight.dec();
+            watch = in_flight.armWatch();
         }
+        # the steps use the counter first, which is not deleted with the manager
+        HttpClientInFlightCalls calls = in_flight;
         bool submitted;
         # a watch that is not submitted has no step, which would release its count
-        on_error if (!submitted) {
-            in_flight.dec();
+        on_error if (!submitted && calls.takeWatch(watch)) {
+            calls.dec();
         }
         callAsyncRaceStepHook(race.key, "watch");
-        HttpClientRaceWatchOperation op(race.race_notifier, sub () { heStepAsyncRace(race, seq, False); });
+        HttpClientRaceWatchOperation op(race.race_notifier, sub () {
+            if (calls.takeWatch(watch)) {
+                heStepAsyncRace(race, seq, False);
+            }
+        });
         controller.submit(<SocketPollOperationInfo>{
             "sock": race.race_notifier,
             "spop": op,
@@ -8723,7 +9081,11 @@ printf("%d connection(s) migrated\n", migrated);
         int timer_id;
         try {
             timer_id = controller.addTimerDelay(wait_ms + AsyncQueueSafetyGraceMs, sub () {
-                HttpClientRaceWatchOperation::runStep(sub () { heStepAsyncRace(race, seq, True); });
+                HttpClientRaceWatchOperation::runStep(sub () {
+                    if (calls.takeWatch(watch)) {
+                        heStepAsyncRace(race, seq, True);
+                    }
+                });
             }, owner_id);
         } catch (hash<ExceptionInfo> ex) {
             # at the end of the process, the work of the module cleanup cannot add timers after its deadline; the
@@ -8828,6 +9190,8 @@ printf("%d connection(s) migrated\n", migrated);
         }
         int begin = defer_thread_cancel(\heBeginAsyncRaceStep(), race, seq, from_timer);
         if (begin == AsyncRaceStepStale) {
+            # the caller took the count of the watch over
+            step_call = in_flight.adopt();
             return;
         }
         # the watch's count is a call of this thread while the step runs, so that a closeAll() that the logger (or
@@ -9334,10 +9698,17 @@ printf("%d connection(s) migrated\n", migrated);
         @note Called without pool_lock.
     */
     private closeOutsidePool(HttpClientConnection conn, string reason) {
+        *hash<auto> entry;
         defer_thread_cancel(sub () {
-            recordClose(conn, reason);
+            try {
+                entry = recordClose(conn, reason, False);
+            } catch (hash<ExceptionInfo> ex) {
+            }
             try { conn.close(); } catch () {}
         });
+        if (entry) {
+            logRecordedClose(entry);
+        }
     }
 
     #! Internal: returns @ref True if the pool of a key holds \c max_connections_per_host open connections
@@ -9529,6 +9900,55 @@ printf("%d connection(s) migrated\n", migrated);
         return False;
     }
 
+    #! Returns the error of a TCP connection that failed in a protocol race that still goes on
+    /** While the race goes on over HTTP/3, a TCP connection of it that failed is not reported, as HTTP/3 can still win.
+        A request that ends at its time limit meanwhile has no other reason to give: for example, a server with an
+        untrusted certificate behind a firewall that drops UDP packets lets the HTTP/3 connection wait until the end
+        (qore#9096).
+
+        @param candidate a candidate of the race, if any
+
+        @return the error of the HTTP/1.1 connection of the race if it has one, or else of its HTTP/2 connection, or
+        @ref nothing if \a candidate is in no race that goes on, or this connection did not fail; a refusal of HTTP/2
+        via ALPN is not returned, as HTTP/1.1 is tried after it
+
+        @see withFailedLegError()
+
+        @since HttpClientIo 1.28
+    */
+    *hash<auto> getUnresolvedRaceError(*HttpClientConnection candidate) {
+        if (!candidate) {
+            return;
+        }
+        # the error is read with the lock held: the end of the race closes the losers, which records an error as well
+        Mutex al = HttpClientDeferredLog::lock(async_race_lock);
+        on_exit HttpClientDeferredLog::unlock(al);
+        foreach AsyncRace race in (async_races.iterator()) {
+            if (race.h3conn === candidate || (race.h2conn && race.h2conn === candidate)
+                    || (race.h1conn && race.h1conn === candidate)) {
+                return heGetTcpError(race.h2conn, race.h1conn);
+            }
+        }
+    }
+
+    #! Internal: returns the error of the TCP connections of a protocol race
+    /** @param h2conn the HTTP/2 candidate, if any
+        @param h1conn the HTTP/1.1 candidate, if any
+
+        @return the error of the HTTP/1.1 candidate if there is one, or else of the HTTP/2 candidate, or @ref nothing
+        if it did not fail.  The refusal of HTTP/2 via ALPN is not returned: HTTP/1.1 is tried after it, so it is not
+        the reason that no TCP connection could be used
+    */
+    private static *hash<auto> heGetTcpError(*HttpClientConnection h2conn, *HttpClientConnection h1conn) {
+        *HttpClientConnection conn = h1conn ?? h2conn;
+        if (conn && heSettled(conn)) {
+            *hash<auto> err = conn.getPollOperation().getError();
+            if (!isDefinitiveH2AlpnRefusal(err)) {
+                return err;
+            }
+        }
+    }
+
     #! Internal: submits a connection poll operation to the controller
     /** @param key the pool key "host:port"
         @param conn the connection to submit
@@ -9631,28 +10051,34 @@ printf("%d connection(s) migrated\n", migrated);
         }
 
         if (result.ex) {
-            log(LoggerLevel::ERROR, "connection %d error: %s: %s",
-                conn.getConnectionId(), result.ex.err, log_get_masked_exception_desc(result.ex));
+            on_exit {
+                try {
+                    conn.close();
+                } catch (hash<ExceptionInfo> ex) {
+                    try {
+                        log(LoggerLevel::DEBUG, "connection %d close after error: %s: %s",
+                            conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
+                    } catch () {}
+                }
+                removeConnectionFromPool(key, conn);
+            }
+            recordClose(conn, sprintf("its I/O operation failed: %s: %s", result.ex.err,
+                log_get_masked_exception_desc(result.ex)));
             recordH3FamilyFailure(key, conn, result.ex.err);
             # Cache the h1 fallback only on a definitive refusal of HTTP/2 by
             # the endpoint; see isDefinitiveH2AlpnRefusal() for why the broader
             # isH2cIncompatible() set must not be used here (this callback runs
             # on the I/O thread and cannot see the sibling H3 candidate)
             if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(result.ex)) {
+                {
+                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                    on_exit HttpClientDeferredLog::writeUnlock(al);
+                    cacheProtocol(key, "h1");
+                }
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
-                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                on_exit HttpClientDeferredLog::writeUnlock(al);
-                cacheProtocol(key, "h1");
             }
-            recordClose(conn, sprintf("its I/O operation failed: %s: %s", result.ex.err,
-                log_get_masked_exception_desc(result.ex)));
-            try {
-                conn.close();
-            } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "connection %d close after error: %s: %s",
-                    conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
-            }
-            removeConnectionFromPool(key, conn);
+            log(LoggerLevel::ERROR, "connection %d error: %s: %s",
+                conn.getConnectionId(), result.ex.err, log_get_masked_exception_desc(result.ex));
             return;
         }
 
@@ -9660,53 +10086,61 @@ printf("%d connection(s) migrated\n", migrated);
 
         HttpClientPollOperation op = conn.getPollOperation();
         if (op.isClosed() || op.hasError()) {
+            on_exit {
+                # Close the connection to notify pending streams — their
+                # Promises are rejected so threads in f.get() wake up
+                # instead of waiting until request_timeout
+                try { conn.close(); } catch () {}
+                removeConnectionFromPool(key, conn);
+            }
             # Cache the h1 fallback only on a definitive ALPN refusal (see the
             # result.ex branch above and isDefinitiveH2AlpnRefusal())
             *hash<auto> op_err = op.getError();
-            recordH3FamilyFailure(key, conn, op_err.err);
-            if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err)) {
-                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
-                RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
-                on_exit HttpClientDeferredLog::writeUnlock(al);
-                cacheProtocol(key, "h1");
-            }
-            log(LoggerLevel::DEBUG, "connection %d closed", conn.getConnectionId());
             recordClose(conn, op_err
                 ? sprintf("its I/O operation closed: %s: %s", op_err.err, log_get_masked_exception_desc(op_err))
                 : "its I/O operation closed");
-            # Close the connection to notify pending streams — their
-            # Promises are rejected so threads in f.get() wake up
-            # instead of waiting until request_timeout
-            try { conn.close(); } catch () {}
-            removeConnectionFromPool(key, conn);
+            recordH3FamilyFailure(key, conn, op_err.err);
+            if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err)) {
+                {
+                    RWLock al = HttpClientDeferredLog::writeLock(pool_lock);
+                    on_exit HttpClientDeferredLog::writeUnlock(al);
+                    cacheProtocol(key, "h1");
+                }
+                log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
+            }
+            log(LoggerLevel::DEBUG, "connection %d closed", conn.getConnectionId());
             return;
         }
 
+        bool draining_outstanding = False;
+        int outstanding_streams = 0;
         if (conn.isDraining()) {
-            int outstanding = conn.getOutstandingStreamCount();
-            if (!outstanding) {
+            outstanding_streams = conn.getOutstandingStreamCount();
+            if (!outstanding_streams) {
+                on_exit {
+                    try { conn.close(); } catch () {}
+                    removeConnectionFromPool(key, conn);
+                }
+                recordClose(conn, "the server sent GOAWAY, and its streams completed");
                 log(LoggerLevel::DEBUG,
                     "connection %d drained after GOAWAY; removing from pool",
                     conn.getConnectionId());
-                recordClose(conn, "the server sent GOAWAY, and its streams completed");
-                try { conn.close(); } catch () {}
-                removeConnectionFromPool(key, conn);
                 return;
             }
-            log(LoggerLevel::DEBUG,
-                "connection %d is draining (GOAWAY received, outstanding=%d)",
-                conn.getConnectionId(), outstanding);
+            draining_outstanding = True;
         }
 
         try {
             op.continueReading();
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "connection %d continueReading error: %s: %s",
-                conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
+            on_exit {
+                try { conn.close(); } catch () {}
+                removeConnectionFromPool(key, conn);
+            }
             recordClose(conn, sprintf("its I/O operation could not go on reading: %s: %s", ex.err,
                 log_get_masked_exception_desc(ex)));
-            try { conn.close(); } catch () {}
-            removeConnectionFromPool(key, conn);
+            log(LoggerLevel::ERROR, "connection %d continueReading error: %s: %s",
+                conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
             return;
         }
         # Re-submit with initial=False to suppress redundant log line; a connection that cannot be submitted again is
@@ -9714,13 +10148,21 @@ printf("%d connection(s) migrated\n", migrated);
         try {
             submitConnectionToController(key, conn, False);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "connection %d could not be submitted again: %s: %s", conn.getConnectionId(),
-                ex.err, log_get_masked_exception_desc(ex));
+            on_exit {
+                try { conn.close(); } catch () {}
+                removeConnectionFromPool(key, conn);
+            }
             # the reason is logged and given by getStats(): its description is masked as in the log message
             recordClose(conn, sprintf("its I/O operation could not be submitted again: %s: %s", ex.err,
                 log_get_masked_exception_desc(ex)));
-            try { conn.close(); } catch () {}
-            removeConnectionFromPool(key, conn);
+            log(LoggerLevel::ERROR, "connection %d could not be submitted again: %s: %s", conn.getConnectionId(),
+                ex.err, log_get_masked_exception_desc(ex));
+            return;
+        }
+        if (draining_outstanding) {
+            log(LoggerLevel::DEBUG,
+                "connection %d is draining (GOAWAY received, outstanding=%d)",
+                conn.getConnectionId(), outstanding_streams);
         }
     }
 
@@ -9953,11 +10395,32 @@ printf("%d connection(s) migrated\n", migrated);
         if (ex && http_is_refused_connect_error(ex)) {
             return False;
         }
+        # the server would refuse the client's certificate, or its absence, again (qore#9096)
+        if (isClientCertificateRefusal(stream, ex)) {
+            return False;
+        }
         *string err = ex.err;
         return isConnectionOnlyFailure(stream) || isIdempotentMethod(method)
             || isUnprocessedOnReusedConnection(err, stream)
             || (err.val() && isRefusedRequestErrorStatic(err))
             || (ex && isUnsentRequestErrorStatic(ex));
+    }
+
+    #! Internal: checks if a request failed because the server refused the client's certificate (qore#9096)
+    /** With TLS 1.3 and QUIC the refusal arrives after the client's handshake is complete, so it can fail a request
+        that was sent already; the error of the request does not have the argument of the connection's error then, so
+        the connection of the stream is checked too.
+
+        @param stream the failed stream handle, if any
+        @param ex the error that failed the request, if the caller has one
+    */
+    private bool isClientCertificateRefusal(*HttpClientStreamHandle stream, *hash<ExceptionInfo> ex) {
+        if (http_is_client_certificate_refusal(ex)
+            || (ex.arg.typeCode() == NT_HASH && http_is_client_certificate_refusal(ex.arg))) {
+            return True;
+        }
+        return stream && http_is_client_certificate_refusal(
+            HttpClientIoSocketAccess::connectionOf(stream).getPollOperation().getError());
     }
 
     #! Returns @ref True if the error of a request says that the request was never written
@@ -10045,9 +10508,12 @@ printf("%d connection(s) migrated\n", migrated);
     #! Returns @ref True if the given connection error ends a request instead of being retried
     /** A denial of the @ref sandboxing "sandbox" (\c NETWORK-ACCESS-DENIED, \c FILESYSTEM-ACCESS-DENIED) or a
         server certificate refused by the verification (\c SOCKET-SSL-ERROR with \c ssl_verify_error in its exception
-        argument) would be denied or refused again: HttpClientIo raises such an error as it is, with the connection's
-        error as the exception argument, and does not retry the connection.  A client that drives its own connection
-        attempts must do the same.
+        argument) would be denied or refused again, and so would a client certificate, or a client without one, that
+        the server refused with a TLS alert (the number of the alert is in \c ssl_alert of the exception argument):
+        HttpClientIo does not retry the connection.  It raises a denial and a refused server certificate as they are,
+        with the connection's error as the exception argument, and the server's refusal of the client's certificate as
+        \c HTTPCLIENT-CONNECT-ERROR with the connection's error as the exception argument.  A client that drives its
+        own connection attempts must do the same.
 
         @param err the error of a connection (see @ref HttpClientIo::HttpClientPollOperation::getError())
 
@@ -10492,13 +10958,20 @@ printf("%d connection(s) migrated\n", migrated);
     #! Internal: raises the error of a connection acquisition whose deadline passed (#6429)
     /** @param key the host:port pool key
         @param reason what the acquisition was waiting for
+        @param arg the argument of the exception, if any
+        @param leg_error the error of a TCP connection of the protocol race that goes on, if any; see
+        withFailedLegError()
 
         @throw HTTPCLIENT-TIMEOUT always
     */
-    private static throwAcquireTimeout(string key, string reason, *hash<auto> arg) {
-        throw "HTTPCLIENT-TIMEOUT", sprintf("no connection to %s was acquired within the request's time: %s",
-            http_client_msg_key(key),
-            reason), arg;
+    private static throwAcquireTimeout(string key, string reason, *hash<auto> arg, *hash<auto> leg_error) {
+        hash<ExceptionInfo> ex = HttpClientConnectionManager::withFailedLegError(<ExceptionInfo>{
+            "err": "HTTPCLIENT-TIMEOUT",
+            "desc": sprintf("no connection to %s was acquired within the request's time: %s",
+                http_client_msg_key(key), reason),
+            "arg": arg,
+        }, leg_error);
+        throw ex.err, ex.desc, ex.arg;
     }
 
     #! The number of closed connections kept for getStats() (see recordClose())

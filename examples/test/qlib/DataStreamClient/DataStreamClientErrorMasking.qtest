@@ -1,0 +1,213 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires json
+%requires Logger
+%requires HttpServer
+%requires DataStreamClient
+%requires DataStreamClientIo
+
+%exec-class DataStreamClientErrorMaskingTest
+
+#! answers each request with an error that echoes the token of the request
+class EchoErrorHandler inherits HttpServer::AbstractHttpRequestHandler {
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpHandlerResponseInfo>{
+            "code": hdr.path =~ /ok/ ? 200 : 422,
+            "hdr": {
+                "Content-Type": "application/json",
+                "Location": "http://user:url-secret@example.com/",
+                "X-Echo": hdr.authorization,
+            },
+            "body": make_json(hdr.path =~ /ok/ ? {"a": 1} : {
+                "err": "ORDER-ERROR",
+                "desc": "refused: " + hdr.authorization,
+                "arg": {"text": hdr.authorization, "password": "abc", "auth_state": "none"},
+            }),
+        };
+    }
+}
+
+#! a client that raises an error with the given text once the headers of a request are complete
+class PathErrorClientIo inherits DataStreamClient::DataStreamClientIo {
+    public {
+        string text;
+    }
+
+    constructor(hash<auto> opts, string text) : DataStreamClient::DataStreamClientIo(opts) {
+        self.text = text;
+    }
+
+    private string applyConnectionPath(string path) {
+        throw "PATH-ERROR", "for " + text, {"n": 1, "t": text};
+    }
+}
+
+#! All stream methods mask the errors in the same way
+class DataStreamClientErrorMaskingTest inherits QUnit::Test {
+    private {
+        HttpServer::HttpServer http;
+        hash<auto> opts;
+        const Token = "dummy-token-value-0123456789";
+        const Protocols = ("auto", "connect", "datastream");
+    }
+
+    constructor() : Test("DataStreamClientErrorMasking", "1.0") {
+        http = new HttpServer::HttpServer(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::FATAL)});
+        http.setDefaultHandler("error", new EchoErrorHandler());
+        hash<auto> l = http.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        on_exit delete http;
+        opts = {
+            "url": "http://127.0.0.1:" + l.port,
+            "data": "json",
+            "headers": {"Authorization": "Bearer " + Token},
+        };
+        addTestCase("DataStreamClient", \clientTest());
+        addTestCase("DataStreamClientIo", \clientIoTest());
+        addTestCase("DataStreamClientIo: asynchronous requests", \asyncTest());
+        addTestCase("an error of the caller's callback", \callbackTest());
+        addTestCase("the start of an interactive stream", \interactiveTest());
+        set_return_value(main());
+    }
+
+    private check(string label, code request) {
+        hash<ExceptionInfo> ex;
+        try {
+            request();
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertFalse(sprintf("%y", ex).find(Token) >= 0, label + ": token");
+        if (ex.err == "CONNECT-HTTP-ERROR") {
+            # the Connect protocol of DataStreamClient gives the body of the error as it is
+            return;
+        }
+        assertEq("ORDER-ERROR", ex.err, label);
+        assertRegex("refused: .*<redacted>", ex.desc, label);
+        assertRegex("<redacted>", ex.arg.text, label);
+        assertEq("<redacted>", ex.arg.password, label);
+        assertEq("none", ex.arg.auth_state, label);
+    }
+
+    private checkStreams(string label, auto dc) {
+        code scb = auto sub () { return NOTHING; };
+        code rcb = sub (auto v) {};
+        code ecb = sub (*string err) {};
+        check(label + " sendDataStream", sub () { dc.sendDataStream(scb, "POST", "/x"); });
+        check(label + " recvDataStream", sub () { dc.recvDataStream(rcb, ecb, "POST", "/x"); });
+        check(label + " sendRecvDataStream", sub () { dc.sendRecvDataStream(scb, rcb, ecb, "POST", "/x"); });
+        if (label !~ /connect/) {
+            check(label + " recvDataStream GET", sub () { dc.recvDataStream(rcb, ecb, "GET", "/x"); });
+        }
+    }
+
+    #! the raw methods give the server's response as the client's own error; the token is given with the request
+    private checkRaw(string label, auto dc) {
+        hash<auto> hdr = {"Authorization": "Bearer " + Token};
+        hash<string, code> calls = {
+            "sendRawStream": sub (string path) {
+                dc.sendRawStream(auto sub () { return NOTHING; }, "POST", path, 20s, NOTHING, hdr);
+            },
+            "getRawStream": sub (string path) {
+                dc.getRawStream(sub (hash<auto> h) {}, "GET", path, NOTHING, 20s, NOTHING, hdr);
+            },
+            # an error of the caller's code
+            "sendRawStream callback": sub (string path) {
+                dc.sendRawStream(auto sub () { throw "CALLBACK-ERROR", "for " + Token, {"n": 1, "t": Token}; }, "POST",
+                    path, 20s, NOTHING, hdr);
+            },
+            "getRawStream callback": sub (string path) {
+                dc.getRawStream(sub (hash<auto> h) { throw "CALLBACK-ERROR", "for " + Token, {"n": 1, "t": Token}; },
+                    "GET", path, NOTHING, 20s, NOTHING, hdr);
+            },
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            hash<ExceptionInfo> ex;
+            try {
+                call_function(i.value, "/x");
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            string l = label + " " + i.key;
+            if (i.key =~ /callback/) {
+                assertEq("CALLBACK-ERROR", ex.err, l);
+                assertEq(1, ex.arg.n, l);
+            } else if (i.key == "sendRawStream" && !(dc instanceof DataStreamClient::DataStreamClientIo)) {
+                # the other methods return the response
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, l);
+            }
+            assertFalse(sprintf("%y", ex).find(Token) >= 0, l + ": token");
+            assertFalse(sprintf("%y", ex).find("url-secret") >= 0, l + ": URL in a header");
+        }
+    }
+
+    clientTest() {
+        foreach string protocol in (Protocols) {
+            DataStreamClient::DataStreamClient dc(opts + {"protocol": protocol}, True);
+            check(protocol + " get", sub () { dc.get("/x"); });
+            checkStreams(protocol, dc);
+            checkRaw(protocol, dc);
+        }
+    }
+
+    clientIoTest() {
+        foreach string protocol in (Protocols) {
+            DataStreamClient::DataStreamClientIo dc(opts + {"protocol": protocol});
+            check(protocol + " get", sub () { dc.restGet("/x"); });
+            checkStreams(protocol, dc);
+            checkRaw(protocol, dc);
+        }
+    }
+
+    asyncTest() {
+        DataStreamClient::DataStreamClientIo dc(opts);
+        check("async", sub () { dc.restGetAsync("/x").get(); });
+    }
+
+    #! the token is given with the request only
+    interactiveTest() {
+        PathErrorClientIo dc(opts - "headers", Token);
+        hash<ExceptionInfo> ex;
+        try {
+            dc.openConnectInteractiveStream("POST", "/x", {"Authorization": "Bearer " + Token});
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertEq("PATH-ERROR", ex.err);
+        assertEq("for <redacted>", ex.desc);
+        assertEq({"n": 1, "t": "<redacted>"}, ex.arg);
+    }
+
+    #! an error that the caller's own code raises leaves with its type and code, and with its chained errors
+    callbackTest() {
+        DataStreamClient::DataStreamClient dc(opts, True);
+        code rcb = sub (auto v) {
+            try {
+                throw "INNER", "inner " + Token, {"a": 1};
+            } catch (hash<ExceptionInfo> ex) {
+                throw "CALLBACK-ERROR", "outer " + Token, {"n": 1, "v": v};
+            }
+        };
+        foreach code request in (
+            (sub () { dc.recvDataStream(rcb, sub (*string err) {}, "POST", "/ok"); }),
+            (sub () { dc.sendRecvDataStream(auto sub () { return NOTHING; }, rcb, sub (*string err) {}, "POST", "/ok"); }),
+        ) {
+            hash<ExceptionInfo> ex;
+            try {
+                request();
+            } catch (hash<ExceptionInfo> ex0) {
+                ex = ex0;
+            }
+            assertEq("CALLBACK-ERROR", ex.err);
+            assertEq(1, ex.arg.n);
+            assertFalse(sprintf("%y", ex).find(Token) >= 0);
+        }
+    }
+}

@@ -67,7 +67,7 @@ ROOT = Path(__file__).resolve().parents[3]
 QLIB = ROOT / "qlib"
 KNOWN = Path(__file__).resolve().parent / "qlib-tls-client-options-known.txt"
 #: the number of entries of the known list, which only shrinks: when a site is fixed, remove its entry and lower it
-KNOWN_SIZE = 9
+KNOWN_SIZE = 8
 
 #: the classes whose construction from a selection of options drops the TLS options; their subclasses in the scanned
 #: sources are added
@@ -1134,8 +1134,8 @@ class S inherits RestClientIo {
         # instance URL of the login response outside the hooks (qore#9124)
         path = "qlib/SalesforceRestClient.qm"
         for old, new in (
-                ("cast<SalesforceRestClientIo>(copyForOtherOrigin(base + ah.url))",
-                 "cast<SalesforceRestClientIo>(copyWithUrl(base + ah.url))"),
+                ("cast<SalesforceRestClientIo>(copyForOtherOrigin(base + path))",
+                 "cast<SalesforceRestClientIo>(copyWithUrl(base + path))"),
                 ("""                "performed first";
         }
         setServerGivenURL(instance_url);""", """                "performed first";

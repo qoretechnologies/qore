@@ -1,0 +1,454 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%no-child-restrictions
+
+%exec-class TypeRetirementGenericHashdeclTest
+
+#! Tests that a concrete declaration of a generic hashdecl keeps the generic hashdecl, whose Program can be deleted
+class TypeRetirementGenericHashdeclTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE;
+
+        const Src = "class Arg { public { int x = 1; } }
+hashdecl Plain { int a = 1; }
+hashdecl Gen<T> { *T v; int a = 1; }
+hashdecl Parent<T> { *T p; }
+hashdecl Child<T> inherits Parent<T> { int c = 2; }
+list<auto> sub genList() { list<hash<Gen<Arg>>> l = (); return l; }
+list<auto> sub intList() { list<hash<Gen<int>>> l = (); return l; }
+list<auto> sub nestedList() { list<hash<Gen<hash<Gen<Arg>>>>> l = (); return l; }
+list<auto> sub childList() { list<hash<Child<Arg>>> l = (); return l; }
+auto sub plain() { return new hash<Plain>(); }
+auto sub gen() { return new hash<Gen<Arg>>(); }
+auto sub genInt() { return new hash<Gen<int>>(); }
+auto sub nested() { return new hash<Gen<hash<Gen<Arg>>>>(); }
+auto sub child() { return new hash<Child<Arg>>(); }
+";
+
+        # generic hashdecls that name each other, or that their type argument names
+        const Rings = {
+            "a member of its own type": "hashdecl Gen<T> { *T v; *hash<Gen<int>> next; }
+auto sub make() { hash<Gen<int>> h(); h.next = new hash<Gen<int>>(); list<hash<Gen<string>>> l = (new hash<Gen<string>>(),); return (h, l); }",
+            "two that name each other": "hashdecl Gen<T> { *T v; *hash<Other<int>> o; }
+hashdecl Other<T> { *T v; *hash<Gen<int>> g; }
+auto sub make() { hash<Gen<int>> h(); h.o = new hash<Other<int>>(); list<hash<Other<string>>> l = (new hash<Other<string>>(),); return (h, l); }",
+            "a class as type argument": "class Arg { public { *hash<Gen<Arg>> h; } }
+hashdecl Gen<T> { *T v; }
+auto sub make() { hash<Gen<Arg>> h(); h.v = new Arg(); return (h, (h,)); }",
+            "a hashdecl as type argument": "hashdecl Arg { *hash<Gen<hash<Arg>>> h; }
+hashdecl Gen<T> { *T v; }
+auto sub make() { hash<Gen<hash<Arg>>> h(); h.v = new hash<Arg>(); list<hash<Gen<hash<Arg>>>> l = (h,); return l; }",
+            "a builtin generic hashdecl": "hashdecl Arg { int a = 1; *hash<KeyValueInfo<hash<Arg>>> h; }
+auto sub make() { hash<Arg> h(); h.h = (map $1, {'x': new hash<Arg>()}.pairIterator())[0]; list<hash<Arg>> l = (h,); return (h, h.h, l); }",
+        };
+
+        # a declaration that a concrete declaration keeps by its type argument, and a plain hashdecl by a member
+        const Shared = "hashdecl M { int %m% = 1; }
+hashdecl N { *hash<M> m; int n = 1; }
+hashdecl G<T> { *T v; }
+hashdecl X { *hash<N> n; }
+auto sub concrete() { list<hash<G<hash<N>>>> l = (new hash<G<hash<N>>>(),); return l; }
+auto sub plain() { list<hash<X>> l = (); return l; }
+auto sub concreteValue() { return new hash<G<hash<N>>>({\"v\": new hash<N>({\"m\": new hash<M>()})}); }
+auto sub plainValue() { return new hash<X>({\"n\": new hash<N>({\"m\": new hash<M>()})}); }
+";
+
+        # the hold points (see dbg_type_retirement_hold_arm())
+        const P_INSTANCE_KEPT = 8;
+        const P_INSTANCE_ADDED = 9;
+        # the allocation point (see dbg_type_retirement_fail_alloc_at())
+        const A_INSTANCE_KEPT = 13;
+
+        const WaitTimeout = 15000;
+        const Loads = 25;
+    }
+
+    constructor() : QUnit::Test("TypeRetirementGenericHashdeclTest", "1.0", \ARGV) {
+        addTestCase("a value is compared with other declarations after its Program was deleted", \otherDeclarations());
+        addTestCase("a value is a value of the same declaration of another Program", \sameDeclaration());
+        addTestCase("a generic function gives the same result before and after", \genericFunction());
+        addTestCase("nothing is kept once the values are gone", \nothingKept());
+        addTestCase("generic hashdecls that name each other are freed", \rings());
+        addTestCase("a declaration kept by a concrete declaration and by a hashdecl, the concrete one released first",
+            \sharedNames(), (True,));
+        addTestCase("a declaration kept by a concrete declaration and by a hashdecl, the hashdecl released first",
+            \sharedNames(), (False,));
+        addTestCase("a failed parse keeps nothing", \failedParse());
+        addTestCase("a failed allocation keeps nothing", \failedAllocation());
+        addTestCase("the Program is deleted while a declaration is made", \deletedWhileMade());
+        addTestCase("the Program is deleted before a declaration is returned", \deletedBeforeReturned());
+        addTestCase("a declaration is made after the Program was deleted", \madeAfterDeletion());
+        addTestCase("a declaration of a generic hashdecl added at run time", \addedAtRuntime());
+        addTestCase("a declaration that another Program makes is freed with its types", \madeByOther());
+        set_return_value(main());
+    }
+
+    #! a list element of one type and a value of another one, whose Program is alive
+    otherDeclarations() {
+        foreach hash<auto> i in ({
+            "genList": ("gen", "Gen"), "intList": ("genInt", "Gen"), "nestedList": ("nested", "Gen"),
+            "childList": ("child", "Child"),
+        }.pairIterator()) {
+            list<auto> l = fromDeleted(i.key);
+            Program other = program(regex_subst(Src, "\\b" + i.value[1] + "\\b", "Renamed", RE_Global));
+            assertRefused(l, other.callFunction(i.value[0]), i.key + " and another generic hashdecl");
+            assertRefused(l, other.callFunction("plain"), i.key + " and a plain hashdecl");
+            assertEq((), l, i.key + " is unchanged");
+        }
+        # a concrete declaration that does not inherit the element type
+        Program other = program(Src);
+        assertRefused(fromDeleted("genList"), other.callFunction("child"), "a child of another generic hashdecl");
+    }
+
+    sameDeclaration() {
+        foreach hash<auto> i in ({"genList": "gen", "intList": "genInt", "nestedList": "nested",
+                "childList": "child"}.pairIterator()) {
+            list<auto> l = fromDeleted(i.key);
+            Program again = program(Src);
+            l += again.callFunction(i.value);
+            assertEq(1, l.size(), i.key);
+            l += fromDeleted(i.value);
+            assertEq(2, l.size(), i.key + " with a value of another deleted Program");
+        }
+    }
+
+    genericFunction() {
+        const string Fn = "auto sub go(auto h) { return named(h); }
+string sub named<T>(hash<Gen<T>> h) { list<T> l = (); return l.fullType(); }
+";
+        const string Same = "hashdecl Gen<T> { *T v; int a = 1; }\n" + Fn;
+        const string Other = "hashdecl Gen<T> { *T v; string other = \"x\"; }\n" + Fn;
+        foreach string make in ("gen", "genInt") {
+            foreach hash<auto> i in ({"the same declaration": Same, "another declaration": Other}.pairIterator()) {
+                Program fn = program(i.value);
+                *Program p = program(Src);
+                auto h = p.callFunction(make);
+                string before = call(fn, h);
+                delete p;
+                p = NOTHING;
+                free();
+                assertEq(before, call(fn, h), make + ": " + i.key);
+            }
+        }
+    }
+
+    nothingKept() {
+        if (skipNoDebug()) {
+            return;
+        }
+        auto run = sub () {
+            foreach string f in ("genList", "intList", "nestedList", "childList", "gen", "genInt", "nested", "child") {
+                auto v = fromDeleted(f);
+                # the types of the value are used with those of a live Program
+                Program p = program(Src);
+                try {
+                    list<auto> l = (v, p.callFunction(f));
+                    if (v.typeCode() == NT_LIST) {
+                        v += p.callFunction("plain");
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+        };
+        assertNoGrowth(run, "all forms");
+    }
+
+    rings() {
+        if (skipNoDebug()) {
+            return;
+        }
+        foreach hash<auto> i in (Rings.pairIterator()) {
+            assertNoGrowth(sub () {
+                Program p = program(i.value);
+                auto v = p.callFunction("make");
+                delete p;
+                free();
+                v = NOTHING;
+            }, i.key + ", with a value");
+            assertNoGrowth(sub () { Program p = program(i.value); }, i.key + ", without a value");
+        }
+    }
+
+    #! two declarations keep N, which names M: each of them exists as long as one that leads to it does
+    sharedNames(bool concrete_first) {
+        if (skipNoDebug()) {
+            return;
+        }
+        Program same = program(replace(Shared, "%m%", "a"));
+        Program other = program(replace(Shared, "%m%", "b"));
+        assertNoGrowth(sub () {
+            int before = retired();
+            Program p = program(replace(Shared, "%m%", "a"));
+            hash<auto> held = {"concrete": p.callFunction("concrete"), "plain": p.callFunction("plain")};
+            delete p;
+            # X, N, M and G; the concrete declaration itself is referenced by its value
+            assertEq(before + 4, retired(), "with both");
+            checkShared(held, same, other);
+            string first = concrete_first ? "concrete" : "plain";
+            remove held{first};
+            # N and M, and G or X
+            assertEq(before + 3, retired(), "without the first one: " + first);
+            checkShared(held, same, other);
+            held = {};
+            assertEq(before, retired(), "without both");
+        }, "shared names");
+    }
+
+    #! the lists take values of the same declarations and refuse those with another M
+    private checkShared(hash<auto> held, Program same, Program other) {
+        foreach hash<auto> i in (held.pairIterator()) {
+            list<auto> l = i.value;
+            int size = l.size();
+            l += same.callFunction(i.key + "Value");
+            assertEq(size + 1, l.size(), i.key);
+            l = i.value;
+            assertRefused(l, other.callFunction(i.key + "Value"), i.key + " and another declaration");
+        }
+    }
+
+    #! the number of retired declarations
+    private int retired() {
+        free();
+        # those that can be freed at once and those that cannot are among them
+        return call_function("dbg_type_retirement_info")."pending declarations";
+    }
+
+    failedParse() {
+        if (skipNoDebug()) {
+            return;
+        }
+        assertNoGrowth(sub () {
+            Program p(Opts);
+            assertThrows("PARSE-EXCEPTION", sub () {
+                p.parse(Src + "sub bad() { hash<Gen<string>> h(); UnknownClass u(); undefined_function(); }", "bad");
+            });
+            # the Program can be used afterwards
+            p.parse(Src, "good");
+            assertEq(1, p.callFunction("gen").a);
+        }, "failed parse");
+    }
+
+    failedAllocation() {
+        if (skipNoDebug()) {
+            return;
+        }
+        assertNoGrowth(sub () {
+            Program p = program(Src);
+            auto h = p.callFunction("gen");
+            call_function("dbg_type_retirement_fail_alloc_at", A_INSTANCE_KEPT, 1);
+            on_exit call_function("dbg_type_retirement_fail_alloc_at", A_INSTANCE_KEPT, 0);
+            bool failed = False;
+            try {
+                call_function("dbg_generic_hashdecl_value", h, 1.5);
+            } catch (hash<ExceptionInfo> ex) {
+                failed = True;
+            }
+            assertTrue(failed, "the declaration is not made");
+            # it is made the next time
+            assertEq(1, call_function("dbg_generic_hashdecl_value", h, 1.5).a);
+        }, "failed allocation");
+    }
+
+    deletedWhileMade() {
+        deletedWith(P_INSTANCE_KEPT);
+    }
+
+    deletedBeforeReturned() {
+        deletedWith(P_INSTANCE_ADDED);
+    }
+
+    madeAfterDeletion() {
+        if (skipNoDebug()) {
+            return;
+        }
+        assertNoGrowth(sub () {
+            auto h = fromDeleted("gen");
+            for (int i = 0; i < 3; ++i) {
+                auto v = call_function("dbg_generic_hashdecl_value", h, 1.5);
+                free();
+                assertEq(1, v.a);
+                list<auto> l = (v, call_function("dbg_generic_hashdecl_value", h, 2.5));
+                assertEq(1, l[1].a);
+            }
+        }, "made after the deletion");
+    }
+
+    #! concrete declarations of a builtin generic hashdecl that was added to a Program at run time
+    addedAtRuntime() {
+        if (skipNoDebug()) {
+            return;
+        }
+        # the types of the functions of the namespace itself stay until library cleanup: only the difference counts
+        hash<auto> added = growth(sub () {
+            Program p(Opts | PO_ALLOW_REPARSE);
+            p.parse("sub add() { dbg_add_runtime_namespace('DbgRtNs', 1); }", "src");
+            p.callFunction("add");
+        });
+        assertEq(added, growth(sub () {
+            Program p(Opts | PO_ALLOW_REPARSE);
+            int before = retired();
+            p.parse("sub add() { dbg_add_runtime_namespace('DbgRtNs', 1); }", "src");
+            p.callFunction("add");
+            # made by the Program that has the namespace: a child Program would have a copy of the generic hashdecl
+            p.parse("auto sub make() { hash<DbgRtNs::DbgRtGen<int>> h(); return h; }", "make");
+            auto h = p.callFunction("make");
+            assertEq("hash<DbgRtGen<int>>", h.fullType());
+            # made while the Program exists: the cache of the generic hashdecl has it
+            int cached = call_function("dbg_generic_cache_counts").hashdecls;
+            auto v = call_function("dbg_generic_hashdecl_value", h, "str");
+            assertEq(cached + 1, call_function("dbg_generic_cache_counts").hashdecls, "a cache has it");
+            delete p;
+            assertGt(before, retired(), "the generic hashdecl is retired");
+            list<auto> l = (v, call_function("dbg_generic_hashdecl_value", h, "str"));
+            assertEq("hash<DbgRtGen<string>>", l[0].fullType());
+            assertEq("hash<DbgRtGen<string>>", l[1].fullType());
+            # made afterwards
+            for (int i = 0; i < 3; ++i) {
+                int n = call_function("dbg_generic_cache_counts").hashdecls;
+                auto w = call_function("dbg_generic_hashdecl_value", h, 1.5);
+                assertEq(n, call_function("dbg_generic_cache_counts").hashdecls, "no cache has it");
+                free();
+                assertEq("hash<DbgRtGen<float>>", w.fullType());
+                assertGt(before, retired(), "the generic hashdecl is still retired");
+                assertEq(h.a, w.a);
+            }
+        }), "added at run time");
+    }
+
+    #! types derived from a declaration that a Program made whose declarations are not freed
+    madeByOther() {
+        if (skipNoDebug()) {
+            return;
+        }
+        assertNoGrowth(sub () {
+            *Program p = program(Src);
+            auto h = p.callFunction("gen");
+            auto v = call_function("dbg_generic_hashdecl_value", h, 1.5);
+            list<auto> l = (v, v);
+            assertEq("list<hash<Gen<float>>>", l.fullType());
+            delete p;
+            p = NOTHING;
+            free();
+            l += v;
+            assertEq(3, l.size());
+        }, "made by another Program");
+    }
+
+    #! the first concrete declaration of a type is made in another thread, held at \a point while the Program is deleted
+    private deletedWith(int point) {
+        if (skipNoDebug()) {
+            return;
+        }
+        assertNoGrowth(sub () {
+            *Program p = program(Src);
+            auto h = p.callFunction("gen");
+            Queue go();
+            Queue res();
+            int tid = background sub () {
+                go.get();
+                try {
+                    auto v = call_function("dbg_generic_hashdecl_value", h, 1.5);
+                    res.push({"a": v.a, "type": v.fullType()});
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"err": ex.err});
+                }
+            }();
+            assertTrue(call_function("dbg_type_retirement_hold_arm", point, tid));
+            {
+                on_exit call_function("dbg_type_retirement_hold_release", point, 0);
+                go.push(True);
+                assertTrue(call_function("dbg_type_retirement_hold_wait", point, WaitTimeout), "the thread is held");
+                delete p;
+                p = NOTHING;
+                free();
+            }
+            hash<auto> r = res.get(WaitTimeout);
+            thread_join(tid);
+            assertEq({"a": 1, "type": "hash<Gen<float>>"}, r);
+        }, "point " + point);
+    }
+
+    private Program program(string src) {
+        Program p(Opts);
+        p.parse(src, "src");
+        return p;
+    }
+
+    #! returns the result of the function of a Program that is deleted before this returns
+    private auto fromDeleted(string func) {
+        Program p = program(Src);
+        auto rv = p.callFunction(func);
+        delete p;
+        free();
+        return rv;
+    }
+
+    private string call(Program p, auto h) {
+        try {
+            return p.callFunction("go", h);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    private assertRefused(list<auto> l, auto v, string msg) {
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { l += v; }, NOTHING, msg);
+    }
+
+    private free() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_wait_bg_compile_idle");
+            for (int i = 0; i < 4; ++i) {
+                call_function("dbg_type_retirement_free");
+            }
+        }
+    }
+
+    #! what is left of the declarations of deleted Programs
+    private hash<auto> counts() {
+        free();
+        hash<auto> h = call_function("dbg_type_retirement_info");
+        return {
+            "retired": h."pending declarations" + h."freeable declarations",
+            "kept": h."unfreeable declarations",
+            "retired types": h."pending derived types" + h."freeable derived types",
+            "types": h."live mortal derived types",
+            "stand-ins": h."tombstone classes" + h."tombstone hashdecls" + h."tombstone enums",
+            "concrete": call_function("dbg_generic_cache_counts").hashdecls,
+        };
+    }
+
+    private assertNoGrowth(code<auto ()> run, string msg) {
+        hash<auto> diff = growth(run);
+        assertEq((map {$1: 0}, keys diff), diff, msg);
+    }
+
+    #! returns what \c Loads runs of the code leave
+    private hash<auto> growth(code<auto ()> run) {
+        # the first runs can make the stand-ins of the names and the types of this test
+        for (int i = 0; i < 3; ++i) {
+            run();
+        }
+        hash<auto> before = counts();
+        for (int i = 0; i < Loads; ++i) {
+            run();
+        }
+        hash<auto> after = counts();
+        return map {$1: after{$1} - before{$1}}, keys before;
+    }
+
+    private bool skipNoDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+            return True;
+        }
+        return False;
+    }
+}

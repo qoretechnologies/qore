@@ -665,7 +665,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         # an IPv6 address literal is given in brackets (qore#8645)
         # a host that can hold credentials is masked (qore#9640)
         string url_host = get_masked_host(host) ?? "";
-        result += sprintf("%s:%d", url_host == "<masked>" ? url_host : format_url_host(host), port);
+        result += sprintf("%s:%d", url_host == "<masked>" ? url_host : format_safe_url_host(host), port);
         if (db != 0) {
             result += sprintf("/%d", db);
         }

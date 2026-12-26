@@ -92,11 +92,12 @@ class OpenApiSwaggerExtRefEnvSubstitutionTest inherits QUnit::Test {
         writeText(literal_dir + DirSep + "$" + OkDirVar + DirSep + "ext.json",
             make_json({"Thing": {"type": "string"}}));
 
+        # a document from a server names files below def_path only
         hash<string, string> specs = {
             "/openapi3-canary.json": makeOpenApi3Spec("$" + CanaryVar + "/ext.json#/Thing"),
             "/swagger-canary.json": makeSwaggerSpec("$" + CanaryVar + "/ext.json#/Thing"),
-            "/openapi3-ok.json": makeOpenApi3Spec(ok_ref),
-            "/swagger-ok.json": makeSwaggerSpec(ok_ref),
+            "/openapi3-ok.json": makeOpenApi3Spec("ext.json#/Thing"),
+            "/swagger-ok.json": makeSwaggerSpec("ext.json#/Thing"),
         };
         http = new HttpServer(<HttpServerOptionInfo>{
             "logger": new Logger("test-9580", LoggerLevel::getLevelError()),

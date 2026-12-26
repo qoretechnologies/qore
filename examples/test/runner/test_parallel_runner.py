@@ -642,6 +642,7 @@ kill -9 $shells
             "PGSQL": {
                 "examples/test/misc/DbTestConnections.qtest": "it only parses datasource strings",
                 "examples/test/bin/run_tests/run-tests-credentials.qtest": "it only prints datasource strings",
+                "examples/test/qlib/DataProvider/EmptyConditionValues.qtest": unique,
                 "examples/test/qlib/QoreRagUtils/VectorStoreConformance.qtest": unique,
                 "examples/test/qlib/SqlUtil/SqlUtilExpressionCast.qtest": "it does not connect",
                 "examples/test/qore/misc/live-provider-optin.qtest": "it does not connect",

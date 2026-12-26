@@ -4842,8 +4842,7 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
     // the call bound, so that the native cache holds the only reference to a temporary argument and a write releases
     // it, as in the AST interpreter; the fast entry binds them as before (issue #5958, design/param-take-over.md).  A
     // function that can deoptimize takes none over: the deoptimization runs it again from the runtime variables.  No
-    // lowering makes such a function today (a guard has a deopt target only in a try block, where the values that a
-    // guard checks are made by invokes, which end their block, so no guard is made for them): a debug build asserts
+    // lowering makes such a function (QoreIRLowering gives no guard a deopt target, qore#9381): a debug build asserts
     // it, so that a lowering that makes one is found; a release build calls the function without the take-over and
     // reports nothing (printd() is compiled only in a debug build)
     std::unordered_set<const void*> take_over_params;
@@ -7392,10 +7391,16 @@ void QoreIRToLLVM::retireHandlerIRLocals(llvm::Module& module) {
         // an owned value: the native storage takes the reference
         llvm::Value* val = emitLocalCacheLoad(key, *builder, module);
         if (native_int_locals.count(key)) {
-            builder->CreateStore(unboxInt(val), alloca);
+            // an int of more than 48 bits is a node: unboxInt() is for a value that is known to be stored in place
+            auto to_int = module.getOrInsertFunction("qore_rt_to_int",
+                    llvm::FunctionType::get(i64_type, {i64_type}, false));
+            builder->CreateStore(builder->CreateCall(to_int, {val}), alloca);
             builder->CreateCall(decref_nothrow, {val});
         } else if (native_float_locals.count(key)) {
-            builder->CreateStore(unboxFloat(val), alloca);
+            // as well as a float whose bits collide with the tags (a NaN with the sign bit)
+            auto to_float = module.getOrInsertFunction("qore_rt_to_float",
+                    llvm::FunctionType::get(double_type, {i64_type}, false));
+            builder->CreateStore(builder->CreateCall(to_float, {val}), alloca);
             builder->CreateCall(decref_nothrow, {val});
         } else if (native_bool_locals.count(key)) {
             builder->CreateStore(unboxBool(val), alloca);
@@ -28963,7 +28968,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 values[inst->result.id] = builder->CreateICmpNE(val,
                         llvm::ConstantInt::get(i64_type, 0));
             } else if (val->getType() == double_type) {
-                values[inst->result.id] = builder->CreateFCmpONE(val,
+                // unordered: a NaN is true, as it is for QoreValue::getAsBool()
+                values[inst->result.id] = builder->CreateFCmpUNE(val,
                         llvm::ConstantFP::get(double_type, 0.0));
             } else {
                 error = "unsupported type for ToBool lowering";
@@ -32300,12 +32306,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::Value* is_float = emitIsBoxedFloat(cond_val);
                 builder->CreateCondBr(is_float, bb_double, bb_slow);
 
-                // DOUBLE: subtract offset, bitcast to double, compare != 0.0
+                // DOUBLE: subtract offset, bitcast to double, compare != 0.0 (unordered: a NaN is true)
                 builder->SetInsertPoint(bb_double);
                 llvm::Value* raw_bits = builder->CreateSub(cond_val,
                         llvm::ConstantInt::get(i64_type, DOUBLE_ENCODE_OFFSET));
                 llvm::Value* dval = builder->CreateBitCast(raw_bits, double_type);
-                llvm::Value* dbl_truthy = builder->CreateFCmpONE(dval,
+                llvm::Value* dbl_truthy = builder->CreateFCmpUNE(dval,
                         llvm::ConstantFP::get(double_type, 0.0));
                 builder->CreateCondBr(dbl_truthy, bb_true, bb_false);
 
@@ -32332,7 +32338,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 printd(3, "BranchIf: condition %%%d is raw i64 -> compare against 0\n", br->condition.id);
                 cond = builder->CreateICmpNE(cond_val, llvm::ConstantInt::get(i64_type, 0));
             } else if (cond_val->getType() == double_type) {
-                cond = builder->CreateFCmpONE(cond_val, llvm::ConstantFP::get(double_type, 0.0));
+                // unordered: a NaN is true
+                cond = builder->CreateFCmpUNE(cond_val, llvm::ConstantFP::get(double_type, 0.0));
             } else {
                 error = "unsupported type for BrIf condition";
                 return false;
@@ -47694,12 +47701,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         return builder->CreateFMul(acc, elem);
                     }, error);
         case QoreIROpcode::FoldrDiffInt:
-            return emitFoldReverseLoop(inst, module, llvm_func, "foldr_diff", false,
+            return emitFoldLoop(inst, module, llvm_func, "foldr_diff", false, nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateSub(acc, elem);
                     }, error);
         case QoreIROpcode::FoldrDiffFloat:
-            return emitFoldReverseLoop(inst, module, llvm_func, "foldr_difff", true,
+            return emitFoldLoop(inst, module, llvm_func, "foldr_difff", true, nullptr,
                     [this](llvm::Value* acc, llvm::Value* elem) {
                         return builder->CreateFSub(acc, elem);
                     }, error);
@@ -49956,30 +49963,25 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 slot = element_it->second;
             } else if (ref_read_it != reference_read_slots.end() && ref_read_it->second) {
                 // a read through a reference keeps its reference in the slot of its read site, which is released if
-                // it still holds the value (see releaseConsumedCallArgs())
+                // it still holds the value (see releaseConsumedCallArgs()); load the value from the entry-block slot
+                // rather than reading values[value_id] directly, because a ReleaseOwnedTemp in an exception-cleanup
+                // or merge block (such as a conditional map/hash-map inside a try block, qore#10034) is not dominated
+                // by the conditional LoadLocal that defined value_id
+                llvm::LoadInst* expected = builder->CreateLoad(i64_type, ref_read_it->second);
+                expected->setMetadata(llvm::LLVMContext::MD_noundef, llvm::MDNode::get(ctx, {}));
                 if (inst->opcode == QoreIROpcode::ReleasePlainLocalRead) {
                     // a value whose lifetime can be observed stays a temporary of the statement, as the AST
                     // interpreter keeps a value read through a reference in the statement's temp scope
                     // (QoreStatementTempScope::holdRead()); one that cannot be observed is released (qore#8702)
-                    auto val_it = values.find(value_id);
-                    if (val_it != values.end() && val_it->second) {
-                        auto release_fn = module.getOrInsertFunction("qore_rt_release_unobservable_reference_read",
-                            llvm::FunctionType::get(void_type, {ptr_type, i64_type}, false));
-                        builder->CreateCall(release_fn, {ref_read_it->second, boxValue(val_it->second, value_id)});
-                    }
+                    auto release_fn = module.getOrInsertFunction("qore_rt_release_unobservable_reference_read",
+                        llvm::FunctionType::get(void_type, {ptr_type, i64_type}, false));
+                    builder->CreateCall(release_fn, {ref_read_it->second, expected});
+                } else if (inst->element_type) {
+                    release_replaced(ref_read_it->second, expected, 0);
                 } else {
-                    auto val_it = values.find(value_id);
-                    if (val_it == values.end() || !val_it->second) {
-                        return true;
-                    }
-                    llvm::Value* expected = boxValue(val_it->second, value_id);
-                    if (inst->element_type) {
-                        release_replaced(ref_read_it->second, expected, 0);
-                    } else {
-                        auto release_fn = module.getOrInsertFunction("qore_rt_release_reference_read",
-                            llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type}, false));
-                        builder->CreateCall(release_fn, {ref_read_it->second, expected, xsink_arg});
-                    }
+                    auto release_fn = module.getOrInsertFunction("qore_rt_release_reference_read",
+                        llvm::FunctionType::get(void_type, {ptr_type, i64_type, ptr_type}, false));
+                    builder->CreateCall(release_fn, {ref_read_it->second, expected, xsink_arg});
                 }
                 // the reference of its own that a read overwritten before its last use took (overwritten_local_reads)
                 auto alloca_it = invoke_alloca_map.find(value_id);
@@ -50128,6 +50130,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto* val = getVal(kept_id, error);
             if (!val) {
                 return false;
+            }
+            // a native int, float or bool is a copy that belongs to no scope: it is kept as it is, as its facts say
+            // (QoreIRBuilder::createDiscardTempsKeep()), so that it can be read after the enclosing scope has ended
+            if (!nanboxed_values.count(kept_id) && !val->getType()->isPointerTy()) {
+                emitDiscardTemps(module, inst->temp_scope_id, false);
+                values[inst->result.id] = val;
+                emitExceptionCheck(module, llvm_func, inst);
+                return true;
             }
             llvm::Value* boxed = boxValue(val, kept_id);
             // When this function owns the kept value's reference in a cleanup slot of the scope (defined in this
@@ -52951,201 +52961,59 @@ bool QoreIRToLLVM::emitFoldLoop(const QoreIRInstruction* inst, llvm::Module& mod
     llvm::Value* zero_i = llvm::ConstantInt::get(i64_type, 0);
     llvm::Value* one = llvm::ConstantInt::get(i64_type, 1);
 
-    llvm::Type* elem_type = is_float ? double_type : i64_type;
-    const char* get_name = is_float
-        ? "qore_rt_list_get_float_unchecked" : "qore_rt_list_get_int_unchecked";
-    llvm::Type* get_ret_type = elem_type;
-    auto get_helper = module.getOrInsertFunction(get_name,
-            llvm::FunctionType::get(get_ret_type, {i64_type, i64_type}, false));
+    const bool reverse = inst->opcode == QoreIROpcode::FoldrDiffInt
+        || inst->opcode == QoreIROpcode::FoldrDiffFloat;
+    auto block = [&](const char* suffix) {
+        return llvm::BasicBlock::Create(ctx, std::string(label) + suffix, llvm_func);
+    };
+    auto* empty_bb = block("_empty");
+    auto* init_bb = block("_init");
+    auto* loop_bb = block("_loop");
+    auto* box_bb = block("_box");
+    auto* exit_bb = block("_exit");
 
-    if (identity_val) {
-        // Identity-init opcodes (Sum, Prod): iterate from 0, identity as initial accumulator
-        // Empty list returns NOTHING (matching Qore foldl semantics)
-        std::string loop_name = std::string(label) + "_loop";
-        std::string exit_name = std::string(label) + "_exit";
-        std::string empty_name = std::string(label) + "_empty";
-        std::string box_name = std::string(label) + "_box";
-
-        llvm::BasicBlock* preheader = builder->GetInsertBlock();
-        llvm::BasicBlock* empty_bb = llvm::BasicBlock::Create(ctx, empty_name, llvm_func);
-        llvm::BasicBlock* loop_bb = llvm::BasicBlock::Create(ctx, loop_name, llvm_func);
-        llvm::BasicBlock* box_bb = llvm::BasicBlock::Create(ctx, box_name, llvm_func);
-        llvm::BasicBlock* exit_bb = llvm::BasicBlock::Create(ctx, exit_name, llvm_func);
-
-        llvm::Value* is_empty = builder->CreateICmpEQ(size, zero_i);
-        builder->CreateCondBr(is_empty, empty_bb, loop_bb);
-
-        // Empty list: return NOTHING (nanboxed)
-        builder->SetInsertPoint(empty_bb);
-        llvm::Value* nothing_val = llvm::ConstantInt::get(i64_type, 0);  // VAL_NOTHING
-        builder->CreateBr(exit_bb);
-
-        // Loop body
-        builder->SetInsertPoint(loop_bb);
-        llvm::PHINode* idx_phi = builder->CreatePHI(i64_type, 2, "idx");
-        llvm::PHINode* acc_phi = builder->CreatePHI(elem_type, 2, "acc");
-
-        llvm::Value* elem = builder->CreateCall(get_helper, {list_boxed, idx_phi});
-        llvm::Value* new_acc = accumulate(acc_phi, elem);
-
-        llvm::Value* next_idx = builder->CreateAdd(idx_phi, one);
-        llvm::Value* done = builder->CreateICmpEQ(next_idx, size);
-        builder->CreateCondBr(done, box_bb, loop_bb);
-
-        idx_phi->addIncoming(zero_i, preheader);
-        idx_phi->addIncoming(next_idx, loop_bb);
-        acc_phi->addIncoming(identity_val, preheader);
-        acc_phi->addIncoming(new_acc, loop_bb);
-
-        // Box the result to nanboxed format
-        builder->SetInsertPoint(box_bb);
-        llvm::Value* boxed_result;
-        if (is_float) {
-            boxed_result = boxFloat(new_acc);
-        } else {
-            boxed_result = boxIntInline(new_acc);
-        }
-        // boxFloat/boxIntInline may create blocks — use the current insert block
-        llvm::BasicBlock* box_exit = builder->GetInsertBlock();
-        builder->CreateBr(exit_bb);
-
-        // Exit block: merge NOTHING (empty) and boxed result (non-empty)
-        builder->SetInsertPoint(exit_bb);
-        llvm::PHINode* result_phi = builder->CreatePHI(i64_type, 2,
-                std::string(label) + "_result");
-        result_phi->addIncoming(nothing_val, empty_bb);
-        result_phi->addIncoming(boxed_result, box_exit);
-
-        values[inst->result.id] = result_phi;
-        nanboxed_values.insert(inst->result.id);
-        // a boxed result outside the immediate int range (or a boxed float) is a heap node that the function owns
-        // (qore#8367)
-        trackResultForCleanup(result_phi, inst->result.id, llvm_func);
-        return true;
-    }
-
-    // First-element-init opcodes (Diff, Min, Max): first element as initial accumulator
-    std::string empty_name = std::string(label) + "_empty";
-    std::string init_name = std::string(label) + "_init";
-    std::string loop_name = std::string(label) + "_loop";
-    std::string box_name = std::string(label) + "_box";
-    std::string exit_name = std::string(label) + "_exit";
-
-    llvm::BasicBlock* empty_bb = llvm::BasicBlock::Create(ctx, empty_name, llvm_func);
-    llvm::BasicBlock* init_bb = llvm::BasicBlock::Create(ctx, init_name, llvm_func);
-    llvm::BasicBlock* loop_bb = llvm::BasicBlock::Create(ctx, loop_name, llvm_func);
-    llvm::BasicBlock* box_bb = llvm::BasicBlock::Create(ctx, box_name, llvm_func);
-    llvm::BasicBlock* exit_bb = llvm::BasicBlock::Create(ctx, exit_name, llvm_func);
-
-    llvm::Value* is_empty = builder->CreateICmpEQ(size, zero_i);
-    builder->CreateCondBr(is_empty, empty_bb, init_bb);
-
-    // Empty block
+    builder->CreateCondBr(builder->CreateICmpEQ(size, zero_i), empty_bb, init_bb);
     builder->SetInsertPoint(empty_bb);
     builder->CreateBr(exit_bb);
 
-    // Init block: get first element
+    // Only a nonempty list has data. As in a fused map/fold, no user expression runs between reads.
+    // Inline the common conversion so a call does not spill the float accumulator on every iteration
+    // (qore#10026). Sparse slots and large ints still take the normal Qore conversion path.
     builder->SetInsertPoint(init_bb);
-    llvm::Value* first_elem = builder->CreateCall(get_helper, {list_boxed, zero_i});
-    llvm::Value* has_more = builder->CreateICmpUGT(size, one);
-    builder->CreateCondBr(has_more, loop_bb, box_bb);
+    auto data_helper = module.getOrInsertFunction("qore_rt_list_get_data_unchecked",
+            llvm::FunctionType::get(ptr_type, {i64_type}, false));
+    llvm::Value* data = builder->CreateCall(data_helper, {list_boxed}, "fold_data");
+    nanboxed_values.insert(inst->result.id);
+    auto read = [&](llvm::Value* idx) {
+        auto* entry = builder->CreateInBoundsGEP(i64_type, data, idx);
+        auto* boxed = builder->CreateLoad(i64_type, entry);
+        return is_float ? ensureFloatTypeInline(boxed, inst->result.id, module)
+                        : ensureIntTypeInline(boxed, inst->result.id);
+    };
 
-    // Loop body (starts from index 1)
+    // Preserve the initial operation for sum and product (including the sign of a floating zero).
+    llvm::Value* last = builder->CreateSub(size, one);
+    llvm::Value* first = read(reverse ? last : zero_i);
+    llvm::Value* initial = identity_val ? accumulate(identity_val, first) : first;
+    llvm::Value* start = reverse ? builder->CreateSub(last, one) : one;
+    auto* init_end = builder->GetInsertBlock();
+    builder->CreateCondBr(builder->CreateICmpEQ(size, one), box_bb, loop_bb);
+
     builder->SetInsertPoint(loop_bb);
-    llvm::PHINode* idx_phi = builder->CreatePHI(i64_type, 2, "idx");
-    llvm::PHINode* acc_phi = builder->CreatePHI(elem_type, 2, "acc");
-
-    llvm::Value* elem = builder->CreateCall(get_helper, {list_boxed, idx_phi});
-    llvm::Value* new_acc = accumulate(acc_phi, elem);
-
-    llvm::Value* next_idx = builder->CreateAdd(idx_phi, one);
-    llvm::Value* done = builder->CreateICmpEQ(next_idx, size);
+    auto* idx = builder->CreatePHI(i64_type, 2, "idx");
+    auto* acc = builder->CreatePHI(initial->getType(), 2, "acc");
+    auto* next_acc = accumulate(acc, read(idx));
+    auto* next_idx = reverse ? builder->CreateSub(idx, one) : builder->CreateAdd(idx, one);
+    auto* done = builder->CreateICmpEQ(idx, reverse ? zero_i : last);
+    auto* loop_end = builder->GetInsertBlock();
     builder->CreateCondBr(done, box_bb, loop_bb);
-
-    idx_phi->addIncoming(one, init_bb);
-    idx_phi->addIncoming(next_idx, loop_bb);
-    acc_phi->addIncoming(first_elem, init_bb);
-    acc_phi->addIncoming(new_acc, loop_bb);
+    idx->addIncoming(start, init_end);
+    idx->addIncoming(next_idx, loop_end);
+    acc->addIncoming(initial, init_end);
+    acc->addIncoming(next_acc, loop_end);
 
     finishFoldLoop(inst, llvm_func, label, is_float, empty_bb, box_bb, exit_bb,
-        {{first_elem, init_bb}, {new_acc, loop_bb}});
-    return true;
-}
-
-bool QoreIRToLLVM::emitFoldReverseLoop(const QoreIRInstruction* inst, llvm::Module& module,
-        llvm::Function* llvm_func, const char* label, bool is_float,
-        std::function<llvm::Value*(llvm::Value*, llvm::Value*)> accumulate,
-        std::string& error) {
-    auto* list = getVal(inst->operands[0].id, error);
-    if (!list) {
-        return false;
-    }
-    llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
-
-    // Get list size
-    auto size_helper = module.getOrInsertFunction("qore_rt_list_size",
-            llvm::FunctionType::get(i64_type, {i64_type}, false));
-    llvm::Value* size = builder->CreateCall(size_helper, {list_boxed});
-
-    llvm::Value* zero_i = llvm::ConstantInt::get(i64_type, 0);
-    llvm::Value* one = llvm::ConstantInt::get(i64_type, 1);
-    llvm::Value* two = llvm::ConstantInt::get(i64_type, 2);
-
-    llvm::Type* elem_type = is_float ? double_type : i64_type;
-    const char* get_name = is_float
-        ? "qore_rt_list_get_float_unchecked" : "qore_rt_list_get_int_unchecked";
-    auto get_helper = module.getOrInsertFunction(get_name,
-            llvm::FunctionType::get(elem_type, {i64_type, i64_type}, false));
-
-    std::string empty_name = std::string(label) + "_empty";
-    std::string init_name = std::string(label) + "_init";
-    std::string loop_name = std::string(label) + "_loop";
-    std::string box_name = std::string(label) + "_box";
-    std::string exit_name = std::string(label) + "_exit";
-
-    llvm::BasicBlock* empty_bb = llvm::BasicBlock::Create(ctx, empty_name, llvm_func);
-    llvm::BasicBlock* init_bb = llvm::BasicBlock::Create(ctx, init_name, llvm_func);
-    llvm::BasicBlock* loop_bb = llvm::BasicBlock::Create(ctx, loop_name, llvm_func);
-    llvm::BasicBlock* box_bb = llvm::BasicBlock::Create(ctx, box_name, llvm_func);
-    llvm::BasicBlock* exit_bb = llvm::BasicBlock::Create(ctx, exit_name, llvm_func);
-
-    // Check if list is empty
-    llvm::Value* is_empty = builder->CreateICmpEQ(size, zero_i);
-    builder->CreateCondBr(is_empty, empty_bb, init_bb);
-
-    // Empty block
-    builder->SetInsertPoint(empty_bb);
-    builder->CreateBr(exit_bb);
-
-    // Init block: get last element as initial accumulator
-    builder->SetInsertPoint(init_bb);
-    llvm::Value* last_idx = builder->CreateSub(size, one);
-    llvm::Value* last_elem = builder->CreateCall(get_helper, {list_boxed, last_idx});
-    llvm::Value* start_idx = builder->CreateSub(size, two);
-
-    llvm::Value* has_more = builder->CreateICmpUGT(size, one);
-    builder->CreateCondBr(has_more, loop_bb, box_bb);
-
-    // Loop body - count down from size-2 to 0
-    builder->SetInsertPoint(loop_bb);
-    llvm::PHINode* idx_phi = builder->CreatePHI(i64_type, 2, "idx");
-    llvm::PHINode* acc_phi = builder->CreatePHI(elem_type, 2, "acc");
-
-    llvm::Value* elem = builder->CreateCall(get_helper, {list_boxed, idx_phi});
-    llvm::Value* new_acc = accumulate(acc_phi, elem);
-
-    // Decrement index and check loop condition (signed comparison)
-    llvm::Value* prev_idx = builder->CreateSub(idx_phi, one);
-    llvm::Value* done = builder->CreateICmpSLT(prev_idx, zero_i);
-    builder->CreateCondBr(done, box_bb, loop_bb);
-
-    idx_phi->addIncoming(start_idx, init_bb);
-    idx_phi->addIncoming(prev_idx, loop_bb);
-    acc_phi->addIncoming(last_elem, init_bb);
-    acc_phi->addIncoming(new_acc, loop_bb);
-
-    finishFoldLoop(inst, llvm_func, label, is_float, empty_bb, box_bb, exit_bb,
-        {{last_elem, init_bb}, {new_acc, loop_bb}});
+        {{initial, init_end}, {next_acc, loop_end}});
     return true;
 }
 

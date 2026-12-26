@@ -1,0 +1,455 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%no-child-restrictions
+
+%exec-class TypeRetirementInheritedMembersTest
+
+#! Tests that a hashdecl keeps the types of the members that it inherits
+class TypeRetirementInheritedMembersTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE;
+
+        const Types = "public class C { public { int x = 1; } }
+public hashdecl Q { int q = 1; }
+public enum E { One = 1, Two = 2 }
+public class GC<T> { public { *T v; } }
+public hashdecl GH<T> { *T v; int g = 1; }
+";
+        const Uses = "auto sub empty() { list<hash<A>> l = (); return l; }
+auto sub strhash() { hash<string, hash<A>> h = {\"a\": <A>{}}; return h; }
+auto sub value() { return <A>{}; }
+auto sub closure() { hash<A> h(); return int sub () { return h.i; }; }
+auto sub used() { list<hash<A>> l = (<A>{},); l = (); return 1; }
+";
+        const Child = "public hashdecl A inherits P { int i = 1; }\n";
+
+        # the inherited members
+        const Members = {
+            "a class": "*C c;",
+            "a hashdecl": "*hash<Q> c;",
+            "a class and a hashdecl": "*C c; *hash<Q> d;",
+            "an enum": "*enum<E> c;",
+            "a list": "*list<C> c;",
+            "a hash of a class": "*hash<string, C> c;",
+            "a generic class": "*GC<C> c;",
+            "a generic hashdecl of a class": "*hash<GH<C>> c;",
+            "a generic hashdecl of a hashdecl": "*hash<GH<hash<Q>>> c;",
+            "a generic hashdecl of a builtin type": "*hash<GH<int>> c;",
+            "a list of generic hashdecls": "*list<hash<GH<C>>> c;",
+            "code": "*code<C (hash<Q>)> c;",
+            "types that are not optional": "hash<Q> c(); softlist<C> d(); enum<E> e = E::One;",
+            "a union": "*union<C, hash<Q>, int> c;",
+            "references": "*reference<C> c; *reference<hash<Q>> d;",
+            "nested types": "*list<hash<string, list<C>>> c; *hash<string, list<hash<Q>>> d;",
+        };
+
+        # other declarations; A is the one that is used
+        const Shapes = {
+            "own members": "public hashdecl A { *C c; *hash<Q> d; int i = 1; }",
+            "more than one level": "public hashdecl P0 { *C c; }
+public hashdecl P1 inherits P0 { *hash<Q> q; }
+public hashdecl P2 inherits P1 { int j = 1; }
+public hashdecl A inherits P2 { int i = 1; }",
+            "a member with inherited members": "public hashdecl P { *C c; }
+public hashdecl M inherits P { *hash<Q> q; }
+public hashdecl A { *hash<M> m; int i = 1; }",
+            "an inherited member with inherited members": "public hashdecl P0 { *C c; }
+public hashdecl M inherits P0 { *hash<Q> q; }
+public hashdecl P { *hash<M> m; }
+public hashdecl A inherits P { int i = 1; }",
+            "the parent is also a member": "public hashdecl P { *C c; }
+public hashdecl A inherits P { *hash<P> p; int i = 1; }",
+            "the parent is a member of a member": "public hashdecl P { *C c; }
+public hashdecl M { *hash<P> p; }
+public hashdecl A inherits P { *hash<M> m; int i = 1; }",
+            "the child is an inherited member": "public hashdecl P { *C c; *hash<A> a; *list<hash<A>> l; }
+public hashdecl A inherits P { int i = 1; }",
+            "two children that are members of the other's parent": "public hashdecl P { *C c; *hash<B> b; }
+public hashdecl A inherits P { int i = 1; }
+public hashdecl PB { *hash<A> a; *C d; }
+public hashdecl B inherits PB { int i = 1; }",
+            "a generic child": "public hashdecl P { *C c; }
+public hashdecl G<T> inherits P { *T v; }
+public hashdecl A inherits G<int> { int i = 1; }",
+            "a generic parent": "public hashdecl P<T> { *T v; *C c; }
+public hashdecl A inherits P<int> { int i = 1; }",
+        };
+
+        # the members of A in the shapes above that a value is assigned to after the deletion of the Program: its own
+        # ones and those that it inherits, at any level
+        const Assigned = {
+            "own members": ("c", "d"),
+            "more than one level": ("c", "q"),
+            "a member with inherited members": ("m",),
+            "an inherited member with inherited members": ("m",),
+            "the parent is also a member": ("c", "p"),
+            "the parent is a member of a member": ("c", "m"),
+            "the child is an inherited member": ("c", "a", "l"),
+            "two children that are members of the other's parent": ("c", "b"),
+            "a generic child": ("c",),
+            "a generic parent": ("v", "c"),
+        };
+
+        # the functions of the sources above, and what is checked of their results
+        const Results = {
+            "used": int sub (auto v) { return v; },
+            "empty": int sub (auto v) { return v.typeCode() == NT_LIST ? 1 : 0; },
+            "strhash": int sub (auto v) { return v.a.i; },
+            "value": int sub (auto v) { return v.i; },
+            # the code of a deleted Program cannot be called: the closure is only held
+            "closure": int sub (auto v) { return exists v ? 1 : 0; },
+        };
+
+        const ModuleName = "InheritedMembersModule";
+        const Loads = 25;
+    }
+
+    constructor() : QUnit::Test("TypeRetirementInheritedMembersTest", "1.0", \ARGV) {
+        addTestCase("the types of inherited members", \members());
+        addTestCase("the shapes of the declarations", \shapes());
+        addTestCase("a value is assigned to an inherited member", \assigned());
+        addTestCase("the order of the declarations", \order());
+        addTestCase("two children of one parent", \twoChildren());
+        addTestCase("imported declarations", \imported());
+        addTestCase("a child Program", \childProgram());
+        addTestCase("an imported declaration with another original of its parent", \otherParent());
+        addTestCase("the declarations are only parsed", \onlyParsed());
+        addTestCase("the declarations of a module", \fromModule());
+        addTestCase("nothing is kept once the values are gone", \nothingKept());
+        set_return_value(main());
+    }
+
+    members() {
+        foreach hash<auto> i in (Members.pairIterator()) {
+            check(memberSource(i.value), i.key);
+        }
+    }
+
+    shapes() {
+        foreach hash<auto> i in (Shapes.pairIterator()) {
+            check(Types + i.value + "\n" + Uses, i.key);
+        }
+    }
+
+    #! the types of the members are used after their Program was deleted
+    assigned() {
+        foreach hash<auto> i in (Assigned.pairIterator()) {
+            Program p = program(Types + Shapes{i.key} + "\n" + Uses);
+            auto v = p.callFunction("value");
+            delete p;
+            free();
+            foreach string m in (i.value) {
+                assertThrows("RUNTIME-TYPE-ERROR", sub () { v{m} = 1.5; }, NOTHING, i.key + ": " + m);
+                v{m} = NOTHING;
+                assertNothing(v{m}, i.key + ": " + m);
+            }
+            v.i = 2;
+            assertEq(2, v.i, i.key);
+            v = NOTHING;
+            free();
+        }
+    }
+
+    #! the declarations of a Program are released with it in an order that depends on their kinds, on the order in which
+    #! they are declared and on their namespaces
+    order() {
+        foreach hash<auto> i in (Members.pairIterator()) {
+            string p = "public hashdecl P { " + i.value + " }\n";
+            check(p + Child + Types + Uses, i.key + ", declared after the child");
+            check(p + Types + Child + Uses, i.key + ", declared between the parent and the child");
+            check(Types + "namespace Inner {\n" + p + Child + "}\n" + replace(replace(Uses, "A>", "Inner::A>"), "<A",
+                "<Inner::A"), i.key + ", in the outer namespace");
+            check("namespace Inner {\n" + Types + "}\n" + p + Child + Uses, i.key + ", in a nested namespace");
+        }
+    }
+
+    twoChildren() {
+        string src = Types + "hashdecl P { *C c; *hash<Q> q; }
+hashdecl A inherits P { int i = 1; }
+hashdecl B inherits P { int i = 1; }
+auto sub first() { list<hash<A>> l = (<A>{},); return l; }
+auto sub second() { list<hash<B>> l = (<B>{},); return l; }
+";
+        foreach list<string> order in (("first", "second"), ("second", "first")) {
+            Program p = program(src);
+            hash<auto> h = map {$1: p.callFunction($1)}, order;
+            delete p;
+            free();
+            remove h{order[0]};
+            free();
+            assertEq(1, h{order[1]}[0].i, "after " + order[0]);
+            remove h{order[1]};
+            free();
+        }
+    }
+
+    #! the declarations of a Program are imported into another one; either one is deleted first, and a value is released
+    #! between the two deletions or after them
+    imported() {
+        foreach bool inherit in (False, True) {
+            foreach bool both in (False, True) {
+                foreach bool source_first in (False, True) {
+                    foreach bool release_between in (False, True) {
+                        foreach string func in (keys Results) {
+                            importedCase(inherit, both, source_first, release_between, func);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #! a child Program has the public declarations of its parent
+    childProgram() {
+        string src = Types + "public hashdecl P { *C c; *hash<Q> q; *enum<E> e; }\n" + Child + Uses
+            + "Program sub child() { return new Program(PO_NEW_STYLE); }\n";
+        foreach bool inherit in (False, True) {
+            foreach bool parent_first in (False, True) {
+                foreach string func in (keys Results) {
+                    *Program parent = program(src);
+                    *Program child = parent.callFunction("child");
+                    child.parse(inherit ? "hashdecl S inherits A { *C own; }\n"
+                        + replace(replace(Uses, "A>", "S>"), "<A", "<S") : Uses, "child");
+                    auto v = child.callFunction(func);
+                    if (parent_first) {
+                        delete parent;
+                        parent = NOTHING;
+                        free();
+                    }
+                    delete child;
+                    child = NOTHING;
+                    free();
+                    if (!parent_first) {
+                        delete parent;
+                        parent = NOTHING;
+                        free();
+                    }
+                    assertEq(1, Results{func}(v), sprintf("%s, inherited: %y, parent first: %y", func, inherit,
+                        parent_first));
+                    v = NOTHING;
+                    free();
+                }
+            }
+        }
+    }
+
+    #! the Program that a declaration is imported into has the parent from a third Program
+    otherParent() {
+        string base = Types + "public hashdecl P { *C c; *hash<Q> q; }\n";
+        string give = "sub give_to(Program p, string n) { p.importHashDecl(n); }\n";
+        foreach bool source_first in (False, True) {
+            foreach string func in (keys Results) {
+                *Program src = program(base + Child + give);
+                *Program parent = program(base + give);
+                *Program dst = new Program(Opts);
+                parent.callFunction("give_to", dst, "P");
+                src.callFunction("give_to", dst, "A");
+                dst.parse(Uses, "dst");
+                auto v = dst.callFunction(func);
+                delete parent;
+                parent = NOTHING;
+                free();
+                if (source_first) {
+                    delete src;
+                    src = NOTHING;
+                    free();
+                }
+                delete dst;
+                dst = NOTHING;
+                free();
+                if (!source_first) {
+                    delete src;
+                    src = NOTHING;
+                    free();
+                }
+                assertEq(1, Results{func}(v), sprintf("%s, source first: %y", func, source_first));
+                v = NOTHING;
+                free();
+            }
+        }
+    }
+
+    #! no function is called, or the Program cannot be used as its code has an error
+    onlyParsed() {
+        string src = memberSource("*C c; *hash<Q> q;");
+        {
+            Program p = program(src);
+            assertEq(True, p.existsFunction("used"));
+        }
+        free();
+        {
+            Program p(Opts);
+            assertThrows("PARSE-EXCEPTION", sub () {
+                p.parse(src + "sub bad() { undefined_function(); }\n", "src");
+            });
+        }
+        free();
+    }
+
+    fromModule() {
+        string path = get_script_dir() + "/type-retirement-inherited-members/" + ModuleName + ".qm";
+        foreach hash<auto> i in ({
+            "the module's child": "auto sub used() { list<hash<ModuleChild>> l = (<ModuleChild>{},); l = (); return 1; }",
+            "the module's function": "auto sub used() { module_list(); return 1; }",
+            "a child of the module's base": "hashdecl A inherits ModuleBase { int i = 1; }\n" + Uses,
+            "a child of the module's child": "hashdecl A inherits ModuleChild { int k = 1; }\n" + Uses,
+            "a child of a child with own members": Types + "hashdecl P inherits ModuleBase { *C own; *hash<Q> own2; }
+hashdecl A inherits P { int i = 1; }\n" + Uses,
+        }.pairIterator()) {
+            for (int n = 0; n < 2; ++n) {
+                Program p(Opts);
+                p.loadModule(path);
+                p.parse(i.value, "src");
+                assertEq(1, p.callFunction("used"), i.key);
+                delete p;
+                free();
+            }
+        }
+    }
+
+    nothingKept() {
+        if (skipNoDebug()) {
+            return;
+        }
+        hash<string, string> sources = map {$1.key: memberSource($1.value)}, Members.pairIterator();
+        sources += map {$1.key: Types + $1.value + "\n" + Uses}, Shapes.pairIterator();
+        foreach hash<auto> i in (sources.pairIterator()) {
+            assertNoGrowth(sub () {
+                Program p = program(i.value);
+                auto l = p.callFunction("empty");
+                auto h = p.callFunction("value");
+                delete p;
+                free();
+                l = NOTHING;
+                h = NOTHING;
+            }, i.key + ", with values");
+            assertNoGrowth(sub () {
+                Program p = program(i.value);
+                p.callFunction("used");
+            }, i.key + ", without a value");
+        }
+        foreach bool inherit in (False, True) {
+            foreach bool source_first in (False, True) {
+                assertNoGrowth(sub () {
+                    foreach string func in ("empty", "value") {
+                        importedCase(inherit, False, source_first, False, func);
+                    }
+                },
+                    sprintf("imported, inherited: %y, source first: %y", inherit, source_first));
+            }
+        }
+    }
+
+    private importedCase(bool inherit, bool both, bool source_first, bool release_between, string func) {
+        *Program src = program(Types + "public hashdecl P { *C c; *hash<Q> q; }\n" + Child
+            + "sub give_to(Program p, string n) { p.importHashDecl(n); }\n");
+        *Program dst = new Program(Opts);
+        if (both) {
+            src.callFunction("give_to", dst, "P");
+        }
+        src.callFunction("give_to", dst, "A");
+        dst.parse(inherit ? "hashdecl S inherits A { int s = 1; }\n" + replace(replace(Uses, "A>", "S>"), "<A", "<S")
+            : Uses, "dst");
+        auto v = dst.callFunction(func);
+        string msg = sprintf("%s, inherited: %y, parent imported: %y, source first: %y, released between: %y", func,
+            inherit, both, source_first, release_between);
+        if (source_first) {
+            delete src;
+            src = NOTHING;
+        } else {
+            delete dst;
+            dst = NOTHING;
+        }
+        free();
+        if (release_between) {
+            assertEq(1, Results{func}(v), msg);
+            v = NOTHING;
+            free();
+        }
+        if (source_first) {
+            delete dst;
+            dst = NOTHING;
+        } else {
+            delete src;
+            src = NOTHING;
+        }
+        free();
+        if (!release_between) {
+            assertEq(1, Results{func}(v), msg);
+            v = NOTHING;
+            free();
+        }
+    }
+
+    #! the declarations of \a src are used, and the Program is deleted while it has values, and while it has none
+    private check(string src, string msg) {
+        foreach string func in (keys Results) {
+            *Program p = program(src);
+            auto v = p.callFunction(func);
+            delete p;
+            p = NOTHING;
+            free();
+            assertEq(1, Results{func}(v), msg + ": " + func);
+            v = NOTHING;
+            free();
+        }
+    }
+
+    private string memberSource(string members) {
+        return Types + "public hashdecl P { " + members + " }\n" + Child + Uses;
+    }
+
+    private Program program(string src) {
+        Program p(Opts);
+        p.parse(src, "src");
+        return p;
+    }
+
+    private free() {
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_wait_bg_compile_idle");
+            for (int i = 0; i < 4; ++i) {
+                call_function("dbg_type_retirement_free");
+            }
+        }
+    }
+
+    #! what is left of the declarations of deleted Programs
+    private hash<auto> counts() {
+        free();
+        hash<auto> h = call_function("dbg_type_retirement_info");
+        return {
+            "retired": h."pending declarations" + h."freeable declarations",
+            "kept": h."unfreeable declarations",
+            "retired types": h."pending derived types" + h."freeable derived types",
+            "types": h."live mortal derived types",
+        };
+    }
+
+    private assertNoGrowth(code<auto ()> run, string msg) {
+        # the first runs can make types that stay
+        for (int i = 0; i < 3; ++i) {
+            run();
+        }
+        hash<auto> before = counts();
+        for (int i = 0; i < Loads; ++i) {
+            run();
+        }
+        assertEq(before, counts(), msg);
+    }
+
+    private bool skipNoDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build");
+            return True;
+        }
+        return False;
+    }
+}

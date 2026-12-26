@@ -85,4 +85,14 @@ DLLLOCAL QoreValue q_future_get_blocking(QoreObject* future_obj,
 */
 DLLLOCAL void q_future_rename_timeout(ExceptionSink* xsink, const char* err, const char* desc_prefix);
 
+//! Returns true if the value is a future that has been resolved with a value; does not wait
+/** A future of a class of its own (not the class that @c Promise::getFuture() returns) is not looked at: false is
+    returned for it, as for a pending or rejected future.
+
+    @param future the future object
+
+    @since %Qore 3.0
+*/
+DLLLOCAL bool q_future_has_value(const QoreValue& future);
+
 #endif // _QORE_CLASS_FUTURE_H

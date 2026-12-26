@@ -34,7 +34,7 @@
 
 %requires(reexport) DataProvider >= 3.31
 %requires Logger >= 1.7
-%requires(reexport) RestSchemaValidator >= 2.10
+%requires(reexport) RestSchemaValidator >= 2.14
 %requires(reexport) RestClientIo >= 1.9
 %requires HttpClientIo >= 1.6
 %requires(reexport) Swagger >= 2.14
@@ -43,7 +43,7 @@
 module RestSchemaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.10";
+    version = "2.11";
     desc = "user module providing a data provider API for REST schemas (Swagger 2.0 and OpenAPI 3.0)";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -94,6 +94,16 @@ module RestSchemaDataProvider {
     - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider"
 
     @section restschemamdataprovider_relnotes Release Notes
+
+    @subsection restschemamdataprovider_v2_11 RestSchemaDataProvider v2.11
+    - @ref RestSchemaDataProvider::RestSchemaRequestDataProvider "RestSchemaRequestDataProvider" now serializes and
+      sends OpenAPI 3 cookie parameters from the \c cookie request field in the outgoing \c Cookie header
+      (<a href="https://github.com/qoretechnologies/qore/issues/10111">issue 10111</a>)
+    - the \c schema option takes a string with a line break or a byte order mark at its start as the text of a schema,
+      whatever it begins with; a \c "data://" location can have line breaks, and any other location with a scheme can
+      have them at its end; a file whose name has a line break is not found with this option (see
+      @ref FileLocationHandler::FileLocationHandler::canBeLocation() "FileLocationHandler::canBeLocation()" and
+      @ref RestSchemaValidator::RestSchemaLoader::isSchemaText() "RestSchemaLoader::isSchemaText()")
 
     @subsection restschemamdataprovider_v2_10 RestSchemaDataProvider v2.10
     - percent-encode query parameter names and values once while preserving declared OpenAPI 3 \c allowReserved,

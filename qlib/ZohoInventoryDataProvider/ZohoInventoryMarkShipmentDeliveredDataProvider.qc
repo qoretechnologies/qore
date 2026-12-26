@@ -49,7 +49,7 @@ public class ZohoInventoryMarkShipmentDeliveredDataProvider inherits ZohoInvento
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryMarkShipmentDeliveredRequest",
+        const RequestType = new HashDataType("ZohoInventoryMarkShipmentDeliveredRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "shipment_id": {
                 "display_name": "Shipment ID",
@@ -60,7 +60,7 @@ public class ZohoInventoryMarkShipmentDeliveredDataProvider inherits ZohoInvento
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryMarkShipmentDeliveredResponse", {
+        const ResponseType = new HashDataType("ZohoInventoryMarkShipmentDeliveredResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -112,11 +112,9 @@ public class ZohoInventoryMarkShipmentDeliveredDataProvider inherits ZohoInvento
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.shipment_id ?? request_options.shipment_id ?? shipment_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "shipment_id is required for mark-shipment-delivered operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("shipment_id",
+            req.shipment_id ?? request_options.shipment_id ?? shipment_id, "mark-shipment-delivered");
         return doPost(sprintf("/shipmentorders/%s/status/delivered", id), NOTHING, org_id);
     }
 

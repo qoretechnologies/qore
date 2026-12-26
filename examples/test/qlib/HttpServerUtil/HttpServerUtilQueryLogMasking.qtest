@@ -124,7 +124,8 @@ public class HttpServerUtilQueryLogMaskingTest inherits QUnit::Test {
         assertEq(("code", "state", "token", "access_token", "id_token", "refresh_token", "client_secret",
             "password", "pwd", "secret", "api_key", "apikey", "key", "sig", "signature", "X-Amz-Signature",
             "X-Amz-Credential", "X-Amz-Security-Token", "X-Goog-Signature", "AWSAccessKeyId", "session", "jwt",
-            "auth", "qorus-token", "passwd"), HttpSensitiveQueryParamNames);
+            "auth", "qorus-token", "passwd", "code_challenge", "ticket", "pgt", "pgtId"),
+            HttpSensitiveQueryParamNames);
         foreach string name in (HttpSensitiveQueryParamNames) {
             assertTrue(http_is_sensitive_query_param(name), name);
             assertEq(sprintf("/cb?%s=<masked>&page=2", name),

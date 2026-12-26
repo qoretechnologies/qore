@@ -38,6 +38,7 @@
 %requires HttpServer
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class HttpClientIoConnectWaitTest
 
@@ -159,20 +160,19 @@ class StallHandler inherits AbstractHttpRequestHandler {
 #! A TCP listener that never accepts: the kernel completes the TCP handshake into its backlog, TLS never starts
 class SilentListener {
     private {
-        Socket sock();
+        GuardedTcpListener guard;
     }
 
     constructor() {
-        sock.bind("127.0.0.1:0");
-        sock.listen();
+        guard = new GuardedTcpListener("127.0.0.1", AF_INET, True, False);
     }
 
     string getUrl() {
-        return sprintf("https://127.0.0.1:%d", sock.getSocketInfo().port);
+        return sprintf("https://127.0.0.1:%d", guard.port);
     }
 
     close() {
-        sock.close();
+        guard.close();
     }
 }
 
@@ -795,13 +795,13 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
         claim of the key whoever held it, and the further request started a third race beside the waiter's.
     */
     testHandedOverClaimOwnership() {
-        # the HTTP/3 candidate fails on its own (nothing listens on the UDP port); the HTTP/2 candidate's TLS
-        # handshake waits in the listener's backlog until the test accepts and closes its connection
-        Socket tcp_hold();
-        tcp_hold.bind("127.0.0.1:0");
-        tcp_hold.listen();
-        int port = tcp_hold.getSocketInfo().port;
-        on_exit tcp_hold.close();
+        # the HTTP/3 candidate fails on its own (RefusedUdpPort holds the UDP port and returns ICMP port
+        # unreachable); the HTTP/2 candidate's TLS handshake waits in the listener's backlog until the test accepts
+        # and closes its connection
+        GuardedTcpListener tcp_guard("127.0.0.1", AF_INET, True, True);
+        on_exit tcp_guard.close();
+        Socket tcp_hold = tcp_guard.sock;
+        int port = tcp_guard.port;
         string url = "https://127.0.0.1:" + port;
         string race_start = "happy eyeballs: starting H3 \\+ H2 race";
 

@@ -35,7 +35,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module XeroRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Xero REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -111,6 +111,12 @@ printf("%d contacts\n", result.body.Contacts.size());
     @endcode
 
     @section xerorestclientrelnotes Release Notes
+
+    @subsection xerorestclientv1_2 XeroRestClient v1.2
+    - the discovery of the organisation after an OAuth2 login uses the trust options of the client or connection
+      (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store) and verifies its server whatever the process-wide TLS
+      verification mode, and uses their \c proxy option (see
+      @ref XeroRestClient::XeroRestClientBase::discoverTenantOptions() "discoverTenantOptions()")
 
     @subsection xerorestclientv1_1 XeroRestClient v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -316,6 +322,14 @@ public class XeroRestClientBase {
         return {"tenant_id": tenant_id};
     }
 
+    #! Returns the URL of the API for the discovery that the clients use, or @ref nothing for @ref DefaultUrl
+    /** An extension point for reaching the API another way (ex: a test server)
+
+        @since %XeroRestClient 1.2
+    */
+    private *string getDiscoveryUrl() {
+    }
+
     #! Discovers the connection options a newly issued credential implies
     /** A Xero credential is not scoped to an organisation, so the organisation cannot be known until
         the credential exists: it is discovered here, once, from the credential itself, and persisted
@@ -324,19 +338,24 @@ public class XeroRestClientBase {
 
         @param token the access token just issued
         @param logger an optional logger, used to report the organisation chosen and the alternatives
+        @param tls_opts the TLS options of the client or connection that discovers the organisation: the server is
+        verified with its trust options (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the system's CA
+        certificates without them), whatever the process-wide TLS verification mode; its verification opt-out, pin
+        and client certificate are not used; the \c proxy option among them is used too (since %XeroRestClient 1.2)
+        @param url the URL of the API; the default is @ref DefaultUrl (since %XeroRestClient 1.2)
 
         @return \c tenant_id, or @ref NOTHING when the credential can reach no organisation
 
         @throw REST-RESPONSE-ERROR the call failed; callers treat that as non-fatal
     */
-    static *hash<auto> discoverTenantOptions(string token, *LoggerInterface logger) {
-        # tls-options: none - the vendor's fixed discovery endpoint, verified with the system's CAs
+    static *hash<auto> discoverTenantOptions(string token, *LoggerInterface logger, *hash<auto> tls_opts,
+            *string url) {
         RestClientIo::RestClientIo rest({
-            "url": DefaultUrl,
+            "url": url ?? DefaultUrl,
             "data": DefaultData,
             "token": token,
             "token_type": DefaultTokenType,
-        });
+        } + RestClient::rest_service_tls_options({}, tls_opts, True) + tls_opts{("proxy",)});
         on_exit rest.close();
 
         hash<RestClient::RestResponseInfo> resp = rest.restDoRequest("GET", ConnectionsPath, NOTHING, {
@@ -381,7 +400,8 @@ public class XeroRestClient inherits RestClient::RestClient, XeroRestClientBase 
     /** The one call the discovery makes; an extension point for reaching Xero another way.
     */
     private *hash<auto> discoverTenant(string token) {
-        return XeroRestClientBase::discoverTenantOptions(token, getInternalLogger());
+        return XeroRestClientBase::discoverTenantOptions(token, getInternalLogger(), saved_opts,
+            getDiscoveryUrl());
     }
 }
 
@@ -429,7 +449,7 @@ public class XeroRestClientIo inherits RestClientIo::RestClientIo, XeroRestClien
     /** The one call the discovery makes; an extension point for reaching Xero another way.
     */
     private *hash<auto> discoverTenant(string token) {
-        return XeroRestClientBase::discoverTenantOptions(token, logger);
+        return XeroRestClientBase::discoverTenantOptions(token, logger, saved_opts, getDiscoveryUrl());
     }
 
     #! Returns the path prefix of the payroll API for this connection's region
@@ -593,11 +613,19 @@ public class XeroRestConnection inherits RestClient::RestConnection {
         return new_opts;
     }
 
+    #! Returns the URL of the API for the discovery, or @ref nothing for @ref XeroRestClientBase::DefaultUrl
+    /** An extension point for reaching the API another way (ex: a test server)
+
+        @since %XeroRestClient 1.2
+    */
+    private *string getDiscoveryUrl() {
+    }
+
     #! Discovers the organisation a newly issued credential works in
     /** The one call the discovery makes; an extension point for reaching Xero another way.
     */
     private *hash<auto> discoverTenant(string token) {
-        return XeroRestClientBase::discoverTenantOptions(token, getLogger());
+        return XeroRestClientBase::discoverTenantOptions(token, getLogger(), real_opts, getDiscoveryUrl());
     }
 
     #! Returns @ref True, as the connection returns a data provider

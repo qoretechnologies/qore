@@ -55,6 +55,8 @@ NO_SOURCE_TOKEN = "URL_PATH_MASK_SOURCE_NONE"
 NO_SOURCE_RE = re.compile(r"\b" + OPTION_TOKEN + r"(?=\s*(?::|=(?!=))\s*(?:\(\s*)*(?:NOTHING|nothing|NULL)\b)")
 # a copy of a client, which has its mask (RestClientIo::copyWithUrl(), RestClient::copyWithUrl())
 COPY_RE = re.compile(r"\bcopyWithUrl\s*\(")
+# classes that are given a connection manager and are no clients: they send nothing and give no diagnostics
+NO_CLIENTS = {"HttpClientRequestScope"}
 
 # methods that call getConstructorOptions(), getConnectionManager() or getUrl() on another object and create objects
 # that are not clients derived from it: (file relative to qlib, class, method) -> reason
@@ -671,6 +673,8 @@ def find_unmasked(files, root=QLIB, allowed=ALLOWED):
         for st in stmts:
             target = assigned_var(st, True)
             for name, args in creations(st):
+                if name in NO_CLIENTS:
+                    continue
                 if not any(scope.derived(a) for a in args) or COPY_RE.search(st):
                     continue
                 if any(scope.has_option(a) for a in args):

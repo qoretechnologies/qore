@@ -859,12 +859,14 @@ class UrlParseModesTest inherits QUnit::Test {
         parse_url("http://::1:8081/x");
         assertEq("http://[::1]:8081", q.get(-1).origin, "an IPv6 host is given");
         assertEq(0, q.size(), "no other warning");
-        # a "socket=" host is percent-decoded and can hold a NUL character: the origin is decided with all of the bytes
-        # of the host, which is masked then, as it is not given in part; the URLs are ones that only the compatibility
-        # reading accepts, as a URL that the strict reading accepts is read with it without a warning (qore#9640)
+        # the host of a "socket=" URL is given percent-decoded; the URL is one that only the compatibility reading
+        # accepts, as a URL that the strict reading accepts is read with it without a warning (qore#9640); a host that
+        # is not valid after "socket=" is refused in this mode too, without a warning
+        assertThrows("PARSE-URL-ERROR", "^URL has an invalid host for a UNIX domain socket", \parse_url(),
+            "http://u:pa/Xyzzy22@socket=%00x/");
+        assertEq(0, q.size(), "no warning for a URL that is refused");
         origins = {
-            "http://u:pa/Xyzzy22@socket=%00x/": "http://<masked>",
-            "http://u:pa/Xyzzy23@socket=x%25u/": "http://x%u",
+            "http://u:pa/Xyzzy23@socket=h%2Eexample/": "http://h.example",
         };
         foreach hash<auto> i in (origins.pairIterator()) {
             string label = "parse_url(): " + replace(i.key, Pw, "<pw>");

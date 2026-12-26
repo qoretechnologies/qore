@@ -477,7 +477,7 @@ static BinaryNode* qore_deflate_intern(const void* ptr, unsigned long len, int l
    c_stream.zalloc = Z_NULL;
    c_stream.zfree = Z_NULL;
    c_stream.opaque = Z_NULL;
-   c_stream.next_in = (Bytef*)ptr;
+   c_stream.next_in = (Bytef*)(len ? ptr : "");
    c_stream.avail_in = len;
 
    int rc = deflateInit2(&c_stream, level, Z_DEFLATED, 15 + (gzipFormat ? 16 : 0), 8, Z_DEFAULT_STRATEGY);
@@ -694,7 +694,7 @@ static BinaryNode* qore_deflate_raw_intern(const void* ptr, unsigned long len, i
     c_stream.zalloc = Z_NULL;
     c_stream.zfree = Z_NULL;
     c_stream.opaque = Z_NULL;
-    c_stream.next_in = (Bytef*)ptr;
+    c_stream.next_in = (Bytef*)(len ? ptr : "");
     c_stream.avail_in = len;
 
     // windowBits = -15 produces raw deflate output (no zlib/gzip header or trailer)
@@ -792,7 +792,7 @@ BinaryNode* qore_brotli(const void* ptr, unsigned long len, int quality, Excepti
         BROTLI_DEFAULT_WINDOW,
         BROTLI_DEFAULT_MODE,
         len,
-        static_cast<const uint8_t*>(ptr),
+        static_cast<const uint8_t*>(len ? ptr : static_cast<const void*>("")),
         &encoded_size,
         static_cast<uint8_t*>(const_cast<void*>(b->getPtr()))
     );
@@ -883,7 +883,7 @@ BinaryNode* qore_zstd(const void* ptr, unsigned long len, int level, ExceptionSi
     size_t compressed_size = ZSTD_compress(
         const_cast<void*>(b->getPtr()),
         max_compressed_size,
-        ptr,
+        len ? ptr : static_cast<const void*>(""),
         len,
         level
     );
@@ -988,7 +988,7 @@ BinaryNode* qore_lz4(const void* ptr, unsigned long len, int acceleration, Excep
     }
 
     int compressed_size = LZ4_compress_fast(
-        static_cast<const char*>(ptr),
+        static_cast<const char*>(len ? ptr : static_cast<const void*>("")),
         static_cast<char*>(const_cast<void*>(b->getPtr())),
         len,
         max_compressed_size,
@@ -1183,13 +1183,13 @@ binary bin = compress(str_data);
 
     @throw ZLIB-LEVEL-ERROR level must be between 1 - 9 or -1
     @throw ZLIB-ERROR zlib returned an error while processing
+
+    @since %Qore 3.0 empty input returns a valid empty compressed stream instead of an empty binary; decompressing an
+    empty binary written by earlier versions still raises \c ZLIB-ERROR
 */
 binary compress(string data, int level = Z_DEFAULT_COMPRESSION) [flags=NAMED_ARGS] {
    if ((level < 1 && level != -1) || level > 9)
       return xsink->raiseException("ZLIB-LEVEL-ERROR", "level must be between 1 - 9 or -1 (value passed: " QLLD ")", (int64)level);
-
-   if (!data->strlen())
-      return new BinaryNode;
 
    return qore_deflate(data->getBuffer(), data->strlen(), level, xsink);
 }
@@ -1209,13 +1209,13 @@ binary bin = compress(bin_data);
 
     @throw ZLIB-LEVEL-ERROR level must be between 1 - 9 or -1
     @throw ZLIB-ERROR zlib returned an error while processing
+
+    @since %Qore 3.0 empty input returns a valid empty compressed stream instead of an empty binary; decompressing an
+    empty binary written by earlier versions still raises \c ZLIB-ERROR
 */
 binary compress(binary data, int level = Z_DEFAULT_COMPRESSION) [flags=NAMED_ARGS] {
    if ((level < 1 && level != -1) || level > 9)
       return xsink->raiseException("ZLIB-LEVEL-ERROR", "level must be between 1 - 9 or -1 (value passed: " QLLD ")", (int64)level);
-
-   if (!data->size())
-      return new BinaryNode;
 
    return qore_deflate(data->getPtr(), data->size(), level, xsink);
 }
@@ -1307,7 +1307,7 @@ nothing uncompress_to_binary() [flags=RUNTIME_NOOP] {
     @param level Specifies the compression level; must be an integer between 1 and 9, 9 meaning the highest
     compression level. The default value Z_DEFAULT_COMPRESSION gives a tradeoff between speed and compression size
 
-    @return a binary object of the compressed data in raw DEFLATE format
+    @return a binary object of the compressed data in raw DEFLATE format (empty input produces a valid empty raw DEFLATE stream)
 
     @par Example:
     @code{.py}
@@ -1323,9 +1323,6 @@ binary deflate_raw(string data, int level = Z_DEFAULT_COMPRESSION) [flags=NAMED_
    if ((level < 1 && level != -1) || level > 9)
       return xsink->raiseException("ZLIB-LEVEL-ERROR", "level must be between 1 - 9 or -1 (value passed: " QLLD ")", (int64)level);
 
-   if (!data->strlen())
-      return new BinaryNode;
-
    return qore_deflate_raw(data->getBuffer(), data->strlen(), level, xsink);
 }
 
@@ -1339,7 +1336,7 @@ binary deflate_raw(string data, int level = Z_DEFAULT_COMPRESSION) [flags=NAMED_
     @param level Specifies the compression level; must be an integer between 1 and 9, 9 meaning the highest
     compression level. The default value Z_DEFAULT_COMPRESSION gives a tradeoff between speed and compression size
 
-    @return a binary object of the compressed data in raw DEFLATE format
+    @return a binary object of the compressed data in raw DEFLATE format (empty input produces a valid empty raw DEFLATE stream)
 
     @par Example:
     @code{.py}
@@ -1354,9 +1351,6 @@ binary bin = deflate_raw(bin_data);
 binary deflate_raw(binary data, int level = Z_DEFAULT_COMPRESSION) [flags=NAMED_ARGS] {
    if ((level < 1 && level != -1) || level > 9)
       return xsink->raiseException("ZLIB-LEVEL-ERROR", "level must be between 1 - 9 or -1 (value passed: " QLLD ")", (int64)level);
-
-   if (!data->size())
-      return new BinaryNode;
 
    return qore_deflate_raw(data->getPtr(), data->size(), level, xsink);
 }
@@ -1462,13 +1456,13 @@ binary data = gzip(str);
 
     @throw ZLIB-LEVEL-ERROR level must be between 1 - 9 or -1
     @throw ZLIB-ERROR The zlib library returned an error during processing (should not normally happen during compression)
+
+    @since %Qore 3.0 empty input returns a valid empty gzip stream instead of an empty binary; decompressing an
+    empty binary written by earlier versions still raises \c ZLIB-ERROR
 */
 binary gzip(string data, int level = Z_DEFAULT_COMPRESSION) [flags=NAMED_ARGS] {
    if ((level < 1 && level != -1) || level > 9)
       return xsink->raiseException("ZLIB-LEVEL-ERROR", "level must be between 1 - 9 or -1 (value passed: " QLLD ")", (int64)level);
-
-   if (!data->strlen())
-      return new BinaryNode;
 
    return qore_gzip(data->getBuffer(), data->strlen(), level, xsink);
 }
@@ -1487,13 +1481,13 @@ binary data = gzip(bin);
 
     @throw ZLIB-LEVEL-ERROR level must be between 1 - 9 or -1
     @throw ZLIB-ERROR The zlib library returned an error during processing (should not normally happen during compression)
+
+    @since %Qore 3.0 empty input returns a valid empty gzip stream instead of an empty binary; decompressing an
+    empty binary written by earlier versions still raises \c ZLIB-ERROR
 */
 binary gzip(binary data, int level = Z_DEFAULT_COMPRESSION) [flags=NAMED_ARGS] {
    if ((level < 1 && level != -1) || level > 9)
       return xsink->raiseException("ZLIB-LEVEL-ERROR", "level must be between 1 - 9 or -1 (value passed: " QLLD ")", (int64)level);
-
-   if (!data->size())
-      return new BinaryNode;
 
    return qore_gzip(data->getPtr(), data->size(), level, xsink);
 }
@@ -1700,7 +1694,7 @@ nothing bunzip2_to_string() [flags=RUNTIME_NOOP] {
     @param data the data to compress
     @param quality the compression quality level, must be a value between 0 and 11 inclusive, 0 = the least compression (and fastest), 11 = the most compression (using the most memory and time). An invalid option passed to this argument will result in a \c BROTLI-LEVEL-ERROR exception being raised.
 
-    @return the compressed data as a binary object
+    @return the compressed data as a binary object (empty input produces a valid empty Brotli stream)
 
     @par Example:
     @code{.py}
@@ -1720,9 +1714,6 @@ binary brotli(string data, int quality = BROTLI_DEFAULT_QUALITY) [flags=NAMED_AR
    if (quality == -1)
       quality = BROTLI_DEFAULT_QUALITY;
 
-   if (!data->strlen())
-      return new BinaryNode;
-
    return qore_brotli(data->getBuffer(), data->strlen(), quality, xsink);
 }
 
@@ -1730,7 +1721,7 @@ binary brotli(string data, int quality = BROTLI_DEFAULT_QUALITY) [flags=NAMED_AR
 /** @param data the data to compress
     @param quality the compression quality level, must be a value between 0 and 11 inclusive, 0 = the least compression (and fastest), 11 = the most compression (using the most memory and time). An invalid option passed to this argument will result in a \c BROTLI-LEVEL-ERROR exception being raised.
 
-    @return the compressed data as a binary object
+    @return the compressed data as a binary object (empty input produces a valid empty Brotli stream)
 
     @par Example:
     @code{.py}
@@ -1749,9 +1740,6 @@ binary brotli(binary data, int quality = BROTLI_DEFAULT_QUALITY) [flags=NAMED_AR
 
    if (quality == -1)
       quality = BROTLI_DEFAULT_QUALITY;
-
-   if (!data->size())
-      return new BinaryNode;
 
    return qore_brotli(data->getPtr(), data->size(), quality, xsink);
 }
@@ -1845,7 +1833,7 @@ nothing unbrotli_to_string() [flags=RUNTIME_NOOP] {
     @param data the data to compress
     @param level the compression level, must be a value between 1 and ZSTD_MAX_LEVEL (typically 22) inclusive, 1 = the least compression (and fastest), ZSTD_MAX_LEVEL = the most compression (using the most memory and time). An invalid option passed to this argument will result in a \c ZSTD-LEVEL-ERROR exception being raised.
 
-    @return the compressed data as a binary object
+    @return the compressed data as a binary object (empty input produces a valid empty Zstd frame)
 
     @par Example:
     @code{.py}
@@ -1865,9 +1853,6 @@ binary zstd(string data, int level = 3) [flags=NAMED_ARGS] {
    if (level == -1)
       level = ZSTD_CLEVEL_DEFAULT;
 
-   if (!data->strlen())
-      return new BinaryNode;
-
    return qore_zstd(data->getBuffer(), data->strlen(), level, xsink);
 }
 
@@ -1875,7 +1860,7 @@ binary zstd(string data, int level = 3) [flags=NAMED_ARGS] {
 /** @param data the data to compress
     @param level the compression level, must be a value between 1 and ZSTD_MAX_LEVEL (typically 22) inclusive, 1 = the least compression (and fastest), ZSTD_MAX_LEVEL = the most compression (using the most memory and time). An invalid option passed to this argument will result in a \c ZSTD-LEVEL-ERROR exception being raised.
 
-    @return the compressed data as a binary object
+    @return the compressed data as a binary object (empty input produces a valid empty Zstd frame)
 
     @par Example:
     @code{.py}
@@ -1894,9 +1879,6 @@ binary zstd(binary data, int level = 3) [flags=NAMED_ARGS] {
 
    if (level == -1)
       level = ZSTD_CLEVEL_DEFAULT;
-
-   if (!data->size())
-      return new BinaryNode;
 
    return qore_zstd(data->getPtr(), data->size(), level, xsink);
 }
@@ -1993,7 +1975,7 @@ nothing unzstd_to_string() [flags=RUNTIME_NOOP] {
     @param data the data to compress
     @param acceleration the acceleration factor for faster compression at the cost of compression ratio, must be a value between 1 and 65537 inclusive, 1 = best compression ratio (default), higher values = faster compression but larger output. An invalid option passed to this argument will result in a \c LZ4-ACCELERATION-ERROR exception being raised.
 
-    @return the compressed data as a binary object
+    @return the compressed data as a binary object (empty input produces a valid empty LZ4 block)
 
     @par Example:
     @code{.py}
@@ -2010,9 +1992,6 @@ binary lz4(string data, int acceleration = 1) [flags=NAMED_ARGS] {
       return xsink->raiseException("LZ4-ACCELERATION-ERROR", "acceleration must be between %d - %d (value passed: " QLLD ")",
          1, 65537, (int64)acceleration);
 
-   if (!data->strlen())
-      return new BinaryNode;
-
    return qore_lz4(data->getBuffer(), data->strlen(), acceleration, xsink);
 }
 
@@ -2023,7 +2002,7 @@ binary lz4(string data, int acceleration = 1) [flags=NAMED_ARGS] {
     @param data the data to compress
     @param acceleration the acceleration factor for faster compression at the cost of compression ratio, must be a value between 1 and 65537 inclusive, 1 = best compression ratio (default), higher values = faster compression but larger output. An invalid option passed to this argument will result in a \c LZ4-ACCELERATION-ERROR exception being raised.
 
-    @return the compressed data as a binary object
+    @return the compressed data as a binary object (empty input produces a valid empty LZ4 block)
 
     @par Example:
     @code{.py}
@@ -2039,9 +2018,6 @@ binary lz4(binary data, int acceleration = 1) [flags=NAMED_ARGS] {
    if (acceleration < 1 || acceleration > 65537)
       return xsink->raiseException("LZ4-ACCELERATION-ERROR", "acceleration must be between %d - %d (value passed: " QLLD ")",
          1, 65537, (int64)acceleration);
-
-   if (!data->size())
-      return new BinaryNode;
 
    return qore_lz4(data->getPtr(), data->size(), acceleration, xsink);
 }

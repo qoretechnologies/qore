@@ -36,7 +36,8 @@ public namespace BedrockDataProvider {
     connection manager of its own
     (@ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()"), with the proxy,
     timeouts, limits, redirect and other settings of the runtime's manager, and its TLS options without the pin,
-    without a verification opt-out and without the client certificate (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()");
+    without a verification opt-out and without the client certificate (see
+    @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()");
     when the runtime's manager has no trust option, the control plane is verified with the trust options of the
     client (see @ref RestClientIo::RestClientIo::getTlsOptionsForUrl() "getTlsOptionsForUrl()"), and always verified,
     whatever the process-wide TLS verification mode (qore#8723, qore#9124).
@@ -46,8 +47,9 @@ public namespace BedrockDataProvider {
 
     The control-plane client is created once, with the router, by the code that creates the router; the choice between
     a copy of the runtime's manager and the runtime's manager itself is made then.  Code that may not copy the
-    runtime's manager (code restricted from the \c NETWORK functional domain, or code for which the manager is bound to
-    the runtime's target) does not get a copy: the control-plane client of a router that it creates uses the runtime's
+    runtime's manager (code that a sandbox restricts and that does not own it, code restricted from the \c NETWORK
+    functional domain, or code for which the manager is bound to the runtime's target) does not get a copy: the
+    control-plane client of a router that it creates uses the runtime's
     manager, which checks the control-plane requests with the runtime's pin and binding, when it pins a certificate; a
     runtime's manager that does not verify its server or that presents a client certificate is not used for the
     control plane, and the router is not created (\c PERMISSION-DENIED).  @ref close() closes the idle connections of
@@ -341,10 +343,10 @@ public class BedrockEndpointRestClientIo inherits AwsRestClient::AwsRestClientIo
             if (ex.err != "PERMISSION-DENIED" || mgr_opt_out || mgr_cert) {
                 rethrow;
             }
-            # the code that creates the router may not copy the runtime's manager (code restricted from the network,
-            # or code for which the manager is bound to the runtime's target): the control plane uses the runtime's
-            # manager, as the code may use it, which checks the control-plane server with the pin and the binding of
-            # the runtime (fail closed)
+            # the code that creates the router may not copy the runtime's manager (code that a sandbox restricts and
+            # that does not own it, code restricted from the network, or code for which the manager is bound to the
+            # runtime's target): the control plane uses the runtime's manager, as the code may use it, which checks
+            # the control-plane server with the pin and the binding of the runtime (fail closed)
             control_mgr = NOTHING;
             control = new AwsRestClient::AwsRestClientIo(control_opts, mgr);
             return;

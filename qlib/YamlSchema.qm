@@ -30,7 +30,7 @@
 %modern
 
 module YamlSchema {
-    version = "1.0";
+    version = "1.1";
     desc = "User module for JSON Schema validation of YAML data";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -78,6 +78,16 @@ assertFalse(validator.validate(data));
 @section yamlschemaclasses Classes
 
 - @ref YamlSchema::YamlSchemaValidator "YamlSchemaValidator"
+
+@section yamlschema_relnotes Release Notes
+
+@subsection yamlschema_v1_1 YamlSchema v1.1
+- @ref YamlSchema::YamlSchemaValidator::validateYaml() "YamlSchemaValidator::validateYaml()" reads the data with the
+  limits for aliases, nesting depth and number exponents that \c yaml_peer_parse_options() of the yaml module returns;
+  a document that exceeds them raises \c YAML-LIMIT-ERROR
+
+@subsection yamlschema_v1_0 YamlSchema v1.0
+- initial release
 
 */
 
@@ -272,11 +282,12 @@ public class YamlSchemaValidator {
 
         @return True if validation passes, False otherwise
 
-        @throw YAML-PARSE-ERROR if the YAML is malformed
+        @throw YAML-PARSER-ERROR if the YAML is malformed
+        @throw YAML-LIMIT-ERROR if the YAML exceeds the limits that \c yaml_peer_parse_options() returns
         @throw YAML-SCHEMA-VALIDATION-ERROR if throw_on_error is True and validation fails
     */
     bool validateYaml(string yaml_str, bool throw_on_error = False) {
-        auto data = parse_yaml(yaml_str);
+        auto data = parse_yaml(yaml_str, yaml_peer_parse_options(yaml_str.size()));
         return validate(data, throw_on_error);
     }
 

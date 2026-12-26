@@ -1,0 +1,102 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - each case runs in child processes with their own --exec-mode
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires Util
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%include stopped-module-load/StoppedModuleLoadBase.qc
+
+%exec-class StoppedModuleLoadTest
+
+#! A module whose first load is stopped is usable afterwards (qore#10144)
+/** The \c init closure of a module acts for the whole process.  A cancellation, an interrupt or a sandbox limit of the
+    code that happened to load the module first ended the closure, and the module could then not be loaded again in the
+    process.  Each case runs in a new process, in every execution mode, with the fixtures loaded from their sources and
+    compiled with qcc.
+*/
+class StoppedModuleLoadTest inherits StoppedModuleLoadBase {
+    public {
+        #! what every load after the first one shows
+        const Usable = "later: loaded, loaded, loaded\ninit: started 1, ended 1, failed False\n";
+    }
+
+    constructor() : StoppedModuleLoadBase("stopped module load test") {
+        addTestCase("a first load that is stopped, or meets a limit", \stopTest());
+        addTestCase("an init closure that fails", \errorTest());
+        addTestCase("sandboxed code called by an init closure", \callbackTest());
+        addTestCase("code of the loading sandbox called by an init closure", \sameSandboxTest());
+        addTestCase("a load whose own limits cannot be enforced", \lostLimitsTest());
+        addTestCase("threads and destructors of an init closure", \closureWorkTest());
+        addTestCase("a module that sandboxed code chooses", \tenantTest());
+        set_return_value(main());
+    }
+
+    stopTest() {
+        hash<string, string> first = {
+            "none": "loaded",
+            "cancel": "THREAD-CANCELLED",
+            "interrupt": "PROGRAM-INTERRUPTED",
+            "wall": "SANDBOX-TIMEOUT",
+            "cpu": "SANDBOX-TIMEOUT",
+            # the memory and the stack that the closure uses are not the caller's
+            "memory": "loaded",
+            "stack": "loaded",
+        };
+        foreach hash<auto> i in (first.pairIterator()) {
+            check("child.q", "stop " + i.key, sprintf("first: %s\nwaiting thread: loaded\n%s", i.value, Usable));
+        }
+    }
+
+    errorTest() {
+        check("child.q", "error", "first: STOP-LOAD-FAILURE\nlater: LOAD-MODULE-ERROR, LOAD-MODULE-ERROR, "
+            "LOAD-MODULE-ERROR\n"
+            "init: started 1, ended 0, failed True\n");
+        # a thread that waits for the initialization gets an error, and does not run the closure again
+        check("child.q", "stop late-error", "first: STOP-LOAD-FAILURE\nwaiting thread: refused\n"
+            "later: LOAD-MODULE-ERROR, LOAD-MODULE-ERROR, LOAD-MODULE-ERROR\n"
+            "init: started 1, ended 0, failed True\n");
+    }
+
+    callbackTest() {
+        check("child.q", "callback none", "first: loaded\ncallback: SANDBOX-TIMEOUT\n" + Usable);
+        check("child.q", "callback stop", "first: THREAD-CANCELLED\ncallback: THREAD-CANCELLED\n" + Usable);
+    }
+
+    sameSandboxTest() {
+        # also one level deeper: in a trusted build, or in the init closure of a module that the closure loads
+        foreach string place in (("", " build", " nested")) {
+            check("child.q", "same memory" + place, "first: loaded\ncallback: SANDBOX-MEMORY-LIMIT\n" + Usable);
+            check("child.q", "same stack" + place, "first: loaded\ncallback: STACK-LIMIT-EXCEEDED\n" + Usable);
+        }
+    }
+
+    lostLimitsTest() {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library");
+        }
+        check("child.q", "lost", "first: SANDBOX-ERROR\n" + Usable);
+    }
+
+    closureWorkTest() {
+        # the closure waits for its thread for longer than the loader's time limit, which is raised in the loader then
+        check("child.q", "thread wait", "first: SANDBOX-TIMEOUT\nthread: 20000000\n" + Usable);
+        check("child.q", "thread pool", "first: SANDBOX-TIMEOUT\nthread: 20000000\n" + Usable);
+        check("child.q", "thread async", "first: SANDBOX-TIMEOUT\nthread: 20000000\n" + Usable);
+        check("child.q", "thread leave", "first: loaded\nthread: 20000000\n" + Usable);
+        check("child.q", "destructor", "first: loaded\ndestroyed: 20000000\n" + Usable);
+    }
+
+    tenantTest() {
+        string args = "tenant " + tmp.path + DirSep + "StopLoadTenant.qm ";
+        check("child.q", args + "time", "first: SANDBOX-TIMEOUT\n", True);
+        check("child.q", args + "memory", "first: SANDBOX-MEMORY-LIMIT\n", True);
+    }
+}

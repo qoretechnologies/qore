@@ -1,0 +1,432 @@
+# the functions and classes of OperandsWithoutValueInTry.qtest: compiled as an object of its own, or with
+# OperandsWithoutValueInTryMain.qr as one program
+
+thread_local int NoInt;
+thread_local string NoString;
+our auto Sink;
+our int Runs = 0;
+
+class Holder {
+    public {
+        hash<auto> m;
+    }
+}
+
+# the on_exit code of a return in a try block: a local that is not assigned
+public *hash<auto> sub exit_local(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h;
+    if (o.ok) {
+        h = {"a": 1};
+    }
+    on_exit { Sink = h{"a", "b"}; }
+    try {
+        if (!o.ok) {
+            return {"code": 1};
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# a local that is deleted before the return
+public *hash<auto> sub exit_deleted(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_exit { Sink = h{"a", "b"}; }
+    try {
+        if (!o.ok) {
+            delete h;
+            return {"code": 1};
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# a parameter that is deleted before the return
+public *hash<auto> sub exit_param(*hash<auto> o) {
+    ++Runs;
+    on_exit { Sink = o{"a", "b"}; }
+    try {
+        if (!o.ok) {
+            delete o;
+            return {"code": 1};
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# a member without a value
+public *hash<auto> sub exit_member(*hash<auto> o) {
+    ++Runs;
+    Holder a();
+    on_exit { Sink = a.m{"a", "b"}; }
+    try {
+        if (!o.ok) {
+            return {"code": 1};
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# on_success
+public *hash<auto> sub exit_success(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_success { Sink = h{"a", "b"}; }
+    try {
+        if (!o.ok) {
+            delete h;
+            return {"code": 1};
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# an on_exit block in an on_exit block
+public *hash<auto> sub exit_nested(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_exit {
+        on_exit { Sink = h{"a", "b"}; }
+    }
+    try {
+        if (!o.ok) {
+            delete h;
+            return {"code": 1};
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# break
+public *hash<auto> sub exit_break(*hash<auto> o) {
+    ++Runs;
+    *hash<auto> rv;
+    while (True) {
+        hash<auto> h = o ?? {};
+        on_exit { Sink = h{"a", "b"}; }
+        try {
+            if (!o.ok) {
+                delete h;
+                rv = {"code": 1};
+                break;
+            }
+            break;
+        } catch (hash<ExceptionInfo> ex) {
+            rv = {"code": 2};
+            break;
+        }
+    }
+    return rv;
+}
+
+# continue
+public *hash<auto> sub exit_continue(*hash<auto> o) {
+    ++Runs;
+    *hash<auto> rv;
+    foreach int i in (1, 2) {
+        hash<auto> h = o ?? {};
+        on_exit { Sink = h{"a", "b"}; }
+        try {
+            if (!o.ok) {
+                delete h;
+                rv = {"code": i};
+                continue;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rv = {"code": 3};
+        }
+    }
+    return rv;
+}
+
+# a return in a context statement and in a foreach statement with a reference
+public *hash<auto> sub exit_context(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_exit { Sink = h{"a", "b"}; }
+    hash<auto> q = {"col": (1,)};
+    context (q) {
+        if (!o.ok) {
+            delete h;
+            return {"code": 1};
+        }
+    }
+    return NOTHING;
+}
+
+public *hash<auto> sub exit_foreach(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_exit { Sink = h{"a", "b"}; }
+    list<auto> l = (1,);
+    foreach auto x in (\l) {
+        if (!o.ok) {
+            delete h;
+            return {"code": 1};
+        }
+    }
+    return NOTHING;
+}
+
+# a return in a catch block, and on_error code with a rethrow
+public *hash<auto> sub exit_catch(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_exit { Sink = h{"a", "b"}; }
+    try {
+        if (!o.ok) {
+            delete h;
+            throw "ANY";
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 1};
+    }
+}
+
+public *hash<auto> sub exit_rethrow(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_error { Sink = h{"a", "b"}; }
+    try {
+        if (!o.ok) {
+            delete h;
+            throw "ANY";
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        rethrow;
+    }
+}
+
+# a cast of a missing value, which raises an exception
+public *hash<auto> sub exit_cast(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_exit { Sink = cast<hash>(h.x); }
+    try {
+        if (!o.ok) {
+            delete h;
+            return {"code": 1};
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# slices as operands of other operators
+public *hash<auto> sub exit_ternary(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_exit { Sink = h.ok ? h{"a", "b"} : h{"c", "d"}; }
+    try {
+        if (!o.ok) {
+            delete h;
+            return {"code": 1};
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# slices in a logical expression
+public *hash<auto> sub exit_logical(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_exit { Sink = h{"a", "b"} || h{"c", "d"}; }
+    try {
+        if (!o.ok) {
+            delete h;
+            return {"code": 1};
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# thread_exit in a try block; the callers run it in a thread of its own
+public *hash<auto> sub exit_thread(*hash<auto> o) {
+    ++Runs;
+    hash<auto> h = o ?? {};
+    on_exit { Sink = h{"a", "b"}; }
+    try {
+        if (!o.ok) {
+            delete h;
+            thread_exit;
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# on_exit code that raises an exception: it is not caught by the catch block that the return leaves
+public *hash<auto> sub exit_raises(*hash<auto> o) {
+    ++Runs;
+    on_exit { Sink = cast<hash<ExceptionInfo>>(o); }
+    try {
+        if (!o.ok) {
+            return {"code": 1};
+        }
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return {"code": 2};
+    }
+}
+
+# a thread_local variable without a value as an operand in a try block
+public auto sub range_end(*hash<auto> o) {
+    ++Runs;
+    string t = "abcdef";
+    try {
+        return t[0..NoInt];
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
+public auto sub range_start(*hash<auto> o) {
+    ++Runs;
+    string t = "abcdef";
+    try {
+        return t[NoInt..2];
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
+public auto sub range_list(*hash<auto> o) {
+    ++Runs;
+    list<int> l = (1, 2, 3);
+    try {
+        return l[0..NoInt];
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
+public auto sub range_value(*hash<auto> o) {
+    ++Runs;
+    try {
+        return 0..NoInt;
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
+public auto sub range_base(*hash<auto> o) {
+    ++Runs;
+    try {
+        return NoString[0..1];
+    } catch (hash<ExceptionInfo> ex) {
+        return "caught " + ex.err;
+    }
+}
+
+public auto sub range_foreach(*hash<auto> o) {
+    ++Runs;
+    string t = "abcdef";
+    list<int> l = (1, 2);
+    auto rv;
+    foreach auto x in (\l) {
+        rv = t[0..NoInt];
+    }
+    return rv;
+}
+
+public class Checks {
+    *hash<auto> check(*hash<auto> o) {
+        ++Runs;
+        hash<auto> h;
+        if (o.ok) {
+            h = {"a": 1};
+        }
+        on_exit { Sink = h{"a", "b"}; }
+        try {
+            if (!o.ok) {
+                return {"code": 1};
+            }
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return {"code": 2};
+        }
+    }
+
+    private:internal *hash<auto> internalCheck(*hash<auto> o) {
+        ++Runs;
+        hash<auto> h;
+        if (o.ok) {
+            h = {"a": 1};
+        }
+        on_exit { Sink = h{"a", "b"}; }
+        try {
+            if (!o.ok) {
+                return {"code": 1};
+            }
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return {"code": 2};
+        }
+    }
+
+    static *hash<auto> staticCheck(*hash<auto> o) {
+        ++Runs;
+        hash<auto> h;
+        if (o.ok) {
+            h = {"a": 1};
+        }
+        on_exit { Sink = h{"a", "b"}; }
+        try {
+            if (!o.ok) {
+                return {"code": 1};
+            }
+            return NOTHING;
+        } catch (hash<ExceptionInfo> ex) {
+            return {"code": 2};
+        }
+    }
+
+    auto viaSelf(*hash<auto> o) {
+        auto v = check(o);
+        ++Continued;
+        return v;
+    }
+
+    auto viaInternal(*hash<auto> o) {
+        auto v = internalCheck(o);
+        ++Continued;
+        return v;
+    }
+}
+
+public final class FinalChecks inherits Checks {
+}
+
+our int Continued = 0;
+
+public hash<auto> sub take_counts() {
+    hash<auto> rv = {"runs": Runs, "continued": Continued, "sink": Sink};
+    Runs = Continued = 0;
+    Sink = "unset";
+    return rv;
+}
+
+public sub went_on() {
+    ++Continued;
+}

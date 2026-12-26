@@ -49,7 +49,7 @@ public class ZohoInventoryGetPurchaseOrderDataProvider inherits ZohoInventoryDat
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryGetPurchaseOrderRequest",
+        const RequestType = new HashDataType("ZohoInventoryGetPurchaseOrderRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "purchaseorder_id": {
                 "display_name": "Purchase order ID",
@@ -97,11 +97,9 @@ public class ZohoInventoryGetPurchaseOrderDataProvider inherits ZohoInventoryDat
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.purchaseorder_id ?? request_options.purchaseorder_id ?? purchaseorder_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "purchaseorder_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("purchaseorder_id",
+            req.purchaseorder_id ?? request_options.purchaseorder_id ?? purchaseorder_id, "get");
         hash<auto> response = doGet(sprintf("/purchaseorders/%s", id), NOTHING, org_id);
         return response.purchaseorder;
     }

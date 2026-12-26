@@ -207,6 +207,32 @@ class CountingJsonRpcHandler inherits JsonRpcHandler {
     }
 }
 
+#! Counts the texts made of requests; does not log by itself
+class TextJsonRpcHandler inherits JsonRpcHandler {
+    public {
+        Counter texts();
+    }
+
+    constructor() : JsonRpcHandler(new PermissiveAuthenticator(), ()) {
+    }
+
+    string getRequestLogSummary(auto req, int size) {
+        texts.inc();
+        return JsonRpcHandler::getRequestLogSummary(req, size);
+    }
+}
+
+#! As TextJsonRpcHandler, but logs debug messages by itself
+class OwnDebugJsonRpcHandler inherits TextJsonRpcHandler {
+    public {
+        list<string> messages = ();
+    }
+
+    debug(string message, ...) {
+        push messages, vsprintf(message, argv);
+    }
+}
+
 #! Logs by itself, with no logger, so the default must prepare messages
 class NoLoggerRestHandler inherits RestHandler {
     public {
@@ -214,6 +240,20 @@ class NoLoggerRestHandler inherits RestHandler {
     }
 
     logDebug(string fmt, ...) {
+        push messages, vsprintf(fmt, argv);
+    }
+}
+
+#! Logs errors by itself, also with a logger
+class ErrorLogRestHandler inherits RestHandler {
+    public {
+        list<string> messages = ();
+    }
+
+    constructor(Logger logger) : RestHandler(logger) {
+    }
+
+    logError(string fmt, ...) {
         push messages, vsprintf(fmt, argv);
     }
 }
@@ -233,11 +273,85 @@ class NoLoggerSilentRestHandler inherits CountingRestHandler {
     }
 }
 
+#! Counts the texts made of request arguments; does not log by itself
+class ArgsTextRestHandler inherits RestHandler {
+    public {
+        Counter texts();
+    }
+
+    constructor() : RestHandler() {
+        addClass(new RootRestClass());
+    }
+
+    constructor(Logger logger) : RestHandler(logger) {
+        addClass(new RootRestClass());
+    }
+
+    string getMaskedArgsLogString(*hash<auto> cx, auto args) {
+        texts.inc();
+        return RestHandler::getMaskedArgsLogString(cx, args);
+    }
+}
+
+#! As ArgsTextRestHandler, but logs debug messages by itself
+class OwnDebugRestHandler inherits ArgsTextRestHandler {
+    public {
+        list<string> messages = ();
+    }
+
+    logDebug(string fmt, ...) {
+        push messages, vsprintf(fmt, argv);
+    }
+}
+
+#! Inherits its own logDebug()
+class InheritedDebugRestHandler inherits OwnDebugRestHandler {
+}
+
+#! Logs trace messages by itself
+class OwnTraceRestHandler inherits ArgsTextRestHandler {
+    public {
+        list<string> messages = ();
+    }
+
+    logTrace(string fmt, ...) {
+        push messages, vsprintf(fmt, argv);
+    }
+}
+
+#! Receives the messages of every level through logArgs()
+class OwnLogArgsRestHandler inherits ArgsTextRestHandler {
+    public {
+        list<string> messages = ();
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        push messages, vsprintf(message, args);
+    }
+}
+
+#! Has log methods, but is not a handler
+class LogMixin {
+    public {
+        list<string> messages = ();
+    }
+
+    logDebug(string fmt, ...) {
+        push messages, vsprintf(fmt, argv);
+    }
+}
+
+#! Gets logDebug() from a class that comes before the handler class
+class MixinRestHandler inherits LogMixin, ArgsTextRestHandler {
+}
+
 public class RestHandlerLogMaskingTest inherits QUnit::Test {
     constructor() : Test("RestHandlerLogMaskingTest", "1.0") {
         addTestCase("no masking with levels off", \testLevelsOff());
         addTestCase("masking at DEBUG", \testDebugOn());
         addTestCase("handlers with no logger", \testNoLogger());
+        addTestCase("the text of the arguments is made only when it is logged", \testArgsText());
+        addTestCase("which handlers log by themselves", \testLogsByItself());
         addTestCase("JSON-RPC masking follows the level", \testJsonRpc());
         addTestCase("server masks bodies only if logging", \testServerInfoOff());
         addTestCase("a request and a response dispatched to a subclass", \testSubclassDispatch());
@@ -256,6 +370,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
             \testMultiHopMutatedArgsReMasks());
         addTestCase("multi-hop REST dispatch re-masks when handleRequest tightens query_log_mask (qore#9637)",
             \testMultiHopStrictQueryMaskReMasks());
+        addTestCase("a method that is not implemented", \testUnimplementedMethod());
+        addTestCase("arguments with many parts", \testManyParts());
         set_return_value(main());
     }
 
@@ -308,7 +424,8 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         NoLoggerRestHandler rest();
         rest.addClass(new RootRestClass());
         assertTrue(rest.isLogDebugEnabled());
-        assertTrue(rest.isLogTraceEnabled());
+        # it does not reimplement logTrace(), so nobody gets trace messages
+        assertFalse(rest.isLogTraceEnabled());
         serve(rest, "^root", sub (HTTPClient client) { post(client, "/root/sub"); });
         string log = foldl $1 + "\n" + $2, rest.messages;
         assertRegex("dispatching to subclass", log);
@@ -319,6 +436,99 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         silent.addClass(new RootRestClass());
         serve(silent, "^root", sub (HTTPClient client) { post(client, "/root/sub"); });
         assertEq(0, silent.calls.getCount());
+    }
+
+    testArgsText() {
+        code request = sub (HTTPClient client) { post(client, "/root"); };
+        # nothing logs: no text
+        ArgsTextRestHandler none();
+        serve(none, "^root", request);
+        assertEq(0, none.texts.getCount(), "no logger");
+
+        # a logger that does not log debug messages: no text
+        CapturingAppender appender();
+        Logger info("info", LoggerLevel::getLevel(LoggerLevel::INFO));
+        info.addAppender(appender);
+        ArgsTextRestHandler info_handler(info);
+        serve(info_handler, "^root", request);
+        assertEq(0, info_handler.texts.getCount(), "INFO");
+        assertEq(0, (select appender.messages, $1 =~ /args:/).size());
+
+        # a logger that logs debug messages: one text, as the handler gives it
+        Logger debug("debug", LoggerLevel::getLevel(LoggerLevel::DEBUG));
+        debug.addAppender(appender);
+        ArgsTextRestHandler debug_handler(debug);
+        serve(debug_handler, "^root", request);
+        assertEq(1, debug_handler.texts.getCount(), "DEBUG");
+        list<string> lines = select appender.messages, $1 =~ / args: /;
+        assertEq(1, lines.size());
+        assertRegex("dispatching method \"post\" args: \\{username: \"public-request-user\", pass: \"<masked>\"",
+            lines[0]);
+        checkNoSecrets(lines[0]);
+
+        # a handler that gets a logger later, and loses it again
+        none.setLogger(debug);
+        serve(none, "^root", request);
+        assertEq(1, none.texts.getCount(), "DEBUG set later");
+        none.setLogger();
+        serve(none, "^root", request);
+        assertEq(1, none.texts.getCount(), "logger removed");
+
+        # the error path without a logger: the same response and no text
+        serve(none, "^root", sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json(RequestArgs), "DELETE", "/root", {"Content-Type": "application/json",
+                    "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        });
+        assertEq(1, none.texts.getCount(), "an error with no logger");
+    }
+
+    testLogsByItself() {
+        code request = sub (HTTPClient client) { post(client, "/root"); };
+        ArgsTextRestHandler none();
+        assertEq((False, False, False),
+            (none.isLogErrorEnabled(), none.isLogDebugEnabled(), none.isLogTraceEnabled()));
+
+        # without a logger, a handler that reimplements logDebug() gets the message with the arguments
+        foreach auto h in ((new OwnDebugRestHandler(), new InheritedDebugRestHandler(), new MixinRestHandler())) {
+            assertEq((False, True, False), (h.isLogErrorEnabled(), h.isLogDebugEnabled(), h.isLogTraceEnabled()),
+                h.className());
+            serve(h, "^root", request);
+            assertEq(1, h.texts.getCount(), h.className());
+            list<auto> lines = select h.messages, $1 =~ / args: /;
+            assertEq(1, lines.size(), h.className());
+            assertRegex("username: \"public-request-user\", pass: \"<masked>\"", lines[0]);
+            checkNoSecrets(lines[0]);
+        }
+
+        # a handler that reimplements only logTrace() gets the response body
+        OwnTraceRestHandler trace();
+        assertEq((False, False, True),
+            (trace.isLogErrorEnabled(), trace.isLogDebugEnabled(), trace.isLogTraceEnabled()));
+        serve(trace, "^root", request);
+        list<auto> bodies = select trace.messages, $1 =~ /response body: .*public-response-user/;
+        assertEq(1, bodies.size());
+        checkNoSecrets(bodies[0]);
+
+        # logArgs() receives the messages of every level
+        OwnLogArgsRestHandler all();
+        assertEq((True, True, True), (all.isLogErrorEnabled(), all.isLogDebugEnabled(), all.isLogTraceEnabled()));
+        serve(all, "^root", request);
+        assertEq(1, all.texts.getCount());
+        assertEq(1, (select all.messages, $1 =~ / args: /).size());
+
+        # with a logger, the logger decides, also if the handler reimplements the method
+        OwnDebugRestHandler own();
+        own.setLogger(new Logger("own", LoggerLevel::getLevel(LoggerLevel::INFO)));
+        assertFalse(own.isLogDebugEnabled());
+        serve(own, "^root", request);
+        assertEq(0, own.texts.getCount());
     }
 
     private int jsonRpcCalls(int level) {
@@ -334,6 +544,37 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
     testJsonRpc() {
         assertEq(0, jsonRpcCalls(LoggerLevel::INFO));
         assertGt(0, jsonRpcCalls(LoggerLevel::DEBUG));
+
+        code request = sub (HTTPClient client) {
+            hash<auto> info;
+            auto rv = client.send(make_json({"jsonrpc": "2.0", "method": "system.describe", "id": 1}), "POST",
+                "/JSON", {"Content-Type": "application/json"}, False, \info).body;
+            assertEq(1, parse_json(rv).id);
+        };
+        # nothing logs: no text
+        TextJsonRpcHandler none();
+        assertFalse(none.isLogDebugEnabled());
+        serve(none, "^JSON", request);
+        assertEq(0, none.texts.getCount(), "no logger");
+        # a logger that logs debug messages: one text
+        CapturingAppender appender();
+        Logger debug("debug", LoggerLevel::getLevel(LoggerLevel::DEBUG));
+        debug.addAppender(appender);
+        none.setLogger(debug);
+        serve(none, "^JSON", request);
+        assertEq(1, none.texts.getCount(), "DEBUG");
+        assertEq(1, (select appender.messages, $1 =~ /JSON-RPC REQ: .*system\.describe/).size());
+        # a handler that logs by itself gets the message with no logger
+        OwnDebugJsonRpcHandler own();
+        assertTrue(own.isLogDebugEnabled());
+        serve(own, "^JSON", request);
+        assertEq(1, own.texts.getCount(), "logs by itself");
+        assertEq(1, (select own.messages, $1 =~ /JSON-RPC REQ: .*system\.describe/).size());
+        # with a logger, the logger decides
+        own.setLogger(new Logger("info", LoggerLevel::getLevel(LoggerLevel::INFO)));
+        assertFalse(own.isLogDebugEnabled());
+        serve(own, "^JSON", request);
+        assertEq(1, own.texts.getCount(), "INFO");
     }
 
     testServerInfoOff() {
@@ -644,6 +885,73 @@ public class RestHandlerLogMaskingTest inherits QUnit::Test {
         string strict_log = foldl $1 + "\n" + $2, strict_lines;
         assertRegex("page: \"<masked>\"", strict_log);
         assertNRegex("FakeQueryV9637", strict_log);
+    }
+
+    testUnimplementedMethod() {
+        # the class has no delete method; the arguments are masked and logged only if errors are logged
+        code requests = sub (HTTPClient client) {
+            hash<auto> info;
+            try {
+                client.send(make_json(RequestArgs), "DELETE", "/root", {"Content-Type": "application/json",
+                    "Accept": "application/json"}, False, \info);
+                fail("no error for an unimplemented method");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                assertEq(405, ex.arg.status_code);
+            }
+        };
+        CapturingAppender appender();
+        CountingRestHandler rest = countingHandler(LoggerLevel::ERROR, appender);
+        assertTrue(rest.isLogErrorEnabled());
+        serve(rest, "^root", requests);
+        string log = foldl $1 + "\n" + $2, appender.messages;
+        assertRegex("DISPATCH-ERROR: cannot dispatch to unimplemented method \"del\": class \"root\", args: \\{", log);
+        assertRegex("username: \"public-request-user\", pass: \"<masked>\"", log);
+        checkNoSecrets(log);
+
+        appender = new CapturingAppender();
+        rest = countingHandler(LoggerLevel::FATAL, appender);
+        assertFalse(rest.isLogErrorEnabled());
+        serve(rest, "^root", requests);
+        assertEq(0, rest.calls.getCount(), "maskData() calls with ERROR off");
+        assertEq((), appender.messages);
+        rest.setLogger();
+        assertFalse(rest.isLogErrorEnabled());
+        serve(rest, "^root", requests);
+        assertEq(0, rest.calls.getCount(), "maskData() calls with no logger");
+
+        # a handler that logs errors by itself gets the message, whatever its logger logs
+        ErrorLogRestHandler own(new Logger("own", LoggerLevel::getLevel(LoggerLevel::FATAL)));
+        own.addClass(new RootRestClass());
+        serve(own, "^root", requests);
+        assertEq(1, own.messages.size());
+        assertRegex("DISPATCH-ERROR: .* args: <omitted>: METHOD-DOES-NOT-EXIST$", own.messages[0]);
+        # without a logger, it gets the message with the masked arguments
+        own.setLogger();
+        assertEq((True, False, False), (own.isLogErrorEnabled(), own.isLogDebugEnabled(), own.isLogTraceEnabled()));
+        serve(own, "^root", requests);
+        assertEq(2, own.messages.size());
+        assertRegex("DISPATCH-ERROR: .*username: \"public-request-user\", pass: \"<masked>\"", own.messages[1]);
+        checkNoSecrets(own.messages[1]);
+    }
+
+    testManyParts() {
+        # the log says that parts of the arguments are omitted, and the parts that are given are masked
+        hash<auto> args = RequestArgs + {"list": map $1, xrange(1000)};
+        CapturingAppender appender();
+        CountingRestHandler rest = countingHandler(LoggerLevel::DEBUG, appender);
+        serve(rest, "^root", sub (HTTPClient client) {
+            client.post("/root/sub", make_json(args), {"Content-Type": "application/json",
+                "Accept": "application/json"});
+        });
+        list<string> lines = select appender.messages, $1 =~ / args: /;
+        assertEq(2, lines.size());
+        foreach string line in (lines) {
+            assertRegex("\\(parts of the value are omitted\\)$", line);
+            assertRegex("args: \\{username: \"public-request-user\", pass: \"<masked>\"", line);
+            checkNoSecrets(line);
+            assertTrue(line.size() < 8192, sprintf("size: %d", line.size()));
+        }
     }
 }
 

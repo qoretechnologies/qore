@@ -1,0 +1,399 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# lists and hashes that code of the program changes while they are serialized
+
+%modern
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+
+%exec-class SerializeChangedContainersTest
+
+#! calls the code given for an object when it is serialized
+class Hook inherits Serializable {
+    public {
+        string name;
+        transient *code action;
+    }
+
+    constructor(string name, *code action) {
+        self.name = name;
+        self.action = action;
+    }
+
+    private:internal *hash<auto> serializeMembers(*hash<auto> members) {
+        if (action) {
+            action();
+        }
+        return members;
+    }
+
+    private:internal nothing deserializeMembers(hash<auto> members) {
+        self += members;
+    }
+}
+
+#! holds a container and a weak reference to it
+class HashOwner inherits Serializable {
+    public {
+        hash<auto> data;
+        auto weak;
+    }
+
+    constructor(hash<auto> data) {
+        self.data = data;
+        self.weak := self.data;
+    }
+}
+
+class ListOwner inherits Serializable {
+    public {
+        list<auto> data;
+        auto weak;
+    }
+
+    constructor(list<auto> data) {
+        self.data = data;
+        self.weak := self.data;
+    }
+}
+
+#! returns a hash that a weak reference designates when it is serialized
+class ReturnsHash inherits Serializable {
+    public {
+        transient *code action;
+        transient auto weak;
+        *hash<auto> result;
+    }
+
+    constructor(code action) {
+        self.action = action;
+    }
+
+    private:internal *hash<auto> serializeMembers(*hash<auto> members) {
+        hash<auto> h = {"a": new Hook("a", sub () { action(self); }), "b": {"x": (1, 2)}, "c": "c"};
+        weak := h;
+        return h;
+    }
+
+    private:internal nothing deserializeMembers(hash<auto> members) {
+        result = members;
+    }
+}
+
+#! holds a container that weak references are made to from the values of expressions
+class ValueOwner inherits Serializable {
+    public {
+        auto data;
+        transient auto weak;
+    }
+
+    auto get() {
+        return data;
+    }
+}
+
+#! returns a hash that a weak reference designated before; the action gets a value that is the same hash
+class ReturnsHashAgain inherits Serializable {
+    public {
+        transient *code action;
+        transient auto weak;
+        transient auto kept;
+        *hash<auto> result;
+    }
+
+    constructor(code action) {
+        self.action = action;
+    }
+
+    auto get() {
+        return kept;
+    }
+
+    private:internal *hash<auto> serializeMembers(*hash<auto> members) {
+        hash<auto> h = {"a": new Hook("a", sub () { action(self); }), "b": 2};
+        weak := h;
+        weak = NOTHING;
+        kept = h;
+        return h;
+    }
+
+    private:internal nothing deserializeMembers(hash<auto> members) {
+        result = members;
+    }
+}
+
+auto sub same_value(auto v) {
+    return v;
+}
+
+class StaticOwner inherits Serializable {
+    public {
+        static hash<auto> sdata;
+        static auto sweak;
+        string name = "static";
+    }
+}
+
+public class SerializeChangedContainersTest inherits QUnit::Test {
+    constructor() : Test("SerializeChangedContainersTest", "1.0") {
+        addTestCase("member added to a hash", \addedMember());
+        addTestCase("element added to a list", \addedElement());
+        addTestCase("member removed from a hash", \removedMember());
+        addTestCase("element removed during its own walk", \removedNested());
+        addTestCase("list made shorter", \shorterList());
+        addTestCase("strings beside the code that removes them", \removedStrings());
+        addTestCase("hash returned by serializeMembers()", \returnedHash());
+        addTestCase("weak reference made from a value", \referenceFromValue());
+        addTestCase("static class variables", \staticVars());
+        addTestCase("shared and cyclic containers", \sharedContainers());
+        addTestCase("unchanged containers", \unchanged());
+        set_return_value(main());
+    }
+
+    #! skips a test case that is run only with a library that has assertions or under valgrind
+    private needCheckedLibrary() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING && !ENV.QORE_TEST_VALGRIND) {
+            testSkip("this case is run only with a debug build of the library or under valgrind");
+        }
+    }
+
+    addedMember() {
+        HashOwner o;
+        o = new HashOwner({"a": new Hook("a", sub () { o.weak.added = 1; }), "b": 2});
+        HashOwner r = Serializable::deserialize(Serializable::serialize(o));
+        assertEq(("a", "b"), keys r.data);
+        assertEq(2, r.data.b);
+        # the change was made in the container itself
+        assertEq(("a", "b", "added"), keys o.data);
+        # and shows in the next serialization
+        r = Serializable::deserialize(Serializable::serialize(o));
+        assertEq(("a", "b", "added"), keys r.data);
+    }
+
+    addedElement() {
+        ListOwner o;
+        o = new ListOwner((new Hook("a", sub () { o.weak += "added"; }), "b"));
+        ListOwner r = Serializable::deserialize(Serializable::serialize(o));
+        assertEq(2, r.data.size());
+        assertEq("a", r.data[0].name);
+        assertEq("b", r.data[1]);
+        assertEq(3, o.data.size());
+    }
+
+    removedMember() {
+        needCheckedLibrary();
+        # the member that is serialized, the next one and all of them
+        foreach list<string> names in ((("a",), ("b",), ("a", "b"), ("b", "c", "d"), ("a", "b", "c", "d"))) {
+            HashOwner o;
+            o = new HashOwner({
+                "a": new Hook("a", sub () { map remove o.weak{$1}, names; }),
+                "b": {"x": "member of b"},
+                "c": ("element of c", 1),
+                "d": new Hook("d"),
+            });
+            HashOwner r = Serializable::deserialize(Serializable::serialize(o));
+            string label = sprintf("removed %y", names);
+            assertEq(("a", "b", "c", "d"), keys r.data, label);
+            assertEq("a", r.data.a.name, label);
+            assertEq({"x": "member of b"}, r.data.b, label);
+            assertEq(("element of c", 1), r.data.c, label);
+            assertEq("d", r.data.d.name, label);
+            assertEq(4 - names.size(), o.data.size(), label);
+        }
+    }
+
+    removedNested() {
+        needCheckedLibrary();
+        HashOwner o;
+        # the weakly referenced hash holds the only reference to the container whose element removes it
+        code action = sub () { remove o.weak.inner; };
+        o = new HashOwner({"inner": {"a": new Hook("a", action), "b": "second", "c": (1, 2)}, "last": 1});
+        HashOwner r = Serializable::deserialize(Serializable::serialize(o));
+        assertEq(("inner", "last"), keys r.data);
+        assertEq(("a", "b", "c"), keys r.data.inner);
+        assertEq("a", r.data.inner.a.name);
+        assertEq("second", r.data.inner.b);
+        assertEq((1, 2), r.data.inner.c);
+        assertEq({"last": 1}, o.data);
+
+        o = new HashOwner({"inner": (new Hook("a", action), "second", {"c": 1}), "last": 1});
+        r = Serializable::deserialize(Serializable::serialize(o));
+        assertEq(3, r.data.inner.size());
+        assertEq("a", r.data.inner[0].name);
+        assertEq("second", r.data.inner[1]);
+        assertEq({"c": 1}, r.data.inner[2]);
+        assertEq({"last": 1}, o.data);
+
+        ListOwner l;
+        l = new ListOwner(({"a": new Hook("a", sub () { l.weak[0] = 0; }), "b": "second"}, "last"));
+        ListOwner lr = Serializable::deserialize(Serializable::serialize(l));
+        assertEq("a", lr.data[0].a.name);
+        assertEq("second", lr.data[0].b);
+        assertEq("last", lr.data[1]);
+        assertEq((0, "last"), l.data);
+    }
+
+    shorterList() {
+        needCheckedLibrary();
+        for (int size = 0; size < 4; ++size) {
+            ListOwner o;
+            o = new ListOwner(("first", {"x": 1}, new Hook("a", sub () { splice o.weak, size; }), "last"));
+            # the serialization must end by itself: the process ends if it does not
+            Queue q();
+            background sub () { q.push(Serializable::serialize(o)); }();
+            binary b;
+            try {
+                b = q.get(30s);
+            } catch (hash<ExceptionInfo> ex) {
+                stderr.printf("the serialization of a list that was made shorter does not end: %s\n", ex.err);
+                exit(1);
+            }
+            ListOwner r = Serializable::deserialize(b);
+            assertEq(4, r.data.size());
+            assertEq("first", r.data[0]);
+            assertEq({"x": 1}, r.data[1]);
+            assertEq("a", r.data[2].name);
+            assertEq("last", r.data[3]);
+            assertEq(size, o.data.size());
+        }
+    }
+
+    removedStrings() {
+        needCheckedLibrary();
+        # values that only the container holds: strings made at run time, longer than one that is stored inline
+        code value = string sub (int i) { return sprintf("a string made at run time, number %d", i); };
+        list<string> expected = (value(0), value(1), value(2));
+        ListOwner l;
+        l = new ListOwner((value(0), new Hook("a", sub () { splice l.weak, 0; }), value(1), value(2)));
+        ListOwner lr = Serializable::deserialize(Serializable::serialize(l));
+        assertEq(4, lr.data.size());
+        assertEq(expected, (lr.data[0], lr.data[2], lr.data[3]));
+        assertEq((), l.data);
+
+        HashOwner h;
+        h = new HashOwner({"a": value(0), "hook": new Hook("a", sub () { map remove h.weak{$1}, ("a", "b", "c"); }),
+            "b": value(1), "c": value(2), "last": 1});
+        HashOwner hr = Serializable::deserialize(Serializable::serialize(h));
+        assertEq(("a", "hook", "b", "c", "last"), keys hr.data);
+        assertEq(expected, (hr.data.a, hr.data.b, hr.data.c));
+        assertEq(("hook", "last"), keys h.data);
+    }
+
+    returnedHash() {
+        needCheckedLibrary();
+        # one that is only added to, and one with members removed
+        ReturnsHash o(sub (ReturnsHash self0) { self0.weak.added = 1; });
+        ReturnsHash r = Serializable::deserialize(Serializable::serialize(o));
+        assertEq(("a", "b", "c"), keys r.result);
+
+        o = new ReturnsHash(sub (ReturnsHash self0) { remove self0.weak.a; remove self0.weak.b; });
+        r = Serializable::deserialize(Serializable::serialize(o));
+        assertEq(("a", "b", "c"), keys r.result);
+        assertEq("a", r.result.a.name);
+        assertEq({"x": (1, 2)}, r.result.b);
+        assertEq("c", r.result.c);
+    }
+
+    referenceFromValue() {
+        needCheckedLibrary();
+        code add = sub (auto o, string way, bool is_list) {
+            switch (way) {
+                case "variable": o.weak := o.data; break;
+                case "method result": o.weak := o.get(); break;
+                case "function argument": o.weak := same_value(o.get()); break;
+                case "list element": o.weak := (o.get(), 1)[0]; break;
+            }
+            if (is_list) {
+                o.weak += "added";
+            } else {
+                o.weak.added = 1;
+            }
+        };
+        foreach string way in (("variable", "method result", "function argument", "list element")) {
+            # with and without a weak reference to the container made and released before.  Without one, a weak reference
+            # made from a value that is not a variable designates a temporary copy, which cannot be changed later
+            foreach bool before in (way == "variable" ? (False, True) : (True,)) {
+                string label = sprintf("%s, designated before: %y", way, before);
+                ValueOwner o();
+                o.data = {"a": new Hook("a", sub () { add(o, way, False); }), "b": 2};
+                if (before) {
+                    o.weak := o.data;
+                    o.weak = NOTHING;
+                }
+                ValueOwner r = Serializable::deserialize(Serializable::serialize(o));
+                assertEq(("a", "b"), keys r.data, label);
+                assertEq(2, r.data.b, label);
+
+                o = new ValueOwner();
+                o.data = (new Hook("a", sub () { add(o, way, True); }), "b");
+                if (before) {
+                    o.weak := o.data;
+                    o.weak = NOTHING;
+                }
+                r = Serializable::deserialize(Serializable::serialize(o));
+                assertEq(2, r.data.size(), label);
+                assertEq("b", r.data[1], label);
+            }
+
+            # the hash returned by serializeMembers()
+            if (way != "variable") {
+                ReturnsHashAgain o(sub (ReturnsHashAgain o0) { add(o0, way, False); });
+                ReturnsHashAgain r = Serializable::deserialize(Serializable::serialize(o));
+                assertEq(("a", "b"), keys r.result, way);
+            }
+        }
+    }
+
+    staticVars() {
+        needCheckedLibrary();
+        # the object that is serialized is removed from its container by code that is run for a static variable
+        HashOwner o;
+        o = new HashOwner({"obj": new StaticOwner(), "last": 1});
+        StaticOwner::sweak = new Hook("s", sub () { remove o.weak.obj; });
+        StaticOwner::sdata = {"hook": StaticOwner::sweak};
+        hash<SerializationInfo> info = Serializable::serializeToData(o, QSF_INCLUDE_STATIC_CLASS_VARS);
+        assertEq({"last": 1}, o.data);
+        list<string> names = map $1._class_data.firstValue().name, info._index.iterator(),
+            $1 instanceof hash<ObjectSerializationInfo> && $1._class_data.firstValue().hasKey("name");
+        assertEq(("s", "static"), sort(names));
+        delete StaticOwner::sweak;
+        StaticOwner::sdata = {};
+    }
+
+    sharedContainers() {
+        # a container that is referenced more than once has one entry in the index, also when it is copied for the walk
+        HashOwner o({"x": 1, "text": "x"});
+        hash<SerializationInfo> info = Serializable::serializeToData(o);
+        assertEq(2, info._index.size());
+        HashOwner r = Serializable::deserialize(info);
+        r.weak.y = 2;
+        assertEq(2, r.data.y);
+        # with a weak reference to itself inside
+        o.weak.self_ref := o.weak;
+        info = Serializable::serializeToData(o);
+        assertEq(2, info._index.size());
+        r = Serializable::deserialize(info);
+        assertEq(("x", "text", "self_ref"), keys r.data);
+
+        ListOwner l((1, "x"));
+        info = Serializable::serializeToData(l);
+        assertEq(2, info._index.size());
+        ListOwner lr = Serializable::deserialize(info);
+        lr.weak += 3;
+        assertEq((1, "x", 3), lr.data);
+    }
+
+    unchanged() {
+        hash<auto> data = {"z": 1, "a": ("x", {"n": NOTHING}), "m": {"list": (1, 2, 3)}, "e": {}, "l": ()};
+        HashOwner o(data);
+        binary first = Serializable::serialize(o);
+        assertEq(first, Serializable::serialize(o));
+        HashOwner r = Serializable::deserialize(first);
+        assertEq(data, r.data);
+        assertEq(keys data, keys r.data);
+    }
+}

@@ -1,0 +1,229 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.; MIT license (see COPYING.MIT).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires FileLocationHandler
+%requires Swagger
+%requires OpenApi3
+%requires AsyncApi
+%requires RestSchemaActions
+%requires RestSchemaValidator
+%requires yaml
+%requires json
+%exec-class SchemaDocumentLimitsTest
+
+#! API documents in YAML are read with the limits for aliases that yaml_peer_parse_options() returns
+class SchemaDocumentLimitsTest inherits QUnit::Test {
+    public {
+        #! The start of an otherwise empty document of each kind, and the line that adds a schema to it
+        const Documents = {
+            "swagger": ("swagger: '2.0'\ninfo: {title: t, version: '1'}\npaths: {}\n", "definitions: {T: %s}\n"),
+            "openapi": ("openapi: 3.0.0\ninfo: {title: t, version: '1'}\npaths: {}\n",
+                "components: {schemas: {T: %s}}\n"),
+            "asyncapi": ("asyncapi: 3.0.0\ninfo: {title: t, version: '1'}\n", "components: {schemas: {T: %s}}\n"),
+        };
+    }
+
+    private {
+        TmpDir dir("SchemaDocumentLimitsTest");
+    }
+
+    constructor() : Test("Schema document limits", "1.0", \ARGV) {
+        addTestCase("every reader of a schema document has the limits", \readerTest());
+        addTestCase("a document that a reference names has the limits", \referenceTest());
+        addTestCase("the limit grows with the document", \sizeTest());
+        addTestCase("a document whose paths share their responses is accepted", \sharedResponsesTest());
+        addTestCase("a document in JSON is read as before", \jsonTest());
+        set_return_value(main());
+    }
+
+    #! Returns a document whose schema T has \a levels levels of \a width aliases each
+    static string getDocument(string kind, int levels, string place = "properties", int width = 4) {
+        string rv = Documents{kind}[0] + "x-a0: &a0 {type: string}\n";
+        for (int i = 1; i <= levels; ++i) {
+            string r = foldl $1 + ", " + $2, (map sprintf("%s*a%d", place == "allOf" ? "" : sprintf("k%d: ", $1),
+                i - 1), xrange(width));
+            rv += sprintf("x-a%d: &a%d ", i, i) + (place == "allOf"
+                ? sprintf("{type: object, allOf: [%s]}\n", r)
+                : sprintf("{type: object, properties: {%s}}\n", r));
+        }
+        return rv + sprintf(Documents{kind}[1], sprintf("*a%d", levels));
+    }
+
+    #! Returns a document as it is written by hand: each path has a response of its own and ten that all paths share
+    static string getSharedResponses(string kind, int paths) {
+        string rv = Documents{kind}[0].substr(0, -10) + "x-errors: &errors\n";
+        foreach int code in ((400, 401, 403, 404, 409, 422, 429, 500, 502, 503)) {
+            string schema = "{type: object, properties: {code: {type: integer}, message: {type: string}, details: "
+                "{type: array, items: {type: object, properties: {f: {type: string}, r: {type: string}}}}}}";
+            rv += sprintf("  '%d': {description: e%d, ", code, code) + (kind == "swagger"
+                ? sprintf("schema: %s}\n", schema)
+                : sprintf("content: {application/json: {schema: %s}}}\n", schema));
+        }
+        rv += "paths:\n";
+        for (int i = 0; i < paths; ++i) {
+            rv += sprintf("  /things%d:\n    get:\n      responses:\n        <<: *errors\n"
+                "        '200': {description: ok}\n", i);
+        }
+        return rv;
+    }
+
+    #! Returns the error of the code, or "loaded"
+    static string getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "loaded";
+    }
+
+    private string writeDocument(string name, string text) {
+        string path = dir.path + "/" + name;
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(text);
+        return path;
+    }
+
+    readerTest() {
+        hash<string, hash<string, code>> readers = {
+            "swagger": {
+                "SwaggerLoader::fromString()": sub (string text, string path) { SwaggerLoader::fromString(text); },
+                "SwaggerLoader::fromFile()": sub (string text, string path) { SwaggerLoader::fromFile(path); },
+                "SwaggerLoader::fromUrl()": sub (string text, string path) {
+                    SwaggerLoader::fromUrl("file://" + path);
+                },
+                "RestSchemaLoader::fromString()": sub (string text, string path) {
+                    RestSchemaLoader::fromString(text);
+                },
+                "RestSchemaLoader::fromFile()": sub (string text, string path) { RestSchemaLoader::fromFile(path); },
+                "RestSchemaLoader::fromUrl()": sub (string text, string path) {
+                    RestSchemaLoader::fromUrl("file://" + path);
+                },
+                # fromString() and the others give the text to the loader of the schema's type, which reads it again
+                "RestSchemaLoader::parseSchemaSource()": sub (string text, string path) {
+                    RestSchemaLoader::parseSchemaSource(text, "yaml");
+                },
+                "RestSchemaImporter::parseYamlDocument()": sub (string text, string path) {
+                    RestSchemaImporter::parseYamlDocument(text);
+                },
+            },
+            "openapi": {
+                "OpenApi3Loader::fromString()": sub (string text, string path) { OpenApi3Loader::fromString(text); },
+                "OpenApi3Loader::fromFile()": sub (string text, string path) { OpenApi3Loader::fromFile(path); },
+                "OpenApi3Loader::fromUrl()": sub (string text, string path) {
+                    OpenApi3Loader::fromUrl("file://" + path);
+                },
+                "RestSchemaLoader::fromString()": sub (string text, string path) {
+                    RestSchemaLoader::fromString(text);
+                },
+                "RestSchemaLoader::fromFile()": sub (string text, string path) { RestSchemaLoader::fromFile(path); },
+            },
+            "asyncapi": {
+                "AsyncApi3Loader::fromString()": sub (string text, string path) {
+                    AsyncApi3Loader::fromString(text);
+                },
+                "AsyncApi3Loader::fromFile()": sub (string text, string path) { AsyncApi3Loader::fromFile(path); },
+                "AsyncApi3Loader::fromUrl()": sub (string text, string path) {
+                    AsyncApi3Loader::fromUrl("file://" + path);
+                },
+            },
+        };
+        foreach string kind in (keys readers) {
+            foreach string place in (("properties", "allOf")) {
+                # with "properties" more values than yaml_peer_parse_options() alone allows for a text of this size
+                string small = SchemaDocumentLimitsTest::getDocument(kind, place == "allOf" ? 3 : 6, place);
+                assertEq(place == "allOf" ? "loaded" : "YAML-LIMIT-ERROR", SchemaDocumentLimitsTest::getError(sub () {
+                    auto x = parse_yaml(small, yaml_peer_parse_options(small.size()));
+                    remove x;
+                }), kind);
+                # about 230,000 or 410,000 values
+                string large = place == "allOf"
+                    ? SchemaDocumentLimitsTest::getDocument(kind, 6, place, 6)
+                    : SchemaDocumentLimitsTest::getDocument(kind, 7, place);
+                # the default limits of parse_yaml() accept it
+                assertEq("loaded", SchemaDocumentLimitsTest::getError(sub () { auto x = parse_yaml(large); remove x; }),
+                    kind);
+                string small_path = writeDocument(kind + "-small.yaml", small);
+                string large_path = writeDocument(kind + "-large.yaml", large);
+                foreach hash<auto> i in (readers{kind}.pairIterator()) {
+                    assertEq("loaded", SchemaDocumentLimitsTest::getError(sub () { i.value(small, small_path); }),
+                        i.key + ", accepted: " + kind + " " + place);
+                    assertEq("YAML-LIMIT-ERROR",
+                        SchemaDocumentLimitsTest::getError(sub () { i.value(large, large_path); }),
+                        i.key + ", refused: " + kind + " " + place);
+                }
+            }
+        }
+    }
+
+    referenceTest() {
+        foreach string kind in (("swagger", "openapi")) {
+            foreach hash<auto> i in ({"small": 3, "large": 7}.pairIterator()) {
+                writeDocument(kind + "-" + i.key + "-ref.yaml", SchemaDocumentLimitsTest::getDocument(kind, i.value));
+                string text = Documents{kind}[0] + sprintf(Documents{kind}[1], sprintf(
+                    "{$ref: '%s-%s-ref.yaml#/x-a%d'}", kind, i.key, i.value));
+                code load = sub () {
+                    if (kind == "swagger") {
+                        SwaggerLoader::fromString(text, NOTHING, {"def_path": dir.path});
+                    } else {
+                        OpenApi3Loader::fromString(text, NOTHING, {"def_path": dir.path});
+                    }
+                };
+                assertEq(i.key == "small" ? "loaded" : "YAML-LIMIT-ERROR", SchemaDocumentLimitsTest::getError(load),
+                    kind + " " + i.key);
+            }
+        }
+    }
+
+    sizeTest() {
+        # a document may use two alias values for each of its bytes, and 100,000 in any case
+        string large = SchemaDocumentLimitsTest::getDocument("openapi", 7);
+        string long = large + "x-text: " + strmul("x", 200000) + "\n";
+        assertEq("YAML-LIMIT-ERROR", SchemaDocumentLimitsTest::getError(sub () { OpenApi3Loader::fromString(large); }));
+        assertEq("loaded", SchemaDocumentLimitsTest::getError(sub () { OpenApi3Loader::fromString(long); }));
+    }
+
+    sharedResponsesTest() {
+        foreach string kind in (("swagger", "openapi")) {
+            foreach int paths in ((25, 100, 400)) {
+                string text = SchemaDocumentLimitsTest::getSharedResponses(kind, paths);
+                *AbstractRestSchemaValidator schema;
+                string err = SchemaDocumentLimitsTest::getError(sub () {
+                    schema = kind == "swagger" ? SwaggerLoader::fromString(text) : OpenApi3Loader::fromString(text);
+                });
+                assertEq(paths == 400 ? "YAML-LIMIT-ERROR" : "loaded", err, sprintf("%s, %d paths", kind, paths));
+                if (schema) {
+                    assertEq(paths, schema.getPathOperationHash().size(), sprintf("%s, %d paths: all are there",
+                        kind, paths));
+                }
+            }
+        }
+        # an explicit check of the limits, which grow with the text up to those of parse_yaml()
+        assertEq(100000, RestSchemaLoader::getYamlDocumentLimits("a").max_alias_nodes);
+        assertEq(200000, RestSchemaLoader::getYamlDocumentLimits(strmul("a", 100000)).max_alias_nodes);
+        assertEq(DefaultMaxAliasNodes, RestSchemaLoader::getYamlDocumentLimits(strmul("a", 1000000)).max_alias_nodes);
+        assertEq(yaml_peer_parse_options(1) - "max_alias_nodes", RestSchemaLoader::getYamlDocumentLimits("a")
+            - "max_alias_nodes", "the other limits");
+    }
+
+    jsonTest() {
+        foreach string kind in (("swagger", "openapi")) {
+            hash<auto> doc = parse_yaml(SchemaDocumentLimitsTest::getDocument(kind, 6));
+            string text = make_json(doc);
+            assertEq("loaded", SchemaDocumentLimitsTest::getError(sub () {
+                if (kind == "swagger") {
+                    SwaggerLoader::fromString(text);
+                } else {
+                    OpenApi3Loader::fromString(text);
+                }
+            }), kind);
+        }
+    }
+}

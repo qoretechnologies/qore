@@ -40,26 +40,6 @@
 // forward references
 class qore_rsection_priv;
 
-//! Returns true if the TID belonged to a thread that does not exist in this child process created with fork()
-/** TID 0 is never reported: it is the signal thread's, which a child started again gets as well, and that of every
-    thread whose thread data has been destroyed.  A lock that such a thread held in the parent stays held in the copy of its object, and is never released; the TID
-    is never given to another thread of the process, so a holder recorded with it is always that thread.  Called only
-    where a lock is found held (a conflict or a wait), never on the path of an uncontended lock.  See
-    design/fork-handlers.md, "What the child repairs".
-*/
-DLLLOCAL bool qore_tid_vanished_intern(int tid) noexcept;
-
-//! true once the child handler of fork() has recorded a TID of a thread that does not exist in this process
-/** Written only by the child handler, while no other thread runs, so that qore_tid_vanished() costs one load of it in a
-    process that has none
-*/
-DLLLOCAL extern bool qore_tids_vanished;
-
-//! see qore_tid_vanished_intern()
-inline bool qore_tid_vanished(int tid) noexcept {
-    return qore_tids_vanished && qore_tid_vanished_intern(tid);
-}
-
 //! The fork() generation of this process: the number of fork() calls in its ancestry that left threads behind
 /** Incremented by the child handler of fork() (QoreThreadList::forkChild()) when the parent had a thread other than
     the forking thread, while no other thread runs; read without a lock.  The locks whose counts can include threads
@@ -165,11 +145,10 @@ public:
     DLLLOCAL virtual ~qore_rsection_priv() {
         assert(rs_tid == -1);
         // a condition destroyed with the waiters of threads that do not exist in this child of fork() waits for them
-        // for ever (glibc).  A deletion takes the write lock, whose wait drops them (repairVanishedReadersIntern()),
-        // but only while a holder is counted: a waiter woken by the last holder's release just before fork() is
-        // still counted in rsection_waiting, and in the condition's own count until it has run, with no holder left;
-        // one load of a global in a process that has never forked.  No other thread uses the lock now, so l is not
-        // taken
+        // for ever (glibc).  A deletion takes the write lock, which drops them (checkForkIntern()), but an object can
+        // be destroyed without it: a waiter woken by the last holder's release just before fork() is still counted in
+        // rsection_waiting, and in the condition's own count until it has run, with no holder left; one load of a
+        // global in a process that has never forked.  No other thread uses the lock now, so l is not taken
         if (qore_fork_vanished_generation) {
             checkForkIntern();
         }
@@ -323,8 +302,7 @@ public:
         if (holder != -1 && qore_tid_vanished(holder)) {
             return true;
         }
-        holder = write_tid.load(std::memory_order_relaxed);
-        return holder != -1 && qore_tid_vanished(holder);
+        return writeLockedByVanishedThread();
     }
 
 protected:
@@ -373,13 +351,6 @@ protected:
         rsection_cond.broadcast();
     }
 
-    //! Makes the counts current if a thread of this process has not counted itself in the lock since fork()
-    DLLLOCAL void checkForkIntern() {
-        if (forkStale()) {
-            repairForkIntern();
-        }
-    }
-
     //! Drops the shared holds, waiters and notifications of the threads that do not exist in this child of fork()
     /** Called with l held when forkStale() is true: every thread of this process that counted itself in the lock made
         the stamp current first, so everything counted was counted by a thread that does not exist (the forking thread
@@ -389,18 +360,7 @@ protected:
         broadcast to, and their notifications, on their own stacks, are dropped without being touched.  Out of line, as
         it is only reached in a child of fork(); see design/fork-handlers.md, "Counts of vanished threads".
     */
-    DLLLOCAL void repairForkIntern() noexcept;
-
-    //! Releases the read locks of shared holders that do not exist in this child of fork() before a writer waits
-    /** @return true if anything was repaired, so that the writer tries to take the lock again
-    */
-    DLLLOCAL virtual bool repairVanishedReadersIntern() noexcept override {
-        if (!forkStale()) {
-            return false;
-        }
-        repairForkIntern();
-        return true;
-    }
+    DLLLOCAL virtual void repairForkIntern() noexcept override;
 
     // list of ObjectRSetHelper objects for notifications for rsection management
     n_list_t list;
@@ -541,8 +501,7 @@ public:
         write lock is held, when a read lock would wait anyway.
     */
     DLLLOCAL bool writeLockedByVanishedThread() const {
-        int holder = priv->write_tid.load(std::memory_order_relaxed);
-        return holder != -1 && qore_tid_vanished(holder);
+        return priv->writeLockedByVanishedThread();
     }
 
     //! see qore_rsection_priv::heldByVanishedThread()

@@ -53,6 +53,7 @@
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreRegex.h"
 #include "qore/intern/qore_aot_deps.h"
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/QoreProgramObjectLockOps.h"
 
@@ -1799,6 +1800,9 @@ namespace {
 */
 QoreNeverDestroyed<std::mutex> ns_location_lock_storage;
 std::mutex& ns_location_lock = ns_location_lock_storage.value;
+// a child process created with fork() can take the lock (see QoreForkHandlers.h)
+QoreNeverDestroyed<QoreForkStdMutex> ns_location_fork_handler(ns_location_lock, QFLR_NAMESPACE_LOCATION,
+    "namespace_locations");
 }
 
 //! Returns the error of a copy of a namespace at \a loc whose namespace has the location \a cur (qore#8665)
@@ -5156,6 +5160,13 @@ int qore_root_ns_private::parseInitDeclarationTypes() {
     if (qore_ns_private::parseInitGlobalVars() && !err) {
         err = -1;
     }
+    // code also reads the types of the variables of refused declarations, which are in no namespace
+    for (GVEntry& i : pend_gvlist) {
+        NamespaceParseContextHelper nspch(i.ns);
+        if (i.var->parseInit() && !err) {
+            err = -1;
+        }
+    }
     return err;
 }
 
@@ -5229,9 +5240,28 @@ bool qore_root_ns_private::parseResolveGlobalVarsAndClassHierarchiesIntern() {
         if (v->isUserPublic()) {
             tns->markMayHaveUserExports();
         }
+        // track the new variable name for rollback support
+        tns->pending_var_names.push_back(v->getName());
         varmap.update(v->getName(), tns, v);
     }
-    pend_gvlist.clear();
+
+    // the code of a refused declaration refers to its variable, and the parse of the code goes on after the error: the
+    // refused declarations stay in the list with their variables until the rollback has ended the parse
+    // (moved to the front in place: nothing is allocated, so that each entry always has one owner)
+    size_t refused = 0;
+    for (GVEntry& i : pend_gvlist) {
+        if (!i.var) {
+            i.clear();
+            continue;
+        }
+        GVEntry& target = pend_gvlist[refused++];
+        std::swap(target.name, i.name);
+        std::swap(target.var, i.var);
+        std::swap(target.ns, i.ns);
+    }
+    while (pend_gvlist.size() > refused) {
+        pend_gvlist.pop_back();
+    }
 
     if (ok) {
         parseResolveHierarchy();
@@ -5332,12 +5362,16 @@ Var* qore_root_ns_private::parseCheckImplicitGlobalVarIntern(const QoreProgramLo
 
         assert(!tns->var_list.parseFindVar(vname.getIdentifier()));
         rv = tns->var_list.parseCreatePendingVar(loc, vname.getIdentifier(), typeInfo);
+        // track the new variable name for rollback support; also with an error above, as the variable is made then too,
+        // but not in a closure that is committed already and initialized after its commit has cleared the names
+        if (qore_program_private::get(*getProgram())->initializesPendingCode()) {
+            tns->pending_var_names.push_back(rv->getName());
+        }
         varmap.update(rv->getName(), this, rv);
         // an expression adds no code to its Program: an implicit global variable in it is a parse error, and the
         // variable is removed when the expression's parse is rolled back (issue #6524)
         if (qore_program_private::get(*getProgram())->expression_mode) {
             parse_error(*loc, "global variable '%s' cannot be declared in the code of an expression", vname.ostr);
-            tns->pending_var_names.push_back(rv->getName());
         }
     } else
         rv->checkAssignType(loc, typeInfo);
@@ -5907,7 +5941,7 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
         pending_func_names.clear();
 
         // roll back pending class members/methods
-        classList.parseRollback();
+        classList.parseRollback(xsink);
 
         // remove only classes added in this pending transaction
         for (const auto& name : pending_class_names) {

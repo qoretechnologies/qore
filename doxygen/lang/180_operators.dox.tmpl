@@ -1022,6 +1022,7 @@ hash h = map {$1 : $1 * 2}, (1, 2, 3), $1 > 1;
     @par Synopsis
     Folds an operation on a list from left to right and returns the result. The result of each individual operation is used as the first argument in the foldl expression for the next element in the list. The first operation of the fold is made by executing the fold expression on the first and second elements of the list, from this point onwards, the result of each successive operation is used as the first argument for the next operation, the second argument being the next element in the list.\n<br>
     If the second argument (\a iterator_expression) is an object inheriting the @ref Qore::AbstractIterator "AbstractIterator" class, the <b><tt>foldl</tt></b> operator iterates the object by calling @ref Qore::AbstractIterator::next() "AbstractIterator::next()", and the implicit arguments <tt>$1</tt> and <tt>$2</tt> in \a expression are the container values returned by @ref Qore::AbstractBidirectionalIterator::getValue() "AbstractBidirectionalIterator::getValue()".\n<br>
+    If there is only one element, then the element is returned as it is, without a conversion, and the <b><tt>foldl</tt></b> expression is not executed; if there is no element, then no value is returned. Convert the result if a certain type is needed: <tt>float(foldl $1 + $2, l) / 2</tt> is a @ref float_type "float" for any list of numbers.\n<br>
     If the \a iterator_expression does not evaluate to a list or an object inheriting @ref Qore::AbstractIterator "AbstractIterator", then the evaluated argument is returned immediately with no processing by the <b><tt>foldl</tt></b> expression.\n<br>
     If possible, \a iterator_expression is evaluated using @ref op_functional "lazy functional evaluation".
 
@@ -1056,6 +1057,7 @@ string str = foldl $1 + ", " + $2, list;
     @par Synopsis
     Folds an operation on a list from right to left and returns the result. The result of each individual operation is used as the first argument in the foldr expression for the next element in the list in reverse order. The first operation of the right fold is made by executing the fold expression on the last and penultimate elements of the list, from this point onwards, the result of each successive operation is used as the first argument for the next operation, the second argument being the next element in the list in reverse order.\n<br>
     If the second argument (\a iterator_expression) is an object inheriting the @ref Qore::AbstractBidirectionalIterator "AbstractBidirectionalIterator" class, the <b><tt>foldr</tt></b> operator iterates the object by calling @ref Qore::AbstractBidirectionalIterator::prev() "AbstractBidirectionalIterator::prev()", and the implicit arguments <tt>$1</tt> and <tt>$2</tt> in \a expression are the container values returned by @ref Qore::AbstractBidirectionalIterator::getValue() "AbstractBidirectionalIterator::getValue()".\n<br>
+    If there is only one element, then the element is returned as it is, without a conversion, and the <b><tt>foldr</tt></b> expression is not executed; if there is no element, then no value is returned. Convert the result if a certain type is needed: <tt>float(foldr $1 + $2, l) / 2</tt> is a @ref float_type "float" for any list of numbers.\n<br>
     If the \a iterator_expression does not evaluate to a list or an object inheriting @ref Qore::AbstractBidirectionalIterator "AbstractBidirectionalIterator", then the evaluated argument is returned immediately with no processing by the <b><tt>foldr</tt></b> expression.\n<br>
     If possible, \a iterator_expression is evaluated using @ref op_functional "lazy functional evaluation".
 
@@ -1341,6 +1343,11 @@ list<string> body = takeuntil $1 == "<<END>>", source.splitLines();
     stage and using it as the source for another streaming or functional
     operator. IR, JIT, and AOT execution fuse such chains into a single iterator
     loop where possible.
+
+    When the source element type is @ref auto_type "auto", a materialized list
+    takes its element type from the values the stage emits. For example, taking
+    two integers from a @ref map "map" expression gives <tt>list<int></tt> even if
+    the expression has no declared type. An empty result keeps <tt>list<auto></tt>.
 
     @par Prefix processing without intermediate lists
     @code{.py}

@@ -1,0 +1,467 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-loopback: localhost - cross-host redirect cookie tests bind both 127.0.0.1 and ::1 on the same port
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    RFC 6265 section 5.3 cookie domain validation tests: mismatched domains,
+    public suffixes without a dot, IPv4 and IPv6 literals, leading dots,
+    case folding, host-only cookies, and cross-host redirects across sync,
+    streaming, and async HttpClientConnectionManager APIs.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires AsyncSocketIo
+
+%exec-class CookieDomainValidationTest
+
+class RedirectCookieHandler inherits AbstractHttpRequestHandler {
+    public {
+        int port;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path;
+        if (path == "redir-ip-to-localhost") {
+            return makeResponse({
+                "Location": sprintf("http://localhost:%d/landing", port),
+                "Set-Cookie": (
+                    "forged_local=bad; Domain=localhost; Path=/",
+                    "ip_suffix=bad; Domain=0.0.1; Path=/",
+                    "ip_dot_suffix=bad; Domain=.0.0.1; Path=/",
+                    "other_ip=bad; Domain=127.0.0.2; Path=/",
+                    "tld_only=bad; Domain=com; Path=/",
+                    "other_domain=bad; Domain=victim.example; Path=/",
+                    "host_ip=ok_ip; Path=/",
+                ),
+            }, 302, "redirecting");
+        }
+        if (path == "landing") {
+            string seen = hdr.cookie ?? hdr.Cookie ?? "(none)";
+            return makeResponse({
+                "Content-Type": "text/plain",
+                "Set-Cookie": (
+                    "forged_ip=bad; Domain=127.0.0.1; Path=/",
+                    "other_dotless=bad; Domain=intranet; Path=/",
+                    "tld_only_local=bad; Domain=com; Path=/",
+                    "self_local=ok_self; Domain=localhost; Path=/",
+                    "self_local_dot=ok_self2; Domain=.localhost; Path=/",
+                    "host_local=ok_local; Path=/",
+                ),
+            }, 200, "landing:" + seen);
+        }
+        if (path == "echo") {
+            string seen = hdr.cookie ?? hdr.Cookie ?? "(none)";
+            return makeResponse({"Content-Type": "text/plain"}, 200, "echo:" + seen);
+        }
+        return makeResponse(404, "not found");
+    }
+}
+
+public class CookieDomainValidationTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RedirectCookieHandler handler();
+        int port;
+        bool has_ipv6_loopback = False;
+        Logger logger;
+    }
+
+    constructor() : Test("CookieDomainValidationTest", "1.0", \ARGV) {
+        addTestCase("parse_cookie rejects domains not covering answering host", \testDomainMismatch());
+        addTestCase("parse_cookie refuses dotless public suffixes and malformed domains", \testDotlessAndMalformed());
+        addTestCase("parse_cookie and domain_matches handle leading dots and case folding", \testLeadingDotAndCase());
+        addTestCase("IPv4 and IPv6 literal domain matching and validation", \testIpAddresses());
+        addTestCase("host-only cookies do not leak to subdomains", \testHostOnly());
+        addTestCase("unmatched Set-Cookie cannot overwrite or expire victim cookies", \testNoOverwriteOrExpire());
+        addTestCase("multiple Domain attributes and empty Domain values", \testMultipleAndEmptyDomain());
+        addTestCase("cross-host redirects enforce answering host across sync, stream, and async", \testRedirectIntegration());
+
+        logger = new Logger("cookie-domain-test", LoggerLevel::getLevelFatal());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("cookie-redir", handler);
+
+        # Bind 127.0.0.1:0 first, then try binding the same port on ::1 so localhost resolves cleanly
+        hash<auto> l4 = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        port = l4.port;
+        handler.port = port;
+        try {
+            server.addListener(<HttpListenerOptionInfo>{"node": "::1", "service": port});
+            has_ipv6_loopback = True;
+        } catch () {
+            # IPv6 loopback may be unavailable or port busy on ::1; try a few ephemeral ports
+            for (int attempt = 0; attempt < 10 && !has_ipv6_loopback; ++attempt) {
+                server.stop();
+                server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+                server.setDefaultHandler("cookie-redir", handler);
+                l4 = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+                port = l4.port;
+                handler.port = port;
+                try {
+                    server.addListener(<HttpListenerOptionInfo>{"node": "::1", "service": port});
+                    has_ipv6_loopback = True;
+                } catch () {
+                }
+            }
+        }
+
+        set_return_value(main());
+
+        server.stop();
+        AsyncSocketIo::getGlobalAsyncIoController().stopClear();
+    }
+
+    testDomainMismatch() {
+        # Completely unrelated domain
+        assertNothing(HttpUtil::parse_cookie("s=1; Domain=victim.com; Path=/", "evil.com", "/"),
+            "unrelated Domain must be ignored");
+        assertNothing(HttpUtil::parse_cookie("s=1; Domain=.victim.com; Path=/", "evil.com", "/"),
+            "unrelated Domain with leading dot must be ignored");
+
+        # Sibling subdomain
+        assertNothing(HttpUtil::parse_cookie("s=1; Domain=b.example.com; Path=/", "a.example.com", "/"),
+            "sibling subdomain must be ignored");
+
+        # More specific subdomain than answering host
+        assertNothing(HttpUtil::parse_cookie("s=1; Domain=sub.example.com; Path=/", "example.com", "/"),
+            "more specific subdomain must be ignored");
+        assertNothing(HttpUtil::parse_cookie("s=1; Domain=deep.sub.example.com; Path=/", "sub.example.com", "/"),
+            "deeper subdomain must be ignored");
+
+        # Suffix without dot boundary
+        assertNothing(HttpUtil::parse_cookie("s=1; Domain=example.com; Path=/", "notexample.com", "/"),
+            "non-dot suffix must be ignored");
+        assertNothing(HttpUtil::parse_cookie("s=1; Domain=ple.com; Path=/", "example.com", "/"),
+            "partial label suffix must be ignored");
+
+        # Valid parent domain from subdomain
+        *hash<HttpUtil::CookieInfo> ok = HttpUtil::parse_cookie("s=1; Domain=example.com; Path=/",
+            "api.sub.example.com", "/");
+        assertTrue(exists ok, "parent domain covering answering subdomain must be accepted");
+        assertEq("example.com", ok.domain);
+        assertFalse(ok.host_only, "explicit Domain cookie is not host-only");
+
+        # CookieJar integration
+        HttpClientIo::CookieJar jar();
+        jar.processResponseHeaders("evil.com", "/", True, {
+            "set-cookie": (
+                "a=1; Domain=victim.com; Path=/",
+                "b=2; Domain=.victim.com; Path=/",
+                "c=3; Domain=example.com; Path=/",
+            ),
+        });
+        assertEq(0, jar.size(), "jar must ignore all mismatched Set-Cookie headers");
+        assertNothing(jar.getCookieHeader("victim.com", "/", True));
+    }
+
+    testDotlessAndMalformed() {
+        # Dotless public suffixes must be refused when they do not equal the answering host
+        foreach string bad_dom in (("com", ".com", "org", ".org", "net", "localhost", ".localhost", "intranet",
+                ".intranet", "1", ".1")) {
+            assertNothing(HttpUtil::parse_cookie("s=1; Domain=" + bad_dom + "; Path=/", "example.com", "/"),
+                sprintf("Domain=%s refused on example.com", bad_dom));
+            assertNothing(HttpUtil::parse_cookie("s=1; Domain=" + bad_dom + "; Path=/", "sub.localhost", "/"),
+                sprintf("Domain=%s refused on sub.localhost", bad_dom));
+            assertNothing(HttpUtil::parse_cookie("s=1; Domain=" + bad_dom + "; Path=/", "sub.intranet", "/"),
+                sprintf("Domain=%s refused on sub.intranet", bad_dom));
+        }
+        foreach string bad_dom in (("com", ".com", "org", ".org", "net", "intranet", ".intranet", "1", ".1")) {
+            assertNothing(HttpUtil::parse_cookie("s=1; Domain=" + bad_dom + "; Path=/", "localhost", "/"),
+                sprintf("Domain=%s refused on localhost", bad_dom));
+        }
+
+        # RFC 6265 section 5.3 step 5: a single-label Domain equal to the answering host is kept as host-only
+        foreach hash<auto> row in ((
+            {"host": "localhost", "dom": "localhost"},
+            {"host": "localhost", "dom": ".localhost"},
+            {"host": "intranet", "dom": "intranet"},
+            {"host": "intranet", "dom": ".intranet"},
+            {"host": "INTRANET", "dom": ".Intranet"},
+        )) {
+            *hash<HttpUtil::CookieInfo> c = HttpUtil::parse_cookie("s=1; Domain=" + row.dom + "; Path=/",
+                row.host, "/");
+            assertTrue(exists c, sprintf("host %s with Domain=%s kept as host-only (RFC 6265 5.3 step 5)",
+                row.host, row.dom));
+            assertEq(row.host.lwr(), c.domain);
+            assertTrue(c.host_only, sprintf("host %s with Domain=%s has host_only=True", row.host, row.dom));
+        }
+
+        # Host-only cookie stored from single-label intranet is sent only to intranet, not sub.intranet
+        HttpClientIo::CookieJar intra_jar();
+        intra_jar.processResponseHeaders("intranet", "/", False, {
+            "set-cookie": "i=1; Domain=.intranet; Path=/",
+        });
+        assertEq(1, intra_jar.size(), "intranet single-label Domain cookie stored");
+        assertEq("i=1", intra_jar.getCookieHeader("intranet", "/", False), "intranet receives its host-only cookie");
+        assertNothing(intra_jar.getCookieHeader("sub.intranet", "/", False),
+            "sub.intranet must NOT receive intranet host-only cookie");
+
+        # Malformed Domain attribute values
+        foreach string malformed in ((".", "..", "..example.com", "example.com.", ".example.com.", "example..com")) {
+            assertNothing(HttpUtil::parse_cookie("s=1; Domain=" + malformed + "; Path=/", "sub.example.com", "/"),
+                sprintf("malformed Domain=%s refused", malformed));
+        }
+
+        # Empty request host refused
+        assertNothing(HttpUtil::parse_cookie("s=1; Path=/", "", "/"), "empty default_domain refused");
+        assertFalse(HttpUtil::domain_matches("", ""), "empty domain_matches returns False");
+        assertFalse(HttpUtil::domain_matches("example.com", ""), "empty cookie_domain returns False");
+        assertFalse(HttpUtil::domain_matches("", "example.com"), "empty host returns False");
+        assertFalse(HttpUtil::domain_matches("a..example.com", ".example.com"),
+            "leading dot in domain_matches returns False");
+    }
+
+    testLeadingDotAndCase() {
+        # Leading dot stripped and case-folded
+        *hash<HttpUtil::CookieInfo> c = HttpUtil::parse_cookie("sid=42; DOMAIN=.ExAmPlE.CoM; Path=/",
+            "API.Example.COM", "/");
+        assertTrue(exists c, "mixed-case Domain with leading dot covering mixed-case host must be accepted");
+        assertEq("example.com", c.domain);
+        assertFalse(c.host_only);
+
+        assertTrue(HttpUtil::domain_matches("SUB.EXAMPLE.COM", "example.com"));
+        assertTrue(HttpUtil::domain_matches("example.com", "EXAMPLE.COM"));
+        assertFalse(HttpUtil::domain_matches("OTHER.COM", "EXAMPLE.COM"));
+
+        # CookieJar case-insensitive matching
+        HttpClientIo::CookieJar jar();
+        jar.processResponseHeaders("API.Example.COM", "/", True, {
+            "set-cookie": "sid=42; Domain=.ExAmPlE.CoM; Path=/",
+        });
+        assertEq(1, jar.size());
+        assertEq("sid=42", jar.getCookieHeader("WWW.EXAMPLE.COM", "/", True));
+        assertEq("sid=42", jar.getCookieHeader("example.com", "/", True));
+        assertNothing(jar.getCookieHeader("notexample.com", "/", True));
+
+        # Multibyte Unicode labels remain supported
+        assertTrue(HttpUtil::domain_matches("ü.example.com", "example.com"));
+        assertTrue(HttpUtil::domain_matches("sub.café.example", "café.example"));
+    }
+
+    testIpAddresses() {
+        # IPv4 suffix matching is forbidden by RFC 6265 section 5.1.3
+        assertTrue(HttpUtil::domain_matches("127.0.0.1", "127.0.0.1"));
+        assertFalse(HttpUtil::domain_matches("127.0.0.1", "0.0.1"), "IPv4 suffix 0.0.1 must not match");
+        assertFalse(HttpUtil::domain_matches("127.0.0.1", "0.1"), "IPv4 suffix 0.1 must not match");
+        assertFalse(HttpUtil::domain_matches("127.0.0.1", "1"), "IPv4 suffix 1 must not match");
+        assertFalse(HttpUtil::domain_matches("127.0.0.1", "127.0.0.2"), "different IPv4 must not match");
+        assertFalse(HttpUtil::domain_matches("a.127.0.0.1", "127.0.0.1"), "hostname suffixing IPv4 must not match");
+
+        # parse_cookie on IPv4
+        assertNothing(HttpUtil::parse_cookie("a=1; Domain=0.0.1; Path=/", "127.0.0.1", "/"));
+        assertNothing(HttpUtil::parse_cookie("a=1; Domain=.0.0.1; Path=/", "127.0.0.1", "/"));
+        assertNothing(HttpUtil::parse_cookie("a=1; Domain=127.0.0.2; Path=/", "127.0.0.1", "/"));
+        assertNothing(HttpUtil::parse_cookie("a=1; Domain=example.com; Path=/", "127.0.0.1", "/"));
+
+        *hash<HttpUtil::CookieInfo> ip4_exact = HttpUtil::parse_cookie("a=1; Domain=127.0.0.1; Path=/",
+            "127.0.0.1", "/");
+        assertTrue(exists ip4_exact, "exact IPv4 Domain accepted");
+        assertEq("127.0.0.1", ip4_exact.domain);
+        assertTrue(ip4_exact.host_only, "IPv4 cookie is host-only");
+
+        *hash<HttpUtil::CookieInfo> ip4_hostonly = HttpUtil::parse_cookie("a=1; Path=/", "127.0.0.1", "/");
+        assertTrue(exists ip4_hostonly, "host-only IPv4 cookie accepted");
+        assertEq("127.0.0.1", ip4_hostonly.domain);
+        assertTrue(ip4_hostonly.host_only);
+
+        # IPv6 literals (bracketed and unbracketed, mixed case)
+        assertTrue(HttpUtil::domain_matches("::1", "::1"));
+        assertTrue(HttpUtil::domain_matches("[::1]", "::1"));
+        assertTrue(HttpUtil::domain_matches("[2001:DB8::1]", "2001:db8::1"));
+        assertFalse(HttpUtil::domain_matches("::1", "::2"));
+        assertFalse(HttpUtil::domain_matches("::1", "1"));
+        assertFalse(HttpUtil::domain_matches("2001:db8::1", "1"));
+
+        assertNothing(HttpUtil::parse_cookie("a=1; Domain=::2; Path=/", "::1", "/"));
+        assertNothing(HttpUtil::parse_cookie("a=1; Domain=1; Path=/", "::1", "/"));
+        assertNothing(HttpUtil::parse_cookie("a=1; Domain=example.com; Path=/", "[::1]", "/"));
+
+        *hash<HttpUtil::CookieInfo> ip6_exact = HttpUtil::parse_cookie("a=1; Domain=2001:DB8::1; Path=/",
+            "[2001:db8::1]", "/");
+        assertTrue(exists ip6_exact, "exact IPv6 Domain accepted");
+        assertEq("2001:db8::1", ip6_exact.domain);
+        assertTrue(ip6_exact.host_only);
+
+        *hash<HttpUtil::CookieInfo> ip6_hostonly = HttpUtil::parse_cookie("v6=ok; Path=/", "[::1]", "/");
+        assertTrue(exists ip6_hostonly, "host-only IPv6 cookie accepted");
+        assertEq("::1", ip6_hostonly.domain);
+        assertTrue(ip6_hostonly.host_only);
+
+        HttpClientIo::CookieJar jar();
+        jar.processResponseHeaders("[::1]", "/", True, {
+            "set-cookie": (
+                "v6ok=1; Path=/",
+                "v6bad=2; Domain=::2; Path=/",
+                "v6bad2=3; Domain=127.0.0.1; Path=/",
+            ),
+        });
+        assertEq(1, jar.size());
+        assertEq("v6ok=1", jar.getCookieHeader("::1", "/", True));
+        assertEq("v6ok=1", jar.getCookieHeader("[::1]", "/", True));
+        assertNothing(jar.getCookieHeader("::2", "/", True));
+        assertNothing(jar.getCookieHeader("127.0.0.1", "/", True));
+    }
+
+    testHostOnly() {
+        HttpClientIo::CookieJar jar();
+        jar.processResponseHeaders("example.com", "/", True, {
+            "set-cookie": "ho=1; Path=/",
+        });
+        assertEq("ho=1", jar.getCookieHeader("example.com", "/", True), "host-only sent to exact host");
+        assertEq("ho=1", jar.getCookieHeader("EXAMPLE.COM", "/", True), "host-only case-insensitive match");
+        assertNothing(jar.getCookieHeader("sub.example.com", "/", True),
+            "host-only cookie must NOT be sent to subdomain");
+
+        # Host-only on localhost is accepted without Domain attribute and does not match sub.localhost
+        jar.clear();
+        jar.processResponseHeaders("localhost", "/", False, {
+            "set-cookie": "local_ho=1; Path=/",
+        });
+        assertEq(1, jar.size());
+        assertEq("local_ho=1", jar.getCookieHeader("localhost", "/", False));
+        assertNothing(jar.getCookieHeader("sub.localhost", "/", False));
+        assertNothing(jar.getCookieHeader("127.0.0.1", "/", False));
+    }
+
+    testNoOverwriteOrExpire() {
+        HttpClientIo::CookieJar jar();
+        jar.processResponseHeaders("victim.com", "/", True, {
+            "set-cookie": "session=good; Path=/",
+        });
+        assertEq("session=good", jar.getCookieHeader("victim.com", "/", True));
+
+        # Attacker attempts to overwrite or expire victim.com's cookie
+        jar.processResponseHeaders("evil.com", "/", True, {
+            "set-cookie": (
+                "session=forged; Domain=victim.com; Path=/",
+                "session=; Domain=victim.com; Path=/; Max-Age=0",
+            ),
+        });
+        assertEq("session=good", jar.getCookieHeader("victim.com", "/", True),
+            "mismatched Set-Cookie must neither overwrite nor expire victim cookie");
+    }
+
+    testMultipleAndEmptyDomain() {
+        # Empty Domain= ignored per RFC 6265 section 5.2.3 -> host-only
+        *hash<HttpUtil::CookieInfo> empty_dom = HttpUtil::parse_cookie("a=1; Domain=; Path=/", "example.com", "/");
+        assertTrue(exists empty_dom);
+        assertEq("example.com", empty_dom.domain);
+        assertTrue(empty_dom.host_only);
+
+        # Trailing empty Domain= does not clear an earlier mismatched Domain
+        assertNothing(HttpUtil::parse_cookie("a=1; Domain=evil.com; Domain=; Path=/", "example.com", "/"),
+            "empty trailing Domain= must not rescue earlier invalid Domain");
+
+        # Last non-empty Domain wins
+        assertNothing(HttpUtil::parse_cookie("a=1; Domain=example.com; Domain=evil.com; Path=/", "example.com", "/"),
+            "last non-empty invalid Domain must cause rejection");
+        *hash<HttpUtil::CookieInfo> last_ok = HttpUtil::parse_cookie(
+            "a=1; Domain=evil.com; Domain=example.com; Path=/", "sub.example.com", "/");
+        assertTrue(exists last_ok, "last non-empty valid Domain accepted");
+        assertEq("example.com", last_ok.domain);
+        assertFalse(last_ok.host_only);
+    }
+
+    testRedirectIntegration() {
+        string ip_url = sprintf("http://127.0.0.1:%d", port);
+        string local_url = sprintf("http://localhost:%d", port);
+
+        # 1. Sync request() across cross-host redirect
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "logger": logger,
+            });
+            on_exit mgr.closeAll();
+
+            hash<auto> resp = mgr.request(ip_url, "GET", "/redir-ip-to-localhost");
+            assertEq(200, resp.status_code);
+            assertEq("landing:(none)", resp.body,
+                "sync redirect: landing host must receive no cookies from 127.0.0.1 hop");
+
+            hash<auto> echo_ip = mgr.request(ip_url, "GET", "/echo");
+            assertEq("echo:host_ip=ok_ip", echo_ip.body,
+                "sync redirect: 127.0.0.1 must receive only its own host-only cookie");
+
+            hash<auto> echo_local = mgr.request(local_url, "GET", "/echo");
+            assertEq("echo:self_local=ok_self; self_local_dot=ok_self2; host_local=ok_local", echo_local.body,
+                "sync redirect: localhost accepts its own host-only and self-Domain cookies and rejects other hosts");
+        }
+
+        # 2. Streaming openStream() across cross-host redirect
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "logger": logger,
+            });
+            on_exit mgr.closeAll();
+
+            HttpClientIo::HttpClientResponseStream rs = mgr.openStream(ip_url + "/redir-ip-to-localhost");
+            string body = "";
+            while (True) {
+                *binary chunk = rs.read();
+                if (!exists chunk) {
+                    break;
+                }
+                body += chunk.toString("UTF-8");
+            }
+            assertEq(200, rs.getStatusCode());
+            assertEq("landing:(none)", body,
+                "stream redirect: landing host must receive no cookies from 127.0.0.1 hop");
+
+            assertEq("echo:host_ip=ok_ip", mgr.request(ip_url, "GET", "/echo").body,
+                "stream redirect: 127.0.0.1 must receive only its own host-only cookie");
+            assertEq("echo:self_local=ok_self; self_local_dot=ok_self2; host_local=ok_local",
+                mgr.request(local_url, "GET", "/echo").body,
+                "stream redirect: localhost accepts its own host-only and self-Domain cookies and rejects other hosts");
+        }
+
+        # 3. Async requestAsync() (HttpClientRequestPollOperation) across cross-host redirect
+        {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "logger": logger,
+            });
+            on_exit mgr.closeAll();
+
+            hash<auto> resp = mgr.requestAsync(ip_url, "GET", "/redir-ip-to-localhost").get(20s);
+            assertEq(200, resp.status_code);
+            assertEq("landing:(none)", resp.body,
+                "async redirect: landing host must receive no cookies from 127.0.0.1 hop");
+
+            assertEq("echo:host_ip=ok_ip", mgr.requestAsync(ip_url, "GET", "/echo").get(20s).body,
+                "async redirect: 127.0.0.1 must receive only its own host-only cookie");
+            assertEq("echo:self_local=ok_self; self_local_dot=ok_self2; host_local=ok_local",
+                mgr.requestAsync(local_url, "GET", "/echo").get(20s).body,
+                "async redirect: localhost accepts its own host-only and self-Domain cookies and rejects other hosts");
+        }
+    }
+}

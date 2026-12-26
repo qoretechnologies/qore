@@ -236,7 +236,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
         if (!err.err) {
             return;
         }
-        if (http_is_terminal_connection_error(err)) {
+        if (http_is_connection_error_raised_as_is(err)) {
             throw err.err, err.desc, err;
         }
         throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err, err.desc ?? "unknown"),
@@ -327,6 +327,11 @@ public class Http3ClientConnection inherits HttpClientConnection {
     #! Cancels a request (protocol-specific)
     cancelRequestImpl(int stream_id) {
         poll_op.cancelRequest(stream_id);
+    }
+
+    #! Releases the datagrams of a request that was cancelled before its caller had its stream ID
+    private releaseDroppedRequestImpl(int stream_id) {
+        releaseStream(stream_id);
     }
 
     #! Closes the connection (protocol-specific)

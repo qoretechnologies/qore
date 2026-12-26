@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.18";
+    version = "1.21";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -213,8 +213,8 @@ list<string> types = http_split_list(accept);
     the filtered request, authentication for a restricted handler is performed by an authenticator object created by
     trusted (host) code, which sees the credential-bearing (raw) request
     (@ref HttpServer::AbstractHttpRequestHandler::authenticateRestrictedRequest() "authenticateRestrictedRequest()"),
-    while every handler hook (including handleExpectHeader() and preprocessRequest(), which run before
-    authentication) gets the request with the declared credentials withheld.
+    while every handler hook (including preprocessRequest(), which runs before the authentication, and
+    handleExpectHeader(), which runs after it) gets the request with the declared credentials withheld.
     The authenticator a request starts with serves the whole request: the server reads the handler's authenticator
     once before any handler code runs, so changing it later in the request (setAuthenticator()) has no effect on
     how that request is authenticated or filtered.  The handler's code gets the platform context keys that the
@@ -406,12 +406,13 @@ list<string> types = http_split_list(accept);
     (\c code, \c state, \c token, \c access_token, \c id_token, \c refresh_token, \c client_secret,
     \c password, \c pwd, \c secret, \c api_key, \c apikey, \c key, \c sig, \c signature, \c X-Amz-Signature,
     \c X-Amz-Credential, \c X-Amz-Security-Token, \c X-Goog-Signature, \c AWSAccessKeyId, \c session, \c jwt,
-    \c auth, \c qorus-token and \c passwd), if it contains \c token, \c secret, \c password, \c signature or
-    \c credential, if @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" returns @ref True "True" for
-    it (as for the keys of logged hashes), or if it is one of the names added with the server option
+    \c auth, \c qorus-token, \c passwd, \c code_challenge, \c ticket, \c pgt and \c pgtId), if it contains
+    \c token, \c secret, \c password, \c signature or \c credential, if
+    @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" returns @ref True "True" for it (as for the
+    keys of logged hashes), or if it is one of the names added with the server option
     @ref HttpServer::HttpServerOptionInfo::request_query_log_mask_names "request_query_log_mask_names"; see
-    @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()".  The parameter names and the
-    values of other parameters are kept, as they help diagnose requests.
+    @ref HttpServer::http_is_sensitive_query_param() "http_is_sensitive_query_param()".  The parameter names and
+    the values of other parameters are kept, as they help diagnose requests.
 
     The mode and the added names can be changed while the server runs with
     @ref HttpServer::HttpServer::setRequestQueryLogMasking() "HttpServer::setRequestQueryLogMasking()".  The URLs
@@ -516,6 +517,29 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_21 HttpServerUtil 1.21
+    - corrected the documentation of @ref HttpServer::HttpResponseInfo "HttpResponseInfo": if both \c body and
+      \c chunked_body are set, \c chunked_body is sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10155">issue 10155</a>)
+
+    @section httputil1_20 HttpServerUtil 1.20
+    - the \c make200(), \c make400(), \c make500() and \c make501() methods of
+      @ref HttpServer::AbstractHttpRequestHandler "AbstractHttpRequestHandler" format their text once; before, a percent
+      sign in an argument was read as a format code
+    - a handler that is stopped in a cancelled thread is no longer counted as active
+      (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
+
+    @section httputil1_19 HttpServerUtil 1.19
+    - added the listener options @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate
+      "request_body_min_rate", @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate_window
+      "request_body_min_rate_window" and @ref HttpServer::HttpListenerOptionInfo::request_body_timeout
+      "request_body_timeout", which bound the time in which a client must send the body of a request
+    - @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "authenticateRequest()" is called before the
+      body of the request is read
+    - the text of a value in a log message has a bounded size and says if parts of the value are omitted (see
+      @ref HttpServer::AbstractHttpRequestHandler::getMaskedLogString()
+      "AbstractHttpRequestHandler::getMaskedLogString()")
 
     @section httputil1_18 HttpServerUtil 1.18
     - an error of the source of a data stream no longer ends an HTTP/2 or HTTP/3 response as if it were complete: with
@@ -1433,7 +1457,7 @@ public hashdecl HttpResponseInfo {
         streaming/chunked responses. When set to an @ref Qore::InputStream, the response is automatically sent using
         chunked transfer encoding.
 
-        @note if both \a body and \a chunked_body are set, then \a body takes precedence and \a chunked_body is
+        @note if both \a body and \a chunked_body are set, then \a chunked_body takes precedence and \a body is
         ignored
 
         @see chunked_body for an alternative that only accepts @ref Qore::InputStream and makes the chunked intent
@@ -1447,7 +1471,7 @@ public hashdecl HttpResponseInfo {
         Use this field when you want to stream response data from an @ref Qore::InputStream using chunked transfer
         encoding.
 
-        @note if both \a body and \a chunked_body are set, then \a body takes precedence and \a chunked_body is
+        @note if both \a body and \a chunked_body are set, then \a chunked_body takes precedence and \a body is
         ignored
 
         @see body for the primary response body field that also accepts string and binary data
@@ -1994,6 +2018,58 @@ public hashdecl HttpListenerOptionInfo {
         @since HttpServerUtil 1.6
     */
     date stream_send_min_rate_window = 60s;
+
+    #! The minimum rate in bytes per second at which a client must send the body of a request
+    /** It applies to a body that the server reads into memory, on HTTP/1.x, HTTP/2 and HTTP/3: the number of bytes
+        that the rate gives for \c request_body_min_rate_window (30 KiB with the defaults), or the rest of the body if
+        it is less, must arrive in each window; data that arrives faster is no credit for later windows.  A body that
+        does not is refused with \c 408 (Request Timeout) and the connection is closed; an HTTP/1.x connection that
+        waits inside a chunk, a trailer line or a TLS record is closed without a response.  0 disables the check; a
+        client that sends nothing is then still refused after @ref HttpServer::ReadTimeout "ReadTimeout", whatever the
+        window.  The default is
+        @ref HttpServer::DefaultRequestBodyMinRate "DefaultRequestBodyMinRate" (1 KiB/s).
+
+        A chunk of an HTTP/1.1 chunked body, and the trailer section after the last one, must arrive as a whole within
+        the shortest of @ref HttpServer::ReadTimeout "ReadTimeout", the window and the time for the whole body, whatever
+        the rate.  A body that a handler reads as a stream (see
+        @ref HttpServer::AbstractHttpRequestHandler::wantsBodyStreaming() "wantsBodyStreaming()") has no minimum rate;
+        the handler's own timeout applies to each part.
+
+        Over TLS, data arrives in records of at most 16 KiB, and each of them counts when it is complete: a client that
+        sends large records at little more than the minimum rate can miss a window by one record.
+
+        @since HttpServerUtil 1.19
+    */
+    int request_body_min_rate = 1024;
+
+    #! The time in which each part of a request body must arrive; must be at least one millisecond
+    /** @see @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "request_body_min_rate"
+
+        @since HttpServerUtil 1.19
+    */
+    date request_body_min_rate_window = 30s;
+
+    #! The time in which the whole body of a request must arrive; 0 means no limit
+    /** It applies to the same bodies as @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate
+        "request_body_min_rate" and counts from the start of the read; the time that the handler works after it is not
+        counted, nor is the time that an HTTP/2 or HTTP/3 request waits for a handler thread and its authentication
+        when a part of its body has been read.  A value applies to every such body.  Without a value, the time depends
+        on the request:
+        |!Request|!Time
+        |HTTP/1.x, a body of at most 1 MiB with a \c Content-Length|10 minutes
+        |HTTP/1.x, another body, with a login|10 minutes
+        |HTTP/1.x, another body, without a login|30 seconds
+        |HTTP/2 and HTTP/3, with a login|no limit
+        |HTTP/2 and HTTP/3, without a login|10 minutes
+
+        A request has a login if its authentication set the \c user key of the request context (see
+        @ref httpserverutil_request_context).  The authentication of an HTTP/2 or HTTP/3 request whose body arrives slowly
+        runs when 1 MiB of the body is there, or at the end of the time without a login.  A server that accepts large
+        bodies from slow clients without a login must set this option, or read them as a stream.
+
+        @since HttpServerUtil 1.19
+    */
+    *timeout request_body_timeout;
 
     #! If True, skip bind/listen (for QUIC listeners that use a separate UDP socket)
     /** @since HttpServer 1.6
@@ -3183,6 +3259,130 @@ public string sub http_get_value_summary(auto value) {
     return log_get_value_summary(value);
 }
 
+# the most hash keys and list elements, and the most bytes of key names, strings and binary data, that a log message has
+# of a value; see http_bound_log_value()
+const HttpLogMaxParts = 256;
+const HttpLogMaxSize = 16384;
+# the deepest hash or list that http_mask_value() gives
+const HttpLogMaxDepth = 32;
+# the most bits of precision of an arbitrary-precision number in a log message, and the limits of its magnitude: "%y"
+# writes every digit of a number
+const HttpLogMaxPrecision = 512;
+const HttpLogMaxNumber = 1e64n;
+const HttpLogMinNumber = 1e-64n;
+# the end of the text of a value of which parts were left out
+const HttpLogCutText = " (parts of the value are omitted)";
+
+# returns a value for a log message with a bounded number of parts, size and depth: the parts beyond the limits are not
+# read, and a text in their place says that they are omitted; a value within the limits is returned as it is
+/* INVARIANT: the limits apply while the value is read, never to the text made of it.
+
+   INVARIANT: the masking of the result gives nothing that the masking of the whole value masks for its name or form:
+   - a string and a key name are given whole or not at all, as a part of a string can hide what it is (user
+     information without its "@")
+   - a value that is masked for the name beside it, such as {"name": ..., "value": ...} or a list that starts with a
+     name, is masked here where that name can be omitted
+   - a masking of a request context of which parts are omitted masks everything
+*/
+auto sub http_bound_log_value(auto value, reference<bool> cut) {
+    int parts = HttpLogMaxParts;
+    int size = HttpLogMaxSize;
+    int omitted = 0;
+    auto rv = http_bound_log_value_intern(value, \parts, \size, \omitted, 0);
+    cut = omitted > 0;
+    return omitted ? rv : value;
+}
+
+# returns a value with the parts that the remaining limits allow; "omitted" counts the places where a part is omitted;
+# see http_bound_log_value()
+auto sub http_bound_log_value_intern(auto value, reference<int> parts, reference<int> size, reference<int> omitted,
+        int depth) {
+    switch (value.typeCode()) {
+        case NT_STRING:
+        case NT_BINARY: {
+            int len = value.size();
+            if (len > size) {
+                ++omitted;
+                return sprintf("<omitted: %s of %d bytes>", value.type(), len);
+            }
+            size -= len;
+            return value;
+        }
+        case NT_NUMBER: {
+            number n = abs(value);
+            if (value.prec() > HttpLogMaxPrecision || n >= HttpLogMaxNumber || (n && n < HttpLogMinNumber)) {
+                ++omitted;
+                return "<omitted: number>";
+            }
+            return value;
+        }
+        case NT_HASH: {
+            if (depth >= HttpLogMaxDepth) {
+                ++omitted;
+                return "<omitted: nested too deeply>";
+            }
+            hash<auto> rv = {};
+            int start = omitted;
+            # True if the name of a value in the hash can be omitted
+            bool name_omitted = False;
+            int count = 0;
+            foreach hash<auto> i in (value.pairIterator()) {
+                int len = i.key.size();
+                if (parts <= 0 || len > size) {
+                    ++omitted;
+                    name_omitted = True;
+                    rv."<omitted>" = sprintf("%d hash keys", value.size() - count);
+                    break;
+                }
+                ++count;
+                --parts;
+                size -= len;
+                int before = omitted;
+                rv{i.key} = http_bound_log_value_intern(i.value, \parts, \size, \omitted, depth + 1);
+                if (omitted > before && i.value.typeCode() == NT_STRING) {
+                    name_omitted = True;
+                }
+            }
+            if (name_omitted) {
+                foreach string key in (keys rv) {
+                    # as in http_mask_data(), which also finds "x-value"
+                    if (!key.isEncodingValid() || key =~ /(?:^|\W)(?:value|values|val|data|content)\W*$/i) {
+                        rv{key} = "<masked>";
+                    }
+                }
+            }
+            if (omitted > start && value.hasKey("query_log_mask") && value.query_log_mask.typeCode() == NT_HASH) {
+                rv.query_log_mask = {"mode": HttpQueryLogMasking::MaskAll};
+            }
+            return rv;
+        }
+        case NT_LIST: {
+            if (depth >= HttpLogMaxDepth) {
+                ++omitted;
+                return "<omitted: nested too deeply>";
+            }
+            list<auto> rv = ();
+            foreach auto e in (value) {
+                if (parts <= 0) {
+                    ++omitted;
+                    push rv, sprintf("<omitted: %d list elements>", value.size() - rv.size());
+                    break;
+                }
+                --parts;
+                int before = omitted;
+                push rv, http_bound_log_value_intern(e, \parts, \size, \omitted, depth + 1);
+                # the string that is omitted can be the name of what follows it
+                if (omitted > before && e.typeCode() == NT_STRING && rv.size() < value.size()) {
+                    push rv, "<masked>";
+                    break;
+                }
+            }
+            return rv;
+        }
+    }
+    return value;
+}
+
 #! returns a copy of a string with the credentials that URLs in it can carry masked
 /** Every query, fragment and path parameter (such as \c ";jsessionid=...") value of each URL in the string is
     replaced by \c "<masked>", keeping the parameter names, and the user information of a URL (\c "user:password@" or
@@ -3681,6 +3881,45 @@ public class HttpListenerInterface inherits AbstractLogger {
         return StreamSendBound::DefaultMinRateWindow;
     }
 
+    #! Returns the minimum rate of request bodies in bytes per second; 0 means no check
+    /** @since HttpServerUtil 1.19
+    */
+    int getRequestBodyMinRate() {
+        return DefaultRequestBodyMinRate;
+    }
+
+    #! Returns the time in which each part of a request body must arrive
+    /** @since HttpServerUtil 1.19
+    */
+    date getRequestBodyMinRateWindow() {
+        return DefaultRequestBodyMinRateWindow;
+    }
+
+    #! Returns the maximum size of a request body that the server reads into memory
+    /** @return the maximum body size in bytes; 0 means unlimited; this method returns 0
+
+        @since HttpServerUtil 1.19
+    */
+    int getMaxRequestBodySize() {
+        return 0;
+    }
+
+    #! Returns the time in milliseconds in which the whole body of a request must arrive; 0 means no limit
+    /** @since HttpServerUtil 1.19
+    */
+    *int getRequestBodyTimeout() {
+        return NOTHING;
+    }
+
+    #! Returns the limits of a request body that the server reads without a thread; not for direct use
+    /** @return a hash with the limits (\c limits) and the longest wait for the first data in milliseconds (\c wait)
+
+        @since HttpServerUtil 1.19
+    */
+    hash<auto> getAsyncRequestBodyLimits() {
+        return RequestBodyBound::getAsyncLimitInfo(self);
+    }
+
     #! method to log a response message
     /** @param cx the call context hash; see @ref httpserverutil_request_context for information about this value
         @param rv the response hash
@@ -4126,7 +4365,10 @@ public class AbstractAuthenticator {
         };
     }
     #! Primary method called to authenticate each request
-    /** @param listener an HttpListenerInterface object for the listener serving the request for logging purposes
+    /** The method is called before the server reads the body of the request; a signature over the body must be checked
+        in the \c handleRequest() method of the handler.
+
+        @param listener an HttpListenerInterface object for the listener serving the request for logging purposes
         @param hdr a hash of request headers
         @param cx a reference to the call context hash; set the \c "user" key to the user name if a user was
         identified and authorized; see @ref httpserverutil_request_context for information about this value
@@ -4155,7 +4397,10 @@ public class AbstractAuthenticator {
     }
 
     #! Primary method called to authenticate each request
-    /** @param listener an HttpListenerInterface object for the listener serving the request for logging purposes
+    /** The method is called before the server reads the body of the request; a signature over the body must be checked
+        in the \c handleRequest() method of the handler.
+
+        @param listener an HttpListenerInterface object for the listener serving the request for logging purposes
         @param hdr a hash of request headers
         @param cx a reference to the call context hash; set the \c "user" key to the user name if a user was
         identified and authorized; see @ref httpserverutil_request_context for information about this value
@@ -5163,6 +5408,27 @@ class HttpServerDispatchCapability {
             throw "HTTP-SERVER-ERROR", "sandboxed code cannot start a handler with the server's context";
         }
         return HttpServerContextScope::run(handler, cx, start);
+    }
+
+    #! Sets the limits for a body that the handler reads with getMessageBody() on this thread
+    /** Only the holder of the capability can set them, so a handler cannot change the limits of its request.  Like
+        enter(), the capability of the HTTP server works on the thread of every listener, also of a server that
+        restricted or sandboxed code created; the capability of a host refuses sandboxed callers.
+
+        @param limits the limits (see RequestBodyBound), or @ref nothing for none
+
+        @return the limits that were set before
+
+        @throw HTTP-SERVER-ERROR the capability of a host is used by sandboxed code (fails closed: also if this cannot
+        be decided)
+    */
+    *hash<auto> setRequestBodyLimits(*hash<auto> limits) {
+        if (!path && HttpRawRequestScope::callerIsSandboxed()) {
+            throw "HTTP-SERVER-ERROR", "sandboxed code cannot set the limits of a request body";
+        }
+        *hash<auto> rv = http_request_body_limits;
+        http_request_body_limits = limits;
+        return rv;
     }
 
     #! Registers a class of the sockets of a request alone that the host gives the handlers that it calls
@@ -7172,6 +7438,433 @@ public const StreamStallTimeout = 30m;
 */
 public const DefaultStreamSendMinRate = 1024;
 
+#! The default minimum rate in bytes per second at which a client must send a request body
+/** @see @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "HttpListenerOptionInfo::request_body_min_rate"
+
+    @since HttpServerUtil 1.19
+*/
+public const DefaultRequestBodyMinRate = 1024;
+
+#! The default time in which each part of a request body must arrive
+/** @since HttpServerUtil 1.19
+*/
+public const DefaultRequestBodyMinRateWindow = 30s;
+
+#! The default time in milliseconds in which the whole body of a request must arrive
+/** Not used for every request; see
+    @ref HttpServer::HttpListenerOptionInfo::request_body_timeout "HttpListenerOptionInfo::request_body_timeout"
+
+    @since HttpServerUtil 1.19
+*/
+public const DefaultRequestBodyTimeout = 600000;
+
+#! The default time in milliseconds for the body of an HTTP/1.x request without a login that a thread reads
+/** @see @ref HttpServer::HttpListenerOptionInfo::request_body_timeout "HttpListenerOptionInfo::request_body_timeout"
+
+    @since HttpServerUtil 1.19
+*/
+public const DefaultAnonymousRequestBodyTimeout = 30000;
+
+#! @cond nodoc
+#! The limits of the request that the thread serves, for a body that its handler reads with getMessageBody()
+thread_local *hash<auto> http_request_body_limits;
+
+#! True while getMessageBody() reads a chunked body in parts that it keeps in memory
+thread_local *bool http_whole_body_read;
+
+#! Returns True if the chunked body that the thread reads in parts is kept in memory as a whole
+public bool sub http_reads_whole_body() {
+    return http_whole_body_read ?? False;
+}
+
+#! The time limits of one request body that is read into memory
+/** The body must arrive in blocks: a block (the minimum rate times its window) or the rest of the body must be there
+    within a window that starts when the block before it is complete, so that a fast start is no credit for later. A
+    wait never exceeds the read timeout, and the whole body has a time limit of its own. The size of the reads does not
+    depend on the size of a block: the body is read as it arrives.
+*/
+public class RequestBodyBound {
+    private {
+        #! the size of a block in bytes; 0 without a minimum rate: any data starts a new window
+        int block;
+        #! the time for a block in milliseconds
+        int window;
+        #! the time for the whole body in milliseconds; 0 if there is none
+        int total;
+        #! the longest wait for data in milliseconds
+        int read_timeout;
+        #! the start of the read and of the current block on the monotonic clock in milliseconds
+        int start;
+        int block_start;
+        #! the time at which pause() stopped the clock, until resume()
+        *int paused;
+        #! the bytes of the current block
+        int received = 0;
+    }
+
+    #! Starts the time of the body
+    /** @param limits a hash with the keys \c min_rate, \c window and \c total; the default of a key without a value
+        @param read_timeout the longest wait for data in milliseconds
+        @param start_time the start of the read on the monotonic clock in milliseconds; now by default
+    */
+    constructor(*hash<auto> limits, int read_timeout, *int start_time) {
+        int rate = limits.min_rate ?? DefaultRequestBodyMinRate;
+        window = limits.window ?? get_duration_milliseconds(DefaultRequestBodyMinRateWindow);
+        total = limits.total ?? DefaultRequestBodyTimeout;
+        self.read_timeout = read_timeout > 0 ? read_timeout : window;
+        if (rate > 0) {
+            # no overflow with a very large rate
+            block = max(1, rate > MAXINT / window ? MAXINT : rate * window / 1000);
+        } else {
+            block = 0;
+            window = self.read_timeout;
+        }
+        start = block_start = start_time ?? RequestBodyBound::now();
+    }
+
+    #! Returns the limits for a body that a thread reads
+    /** @param listener the listener of the request
+        @param multiplexed True for an HTTP/2 or HTTP/3 request
+        @param login True if the request was authenticated for a user
+    */
+    static hash<auto> getLimits(HttpListenerInterface listener, bool multiplexed, bool login) {
+        return RequestBodyBound::getListenerLimits(listener, multiplexed
+            ? (login ? 0 : DefaultRequestBodyTimeout)
+            : (login ? DefaultRequestBodyTimeout : DefaultAnonymousRequestBodyTimeout));
+    }
+
+    #! Returns the limits for a body that is read without a thread
+    static hash<auto> getAsyncLimits(HttpListenerInterface listener) {
+        return RequestBodyBound::getListenerLimits(listener, DefaultRequestBodyTimeout);
+    }
+
+    #! Returns the limits for a body that is read without a thread and the longest wait for its first data
+    /** They are the same for all requests of a listener, so a listener makes them once
+    */
+    static hash<auto> getAsyncLimitInfo(*HttpListenerInterface listener) {
+        # without a listener: the defaults
+        *hash<auto> limits = listener ? RequestBodyBound::getAsyncLimits(listener) : NOTHING;
+        RequestBodyBound bound(limits, get_duration_milliseconds(ReadTimeout));
+        return {"limits": limits, "wait": bound.getWait()};
+    }
+
+    private static hash<auto> getListenerLimits(HttpListenerInterface listener, int default_total) {
+        return {
+            "min_rate": listener.getRequestBodyMinRate(),
+            "window": get_duration_milliseconds(listener.getRequestBodyMinRateWindow()),
+            "total": listener.getRequestBodyTimeout() ?? default_total,
+        };
+    }
+
+    #! Returns the time to wait for the next data in milliseconds; a wait that ends without data ends the read
+    /** At least one millisecond, so that data that arrived while the thread did not run is still taken
+    */
+    int getWait() {
+        int t = time();
+        int wait = min(read_timeout, block_start + window - t);
+        if (total) {
+            wait = min(wait, start + total - t);
+        }
+        return max(1, wait);
+    }
+
+    #! Counts data that has arrived
+    /** @throw HTTP-REQUEST-BODY-TIMEOUT the time for the whole body, or for a block, is over
+    */
+    add(int size) {
+        int t = time();
+        received += size;
+        if (total && t - start > total) {
+            timedOut();
+        }
+        # data that completes several blocks has the time of all of them
+        int windows = block ? max(1, received / block) : 1;
+        # some time more, for data that arrived while the thread did not run
+        if (t - block_start > window * windows + min(window, 5000)) {
+            timedOut();
+        }
+        if (received >= block) {
+            received = 0;
+            block_start = t;
+        }
+    }
+
+    #! Stops the clock while the client waits for the server
+    pause() {
+        paused = time();
+    }
+
+    #! Continues after pause(): the time since then is not charged to the client
+    resume() {
+        if (exists paused) {
+            int t = RequestBodyBound::now() - paused;
+            start += t;
+            block_start += t;
+            remove paused;
+        }
+    }
+
+    #! Sets the time for the whole body, which can depend on the login of the request
+    setTotal(*int total) {
+        self.total = total ?? 0;
+    }
+
+    #! Raises the exception for a body that did not arrive in time
+    /** @throw HTTP-REQUEST-BODY-TIMEOUT always
+    */
+    timedOut() {
+        if (total && time() - start >= total) {
+            throw "HTTP-REQUEST-BODY-TIMEOUT", sprintf("Request Timeout: the request body did not arrive within %d ms "
+                "(listener option \"request_body_timeout\")", total);
+        }
+        if (!block || read_timeout < window) {
+            throw "HTTP-REQUEST-BODY-TIMEOUT", sprintf("Request Timeout: no data, or too little, of the request body "
+                "arrived within %d ms", min(window, read_timeout));
+        }
+        throw "HTTP-REQUEST-BODY-TIMEOUT", sprintf("Request Timeout: less than %d bytes of the request body arrived "
+            "within %d ms (listener options \"request_body_min_rate\" and \"request_body_min_rate_window\")", block,
+            window);
+    }
+
+    #! Returns the time that counts for the client
+    private int time() {
+        return paused ?? RequestBodyBound::now();
+    }
+
+    private static int now() {
+        return clock_get_monotonic_us() / 1000;
+    }
+}
+
+#! The most bytes of a request body that are collected before a thread handles the request
+public const DeferredRequestBodySize = 1024 * 1024;
+
+#! The body of an HTTP/2 or HTTP/3 request that is collected before a thread handles the request
+/** The request is dispatched once, by the call that returns True: when the body is complete or has ended with an error,
+    when enough of it is there, or when it is late; the thread that handles the request then takes what was collected and
+    reads the rest itself.  So a client that sends its body slowly, or not at all, holds no thread meanwhile.
+*/
+public class DeferredRequestBody {
+    private:internal {
+        Mutex lck();
+        #! the part of the body that was collected
+        binary body = binary();
+        #! the time limits of the body
+        RequestBodyBound bound;
+        #! the request is dispatched when this much of the body is there
+        int enough = DeferredRequestBodySize;
+        #! True once the request has been dispatched
+        bool dispatched = False;
+        #! True once a thread has the request, or nobody needs the body any more: see settle()
+        bool settled = False;
+        #! True if the whole body was collected
+        bool complete = False;
+        #! True if the body did not arrive in time
+        bool late = False;
+        #! the error that the body ended with
+        *hash<auto> error;
+
+        #! the most classes that handlerDecides() keeps its decision for; the cache is emptied when it is full
+        const MaxDecisionClasses = 4096;
+
+        #! the decisions of handlerDecides() by class ID (class IDs are never reused in a process)
+        static hash<string, bool> decision_classes;
+    }
+
+    constructor(HttpListenerInterface listener) {
+        # the login of the request is not known yet: see getBound()
+        bound = new RequestBodyBound(RequestBodyBound::getLimits(listener, True, False),
+            get_duration_milliseconds(ReadTimeout));
+        # a body that is too large is refused as soon as it is
+        int max_size = listener.getMaxRequestBodySize();
+        if (max_size > 0 && max_size < enough) {
+            enough = max_size + 1;
+        }
+    }
+
+    #! Returns True if the handler decides for each request whether it reads the body itself
+    /** This is so if another class of the handler's hierarchy than AbstractHttpRequestHandler declares a method
+        wantsBodyStreaming(); the method of AbstractHttpRequestHandler returns False for each request.  Also True if the
+        hierarchy cannot be read
+    */
+    static bool handlerDecides(AbstractHttpRequestHandler handler) {
+%ifdef NO_REFLECTION
+        return True;
+%else
+        try {
+            Reflection::Class cls = Reflection::Class::getClass(handler);
+            string key = cls.getId().toString();
+            *bool rv = decision_classes{key};
+            if (exists rv) {
+                return rv;
+            }
+            int declaring = 0;
+            foreach Reflection::Class c in (cls.getClassHierarchy()) {
+                foreach Reflection::AbstractMethod m in (c.getMethods()) {
+                    if (m.getName() == "wantsBodyStreaming") {
+                        ++declaring;
+                        break;
+                    }
+                }
+            }
+            rv = declaring != 1;
+            if (decision_classes.size() >= MaxDecisionClasses) {
+                decision_classes = {};
+            }
+            decision_classes{key} = rv;
+            return rv;
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
+%endif
+    }
+
+    #! Returns the time to wait for the next data in milliseconds
+    int getWait() {
+        AutoLock al(lck);
+        return bound.getWait();
+    }
+
+    #! Returns True if the request has been dispatched
+    bool isDispatched() {
+        AutoLock al(lck);
+        return dispatched;
+    }
+
+    #! Adds a part of the body; returns True if the request is to be dispatched by the caller
+    /** @param part the part
+        @param room False if the connection has no more room for the bodies of its requests
+    */
+    bool add(binary part, bool room = True) {
+        AutoLock al(lck);
+        # a part that comes after the dispatch belongs to the body all the same: the thread takes it
+        int size = body.size();
+        body += part;
+        if (body.size() != size + part.size()) {
+            error = {
+                "err": "HTTP-BODY-MEMORY-ERROR",
+                "desc": sprintf("the memory for a request body of %d bytes could not be allocated",
+                    size + part.size()),
+            };
+        } else {
+            try {
+                bound.add(part.size());
+            } catch (hash<ExceptionInfo> ex) {
+                late = True;
+            }
+        }
+        return (error || late || !room || body.size() >= enough) && dispatch();
+    }
+
+    #! Ends the body; returns True if the request is to be dispatched by the caller
+    /** @param error a hash with the keys \c err and \c desc if the body is not complete
+    */
+    bool end(*hash<auto> error) {
+        AutoLock al(lck);
+        if (error) {
+            self.error = error;
+        } else {
+            complete = True;
+        }
+        return dispatch();
+    }
+
+    #! Called when no data has arrived in the time of getWait(); returns True if the request is to be dispatched
+    bool timedOut() {
+        AutoLock al(lck);
+        if (!dispatched) {
+            late = True;
+        }
+        return dispatch();
+    }
+
+    #! Returns the error of a request whose client ended the stream or the connection before a thread had the request
+    *hash<auto> getAbortError() {
+        AutoLock al(lck);
+        return error.err == "HTTP-BODY-INCOMPLETE" || error.err == "QUIC-ERROR" ? error : NOTHING;
+    }
+
+    #! Takes the part of the body that was collected
+    binary takeBody() {
+        AutoLock al(lck);
+        return remove body;
+    }
+
+    #! Returns True if there is no more of the body to read
+    /** @throw HTTP-REQUEST-BODY-TIMEOUT the body did not arrive in time
+        @throw HTTP-BODY-TOO-LARGE the I/O layer refused the rest of the body
+        @throw HTTP-BODY-INCOMPLETE the body ended before its end
+    */
+    bool hasEnded() {
+        AutoLock al(lck);
+        if (error) {
+            throw error.err, error.desc;
+        }
+        # a body that is late without a login can be in time with one: see getBound()
+        if (late && bound.getWait() <= 1) {
+            bound.timedOut();
+        }
+        return complete;
+    }
+
+    #! Returns the time limits for the rest of the body, whose clock goes on now
+    /** The clock stands from the dispatch until this call: the client is not charged for the time that the request waits
+        for a thread and for its login
+
+        @param limits the limits of the request, whose login is known now
+    */
+    RequestBodyBound getBound(hash<auto> limits) {
+        AutoLock al(lck);
+        bound.resume();
+        bound.setTotal(limits.total);
+        return bound;
+    }
+
+    #! Returns the queue that gives the rest of an HTTP/2 body
+    *Queue getQueue() {
+    }
+
+    #! Called by the thread that handles the request before it does so
+    /** @return False if the client has ended the stream or the connection: the request is not to be handled then
+    */
+    bool take() {
+        return True;
+    }
+
+    #! Called when the request has been handled or refused: what nobody has read of the body is discarded
+    release() {
+    }
+
+    #! Ends the time in which the request waits for a thread; returns True for the first call only
+    /** @param drop True if nobody needs the body
+        @param error the reason if the client is gone
+    */
+    private bool settle(bool drop, *hash<auto> error) {
+        AutoLock al(lck);
+        if (settled) {
+            return False;
+        }
+        settled = True;
+        if (drop) {
+            body = binary();
+        }
+        if (error) {
+            self.error = error;
+        }
+        return True;
+    }
+
+    #! Returns True for the first call; called with the lock held
+    private:internal bool dispatch() {
+        if (dispatched) {
+            return False;
+        }
+        bound.pause();
+        return dispatched = True;
+    }
+}
+#! @endcond
+
 #! The time without progress from the peer after which a reply on an interactive HTTP/2 or HTTP/3 stream fails
 public const StreamInteractiveStallTimeout = 10s;
 
@@ -8579,6 +9272,12 @@ public class AbstractHttpRequestHandler {
         immediately when headers arrive, before the request body has been fully received.  The handler reads
         body data incrementally using protocol-specific methods:
 
+        The method is called before the request is authenticated and before it has a thread: it must be fast and must not
+        block, and decides by the header of the request; the context has no login, no session token and no socket of the
+        request yet, and its \c id can be another one than when the request is handled.  The decision is made once,
+        before the body is received; the handler is looked up again when the request is dispatched, so if it was
+        replaced in between, a new handler that wants a stream gets the collected body.
+
         - <b>HTTP/3</b>: use @ref Qore::Socket::readQuicStreamDataBlock() with \c session_id and \c stream_id
           from \c cx."header-info".  The I/O thread drives the shared UDP socket; the handler waits on a
           per-stream condition variable for data.
@@ -8638,7 +9337,7 @@ public class AbstractHttpRequestHandler {
 
                 if (!body_streaming || headers_end_stream) {
                     # Non-streaming path (GET, or body already buffered)
-                    return makeResponse(200, body ?? "no body");
+                    return makeResponse(200, "%s", body ?? "no body");
                 }
 
                 # the server does not limit the total size of a streamed body; enforce the listener's limit
@@ -8685,7 +9384,7 @@ public class AbstractHttpRequestHandler {
                         if (chunk.typeCode() == NT_HASH) {
                             if (chunk.err == "HTTP-BODY-TOO-LARGE") {
                                 # the body exceeds the server's maximum request body size
-                                return makeResponse(413, chunk.desc);
+                                return makeResponse(413, "%s", chunk.desc);
                             }
                             # the body is incomplete: never process the part received
                             throw chunk.err, chunk.desc;
@@ -9160,11 +9859,20 @@ public class AbstractHttpRequestHandler {
         @return the value as with the \c "%y" format, processed with @ref maskValue() and @ref maskData(); this method
         does not throw exceptions: a log message must not make a request fail
 
+        @note the text has a bounded size: at most 256 hash keys and list elements and 16384 bytes of key names,
+        strings and binary data of the value are given, at most 32 levels deep, and no arbitrary-precision number that
+        is infinite, has more than 512 bits of precision, or whose magnitude is not from 1e-64 to 1e64; a string is
+        given whole or not at all; a text in their place says that parts are omitted, and the text of the value then
+        ends with <tt>(parts of the value are omitted)</tt>
+
         @since HttpServerUtil 1.6
     */
     string getMaskedLogString(auto value) {
         try {
-            return maskData(sprintf("%y", maskValue(value)));
+            bool cut;
+            value = http_bound_log_value(value, \cut);
+            string rv = maskData(sprintf("%y", maskValue(value)));
+            return cut ? rv + HttpLogCutText : rv;
         } catch (hash<ExceptionInfo> ex) {
             return sprintf("<masked: %s>", ex.err);
         }
@@ -9187,11 +9895,16 @@ logDebug("args: %s", getMaskedArgsLogString(cx, args));
         @return the arguments as with the \c "%y" format, masked; this method does not throw exceptions: a log
         message must not make a request fail
 
+        @note the text has a bounded size; see @ref getMaskedLogString()
+
         @since HttpServerUtil 1.6
     */
     string getMaskedArgsLogString(*hash<auto> cx, auto args) {
         try {
-            return maskData(sprintf("%y", maskValue(AbstractHttpRequestHandler::maskQueryArgs(cx, args))));
+            bool cut;
+            args = http_bound_log_value(args, \cut);
+            string rv = maskData(sprintf("%y", maskValue(AbstractHttpRequestHandler::maskQueryArgs(cx, args))));
+            return cut ? rv + HttpLogCutText : rv;
         } catch (hash<ExceptionInfo> ex) {
             return sprintf("<masked: %s>", ex.err);
         }
@@ -11005,6 +11718,13 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @throw HTTP-BODY-TOO-LARGE the decompressed body exceeds the maximum size
         @throw HTTP-BODY-ENCODING-ERROR the body is text that is not valid in its encoding (a binary body is never
         refused); the server answers this error with HTTP 400 (Bad Request)
+        @throw HTTP-REQUEST-BODY-TIMEOUT a chunked body arrives too slowly (see
+        @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "HttpListenerOptionInfo::request_body_min_rate");
+        the server answers this error with HTTP 408 (Request Timeout)
+
+        @note The limits for how long a chunked body may take are those of the request, with a login or without one, in
+        the thread that handles it; if the method is called in another thread, those of the \a listener for a request
+        without a login apply, or none if no listener is given
 
         @since HttpServerUtil 1.6 added the \a listener and \a trailers parameters; a chunked body and a decompressed
         body that are not valid text in their encoding are refused
@@ -11016,8 +11736,41 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         if (!body && http_get_field(hdr, "transfer-encoding") == "chunked") {
             # the body is read as bytes and decoded once below: a chunk can end inside a character, and the text is
             # checked where it enters the server (qore#6604)
-            hash<auto> chunked = s.readHTTPChunkedBodyBinary(timeout_ms);
-            body = remove chunked.body;
+            # a callback for each chunk: the time counts for the parts of the body, not for the whole of it, and a
+            # client that is too slow gets a response, as no chunk is left half read
+            RequestBodyBound bound(http_request_body_limits
+                ?? (listener ? RequestBodyBound::getLimits(listener, False, False) : NOTHING), timeout_ms);
+            binary chunks = binary();
+            *hash<auto> chunked;
+            code recv = sub (hash<auto> part) {
+                if (part.hasKey("data")) {
+                    int size = chunks.size();
+                    chunks += part.data;
+                    if (chunks.size() != size + part.data.size()) {
+                        throw "SOCKET-RECV-ERROR", sprintf("the memory for an HTTP message body of %d bytes could not "
+                            "be allocated", size + part.data.size());
+                    }
+                    bound.add(part.data.size());
+                } else {
+                    chunked = {"trailers": part.hdr};
+                }
+            };
+            # the parts are kept in memory: the read has the limit of a read of the whole body
+            *bool old_whole = http_whole_body_read;
+            http_whole_body_read = True;
+            on_exit http_whole_body_read = old_whole;
+            try {
+                # a wait without data is not longer than the time for a part
+                s.readHTTPChunkedBodyBinaryWithCallback(recv, bound.getWait());
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-TIMEOUT") {
+                    bound.timedOut();
+                }
+                rethrow;
+            }
+            if (chunks) {
+                body = chunks;
+            }
             chunked_text = !http_get_field(hdr, "content-encoding");
             # the trailer fields are given to the caller apart and are not merged into the request's header fields,
             # so that they neither replace nor add a header field (RFC 9110 section 6.5, RFC 9112 section 7.1.2); the
@@ -11082,7 +11835,8 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             if (api.maskargs)
                 map amh.$1 = True, api.maskargs;
             # params itself is the argument list of the call and must not be changed
-            foreach auto arg in (http_mask_value(params)) {
+            bool cut;
+            foreach auto arg in (http_mask_value(http_bound_log_value(params, \cut))) {
                 if (amh.(i++))
                     args += "<masked>, ";
                 else if (arg.typeCode() == NT_HASH && arg) {
@@ -11098,6 +11852,9 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
             # remove the last two characters from the string if any were added
             args =~ s/, $//;
             args += ")";
+            if (cut) {
+                args += HttpLogCutText;
+            }
         }
 
         return sprintf("%s(%s)", msg, args);
@@ -11291,7 +12048,7 @@ class MyWebSocketHandler inherits WebSocketHandler::WebSocketHandler {
 
     #! creates a hash for an HTTP 200 OK error response with the response message body as a string
     static hash<HttpResponseInfo> make200(string fmt, ...) {
-        return AbstractHttpRequestHandler::makeResponse(200, vsprintf(fmt, argv));
+        return AbstractHttpRequestHandler::makeResponse(200, "%s", vsprintf(fmt, argv));
     }
 
     #! creates a hash for an HTTP 200 OK error response with the response message body as a string
@@ -11311,7 +12068,7 @@ class MyWebSocketHandler inherits WebSocketHandler::WebSocketHandler {
 
     #! creates a hash for an HTTP 400 error response with the response message body as a string
     static hash<HttpResponseInfo> make400(string fmt, ...) {
-        return AbstractHttpRequestHandler::makeResponse(400, vsprintf(fmt, argv));
+        return AbstractHttpRequestHandler::makeResponse(400, "%s", vsprintf(fmt, argv));
     }
 
     #! creates a hash for an HTTP 400 error response with the response message body as a string
@@ -11321,7 +12078,7 @@ class MyWebSocketHandler inherits WebSocketHandler::WebSocketHandler {
 
     #! creates a hash for an HTTP 500 error response with the response message body as a string
     static hash<HttpResponseInfo> make500(string fmt, ...) {
-        return AbstractHttpRequestHandler::makeResponse(500, vsprintf(fmt, argv));
+        return AbstractHttpRequestHandler::makeResponse(500, "%s", vsprintf(fmt, argv));
     }
 
     #! creates a hash for an HTTP 500 error response with the response message body as a string
@@ -11331,7 +12088,7 @@ class MyWebSocketHandler inherits WebSocketHandler::WebSocketHandler {
 
     #! creates a hash for an HTTP 501 error response with the response message body as a string
     static hash<HttpResponseInfo> make501(string fmt, ...) {
-        return AbstractHttpRequestHandler::makeResponse(501, vsprintf(fmt, argv));
+        return AbstractHttpRequestHandler::makeResponse(501, "%s", vsprintf(fmt, argv));
     }
 
     #! creates a hash for an HTTP 501 error response with the response message body as a string
@@ -11883,12 +12640,15 @@ public class AbstractHttpSocketHandlerInterface {
 
     #! Called when the handler stops
     private handlerStopped(softstring lid) {
-        m.lock();
-        on_exit m.unlock();
-        if (!--lh{lid}) {
-            delete lh{lid};
-            delete lsh{lid};
-        }
+        # a cancelled thread gets no lock: without the deferral the handler would be counted for good (qore#10106)
+        defer_thread_cancel(sub () {
+            m.lock();
+            on_exit m.unlock();
+            if (!--lh{lid}) {
+                delete lh{lid};
+                delete lsh{lid};
+            }
+        });
     }
 
     #! Called by the HTTP server when an async SSE stream is disconnected

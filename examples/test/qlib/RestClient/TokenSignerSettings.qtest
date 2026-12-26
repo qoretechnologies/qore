@@ -163,7 +163,7 @@ class TokenSignerSettingsTest inherits QUnit::Test {
                 "setUrlPathMask", "setValidator", "setValidatorOf", "setToken", "clearToken", "setUpdateOptionsCode",
                 "setLogger", "setLevel", "setServerOwned", "setAltTokenSigner", "clearAltTokenSigner",
                 "setAltTokenSignerFor", "setAltTokenSignerOriginFor", "setValidatorFor", "setPingValidatorFor",
-                "setFirstConnectionCallback",
+                "setFirstConnectionCallback", "setPathErrorCodeFor",
             ),
             "for the socket of this client, which a signed request does not use": (
                 "acceptSSL", "clearStats", "clearWarningQueue", "setWarningQueue", "setEventQueue", "setCharset",

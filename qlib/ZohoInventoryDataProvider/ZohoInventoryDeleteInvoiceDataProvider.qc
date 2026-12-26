@@ -38,7 +38,7 @@ public class ZohoInventoryDeleteInvoiceDataProvider inherits ZohoInventoryDataPr
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryDeleteInvoiceRequest",
+        const RequestType = new HashDataType("ZohoInventoryDeleteInvoiceRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "invoice_id": {
                 "display_name": "Invoice ID",
@@ -80,8 +80,9 @@ public class ZohoInventoryDeleteInvoiceDataProvider inherits ZohoInventoryDataPr
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        return doDelete(sprintf("/invoices/%s", req.invoice_id), org_id);
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("invoice_id", req.invoice_id, "delete");
+        return doDelete(sprintf("/invoices/%s", id), org_id);
     }
 
     #! Returns static provider info

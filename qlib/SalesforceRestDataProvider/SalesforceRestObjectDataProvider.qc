@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore SalesforceRestDataProvider module definition
 
-/** SalesforceRestObjectDataProvider.qc Copyright 2019 - 2024 Qore Technologies, s.r.o.
+/** SalesforceRestObjectDataProvider.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -24,6 +24,31 @@
 
 #! contains all public definitions in the SalesforceRestDataProvider module
 public namespace SalesforceRestDataProvider {
+#! Data type for Salesforce \c time fields that formats absolute Qore date values as wall-clock \c HH:mm:SS.msZ
+#! (literal \c Z, no offset) and rejects relative dates instead of letting \c softstring convert them to
+#! \c YYYYMMDDHHmmSS
+public class SalesforceTimeDataType inherits DataProvider::QoreStringDataTypeBase {
+    private {
+        string field_name;
+    }
+
+    constructor(string field_name, bool nillable, *hash<auto> options)
+            : QoreStringDataTypeBase(nillable ? SoftStringOrNothingType : SoftStringType, options) {
+        self.field_name = field_name;
+    }
+
+    auto acceptsValue(auto value) {
+        if (value.typeCode() == NT_DATE) {
+            if (value.relative()) {
+                throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type \"time\") cannot accept a relative date value",
+                    field_name);
+            }
+            return value.format("HH:mm:SS.ms") + "Z";
+        }
+        return QoreStringDataTypeBase::acceptsValue(value);
+    }
+}
+
 #! contains Salesforce object record information
 hashdecl SalesforceRestRecordInfo {
     #! The record type for the object
@@ -191,6 +216,157 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         return rv;
     }
 
+    #! Returns a search expression for a standard search hash
+    /** Conditions that are combined with @ref soql_wop_or() have a key of their own that names no field; they are
+        converted here, and all others as with any other data provider.
+
+        @param where_cond the search criteria
+        @param search_options the search options
+
+        @return a search expression corresponding to \a where_cond
+    */
+    *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (where_cond instanceof hash<DataProviderExpression>) {
+            return SalesforceRestDataProviderBase::getSearchExpression(where_cond, search_options);
+        }
+        list<string> or_keys = map $1.key, where_cond.pairIterator(),
+            AbstractDataProvider::isOperatorHash($1.value) && $1.value.op == SOQL_OP_OR;
+        if (!or_keys) {
+            return SalesforceRestDataProviderBase::getSearchExpression(where_cond, search_options);
+        }
+        list<auto> args = ();
+        if (*hash<auto> other = where_cond - or_keys) {
+            push args, SalesforceRestDataProviderBase::getSearchExpression(other, search_options);
+        }
+        map (push args, getOrExpression(where_cond{$1}.arg)), or_keys;
+        return args.size() == 1 ? args[0] : <DataProviderExpression>{
+            "exp": DP_OP_AND,
+            "args": args,
+        };
+    }
+
+    #! Returns the expression for an operator hash applied to a field in a where hash
+    private hash<DataProviderExpression> getOperatorExpressionIntern(int role, hash<DataProviderInfo> info,
+            string key, hash<auto> value) {
+        return value.op == SOQL_OP_OR
+            ? getOrExpression(value.arg)
+            : SalesforceRestDataProviderBase::getOperatorExpressionIntern(role, info, key, value);
+    }
+
+    #! Returns the expression for conditions that are combined with "or"
+    /** @throw WHERE-ERROR there is no condition, or one of them is empty or is not a hash; an empty condition would
+        match every record
+    */
+    private hash<DataProviderExpression> getOrExpression(auto conds) {
+        if (conds.typeCode() != NT_LIST || !conds) {
+            throw "WHERE-ERROR", "\"or\" has no conditions";
+        }
+        list<auto> args = ();
+        foreach auto cond in (conds) {
+            if (cond.typeCode() != NT_HASH || !cond) {
+                throw "WHERE-ERROR", sprintf("condition %d of %d of \"or\" is empty or is not a hash (type %y)",
+                    $# + 1, conds.size(), cond.type());
+            }
+            push args, getSearchExpression(cond);
+        }
+        return <DataProviderExpression>{
+            "exp": DP_OP_OR,
+            "args": args,
+        };
+    }
+
+    #! Checks that the condition of an update or a delete is not empty
+    /** @throw WHERE-ERROR there is no condition, or a part of it is empty, such as "in" without a value or "and"
+        without a condition; it must not stand for all records
+    */
+    private checkConditionNotEmpty(*hash<auto> cond) {
+        if (!cond) {
+            throw "WHERE-ERROR", "the records to change must be given with a condition";
+        }
+        if (!cond.hasKey("exp")) {
+            return;
+        }
+        switch (cond.exp) {
+            case DP_OP_AND:
+            case DP_OP_OR:
+            case DP_SEARCH_OP_NOT:
+                if (!cond.args) {
+                    throw "WHERE-ERROR", sprintf("expression %y has no conditions", cond.exp);
+                }
+                map checkConditionNotEmpty($1), cond.args, $1.typeCode() == NT_HASH;
+                break;
+
+            case DP_SEARCH_OP_IN:
+            case SOQL_OP_NOT_IN:
+            case SOQL_OP_INCLUDES:
+            case SOQL_OP_EXCLUDES: {
+                list<auto> values = ();
+                map values += $1, cond.args, $#;
+                if (!values) {
+                    throw "WHERE-ERROR", sprintf("expression %y has no values", cond.exp);
+                }
+                break;
+            }
+        }
+    }
+
+    #! Rejects empty or blank string values for non-text fields in the hash condition of an update or delete
+    /** The conditions of "or" and of "not" are checked as the others are
+
+        @param where_cond the condition of the update or delete, which is not a data provider expression
+        @param search_options the search options after processing by validateSearchOptions()
+
+        @throw FIELD-VALUE-ERROR an empty or blank string is given for a field that does not take text
+    */
+    private checkMutationCondition(hash<auto> where_cond, *hash<auto> search_options) {
+        SalesforceRestDataProviderBase::checkMutationCondition(where_cond, search_options);
+        map checkMutationOperator($1.key, $1.value, search_options), where_cond.pairIterator(),
+            AbstractDataProvider::isOperatorHash($1.value);
+    }
+
+    #! Checks the conditions that an operator combines or negates
+    private checkMutationOperator(string key, hash<auto> value, *hash<auto> search_options) {
+        switch (value.op) {
+            case SOQL_OP_OR:
+                # anything else than a list of conditions is refused by getOrExpression()
+                if (value.arg.typeCode() == NT_LIST) {
+                    map checkMutationCondition($1, search_options), value.arg,
+                        $1.typeCode() == NT_HASH && !($1 instanceof hash<DataProviderExpression>);
+                }
+                break;
+
+            case SOQL_OP_NOT:
+                checkMutationCondition({key: value.arg}, search_options);
+                break;
+        }
+    }
+
+    #! Returns a value as one segment of a URI path
+    /** @param value the value, such as the ID of a record
+
+        @return the value encoded for a URI path, so that it is always one segment
+
+        @throw PATH-ERROR the value is empty, \c "." or \c "..", which do not name anything in a path
+
+        @since SalesforceRestDataProvider 2.8
+    */
+    static string getPathSegment(string value) {
+        if (value == "" || value == "." || value == "..") {
+            throw "PATH-ERROR", sprintf("%y cannot be used as a name in a request path", value);
+        }
+        return encode_url(value, True);
+    }
+
+    #! Returns the URI path of the object or of one of its records
+    /** @param segments the external ID field and value, or the ID of the record
+
+        @throw PATH-ERROR a value cannot be used in a path
+    */
+    private string getObjectPath(softlist<string> segments = ()) {
+        return foldl $1 + "/" + $2, ("sobjects", SalesforceRestObjectDataProvider::getPathSegment(name))
+            + (map SalesforceRestObjectDataProvider::getPathSegment($1), segments);
+    }
+
     #! Returns an iterator for zero or more records matching the search options
     /** @param where_cond the search criteria
         @param search_options the search options after processing by validateSearchOptions()
@@ -198,7 +374,6 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @see requestSearchRecordsImpl()
     */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        where_cond = fixSalesforceRecord(where_cond);
         # the iterator issues "query?q=..." itself, so it needs the client rooted at the versioned
         # API base; the "rest" member targets the org host, where that path returns an HTML page
         return new SalesforceRestRecordIterator(getApiRest(), name, record_info, where_cond,
@@ -246,8 +421,8 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
     private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
         # ignore fields that are not createable
         rec -= keys record_info.no_create;
-        rec = fixSalesforceRecord(rec);
-        string url = sprintf("sobjects/%s", name);
+        rec = fixSalesforceWriteRecord(rec);
+        string url = getObjectPath();
         # the id is returned in the "id" field in the response
         hash<auto> resp;
         try {
@@ -276,9 +451,15 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @param upsert_options the create options after processing by validateUpsertOptions()
 
         @return see @ref db_provider_upsert_results for possible values
+
+        @throw UPSERT-ERROR the external ID field is not a field of the object, or there is no value for it
+        @throw PATH-ERROR the value of the external ID field cannot be used in a request path
     */
     private string upsertRecordImpl(hash<auto> rec, *hash<auto> upsert_options) {
         string extid = upsert_options.extidfield;
+        if (!record_info.record_type{extid}) {
+            throw "UPSERT-ERROR", sprintf("the external ID field %y is not a field of object %y", extid, name);
+        }
         # the external ID info must be removed from the request body
         *softstring extid_value = remove rec{extid};
         if (!extid_value.val()) {
@@ -287,8 +468,8 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         }
         # ignore fields that are not createable
         rec -= keys record_info.no_create;
-        rec = fixSalesforceRecord(rec);
-        string url = sprintf("sobjects/%s/%s/%s", name, extid, extid_value);
+        rec = fixSalesforceWriteRecord(rec);
+        string url = getObjectPath((extid, extid_value));
         # the id is returned in the "id" field in the response
         hash<auto> resp;
         try {
@@ -298,7 +479,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
             throw ex.err, ex.desc, get_exception_arg_hash(ex.arg){"request_path", "status_code", "body"};
         }
         if (!resp.body.success) {
-            throw "UPSERT-ERROR", sprintf("error upserting record with external ID %y = %y: %y", extid, rec{extid},
+            throw "UPSERT-ERROR", sprintf("error upserting record with external ID %y = %y: %y", extid, extid_value,
                 resp.errors);
         }
         # status code 201 = inserted, 204 = updated
@@ -314,16 +495,15 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
         @return the number of records updated
     */
-    private int updateRecordsImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        checkConditionNotEmpty(where_cond);
         # ignore fields that are not updateable
         set -= keys record_info.no_update;
-        # Check if where_cond is a simple hash with Id (not an expression)
-        if (!where_cond.exp && where_cond.Id) {
+        set = fixSalesforceWriteRecord(set);
+        # a record is addressed directly only if its ID is the whole condition; the service evaluates any other one
+        if (where_cond.size() == 1 && where_cond.Id.typeCode() == NT_STRING && where_cond.Id.val()) {
             updateSingleRecord(where_cond.Id, set);
             return 1;
-        }
-        if (!where_cond.exp) {
-            where_cond = fixSalesforceRecord(where_cond);
         }
         AbstractDataProviderRecordIterator i = searchRecordsImpl(where_cond, search_options);
         int count = 0;
@@ -339,13 +519,11 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @return the number of records deleted
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
-        # Check if where_cond is a simple hash with Id (not an expression)
-        if (!where_cond.exp && where_cond.Id) {
+        checkConditionNotEmpty(where_cond);
+        # a record is addressed directly only if its ID is the whole condition; the service evaluates any other one
+        if (where_cond.size() == 1 && where_cond.Id.typeCode() == NT_STRING && where_cond.Id.val()) {
             deleteSingleRecord(where_cond.Id);
             return 1;
-        }
-        if (!where_cond.exp) {
-            where_cond = fixSalesforceRecord(where_cond);
         }
         AbstractDataProviderRecordIterator i = searchRecordsImpl(where_cond, search_options);
         int count = 0;
@@ -355,7 +533,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
     #! updates a single record
     private updateSingleRecord(string id, hash<auto> set) {
-        string url = sprintf("sobjects/%s/%s", name, id);
+        string url = getObjectPath(id);
         try {
             doRestCommand("PATCH", url, set);
         } catch (hash<ExceptionInfo> ex) {
@@ -366,7 +544,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
     #! deletes a single record
     private deleteSingleRecord(string id) {
-        string url = sprintf("sobjects/%s/%s", name, id);
+        string url = getObjectPath(id);
         try {
             doRestCommand("DELETE", url);
         } catch (hash<ExceptionInfo> ex) {
@@ -377,7 +555,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
     #! Retrieves the record type
     private getRecordInfoIntern() {
-        desc = doRestCommand("GET", "sobjects/" + name + "/describe").body;
+        desc = doRestCommand("GET", getObjectPath("describe")).body;
         foreach hash<auto> field in (desc.fields) {
             hash<auto> info += {
                 "name": field.name,
@@ -450,9 +628,8 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
                     break;
 
                 case "time":
-                    info.type = AbstractDataProviderType::get(
-                        field.nillable ? SoftStringOrNothingType : SoftStringType, opts
-                    );
+                    info.type = new SalesforceTimeDataType(field.name, boolean(field.nillable),
+                        field.nillable ? (opts - "qore.no_null") : opts);
                     record_info.time_fields{field.name} = True;
                     break;
 
@@ -464,7 +641,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
                 case "percent":
                 case "currency":
                 case "double":
-                    info.type = AbstractDataProviderType::get(field.nillable ? SoftFloatOrNothingType : SoftFloatType,
+                    info.type = new SalesforceNumberDataType(field.nillable ? SoftFloatOrNothingType : SoftFloatType,
                         opts);
                     break;
 
@@ -486,19 +663,62 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         }
     }
 
-    #! Fix salesforce records for serialization
+    #! Fix salesforce records for write serialization (create, upsert, and update)
     /** Ensure that:
-        - \c DATE fields are serialized as YYYY-MM-DD strings
-        - \c TIME fields are serialized as HH:mm:SS.xx strings
+        - \c date fields are serialized as \c YYYY-MM-DD strings
+        - \c datetime fields are serialized as ISO 8601 \c YYYY-MM-DDTHH:mm:SS.msZ strings with offset
+        - \c time fields are serialized as \c HH:mm:SS.msZ strings with a literal \c Z (wall-clock time, no offset)
+        - text fields (\c string, \c id, \c textarea, \c email, \c reference, \c phone, \c url) apply the soft string
+          conversion advertised by their field type
+        - relative dates for \c date, \c datetime, or \c time fields, and date values for other non-date fields, raise
+          \c SALESFORCE-FIELD-ERROR naming the field
     */
-    private *hash<auto> fixSalesforceRecord(*hash<auto> rec) {
-        hash<auto> rv;
+    private *hash<auto> fixSalesforceWriteRecord(*hash<auto> rec) {
+        if (!rec) {
+            return rec;
+        }
+        hash<auto> rv = {};
         foreach hash<auto> i in (rec.pairIterator()) {
             if (i.value.typeCode() == NT_DATE) {
-                if (record_info.field_types{i.key} == "date") {
-                    rv{i.key} = i.value.format("YYYY-MM-DD");
-                } else if (record_info.field_types{i.key} == "time") {
-                    rv{i.key} = i.value.format("HH:mm:SS.xxZ");
+                *string sf_type = record_info.field_types{i.key};
+                switch (sf_type) {
+                    case "date":
+                        if (i.value.relative()) {
+                            throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a relative date "
+                                "value", i.key, sf_type);
+                        }
+                        rv{i.key} = i.value.format("YYYY-MM-DD");
+                        break;
+                    case "datetime":
+                        if (i.value.relative()) {
+                            throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a relative date "
+                                "value", i.key, sf_type);
+                        }
+                        rv{i.key} = i.value.format("YYYY-MM-DDTHH:mm:SS.msZ");
+                        break;
+                    case "time":
+                        if (i.value.relative()) {
+                            throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a relative date "
+                                "value", i.key, sf_type);
+                        }
+                        rv{i.key} = i.value.format("HH:mm:SS.ms") + "Z";
+                        break;
+                    case "string":
+                    case "id":
+                    case "textarea":
+                    case "email":
+                    case "reference":
+                    case "phone":
+                    case "url":
+                        rv{i.key} = record_info.record_type{i.key}.acceptsValue(i.value);
+                        break;
+                    default:
+                        if (i.value.relative()) {
+                            throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a relative date "
+                                "value", i.key, sf_type ?? "unknown");
+                        }
+                        throw "SALESFORCE-FIELD-ERROR", sprintf("field %y (type %y) cannot accept a date value",
+                            i.key, sf_type ?? "unknown");
                 }
             } else {
                 rv{i.key} = i.value;

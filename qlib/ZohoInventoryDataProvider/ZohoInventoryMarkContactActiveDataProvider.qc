@@ -49,7 +49,7 @@ public class ZohoInventoryMarkContactActiveDataProvider inherits ZohoInventoryDa
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryMarkContactActiveRequest",
+        const RequestType = new HashDataType("ZohoInventoryMarkContactActiveRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "contact_id": {
                 "display_name": "Contact ID",
@@ -66,7 +66,7 @@ public class ZohoInventoryMarkContactActiveDataProvider inherits ZohoInventoryDa
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryMarkContactActiveResponse", {
+        const ResponseType = new HashDataType("ZohoInventoryMarkContactActiveResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -118,11 +118,9 @@ public class ZohoInventoryMarkContactActiveDataProvider inherits ZohoInventoryDa
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.contact_id ?? request_options.contact_id ?? contact_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "contact_id is required for mark-contact-active operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("contact_id",
+            req.contact_id ?? request_options.contact_id ?? contact_id, "mark-contact-active");
         if (!exists req.active) {
             throw "ZOHOINVENTORY-ERROR", "active is required for mark-contact-active operation";
         }

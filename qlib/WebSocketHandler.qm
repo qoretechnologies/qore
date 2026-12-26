@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.13";
+    version = "2.15";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,18 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_15 Version 2.15
+    - @ref WebSocketHandler::WebSocketConnection::flush() "WebSocketConnection::flush()" returns when the connection
+      ends, on HTTP/1.1, HTTP/2 and HTTP/3; a call on another thread than the connection's waited for good if a message
+      was left that could not be sent any more
+      (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
+    - a connection whose setup is cancelled, for example while
+      @ref WebSocketHandler::WebSocketConnection::registered() "WebSocketConnection::registered()" runs, is removed from
+      the handler, and @ref WebSocketHandler::WebSocketConnection::connectionClosed()
+      "WebSocketConnection::connectionClosed()" is called for it; at every end of a connection, that method runs with
+      the cancellation of its thread deferred (see @ref Qore::defer_thread_cancel() "defer_thread_cancel()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10106">issue 10106</a>)
 
     @section websockethandler_v2_13 Version 2.13
     - on HTTP/3, a broadcast (@ref WebSocketHandler::WebSocketHandler::sendAll() "WebSocketHandler::sendAll()") goes on
@@ -642,6 +654,11 @@ public class WebSocketConnection {
     }
 
     private:internal {
+        #! True once the I/O of the connection has ended: nothing takes the frames on the channel any more (qore#10106)
+        /** Set under @ref io_mutex by @ref markIoEnded(); never cleared
+        */
+        bool io_ended = False;
+
         #! True once @ref refuseMessages() was called; never cleared
         bool messages_refused = False;
 
@@ -1569,6 +1586,21 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         }
     }
 
+    #! Marks the end of the I/O of the connection and wakes the threads that wait in @ref flush()
+    /** Called by the handler for every connection that ends, on all transports and also if its setup fails, before the
+        hooks for the end of the connection run: a hook can wait for a thread that is in @ref flush().
+
+        @note Internal API — not intended for use by subclasses.
+
+        @since WebSocketHandler 2.15
+    */
+    final markIoEnded() {
+        AutoLock al(io_mutex);
+        io_ended = True;
+        io_pending = True;
+        io_cond.broadcast();
+    }
+
     #! Waits until the connection has ended, or until the deadline
     /** @param deadline the time at which the wait ends
 
@@ -1723,7 +1755,9 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
     }
 
     #! Flush all output data
-    /**
+    /** Returns at once when the connection has ended, and a call that waits returns when the connection ends: messages
+        that were not sent by then are never sent.
+
         @since %WebSocketHandler 1.5.2
     */
     flush() {
@@ -1731,7 +1765,7 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
             # Async path: wake the I/O controller to flush any queued sends
             notifyIo();
         } else if (gettid() != tid) {
-            while (!stop_flag && (!channel.empty() || hasPendingSends())) {
+            while (!stop_flag && !io_ended && (!channel.empty() || hasPendingSends())) {
                 waitForIoEvent(DefaultQueuePollingInterval);
             }
         }
@@ -4825,6 +4859,21 @@ handler.setCloseTimeout(2s);
     */
     private:internal finishConnectionIntern(WebSocketConnection wsc, *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op,
             string cid) {
+        # the thread can have been cancelled, for example while it ran registered(): a cancelled thread gets no lock,
+        # so without the deferral nothing of the cleanup would run and the connection would stay in the handler
+        # (qore#10106)
+        defer_thread_cancel(sub () {
+            finishConnectionDeferred(wsc, ws_poll_op, cid);
+        });
+    }
+
+    #! The cleanup of finishConnectionIntern(), which runs with the cancellation of the thread deferred
+    /** @param wsc the connection
+        @param ws_poll_op the connection's poll operation, if any
+        @param cid the connection ID
+    */
+    private:internal finishConnectionDeferred(WebSocketConnection wsc,
+            *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid) {
         # Clear async WebSocket poll op resources
         if (ws_poll_op) {
             # the connection's close code and reason, for connectionClosed() (issue #5861)
@@ -4838,6 +4887,15 @@ handler.setCloseTimeout(2s);
             } catch (hash<ExceptionInfo> ex) {
                 logError("exception clearing WebSocket poll op: %s", log_get_masked_exception_string(ex));
             }
+        }
+        # every end of a connection comes here: its peer has gone, an error, a stop, or a setup that failed.  Nothing
+        # takes the frames on its channel from now on; a thread that waits for that goes on (qore#10106)
+        try {
+            wsc.markIoEnded();
+        } catch (hash<ExceptionInfo> ex) {
+            # the connection's object can have been deleted by the application
+            logError("exception marking the end of the I/O of a WebSocket connection: %s",
+                log_get_masked_exception_string(ex));
         }
         finishConnection(wsc, cid);
     }
@@ -4898,6 +4956,9 @@ handler.setCloseTimeout(2s);
     }
 
     #! called when a connection is established; the default implementation creates a WebSocketConnection object
+    /** If a process-wide registration accepted the server, the object cannot be made while sandboxed code is on the call
+        stack; see @ref sandbox_registered_objects
+    */
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
         return new WebSocketConnection(self);
     }

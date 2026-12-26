@@ -1170,6 +1170,7 @@ class ReflectionTest inherits QUnit::Test {
         }
         assertNamedClassMethodVariantCount("Socket", "recv", ("size", "timeout_ms"));
         assertNamedClassMethodVariantCount("Socket", "recvBinary", ("size", "timeout_ms"));
+        assertNamedClassMethodVariantCount("Socket", "recvAvailableBinary", ("data", "max_size", "timeout_ms"));
         assertNamedClassMethodVariantCount("Socket", "recvToOutputStream",
             ("output_stream", "size", "timeout_ms"));
         foreach string name in ("recvi1", "recvi2", "recvi4", "recvi8", "recvi2LSB", "recvi4LSB",
@@ -1455,7 +1456,7 @@ class ReflectionTest inherits QUnit::Test {
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "waitStreamCapacity",
             ("timeout_ms",));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "setSubmitError",
-            ("error_code", "description"));
+            ("error_code", "description", "ssl_alert"));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "registerStreamNotify",
             ("stream_id",));
         assertNamedClassMethodVariantCount("Http3ClientPollOperationBase", "installFrameState",

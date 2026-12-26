@@ -29,7 +29,7 @@
 %allow-weak-references
 
 %requires Logger >= 1.3
-%requires HttpServerUtil >= 1.9
+%requires HttpServerUtil >= 1.19
 %requires AsyncSocketIo
 %requires WebSocketUtil >= 1.6
 # the controller checks whether a subclass reimplements its log() (see the HttpAsyncSocketIoController constructor and its own_log member)
@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.4";
+    version = "1.5";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -213,6 +213,13 @@ module HttpServerAsyncIo {
 
     @section httpserverasyncio_relnotes Release Notes
 
+    @subsection httpserverasyncio_v1_5 Version 1.5
+    - the bodies of requests that the I/O thread reads must arrive within the limits of the listener (see
+      @ref HttpServer::HttpListenerOptionInfo::request_body_min_rate "request_body_min_rate"), and a body above the
+      maximum size is not read
+    - an HTTP/2 or HTTP/3 request whose client resets it before a handler thread has taken it is dropped, also if its body
+      is complete
+
     @subsection httpserverasyncio_v1_4 Version 1.4
     - the registration of a stream's listener ends with the stream: the server gives the handler of an HTTP/2 or HTTP/3
       WebSocket the code that removes the listener (\c deregister_stream_listener in the connection's \c header-info)
@@ -220,6 +227,8 @@ module HttpServerAsyncIo {
       listener of an HTTP/2 stream once, also if nothing has arrived for the stream yet
     - a message received on an HTTP/1.1 WebSocket connection that exchanges no more messages is discarded
       (<a href="https://github.com/qoretechnologies/qore/issues/9874">issue 9874</a>)
+    - the \c watch_response_send closure of an HTTP/2 or HTTP/3 request raises the exception if the connection's
+      operation refuses the callback; it was reported as a response that was not sent (see @ref HttpConnectionInfo)
 
     @subsection httpserverasyncio_v1_3 Version 1.3
     - SSE streams are bounded by a minimum rate at which the client must take the data that waits for it, on
@@ -433,6 +442,8 @@ public namespace HttpServerAsyncIo {
           \c register_body_queue to receive inbound DATA chunks (NOTHING sentinel = END_STREAM)
           and writes outgoing DATA via \c Socket::sendHttp2StreamData(), which
           delegates enqueue/wake handling to the async I/O controller
+        - \c deferred_body: the part of the body that was collected before the request was dispatched, only if
+          @ref HttpAsyncTarget::canDeferRequestBody() allowed it; for the code of the server, which gives it to no handler
         - \c headers_end_stream: \c True if END_STREAM was on the HEADERS frame (e.g., GET with
           no body); when \c True, \c body_streaming is \c False and there is no body to read
         - \c io_wake: a code closure to call after queuing outgoing data to wake the I/O thread
@@ -449,19 +460,28 @@ public namespace HttpServerAsyncIo {
           called before the response is submitted on the stream; the callback is then called exactly once, on a
           handler pool thread, with @ref True "True" once the response has been sent (the frame with its \c END_STREAM flag has been written to the socket) or @ref False "False" if
           it was not; it is released in that thread when the call returns, as the \c after_send callback of an
-          HTTP/1.x response is (see @ref HttpRequestResultInfo::after_send)
+          HTTP/1.x response is (see @ref HttpRequestResultInfo::after_send); the closure raises
+          \c SANDBOX-REGISTRATION-ERROR, and the callback is not called, if a process-wide registration accepted the
+          server and the callback is refused as code of a sandboxed %Program (see @ref sandbox_registered_objects); a
+          handler catches it to send its response without the watch: \c HttpServer sends the text of an exception that
+          a handler raises to the client, with a \c 500 response
 
         For HTTP/3 connections, \c header_info contains:
         - \c http3: \c True for HTTP/3 requests
         - \c session_id: The QUIC session ID
         - \c stream_id: The HTTP/3 stream ID (needed for sending response)
         - \c body_streaming: \c True when the stream has not received END_STREAM on HEADERS
+        - \c deferred_body: as for HTTP/2; the rest of the body is read from the stream
         - \c headers_end_stream: \c True if END_STREAM was on the HEADERS frame
         - \c watch_response_send: a closure that takes a \c code<nothing(bool)> callback and must be
           called before the response is submitted on the stream; the callback is then called exactly once, on a
           handler pool thread, with @ref True "True" once the response has been sent (the stream has been closed after the peer acknowledged the complete response) or @ref False "False" if
           it was not; it is released in that thread when the call returns, as the \c after_send callback of an
-          HTTP/1.x response is (see @ref HttpRequestResultInfo::after_send)
+          HTTP/1.x response is (see @ref HttpRequestResultInfo::after_send); the closure raises
+          \c SANDBOX-REGISTRATION-ERROR, and the callback is not called, if a process-wide registration accepted the
+          server and the callback is refused as code of a sandboxed %Program (see @ref sandbox_registered_objects); a
+          handler catches it to send its response without the watch: \c HttpServer sends the text of an exception that
+          a handler raises to the client, with a \c 500 response
 
         When \c body_streaming is \c True, the following additional key is available after
         the request is dispatched through \c HttpServer:

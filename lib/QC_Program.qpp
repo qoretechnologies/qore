@@ -833,6 +833,9 @@ const PO_LOCK_WARNINGS = PO_LOCK_WARNINGS;
 //! Sets very restrictive access; this restriction is designed to allow code to only execute logic, no I/O, no threading, no external access, no reflection
 /** made up of @ref PO_NO_EXTERNAL_ACCESS | @ref PO_NO_THREADS | @ref PO_NO_IO | @ref PO_NO_REFLECTION
 
+    @note @ref PO_NO_EMBEDDED_LOGIC is not included: the code can create @ref Qore::Program "Program" objects and parse
+    code at runtime; add @ref PO_NO_EMBEDDED_LOGIC to preclude this
+
     @see @ref lockdown "%lockdown"
  */
 const PO_LOCKDOWN = PO_LOCKDOWN;
@@ -1562,7 +1565,7 @@ const WARN_DEPRECATED = QP_WARN_DEPRECATED;
  */
 const WARN_DUPLICATE_BLOCK_VARS = QP_WARN_DUPLICATE_BLOCK_VARS;
 
-//! Indicates that the embedded code has declared the same global variable more than once
+//! Accepted for compatibility; never raised, as declaring the same global variable more than once is a parse error
 /** @see @ref duplicate-global-vars
  */
 const WARN_DUPLICATE_GLOBAL_VARS = QP_WARN_DUPLICATE_GLOBAL_VARS;
@@ -2448,7 +2451,11 @@ list<hash<ParseDiagnosticInfo>> Program::getParseDiagnostics() [flags=RET_VALUE_
     transaction, preserving all previously committed program state (variables, functions, classes, etc.).
     This enables REPL-style interactive programming where parse errors don't destroy the Program object.
 
-    Without @ref PO_ALLOW_REPARSE, this method clears all program state including committed items.
+    Without @ref PO_ALLOW_REPARSE, only the pending changes are removed as well, but the Program cannot be used at
+    runtime after its pending code has been rolled back until new code has been parsed and committed in it.
+
+    If no code is pending, all code that has been committed remains as it is, also without @ref PO_ALLOW_REPARSE and
+    if this method is called by code that a commit runs, such as the initializer of a constant.
 
     @anchor program_pending_builtin_objects An object of a builtin class of a %Program that has code pending, or whose
     parse was rolled back without @ref PO_ALLOW_REPARSE (such as the argument of the exception of a failed

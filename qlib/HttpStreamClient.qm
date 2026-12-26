@@ -31,11 +31,13 @@
 %requires HttpUtil
 
 module HttpStreamClient {
-    version = "1.0.1";
+    version = "1.0.2";
     desc = "user module for HTTP streaming support";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    # close() defers thread cancellation briefly while taking active_lock (defer_thread_cancel())
+    domains = "THREAD_CONTROL";
 }
 
 /** @mainpage HttpStreamClient Module
@@ -103,6 +105,12 @@ stream.close();
     - initial release
 
     @section httpstreamclient_relnotes HttpStreamClient Release History
+
+    @subsection httpstreamclient_v1_0_2 Version 1.0.2
+    - closing or destroying an @ref HttpStreamClient::HTTPResponseStream "HTTPResponseStream" no longer closes the
+      client's connection when another stream has already been created on the same client, and a persistent client
+      remains usable for subsequent requests after its streams are closed
+      (<a href="https://github.com/qoretechnologies/qore/issues/9948">issue 9948</a>)
 
     @subsection httpstreamclient_v1_0_1 Version 1.0.1
     - a read of an @ref HttpStreamClient::HTTPResponseStream "HTTPResponseStream" that another thread closes raises
@@ -315,6 +323,23 @@ stream.close();
             bool decoder_fed = False;
         }
 
+        private:internal {
+            #! Serializes active-stream ownership tracking per HTTPClient (qore#9948)
+            static Mutex active_lock();
+
+            #! Monotonic ID assigned to each HTTPResponseStream (qore#9948)
+            static int next_stream_id = 0;
+
+            #! Maps get_object_unique_hash(client) to the stream_id of the most recent open HTTPResponseStream (qore#9948)
+            static hash<string, int> active_streams = {};
+
+            #! Unique key of the HTTPClient for ownership tracking (qore#9948)
+            string client_key;
+
+            #! Ownership ID assigned to this stream (0 if constructor did not complete; qore#9948)
+            int stream_id = 0;
+        }
+
         #! Creates the stream from an HTTPClient after headers have been received
         /** @param http_client the HTTPClient that has already sent the request with \c getbody=False
             @param response_info the response information hash from HTTPClient::send()
@@ -325,6 +350,12 @@ stream.close();
             read_timeout = default_timeout;
             initInfo(response_info);
             setupDecompression();
+            client_key = get_object_unique_hash(client);
+            {
+                AutoLock al(active_lock);
+                stream_id = ++next_stream_id;
+                active_streams{client_key} = stream_id;
+            }
         }
 
         #! Gets response information including headers
@@ -546,18 +577,38 @@ stream.close();
 
             If another thread is reading the stream and has not read its end, its read raises
             \c HTTPCLIENT-STREAM-CLOSED; a read that is made after close() returns @ref nothing.
+
+            If another @ref HTTPResponseStream has already been created on the same client (for example, by assigning
+            a second @ref HttpStreamClient::sendAndStream() result to the same variable), closing or destroying this
+            earlier stream does not close the newer stream's connection.
         */
         close() {
-            if (!closed) {
-                closed = True;
-                # the only connection of a persistent client is kept when it can carry the next request (qore#9677)
-                if (client.isPersistent() && (no_body ? ended_with_header : eof)) {
+            bool is_owner = False;
+            bool already_closed = False;
+            defer_thread_cancel(sub () {
+                AutoLock al(active_lock);
+                if (closed) {
+                    already_closed = True;
                     return;
                 }
-                # does not end the persistence of the client, which belongs to the caller: the server must not be able
-                # to make a persistent client reconnect (qore#9677)
-                client.closeConnections();
+                closed = True;
+                if (stream_id) {
+                    is_owner = (active_streams{client_key} == stream_id);
+                    if (is_owner) {
+                        remove active_streams{client_key};
+                    }
+                }
+            });
+            if (already_closed || !is_owner) {
+                return;
             }
+            # the only connection of a persistent client is kept when it can carry the next request (qore#9677)
+            if (client.isPersistent() && (no_body ? ended_with_header : eof)) {
+                return;
+            }
+            # does not end the persistence of the client, which belongs to the caller: the server must not be able
+            # to make a persistent client reconnect (qore#9677)
+            client.closeConnections();
         }
 
         #! Closes the stream; see close()

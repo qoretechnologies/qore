@@ -38,13 +38,13 @@
 %requires Mime >= 1.7
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.16
-%requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.19
-%requires HttpClientIo >= 1.6
+%requires HttpUtil >= 1.3
+%requires(reexport) ConnectionProvider >= 3.26
+%requires HttpClientIo >= 1.19
 %requires reflection
-%requires(reexport) RestSchemaValidator >= 2.12
-%requires Swagger >= 2.9
-%requires OpenApi3 >= 1.0
+%requires(reexport) RestSchemaValidator >= 2.16
+%requires Swagger >= 2.19
+%requires OpenApi3 >= 1.11
 %requires(reexport) Logger >= 1.8
 
 %requires yaml
@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.31";
+    version = "2.34";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -262,6 +262,22 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     token request when the client returns redirect responses with \c redirect_passthru); the token endpoint is
     configured with its final URL.  The other requests of the client follow redirects as its options set.
 
+    @subsection restclient_token_encryption Token Requests Are Encrypted
+
+    An OAuth2 token request (the client credentials and password grants and the refresh of a token, blocking and
+    non-blocking) has credentials in it and is only sent to an \c https token endpoint: if \c oauth2_token_url or
+    \c oauth2_alt_token_url starts with \c "http://", or is a path and the URL of the client starts with
+    \c "http://", the request fails with \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED before anything is sent.  With
+    \c oauth2_alt_token_url, the server in \c oauth2_token_url must be an \c https server as well.
+
+    A server on this host (\c localhost, \c 127.x.x.x, \c ::1 or a UNIX domain socket) is accepted without encryption,
+    for development and tests, unless the request goes through a proxy on another host.  Other spellings of these
+    addresses and names that only the hosts file of this host maps to them are not accepted.
+
+    The requests of the \c custom_token_auth option are not OAuth2 token requests and are not covered.
+
+    @subsection restclient_token_state Token Requests and the State of the Client
+
     A synchronous @ref RestClient::RestClient "RestClient" makes its token request with its own HTTP connection, and
     changes its URL, credentials, serialization, validator and redirect limit while the request runs; its token
     requests are therefore serialized by a lock, so that two threads that request tokens on the same client never
@@ -353,6 +369,46 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_34 RestClient v2.34
+    - the \c allow_any_response, \c negotiate_auth, \c negotiate_preemptive, \c no_charset,
+      \c oauth2_auto_refresh, \c oauth2_redirect_passthrough_state, \c oauth2_token_auth_secret_only,
+      \c oauth2_token_use_basic_auth and \c swagger_lax_parsing options take a \c bool, an \c int or a boolean
+      string, as \c ssl_verify_cert does (see @ref httpclient_bool_strings); any other value raises \c RESTCLIENT-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9045">issue 9045</a>)
+
+    @section restclientv2_33 RestClient v2.33
+    - harmless fields of an error that an application returned in a response body, such as \c auth_state,
+      \c max_tokens or \c authoring_contract, keep their types and values in the argument of the exception raised for it;
+      before, they were replaced with \c "<redacted>" as if they were HTTP headers
+      (see @ref RestClient::RestDiagnostics::noteRemoteError() "RestDiagnostics::noteRemoteError()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
+    - if the token URL for an alternate token server has several parts that are filled in with a URL, each of them is
+      checked as the server of the request, not only the last one (see @ref restclient_token_encryption)
+
+    @section restclientv2_32 RestClient v2.32
+    - @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" now returns the logger
+      that the client has when the method is called (or omits \c logger if it was removed) instead of the logger given
+      to the constructor
+      (<a href="https://github.com/qoretechnologies/qore/issues/10044">issue 10044</a>)
+    - added @ref RestClient::AbstractRestClient::mayKeepCopy() "AbstractRestClient::mayKeepCopy()", which tells library
+      code whether a copy of a client can be used for all code that uses the client
+      (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
+    - fixed the server that the token signer of a connection applies to: it is the server of the
+      \c oauth2_alt_token_url option also for a connection class with a @ref RestClient::RestConnection::getTokenUrl()
+      "getTokenUrl()" method of its own; the token requests of such connections were refused with
+      \c OAUTH2-SIGNER-SETTINGS-ERROR
+    - an error of a file that an option of the connection names, also one raised by a poll operation or by a request of
+      a client that the connection created for this code, gives the path as the option gives it to code that may not
+      receive the values of the host; the errors of a client that the host created itself and gave to the code, and the
+      options that a connection returns, have the path that is used; if a connection class returns the same client
+      again, all its users get these errors, also the host, once such code was given the client
+    - compatibility: a token server without TLS on another host, also in a private network, can no longer be used, and
+      no option allows it: OAuth2 token requests to it are refused with \c OAUTH2-TOKEN-URL-NOT-ENCRYPTED (see
+      @ref restclient_token_encryption)
+    - YAML response bodies are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a response body that exceeds them raises
+      \c DESERIALIZATION-ERROR with \c YAML-LIMIT-ERROR in the description
 
     @section restclientv2_31 RestClient v2.31
     - a \c "url" value in an OAuth2 token response no longer changes the URL of a connection or of a client (see
@@ -1138,6 +1194,10 @@ thread_local *hash<auto> rest_settings_copy;
 */
 thread_local *hash<auto> rest_setup_copy;
 
+# The digests of the arguments of the last errors that applications returned to the thread in response bodies, the newest
+# last (see RestDiagnostics::noteRemoteError()); no data of the errors is kept (qore#10146)
+thread_local *list<string> rest_remote_errors;
+
 #! the RestClient namespace contains all the objects in the RestClient module
 public namespace RestClient {
 #! Removes authentication headers and echoed credentials from diagnostic values
@@ -1172,7 +1232,29 @@ public namespace RestClient {
 
     @since RestClient 2.9 the values of headers that carry a URL are masked
 
+    The argument of an error that an application returned in a response body (see @ref noteRemoteError()) and a
+    \c decoded_body are the application's data, not header fields.  There, the values of these fields are kept although
+    their names match @ref SensitiveHeaderPattern, unless the name is one of @ref SensitiveHeaders or is declared
+    sensitive by the client:
+    - a boolean value, @ref nothing and @ref null, which hold no credential
+    - a string or a number whose name is one of @ref HarmlessFieldNames, such as \c auth_state or \c token_type
+    - a number whose name is that of a count (@ref HarmlessCountPattern), such as \c max_tokens or \c auth_count
+    - any value whose name matches the pattern only with the word \c author or one of its forms, such as \c authoring
+      or \c authority, if the name is not that of a credential, such as \c authoring_contract; in a list or hash with
+      such a name, a value is also replaced if @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" takes
+      its name or the \c name, \c key, \c field, \c id or \c type next to a \c value, \c content or \c default (as
+      in <tt>{"name": "password", "value": "..."}</tt>), and binary data is replaced
+
+    The values of all other fields whose names match the pattern are replaced also if they hold no credential.  The
+    strings that are kept under these rules are masked with @ref HttpServer::http_mask_data() "http_mask_data()", as a
+    text can have a credential in it.  The hashes of header and trailer fields in
+    such data, and a hash that has the fields of an HTTP response, are redacted like those of the client.  The values of
+    the credentials sent with the request are replaced there wherever they are echoed, and URLs are masked, as everywhere
+    outside of a message body.
+
     @since RestClient 2.12 the user information of URLs in all strings outside of message bodies is masked
+
+    @since RestClient 2.33 the rule for the data of an application's error
 */
 public class RestDiagnostics {
     public {
@@ -1183,6 +1265,36 @@ public class RestDiagnostics {
         /** @since RestClient 2.7
         */
         const SensitiveHeaderPattern = ConnectionProvider::AbstractConnection::SensitiveHeaderPattern;
+
+        #! Names of the fields of an application's error that are no credentials although they match the pattern
+        /** The names are in lower case with \c "_" between their words, also if the field has another form, such as
+            \c authState.  A name that is not here stays redacted: add only names whose values describe something.
+
+            @since RestClient 2.33
+        */
+        const HarmlessFieldNames = {
+            "auth_method": True,
+            "auth_mode": True,
+            "auth_state": True,
+            "auth_status": True,
+            "auth_type": True,
+            "token_state": True,
+            "token_status": True,
+            "token_type": True,
+        };
+
+        #! Names of the fields of an application's error whose values are counts; the form is that of the names above
+        /** @since RestClient 2.33
+        */
+        const HarmlessCountPattern = "^(auth_count|token_(count|limit)|tokens_(used|remaining|limit)"
+            "|((max|min|num|total|prompt|completion|input|output|cached|reasoning|remaining|used)_)+tokens)$";
+
+        #! Words that make a name such as \c author_hash the name of a credential; the form is that of the names above
+        /** @since RestClient 2.33
+        */
+        const CredentialWordPattern = "(^|_)(access|basic|blobs?|cert(ificate)?s?|challenges?|codes?|digests?|grants?"
+            "|hash(es)?|keystores?|magic|nonces?|pem|pfx|private|proofs?|raw|refresh|salts?|seeds?|sigs?|tickets?"
+            "|values?)(_|$)";
 
         #! Keys whose values are message bodies, whose keys are not header names
         /** In a body, only the keys named in @ref SensitiveHeaders or declared by the client are redacted: a body key
@@ -1295,6 +1407,10 @@ public class RestDiagnostics {
         # and token_type_hint fields of OAuth2 (qore#9564)
         const NonSecretFieldPattern = "(?:_type|_hint|_method)$";
 
+        # the number of errors of applications that are recognized on a thread: an error is redacted by each layer that
+        # it leaves, where the redacted data takes a place too, and can have other errors chained to it (qore#10146)
+        const MaxRemoteErrors = 16;
+
         # the size of a regex of the forms of a secret up to which it is known to compile; a larger one, as of a very
         # long token, can exceed the limit of the regex engine and is checked first (qore#9564)
         const LargeRegexSize = 8192;
@@ -1320,6 +1436,126 @@ public class RestDiagnostics {
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
         # the definition of credential headers is shared with the HTTP redirect handling of HTTPClient
         return HTTPClient::isCredentialHeader(name) || (extra && extra{name.lwr()});
+    }
+
+    #! Notes that the argument of an error is data that an application returned in a response body
+    /** Call it directly before an exception is raised for an error in a decoded response body:
+        @code{.py}
+RestDiagnostics::noteRemoteError(body.arg);
+throw body.err, body.desc, body.arg;
+        @endcode
+
+        @ref redact() then handles this argument, in an exception that the same thread redacts, as the data of the
+        application and not as header fields, so that the types and values of its harmless fields are kept.  It is
+        recognized by its content, with a digest; without a note, or if the content is another one, the argument is
+        redacted by the rules for header fields.
+
+        @param arg the argument of the error as decoded from the response body; only a hash or a list has fields
+
+        @note This method does not throw an exception
+
+        @since RestClient 2.33 (qore#10146)
+    */
+    static noteRemoteError(auto arg) {
+        if (arg.typeCode() != NT_HASH && arg.typeCode() != NT_LIST) {
+            return;
+        }
+        defer_thread_cancel(sub () {
+            *string id = RestDiagnostics::getRemoteErrorId(arg);
+            if (id && !inlist(id, rest_remote_errors)) {
+                list<string> ids = rest_remote_errors ?? ();
+                ids += id;
+                rest_remote_errors = ids.size() > MaxRemoteErrors ? ids[(ids.size() - MaxRemoteErrors)..] : ids;
+            }
+        });
+    }
+
+    # returns the digest of the argument of an error, or NOTHING if it cannot be made (qore#10146)
+    private static *string getRemoteErrorId(auto arg) {
+        try {
+            return digest("SHA256", Serializable::serialize(arg)).toHex();
+        } catch () {
+            # the argument has data that no response body gives
+        }
+    }
+
+    # returns True if the value is the argument of an error noted on this thread (qore#10146)
+    private static bool isRemoteError(auto arg) {
+        if (!rest_remote_errors || (arg.typeCode() != NT_HASH && arg.typeCode() != NT_LIST)) {
+            return False;
+        }
+        *string id = RestDiagnostics::getRemoteErrorId(arg);
+        return id && inlist(id, rest_remote_errors);
+    }
+
+    # notes the argument of an exception that was rewritten if that of the exception before was noted (qore#10146)
+    private static keepRemoteError(auto before, auto after) {
+        if (before.typeCode() == NT_HASH && after.typeCode() == NT_HASH && before.hasKey("err")) {
+            if (RestDiagnostics::isRemoteError(before.arg)) {
+                RestDiagnostics::noteRemoteError(after.arg);
+            }
+            RestDiagnostics::keepRemoteError(before.next, after.next);
+        }
+    }
+
+    # returns True if a field of the data of an application's error must be redacted; a name that the rule for header
+    # fields takes is redacted unless it or its value is known as harmless (qore#10146)
+    /*  in_named: the field is in a list or hash whose own name the rule for header fields takes; such a value was
+        replaced as a whole, so one of the two rules for names is enough in it
+    */
+    private static bool isSensitiveRemoteField(string name, auto value, *hash<string, bool> extra, bool in_named) {
+        string lname = name.lwr();
+        if (SensitiveHeaders{lname} || (extra && extra{lname})) {
+            return True;
+        }
+        bool number;
+        switch (value.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+            case NT_BOOLEAN:
+                return False;
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                number = True;
+        }
+        if (!RestDiagnostics::isSensitiveHeader(name)) {
+            return in_named && http_is_sensitive_key(name);
+        }
+        if (http_is_sensitive_key(name)) {
+            return True;
+        }
+        # authState, auth-state and AUTH_STATE have the form auth_state
+        string words = regex_subst(name, "([a-z0-9])([A-Z])", "$1_$2", RE_Global).lwr();
+        words = regex_subst(words, "[-_. ]+", "_", RE_Global);
+        if (HarmlessFieldNames{words}) {
+            return !(number || value.typeCode() == NT_STRING);
+        }
+        if (number && regex(words, HarmlessCountPattern)) {
+            return False;
+        }
+        # the names that only a word such as "author" makes a match; "authorize" and "authorkey" are no such words
+        string rest = regex_subst(words, "(^|_)(co)?author(s|ed|ing|ship|ity|ities|itative|able)?(?=_|$)", "",
+            RE_Global);
+        return rest == words || RestDiagnostics::isSensitiveHeader(rest)
+            || regex(rest, CredentialWordPattern);
+    }
+
+    # returns True if a hash is a pair of a name and a value and the name is that of a credential (qore#10146)
+    private static bool hasCredentialName(hash<auto> h) {
+        foreach string key in (keys h) {
+            if (key =~ /^(name|key|field|id|type)$/i && h{key}.typeCode() == NT_STRING
+                    && (http_is_sensitive_key(h{key}) || RestDiagnostics::isSensitiveHeader(h{key}))) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    # returns True if a hash has the fields of an HTTP response, which can be next to its header fields; a status code
+    # alone does not tell: the data stream clients add it to the data of the error (qore#10146)
+    private static bool isResponseHash(hash<auto> h) {
+        return h.hasKey("status_code") && (h.hasKey("http_version") || h.hasKey("status_message"));
     }
 
     #! Returns a set of lower-case header names
@@ -1403,7 +1639,8 @@ public class RestDiagnostics {
 
         @return sanitized diagnostic value, retaining HTTP status and structured metadata: the values of keys that
         are sensitive header names are replaced (outside of message bodies, also those matching
-        @ref SensitiveHeaderPattern), and the values of sensitive and credential-derived request headers (of at least
+        @ref SensitiveHeaderPattern; in the data of an application's error, see @ref noteRemoteError(), only those that
+        name a credential), and the values of sensitive and credential-derived request headers (of at least
         @ref MinimumEchoedSecretLength characters) are replaced in every string and binary value, whatever its
         encoding, as are their encoded forms; outside of message bodies, the host of a \c Host value (a string or a
         list; a value that is not text or a hash is given as \c "<masked>") is masked if it can hold credentials, as by
@@ -2981,11 +3218,13 @@ public class RestDiagnostics {
     }
 
     private static auto redactIntern(auto value, hash<auto> ctx, int depth, *hash<string, bool> extra,
-            bool in_body, bool in_fields = False) {
+            bool in_body, bool in_fields = False, bool in_remote = False, bool in_named = False) {
         if (depth > 32) { return "<diagnostic nesting omitted>"; }
         switch (value.typeCode()) {
             case NT_HASH: {
                 hash<auto!> result = {};
+                # the data of an application's error has fields, not headers, except where it reports headers
+                bool remote_fields = in_remote && !in_fields && !RestDiagnostics::isResponseHash(value);
                 foreach hash<auto> item in (value.pairIterator()) {
                     string lkey = item.key.lwr();
                     # the peer that chooses the keys can put a secret there as well (qore#9741)
@@ -2999,14 +3238,31 @@ public class RestDiagnostics {
                     }
                     bool sensitive = in_body
                         ? (SensitiveHeaders{lkey} || extra{lkey})
-                        : RestDiagnostics::isSensitiveHeader(item.key, extra);
+                        : (remote_fields
+                            ? RestDiagnostics::isSensitiveRemoteField(item.key, item.value, extra, in_named)
+                            : (RestDiagnostics::isSensitiveHeader(item.key, extra)
+                                || (in_named && http_is_sensitive_key(item.key))));
+                    # a pair with the name of a credential, as {"name": "password", "value": "..."} (qore#10146)
+                    sensitive = sensitive || in_named && lkey =~ /^(value|content|default)$/ && exists item.value
+                        && RestDiagnostics::hasCredentialName(value);
                     if (sensitive) {
                         result{key} = "<redacted>";
                         continue;
                     }
+                    # the argument of an exception raised for an error that an application returned
+                    bool remote_arg = !in_body && !in_fields && item.key == "arg" && value.hasKey("err")
+                        && RestDiagnostics::isRemoteError(item.value);
                     # a body key is a header in a hash of headers or trailers ("Body: ..."; qore#9392)
+                    # (a value whose name the rule for header fields takes was replaced as a whole before qore#10146)
                     auto v = redactIntern(item.value, ctx, depth + 1, extra,
-                        in_body || (!in_fields && BodyKeys{lkey}), !in_body && regex(lkey, FieldHashKeyPattern));
+                        in_body || (!in_fields && !in_named && BodyKeys{lkey}),
+                        !in_body && regex(lkey, FieldHashKeyPattern),
+                        !in_fields && (in_remote || remote_arg || lkey == "decoded_body"),
+                        in_named || (remote_fields && !in_body && RestDiagnostics::isSensitiveHeader(item.key)));
+                    if (remote_arg) {
+                        # another layer that the exception leaves redacts the new argument
+                        RestDiagnostics::noteRemoteError(v);
+                    }
                     # a header that carries a URL, as a Location header can carry one with credentials (qore#8885)
                     if (!in_body && UrlHeaders{lkey}) {
                         v = RestDiagnostics::maskUrlHeader(lkey, lkey == "location"
@@ -3031,11 +3287,18 @@ public class RestDiagnostics {
                 }
                 return result;
             }
-            case NT_LIST: return map redactIntern($1, ctx, depth + 1, extra, in_body, in_fields), value;
+            case NT_LIST: return map redactIntern($1, ctx, depth + 1, extra, in_body, in_fields,
+                in_remote, in_named), value;
             case NT_STRING: case NT_BINARY: {
                 # a value that cannot be scrubbed is replaced whole: the scrub never lets it through (qore#9536)
                 try {
-                    return RestDiagnostics::scrubData(value, ctx, in_body);
+                    data rv = RestDiagnostics::scrubData(value, ctx, in_body);
+                    # a text that is kept although its name looks like that of a credential can have one in it; binary
+                    # data that is no text is not kept (qore#10146)
+                    if (in_named) {
+                        return rv.typeCode() == NT_BINARY ? binary("<redacted>") : http_mask_data(rv);
+                    }
+                    return rv;
                 } catch () {
                     return value.typeCode() == NT_BINARY ? binary("<redacted>") : "<redacted>";
                 }
@@ -3336,7 +3599,9 @@ public class RestDiagnostics {
         @since %RestClient 2.7
     */
     static hash<ExceptionInfo> maskUrlPathException(code<string(string)> mask, hash<ExceptionInfo> ex) {
-        return MaskingLoggerWrapper::maskException(ex, (RestDiagnostics::getUrlPathTextMask(mask),));
+        hash<ExceptionInfo> rv = MaskingLoggerWrapper::maskException(ex, (RestDiagnostics::getUrlPathTextMask(mask),));
+        RestDiagnostics::keepRemoteError(ex, rv);
+        return rv;
     }
 
     #! Masks secret URL path segments in every string of a value
@@ -3349,7 +3614,9 @@ public class RestDiagnostics {
         @since %RestClient 2.7
     */
     static auto maskUrlPathValue(code<string(string)> mask, auto value) {
-        return MaskingLoggerWrapper::maskValue(value, (RestDiagnostics::getUrlPathTextMask(mask),));
+        auto rv = MaskingLoggerWrapper::maskValue(value, (RestDiagnostics::getUrlPathTextMask(mask),));
+        RestDiagnostics::keepRemoteError(value, rv);
+        return rv;
     }
 }
 
@@ -3574,7 +3841,7 @@ bool sub rest_service_tls_trust_value(auto v) {
     return exists v && v !== "";
 }
 
-#! Returns the boolean value of a TLS verification option of a client
+#! Returns the boolean value of an option of a client, such as a TLS verification option
 /** The value must be a boolean value (qore#8875): a \c bool is returned as it is, an \c int is converted with
     @ref Qore::boolean() "boolean()" (\c 0 is @ref False "False", any other value @ref True "True"), and a string is
     converted with @ref Util::parse_boolean_strict() "parse_boolean_strict()"; any other string, including an empty or
@@ -3585,7 +3852,7 @@ bool sub rest_service_tls_trust_value(auto v) {
     \c HttpClientIo::http_client_bool_option() and of a \c bool location option of the FileLocationHandler module
     (\c FileLocationHandler::checkOptions(), qore#8897)
 
-    @param opt the name of the option (\c ssl_verify_cert or \c accept_all_certs)
+    @param opt the name of the option
     @param v the value of the option
 
     @return the boolean value of the option
@@ -3593,7 +3860,7 @@ bool sub rest_service_tls_trust_value(auto v) {
     @throw RESTCLIENT-ERROR \a v is not a boolean value; the exception names the option and, for a value of another
     type, the type, but not the value, as the value can be a credential
 */
-bool sub rest_tls_bool_option(string opt, auto v) {
+bool sub rest_bool_option(string opt, auto v) {
     switch (v.typeCode()) {
         case NT_BOOLEAN:
             return v;
@@ -3683,7 +3950,7 @@ public hash<auto> sub rest_service_tls_options(hash<auto> opts, *hash<auto> trus
     # as bool values (qore#8875)
     foreach string opt in ("ssl_verify_cert", "accept_all_certs") {
         if (exists rv{opt}) {
-            rv{opt} = rest_tls_bool_option(opt, rv{opt});
+            rv{opt} = rest_bool_option(opt, rv{opt});
         }
     }
     # a trust option counts only with a value: a key without one, or with an empty string (ex: an empty form field),
@@ -3781,10 +4048,10 @@ public hash<auto> sub rest_tls_options_for_url(*hash<auto> opts, string client_u
     bool verify = exists opts.ssl_pinned_cert;
     if (exists opts.ssl_verify_cert) {
         # an opt-out or a setting that turns verification on: either way, another origin is verified
-        rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
+        rest_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
         verify = True;
     }
-    if (exists opts.accept_all_certs && rest_tls_bool_option("accept_all_certs", opts.accept_all_certs)) {
+    if (exists opts.accept_all_certs && rest_bool_option("accept_all_certs", opts.accept_all_certs)) {
         verify = True;
     }
     if (exists opts.ssl_verify_mode) {
@@ -3819,8 +4086,8 @@ public bool sub rest_tls_options_bound_to_origin(*hash<auto> opts) {
         return True;
     }
     try {
-        if ((exists opts.ssl_verify_cert && !rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert))
-            || (exists opts.accept_all_certs && rest_tls_bool_option("accept_all_certs", opts.accept_all_certs))) {
+        if ((exists opts.ssl_verify_cert && !rest_bool_option("ssl_verify_cert", opts.ssl_verify_cert))
+            || (exists opts.accept_all_certs && rest_bool_option("accept_all_certs", opts.accept_all_certs))) {
             return True;
         }
     } catch (hash<ExceptionInfo> ex) {
@@ -3881,7 +4148,7 @@ public hash<auto> sub rest_tls_options_for_other_server(*hash<auto> opts) {
     # must still be boolean values (qore#8875)
     foreach string opt in (("ssl_verify_cert", "accept_all_certs")) {
         if (exists opts{opt}) {
-            rest_tls_bool_option(opt, opts{opt});
+            rest_bool_option(opt, opts{opt});
         }
     }
     # the servers of a pinned client are never accepted without a check, so another server is always verified, also
@@ -3955,7 +4222,7 @@ public *hash<auto> sub rest_credential_tls_options(*hash<auto> opts) {
     # ssl_verify_cert is read as a boolean value, as by rest_service_tls_options() (qore#8875), so that a value that
     # is not a boolean value is refused, also with a pin or a ssl_verify_mode
     if (exists opts.ssl_verify_cert) {
-        rest_tls_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
+        rest_bool_option("ssl_verify_cert", opts.ssl_verify_cert);
     }
     if (exists opts.ssl_verify_cert || exists opts.ssl_pinned_cert || exists opts.ssl_verify_mode
             || exists opts.accept_all_certs) {
@@ -4177,6 +4444,12 @@ class RestClientSignerAccess {
     static setSigner(AbstractRestClient client, code signer, string signer_header, hash<auto> conn, *string lost,
             *bool check) {
         client.setAltTokenSignerFor(token, signer, signer_header, conn, lost, check);
+    }
+
+    #! Sets the code that raises an error of a file that an option of a client names; see setPathErrorCodeFor()
+    static setPathErrorCode(AbstractRestClient client, code<nothing(hash<ExceptionInfo>)> path_error,
+            bool created_only = False) {
+        client.setPathErrorCodeFor(token, path_error, created_only);
     }
 
     #! Returns what differs from the settings for which a connection got its signer, if anything
@@ -4630,6 +4903,7 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
             AutoLock al(alt_token_signer_lock);
             as = self{TokenSignerMembers};
         }
+        copyPathErrorCode(copy);
         copy.alt_token_signer_lost = as.alt_token_signer_lost;
         if (!as.alt_token_signer) {
             return;
@@ -4641,6 +4915,63 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         copy.alt_token_signer_origin = as.alt_token_signer_origin;
         copy.alt_token_signer_transport = as.alt_token_signer_transport;
         copy.alt_token_signer_initial = copy.getTokenSignerTransport();
+    }
+
+    #! Sets the code that raises an error of a file that an option of the client names, for the code of this module
+    /** For a client that a connection creates for code that may not receive the values of the host: the error gives the
+        path as the option of the connection was written.  The code is neither removed nor replaced: if a connection
+        class returns the same client again, all its users get these errors once such code was given the client.
+
+        @param access the token of the module
+        @param path_error called with the error; returns if the error can be given as it is
+        @param created_only do nothing if the client was not created for the %Program of the calling code, or if that
+        code may receive the values of the host
+
+        @throw PERMISSION-DENIED the object is not the token
+
+        @since RestClient 2.32
+    */
+    final setPathErrorCodeFor(object access, code<nothing(hash<ExceptionInfo>)> path_error,
+            bool created_only = False) {
+        RestClientSignerAccess::check(access);
+        if (!created_only || (exists created_for && created_for == SandboxManager::getCallerProgramId())) {
+            setPathErrorCodeIntern(path_error);
+        }
+    }
+
+    private:internal setPathErrorCodeIntern(code<nothing(hash<ExceptionInfo>)> path_error) {
+        AutoLock al(alt_token_signer_lock);
+        if (!path_error_code) {
+            path_error_code = path_error;
+        }
+    }
+
+    # the files of a copy are those of this client
+    private:internal copyPathErrorCode(AbstractRestClient copy) {
+        *code path_error;
+        {
+            AutoLock al(alt_token_signer_lock);
+            path_error = path_error_code;
+        }
+        if (path_error) {
+            copy.setPathErrorCodeIntern(path_error);
+        }
+    }
+
+    #! Raises the error to give instead of one that names a file of an option of the client, if there is one
+    /** @param ex the error; if the method returns, it can be given as it is
+
+        @since RestClient 2.32
+    */
+    final private throwPathError(hash<ExceptionInfo> ex) {
+        *code path_error;
+        {
+            AutoLock al(alt_token_signer_lock);
+            path_error = path_error_code;
+        }
+        if (path_error) {
+            path_error(ex);
+        }
     }
 
     #! Returns @ref True if a connection gave the client the given alt token signer with setAltTokenSignerFor()
@@ -4690,6 +5021,14 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
         transient *code connection_signer;
         #! the settings of the client when its connection first returned it
         transient *hash<auto> connection_transport;
+        #! raises an error of a file that an option of the client names; see setPathErrorCodeFor()
+        transient *code path_error_code;
+
+        #! the %Program of the code that may not receive the values of the host and that caused the creation of the
+        #! client, if there is such code
+        transient *int created_for = SandboxManager::callerMayReceiveHostSecrets()
+            ? NOTHING
+            : SandboxManager::getCallerProgramId();
     }
 
     #! Sets the alt token signer without a caller check
@@ -4767,6 +5106,23 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     */
     AbstractRestClient copyForOtherOrigin(string new_url) {
         return copyWithUrl(new_url);
+    }
+
+    #! Returns @ref True if a copy of this client can be kept and used for all code that uses this client
+    /** Library code that makes a copy of a client for the code that needs it first calls this method before it keeps
+        the copy for later calls, which can be those of other code: a client can have limits that come from the code
+        that made it.  A copy that cannot be kept is used only for the current call
+
+        The default implementation returns @ref True; \c RestClientIo overrides it
+
+        @param copy a copy of this client, as from @ref copyForOtherOrigin()
+
+        @return @ref True if the copy can be kept
+
+        @since %RestClient 2.32
+    */
+    bool mayKeepCopy(AbstractRestClient copy) {
+        return True;
     }
 
     #! Sets the data serialization format
@@ -5647,7 +6003,13 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         const hash<auto> DeserializeYaml = {
             "code": "yaml",
-            "in": \parse_yaml(),
+            "in": auto sub (auto s) {
+                if (s.typeCode() != NT_STRING) {
+                    # raises the exception of parse_yaml()
+                    return parse_yaml(s);
+                }
+                return parse_yaml(s, yaml_peer_parse_options(s.size()));
+            },
         };
 %ifndef NoXml
         const hash<auto> DeserializeXml = {
@@ -5701,6 +6063,19 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Default oauth2_redirect_url option value
         const string DefaultOAuth2RedirectUrl = "auto";
+
+        #! The boolean options of this class; the options of HTTPClient are checked there
+        const BoolOptions = (
+            "allow_any_response",
+            "negotiate_auth",
+            "negotiate_preemptive",
+            "no_charset",
+            "oauth2_auto_refresh",
+            "oauth2_redirect_passthrough_state",
+            "oauth2_token_auth_secret_only",
+            "oauth2_token_use_basic_auth",
+            "swagger_lax_parsing",
+        );
 
         #! Default option values
         /** declared \c hash<auto!> so that merging with caller options (\c "opts = DefaultOptions + opts")
@@ -6219,7 +6594,12 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         @param do_not_connect if \c False (the default), then a connection will be immediately established to the
         remote server
 
-        @throw RESTCLIENT-ERROR invalid option passed to constructor or unsupported data serialization
+        The options described as true or false take a \c bool, an \c int or a boolean string; see
+        @ref httpclient_bool_strings.
+
+        @throw RESTCLIENT-ERROR invalid option passed to constructor, such as a boolean option with a value that is not
+        a boolean value, or unsupported data serialization
+        @throw HTTP-CLIENT-OPTION-ERROR an option of @ref Qore::HTTPClient "HTTPClient" is invalid
 
         @since
         - %RestClient 1.2 the \a send_encoding option was added
@@ -6330,6 +6710,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         update_options = remove opts.update_options;
         # apply default option values
         opts = DefaultOptions + opts;
+        # the boolean options of this class take the values that the TLS options take; they are all converted here, so
+        # that the code below only reads bool values (qore#9045)
+        opts += map {$1: rest_bool_option($1, opts{$1})}, BoolOptions, exists opts{$1};
         # an empty redirect URL takes the default, as with RestClientIo (qore#6906)
         if (!opts.oauth2_redirect_url.val()) {
             opts.oauth2_redirect_url = DefaultOAuth2RedirectUrl;
@@ -6397,7 +6780,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             refresh_token = opts.oauth2_refresh_token;
         }
         if (exists opts.oauth2_auto_refresh) {
-            oauth2_auto_refresh = parse_boolean(opts.oauth2_auto_refresh);
+            oauth2_auto_refresh = opts.oauth2_auto_refresh;
         }
         if (opts.oauth2_auth_args) {
             oauth2_auth_args = getHash(opts, "oauth2_auth_args", True);
@@ -6411,8 +6794,8 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (opts.oauth2_token_args) {
             oauth2_token_args = getHash(opts, "oauth2_token_args", True);
         }
-        if (opts.oauth2_token_auth_secret_only.val()) {
-            oauth2_token_auth_secret_only = parse_boolean(opts.oauth2_token_auth_secret_only);
+        if (opts.oauth2_token_auth_secret_only) {
+            oauth2_token_auth_secret_only = True;
         }
         if (opts.oauth2_token_expiry) {
             setTokenExpiry(opts.oauth2_token_expiry);
@@ -6420,8 +6803,8 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         if (opts.oauth2_token_expiry_hint) {
             oauth2_token_expiry_hint = opts.oauth2_token_expiry_hint;
         }
-        if (opts.oauth2_token_use_basic_auth.val()) {
-            oauth2_token_use_basic_auth = parse_boolean(opts.oauth2_token_use_basic_auth);
+        if (opts.oauth2_token_use_basic_auth) {
+            oauth2_token_use_basic_auth = True;
         }
         if (opts.oauth2_scopes) {
             oauth2_scopes = opts.oauth2_scopes;
@@ -6467,7 +6850,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             }
         }
         if (opts.allow_any_response) {
-            allow_any_response = parse_boolean(opts.allow_any_response);
+            allow_any_response = True;
         }
 
         # setup headers before setupAuth()
@@ -6855,7 +7238,8 @@ hash<auto> h = rest.getDefaultHeaders();
         @ref Qore::HTTPClient::setConnectionPath() "setConnectionPath()", are not reflected in the return value,
         except for the \c sensitive_headers option, which has all the names declared sensitive for this client, also
         those declared later with @ref addSensitiveHeaders(), so that a client created from the options strips them
-        on a redirect to another origin
+        on a redirect to another origin, and the \c logger option, which reflects the logger that this client currently
+        has (or is omitted if the logger was removed)
 
         @note code that is sandboxed or restricted from external information gets the \c logger option in a
         @ref Logger::RestrictedLogger "RestrictedLogger", with which it can log but not change the logger (see
@@ -6872,10 +7256,14 @@ hash<auto> h = rest.getDefaultHeaders();
         hash<auto!> rv = saved_opts;
         # the immediate caller is read in this method, as the check needs the frame of its caller
         *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
-        # restricted code gets the logger only in a RestrictedLogger (A2); update_options is given to borrowers as
-        # well (Option C)
-        if (rv.logger) {
-            rv.logger = Logger::LoggerWrapper::getLoggerForCaller(rv.logger, caller);
+        # return the logger that this client has now (or omit it if removed), not the one its constructor got
+        # (qore#10044); restricted code gets the logger only in a RestrictedLogger (A2); update_options is given to
+        # borrowers as well (Option C)
+        *LoggerInterface current_logger = Logger::LoggerWrapper::getLoggerForCaller(logger, caller);
+        if (current_logger) {
+            rv.logger = current_logger;
+        } else {
+            remove rv.logger;
         }
         if (sealed_creds) {
             rv.oauth2_sealed_credentials = sealed_creds;
@@ -9679,10 +10067,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             return;
         }
 
-        negotiate_auth = parse_boolean(opts.negotiate_auth);
-        if (!negotiate_auth) {
-            return;
-        }
+        negotiate_auth = True;
 
         if (opts.negotiate_service_principal) {
             negotiate_service_principal = opts.negotiate_service_principal;
@@ -9694,7 +10079,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             negotiate_credential_cache = opts.negotiate_credential_cache;
         }
         if (opts.negotiate_preemptive) {
-            negotiate_preemptive = parse_boolean(opts.negotiate_preemptive);
+            negotiate_preemptive = True;
         }
         if (opts.negotiate_delegation_mode) {
             hash<auto> allowed_modes = map {$1.value: True},
@@ -9769,9 +10154,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             *auto gss_context) {
         load_module("Krb5Util");
         hash<auto> target = getNegotiateTargetInfo();
-        return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
-            (target.service, www_authenticate_header, gss_context, negotiate_credential_cache,
-                negotiate_keytab, target.opts, log_masker ?? logger));
+        try {
+            return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
+                (target.service, www_authenticate_header, gss_context, negotiate_credential_cache,
+                    negotiate_keytab, target.opts, log_masker ?? logger));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
     }
 
     #! Finds a Negotiate challenge in response headers
@@ -10076,6 +10466,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # the non-blocking request does not wait for another thread's token request
         int max_redirects = enterNonBlockingTokenRequest();
         on_exit exitTokenRequest(max_redirects);
+        # before the rest of the client's state is changed
+        checkOwnTokenRequest(login);
         # do not send a basic auth header with the username and password in the request
         clearUserPassword();
         hash<auto> auth_hdr = getOAuth2AuthHeaders() + {
@@ -10169,6 +10561,111 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # a token path is a complete target on the server, not one below the path of the client's URL
         return HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(client_url))
             + get_http_request_target(rest_request_path(<RestRequestTarget>{"path": token_url}));
+    }
+
+    #! Refuses an OAuth2 token request that would be sent without encryption
+    /** The request has the client secret, the refresh token, the authorization code or the password of the user, and its
+        answer has the tokens (RFC 6749 section 3.2 requires TLS for it).  An address on this host is accepted without
+        encryption, unless the request goes through a proxy on another host.  The requests of the \c custom_token_auth
+        option are not OAuth2 token requests and are not checked.
+
+        @param client_url the URL of the client, which has the token endpoint if \a token_url is a path
+        @param token_url the token URL that the request is sent to: a URL, or a path on the server of the client
+        @param option the name of the option with \a token_url, for the error
+        @param remote_proxy if the request goes through a proxy on another host (see
+        @ref HttpUtil::HttpRedirectFollower::isRemoteProxy() "HttpRedirectFollower::isRemoteProxy()")
+
+        @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED the request would be sent without encryption
+
+        @since %RestClient 2.32
+    */
+    static nothing checkTokenRequestEncryption(string client_url, string token_url, string option,
+            bool remote_proxy = False) {
+        bool is_path = token_url !~ /^https?:\/\//i;
+        hash<UrlInfo> info = HttpRedirectFollower::parseOrigin(is_path ? client_url : token_url);
+        if (HttpRedirectFollower::TlsSchemes{info.protocol}
+            || (HttpRedirectFollower::isThisHost(info) && !remote_proxy)) {
+            return;
+        }
+        throw "OAUTH2-TOKEN-URL-NOT-ENCRYPTED", sprintf("the OAuth2 token request to %y was not sent because the "
+            "connection to this server is not encrypted; %s", HttpRedirectFollower::getOriginUrl(info), is_path
+                ? sprintf("the %y option is a path on the server of the \"url\" option: use a URL that starts with "
+                    "\"https://\" in one of them", option)
+                : sprintf("use a URL that starts with \"https://\" in the %y option", option));
+    }
+
+    #! Returns the servers that an alternate token server can send a request on to, each as a URL or as a path
+    /** The token URL in the arguments can have parts such as \c "{{server}}", which the alternate server fills in from the
+        other arguments.  A value that is a URL itself is either filled in as it is, or it replaces everything before it,
+        so the complete URL is returned first, and then each different result that starts with such a value.
+
+        Two cases are left to the alternate server:
+        - the query of the token URL is ignored.  An alternate server that puts a URL from the query in the place of
+          everything before it, too, must check the completed URL itself
+        - a part without a value in the arguments, or with another name there (\c oauth2_alt_url_subst), is not filled in.
+          A token URL that starts with such a part counts as a path on the server of the client
+
+        @param login the arguments of the request as they are sent
+
+        @return the token URL without its query and with its parts filled in; an empty list if the arguments have no
+        token URL: the alternate server has one itself
+
+        @since %RestClient 2.32
+    */
+    static list<string> getAlternateTokenTargets(hash<auto> login) {
+        if (!login.oauth2_token_url.val()) {
+            return ();
+        }
+        string url = login.oauth2_token_url.split("?")[0];
+        # the keys keep their order: the complete URL is the first one
+        hash<string, bool> targets{RestClient::fillTokenUrl(url, login)} = True;
+        for (int pos = url.find("{{"); pos >= 0; pos = url.find("{{", pos + 1)) {
+            string rest = RestClient::fillTokenUrl(url.substr(pos), login);
+            if (rest =~ /^https?:\/\//i) {
+                targets{rest} = True;
+            }
+        }
+        return keys targets;
+    }
+
+    #! Returns a token URL with its parts filled in from the arguments
+    private:internal static string fillTokenUrl(string url, hash<auto> login) {
+        foreach string name in (url =~ x/{{([^{}]+)}}/g) {
+            auto value = login{name} ?? login{trim(name)};
+            if (!inlist(value.typeCode(), (NT_STRING, NT_INT))) {
+                continue;
+            }
+            string text = value.toString();
+            string part = "{{" + name + "}}";
+            # a scheme right before a URL is no part of it
+            if (text =~ /^https?:\/\//i && url =~ /^https?:\/\/{{/i && url.find(part) == url.find("{{")) {
+                url = url.substr(url.find("{{"));
+            }
+            url = replace(url, part, text);
+        }
+        return url;
+    }
+
+    #! Refuses a token request of this client that would be sent without encryption
+    /** With an alternate token URL, the server of the token URL is checked as well: the alternate server sends the
+        request on to it
+
+        @param login the arguments of the request as they are sent
+
+        @throw OAUTH2-TOKEN-URL-NOT-ENCRYPTED see checkTokenRequestEncryption()
+    */
+    private:internal checkOwnTokenRequest(hash<auto> login) {
+        string client_url = getURL();
+        bool remote_proxy = HttpRedirectFollower::isRemoteProxy(getProxyURL());
+        if (oauth2_alt_token_url) {
+            RestClient::checkTokenRequestEncryption(client_url, oauth2_alt_token_url, "oauth2_alt_token_url",
+                remote_proxy);
+            foreach string target in (RestClient::getAlternateTokenTargets(login)) {
+                RestClient::checkTokenRequestEncryption(client_url, target, "oauth2_token_url");
+            }
+            return;
+        }
+        RestClient::checkTokenRequestEncryption(client_url, oauth2_token_url, "oauth2_token_url", remote_proxy);
     }
 
     #! Returns a client for a token request to another origin
@@ -11026,6 +11523,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # other token requests (see @ref restclient_token_redirects)
         int max_redirects = enterTokenRequest();
         on_exit exitTokenRequest(max_redirects);
+        # after any wait for another thread's request, and before the rest of the client's state is changed
+        checkOwnTokenRequest(login);
 
         # the state of the client is restored with thread cancellation deferred, so that it is restored also when the
         # thread is cancelled or its Program is interrupted during the request (a cancellation is raised again at each
@@ -11290,7 +11789,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         } + oauth2_token_args;
         if (oauth2_alt_token_url) {
             string uri = oauth2_token_url;
-            if (uri !~ /^http/) {
+            # a URL whose first part has its scheme, such as "{{server}}/token", is completed by the alternate server;
+            # any other value that starts with a part, such as "{{tenant}}/token", is a path on the client's server
+            if (uri !~ /^http/ && !(uri =~ /^{{/
+                && RestClient::getAlternateTokenTargets(login + {"oauth2_token_url": uri})[0] =~ /^https?:\/\//i)) {
                 string url = uri =~ /^\// ? getURL(UC_TARGET) : getURL(UC_TARGET | UC_PATH);
                 if (url !~ /\/$/) {
                     url += "/";
@@ -11927,6 +12429,7 @@ RestRequestPollOperation poller = rest.startPollPatch("/api/resource", body);
         if (h.body.err) {
             if (h.body.desc.typeCode() == NT_STRING)
                 trim h.body.desc;
+            RestDiagnostics::noteRemoteError(h.body.arg);
             throw h.body.err, h.body.desc, h.body.arg;
         }
         if (h.body && h.body.typeCode() == NT_STRING) {
@@ -12897,8 +13400,14 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         }
         # for restricted code that was lent the connection, the client is created with its creator's file and location
         # options (qore#7327)
-        RestClient client = cast<RestClient>(cast<AbstractRestConnection>(getLentTargetSource(new_opts))
-            .getImpl(False, new_opts));
+        RestClient client;
+        try {
+            client = cast<RestClient>(cast<AbstractRestConnection>(getLentSyncTargetSource(new_opts))
+                .getImpl(False, new_opts));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
         signReturnedClient(client, new_opts);
         return setupRestClientConfig(client);
     }
@@ -13085,8 +13594,13 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             if (!opts.ping_method && HttpProxyPingPollOperation::applies(getPingBaseUrl(), opts.proxy)) {
                 string base_url = getPingBaseUrl();
                 hash<auto> ping_opts = getPingHttpOpts();
-                return new HttpProxyPingPollOperation(getProxyPingConnectionManager(base_url, ping_opts, logger),
-                    base_url, ping_opts, logger);
+                try {
+                    return givePathErrors(new HttpProxyPingPollOperation(getProxyPingConnectionManager(base_url,
+                        ping_opts, logger), base_url, ping_opts, logger));
+                } catch (hash<ExceptionInfo> ex) {
+                    throwPathError(ex);
+                    rethrow;
+                }
             }
             # the synchronous client connects outside get() and getAsync(): code restricted from NETWORK may connect only
             # to the target of a connection that was lent to it (qore#7262), checked before connecting
@@ -13101,7 +13615,12 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     checkLentNetworkTarget(client.getURL(), client.hasCallableMethod("getProxyURL")
                         ? client.getProxyURL() : NOTHING);
                 }
-                return client.startPollConnect();
+                try {
+                    return client.startPollConnect();
+                } catch (hash<ExceptionInfo> ex) {
+                    throwPathError(ex);
+                    rethrow;
+                }
             }
             return HttpBasedConnection::startPollConnect(logger);
         }
@@ -13116,22 +13635,29 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
 
         try {
             load_module("RestClientIo");
-            return create_object("RestClientIo::RestClientIoPingPollOperation", self, ping_opts, logger);
+            return givePathErrors(create_object("RestClientIo::RestClientIoPingPollOperation", self, ping_opts,
+                logger));
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err != "LOAD-MODULE-ERROR") {
+                throwPathError(ex);
                 rethrow;
             }
         }
 
         # RestClient poll-based ping (sync fallback)
-        RestClient client = getPollImpl();
-        # update real_url from the module's actual URL; for auto_url connections the stored
-        # URL is a placeholder (e.g. "https://x") overridden by the module's getImpl()
-        real_url = client.getURL();
-        if (logger) {
-            Logger::LoggerWrapper::setLoggerOf(client, logger, self);
+        try {
+            RestClient client = getPollImpl();
+            # update real_url from the module's actual URL; for auto_url connections the stored
+            # URL is a placeholder (e.g. "https://x") overridden by the module's getImpl()
+            real_url = client.getURL();
+            if (logger) {
+                Logger::LoggerWrapper::setLoggerOf(client, logger, self);
+            }
+            return givePathErrors(new RestPingPollOperation(self, client, ping_opts, logger));
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
         }
-        return new RestPingPollOperation(self, client, ping_opts, logger);
     }
 
     #! Called after a new connection object is created from an existing connection
@@ -13456,8 +13982,10 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         if (alt_token_signer) {
             alt_token_signer_opts = getTokenSignerOptions();
             alt_token_signer_url = real_url;
-            if (opts{getOAuth2OptionName("oauth2_alt_token_url")}.val()) {
-                alt_token_signer_origin = RestClient::getTokenSignerOrigin(real_url, getTokenUrl(True));
+            # the signed requests go to the alternate token URL, which getTokenUrl() of a subclass does not have to
+            # return: it can give the token URL of the vendor, which is an argument of these requests
+            if (*string alt_url = opts{getOAuth2OptionName("oauth2_alt_token_url")}) {
+                alt_token_signer_origin = RestClient::getTokenSignerOrigin(real_url, alt_url);
             }
         }
     }
@@ -14082,6 +14610,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         RestClient rc = credentials.cert || credentials.key
             ? new RestClient(opts, !connect, credentials)
             : new RestClient(opts, !connect);
+        # this class has just created the client, for whichever connection class
+        setPathErrorsOf(rc);
         return rc;
     }
 
@@ -14140,10 +14670,51 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         return o;
     }
 
+    #! Lets a client that was created from the options of the connection give the errors of its files as the connection
+    /** An error of a file that the client reads for a request then gives the path as the option was written, if the
+        calling code may not receive the values of the host (see
+        @ref ConnectionProvider::AbstractConnection::getPathErrorCode() "AbstractConnection::getPathErrorCode()").  A
+        connection class calls the method for a client that it returns from a method of its own.  If
+        restricted code created the connection, it has no effect on a client that was created for other code.
+
+        @param client the client
+
+        @since %RestClient 2.32
+    */
+    final private givePathErrorsOf(AbstractRestClient client) {
+        if (mayGivePathErrorsTo(client)) {
+            setPathErrorsOf(client);
+        } else if (!SandboxManager::isSandboxed()) {
+            # no sandbox tells who owns the client
+            setPathErrorsOf(client, True);
+        }
+    }
+
+    private:internal setPathErrorsOf(AbstractRestClient client, bool created_only = False) {
+        if (*code<nothing(hash<ExceptionInfo>)> path_error = getPathErrorCode()) {
+            RestClientSignerAccess::setPathErrorCode(client, path_error, created_only);
+        }
+    }
+
+    #! Makes the replacement of the paths of CA certificates in the options for which the token signer was set
+    /** The private copy of the connection has a trust store in place of the paths: the signer is for the same
+        certificates, so its clients get it; if the paths of the connection were changed after the signer was set, these
+        stay another option
+
+        @since %RestClient 2.32
+    */
+    private replaceCaPathsImpl(code<hash<auto>(hash<auto>)> replace) {
+        if (alt_token_signer_opts) {
+            alt_token_signer_opts = replace(alt_token_signer_opts);
+        }
+    }
+
     #! Gives a client that the calling method of this class has just created the alt token signer (qore#9686)
     /** The caller can be sandboxed code that was lent the connection, or whose connection class inherits the method
     */
     private:internal signCreatedClient(AbstractRestClient client, *hash<auto> rtopts) {
+        # this class has just created the client, for whichever connection class
+        setPathErrorsOf(client);
         if (alt_token_signer) {
             giveTokenSigner(client, rtopts);
         }
@@ -14172,6 +14743,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         (see signCreatedClient()); every other connection class returns a client that it created
     */
     private:internal signReturnedClient(object client, *hash<auto> rtopts) {
+        if (client instanceof AbstractRestClient) {
+            givePathErrorsOf(cast<AbstractRestClient>(client));
+        }
         if (client instanceof AbstractRestClient && (alt_token_signer || !makesNewClients())) {
             # the signer is for the settings that the client had when it was first returned (qore#9741)
             RestClientSignerAccess::noteTransport(cast<AbstractRestClient>(client));
@@ -14746,7 +15320,7 @@ public class RestConnection inherits AbstractRestConnection {
     connection monitor never reads it as the connection being down.  Code that gives a ping a client that other
     threads also use takes this error as temporary: the ping can be started again.
 */
-public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
+public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, ConnectionProvider::GivenPathsUser {
     public {
         #! Retrieve Swagger schema
         const string SPS_GET_SWAGGER = 'get-swagger';
@@ -14921,6 +15495,16 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         client when the ping starts its token request (see the class description)
     */
     *hash<SocketPollInfo> continuePoll() {
+        try {
+            return continuePollIntern();
+        } catch (hash<ExceptionInfo> ex) {
+            throwGivenPathError(ex);
+            rethrow;
+        }
+    }
+
+    #! Continues the operation (see @ref continuePoll())
+    private:internal *hash<SocketPollInfo> continuePollIntern() {
         AutoLock al(m);
         # secret URL path segments are masked in every exception of the ping (see RestClient::setUrlPathMask())
         on_error {
@@ -14945,7 +15529,8 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
 
             if (state == SPS_GET_OPENAPI3) {
                 # create OpenAPI 3 validator from file and preserve swagger_base_path (qore#9708)
-                *hash<auto> loader_opts = real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING;
+                hash<auto> loader_opts = {"document_location": real_opts.openapi3}
+                    + (real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING);
                 AbstractRestSchemaValidator v = OpenApi3Loader::fromString(
                     RestClient::getSchemaText(poller.getOutput()), NOTHING, loader_opts);
                 RestClientSignerAccess::setPingValidator(rc, v,
@@ -14963,7 +15548,8 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
 
             if (state == SPS_GET_SWAGGER) {
                 # create Swagger validator from file and preserve swagger_base_path (qore#9708)
-                *hash<auto> loader_opts = real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING;
+                hash<auto> loader_opts = {"document_location": real_opts.swagger}
+                    + (real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING);
                 AbstractRestSchemaValidator v = SwaggerLoader::fromString(
                     RestClient::getSchemaText(poller.getOutput()), NOTHING, loader_opts);
                 RestClientSignerAccess::setPingValidator(rc, v,

@@ -1,0 +1,399 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - loopback HTTP stand-in server for SmartSheet condition and columns validation
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%requires DataProvider
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires SmartSheetDataProvider
+
+%try-module json
+%define NoJson
+%endtry
+
+%exec-class SmartSheetConditionGuardTest
+
+class StandInSmartSheetHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        hash<string, hash<auto>> rows;
+        bool drop_row_id_in_response = False;
+    }
+
+    constructor(hash<string, hash<auto>> initial_rows) {
+        rows = initial_rows;
+    }
+
+    reset(hash<string, hash<auto>> initial_rows, bool drop_id = False) {
+        rows = initial_rows;
+        requests = ();
+        drop_row_id_in_response = drop_id;
+    }
+
+    int mutationCount() {
+        int n = 0;
+        foreach hash<auto> r in (requests) {
+            if (r.method == "PUT" || r.method == "DELETE") {
+                ++n;
+            }
+        }
+        return n;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string raw_path = hdr.path;
+        string path_only = raw_path;
+        *string raw_qs;
+        int qpos = raw_path.find("?");
+        if (qpos >= 0) {
+            path_only = raw_path.substr(0, qpos);
+            raw_qs = raw_path.substr(qpos + 1);
+        }
+        auto doc;
+%ifndef NoJson
+        if (body.val()) {
+            doc = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body);
+        }
+%endif
+        requests += {
+            "method": hdr.method,
+            "path": raw_path,
+            "qs": raw_qs,
+            "body": doc,
+        };
+
+        if (path_only == "2.0/sheets/100" && hdr.method == "GET") {
+            list<hash<auto>> row_list = ();
+            foreach string k in (sort(keys rows)) {
+                hash<auto> r = rows{k};
+                if (drop_row_id_in_response) {
+                    remove r.id;
+                }
+                push row_list, r;
+            }
+            return makeJson(200, {
+                "id": 100,
+                "name": "Tasks",
+                "totalRowCount": row_list.size(),
+                "columns": (
+                    {"id": 10, "title": "Name", "type": "TEXT_NUMBER"},
+                    {"id": 11, "title": "Count", "type": "TEXT_NUMBER"},
+                    {"id": 12, "title": "Done", "type": "CHECKBOX"},
+                ),
+                "rows": row_list,
+            });
+        }
+
+        if (path_only =~ /^2\.0\/sheets\/100\/rows\/([0-9]+)$/ && hdr.method == "GET") {
+            string rid = (path_only =~ x/^2\.0\/sheets\/100\/rows\/([0-9]+)$/)[0];
+            if (!rows.hasKey(rid)) {
+                return makeJson(404, {"message": "Not Found"});
+            }
+            hash<auto> r = rows{rid};
+            if (drop_row_id_in_response) {
+                remove r.id;
+            }
+            return makeJson(200, r);
+        }
+
+        if (path_only == "2.0/sheets/100/rows" && hdr.method == "PUT") {
+            foreach hash<auto> u in (doc) {
+                string rid = string(u.id);
+                if (rows.hasKey(rid)) {
+                    foreach hash<auto> c in (u.cells) {
+                        for (int idx = 0; idx < rows{rid}.cells.size(); ++idx) {
+                            if (rows{rid}.cells[idx].columnId == c.columnId) {
+                                rows{rid}.cells[idx].value = c.value;
+                            }
+                        }
+                    }
+                }
+            }
+            return makeJson(200, {"message": "SUCCESS", "result": doc});
+        }
+
+        if (path_only == "2.0/sheets/100/rows" && hdr.method == "DELETE") {
+            if (raw_qs.val() && raw_qs =~ /ids=([^&]+)/) {
+                string ids_str = decode_url((raw_qs =~ x/ids=([^&]+)/)[0]);
+                foreach string rid in (ids_str.split(",")) {
+                    remove rows{rid};
+                }
+            }
+            return makeJson(200, {"message": "SUCCESS"});
+        }
+
+        return makeJson(404, {"message": "Unknown path: " + path_only});
+    }
+
+    private static hash<HttpResponseInfo> makeJson(int code, auto doc) {
+%ifndef NoJson
+        return <HttpResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(doc),
+        };
+%else
+        throw "NO-JSON", "json module not available";
+%endif
+    }
+}
+
+public class SmartSheetConditionGuardTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        StandInSmartSheetHandler handler;
+        string url;
+    }
+
+    constructor() : Test("SmartSheetConditionGuardTest", "1.0") {
+        addTestCase("rowId in search_options still evaluates where_cond", \testRowIdWithCondition());
+        addTestCase("columns option without id still sends real row ids and refuses missing row.id",
+            \testColumnsWithoutId());
+        addTestCase("matchesWhereCond uses strict comparison for unset/NULL vs 0, empty string, False",
+            \testStrictUnsetComparison());
+        addTestCase("a column with the title of a fixed row field never replaces the field and refuses writes",
+            \testFixedFieldCollision());
+        addTestCase("invalid rowId (0, NOTHING, NULL) is refused without falling through to all rows",
+            \testInvalidRowId());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoJson
+        return;
+%endif
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("smartsheet-guard-test", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        handler = new StandInSmartSheetHandler(makeDataset());
+        server.setHandler("ss", "", NOTHING, handler);
+        server.setDefaultHandler("ss", handler);
+        url = "http://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    private hash<string, hash<auto>> makeDataset() {
+        return {
+            "1001": {
+                "id": 1001, "rowNumber": 1,
+                "cells": (
+                    {"columnId": 10, "value": "alpha"},
+                    {"columnId": 11, "value": 0},
+                    {"columnId": 12, "value": False},
+                ),
+            },
+            "1002": {
+                "id": 1002, "rowNumber": 2,
+                "cells": (
+                    {"columnId": 10, "value": ""},
+                    {"columnId": 11, "value": 5},
+                    {"columnId": 12, "value": True},
+                ),
+            },
+            "1003": {
+                "id": 1003, "rowNumber": 3,
+                "cells": (
+                    {"columnId": 10, "value": NOTHING},
+                    {"columnId": 11, "value": NOTHING},
+                    {"columnId": 12, "value": NOTHING},
+                ),
+            },
+        };
+    }
+
+    private SmartSheetSheetDataProvider getSheet() {
+        RestClientIo rest({"url": url + "/2.0"});
+        hash<auto> sheet_info = {
+            "id": 100,
+            "name": "Tasks",
+            "columns": (
+                {"id": 10, "title": "Name", "type": "TEXT_NUMBER"},
+                {"id": 11, "title": "Count", "type": "TEXT_NUMBER"},
+                {"id": 12, "title": "Done", "type": "CHECKBOX"},
+            ),
+        };
+        return new SmartSheetSheetDataProvider(rest, sheet_info);
+    }
+
+    testRowIdWithCondition() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        SmartSheetSheetDataProvider dp = getSheet();
+
+        # rowId=1001 (Name="alpha") with NON-matching condition Name="beta" -> 0 mutations!
+        handler.reset(makeDataset());
+        assertEq(0, dp.updateRecords({"Name": "changed"}, {"Name": "beta"}, {"rowId": 1001}));
+        assertEq(0, handler.mutationCount(), "rowId + non-matching where_cond update sends 0 PUT");
+
+        handler.reset(makeDataset());
+        assertEq(0, dp.deleteRecords({"Name": "beta"}, {"rowId": 1001}));
+        assertEq(0, handler.mutationCount(), "rowId + non-matching where_cond delete sends 0 DELETE");
+        assertEq(("1001", "1002", "1003"), sort(keys handler.rows));
+
+        # rowId=1001 with MATCHING condition Name="alpha" -> deletes only 1001
+        handler.reset(makeDataset());
+        assertEq(1, dp.deleteRecords({"Name": "alpha"}, {"rowId": 1001}));
+        assertEq(("1002", "1003"), sort(keys handler.rows));
+    }
+
+    testColumnsWithoutId() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        SmartSheetSheetDataProvider dp = getSheet();
+
+        # columns without "id" on deleteRecords must still send real row id 1001, NOT ids=""
+        handler.reset(makeDataset());
+        assertEq(1, dp.deleteRecords({"Name": "alpha"}, {"columns": ("Name",)}));
+        assertEq(("1002", "1003"), sort(keys handler.rows), "columns without id still deletes row 1001");
+        assertRegex("ids=1001", handler.requests.last().qs, "DELETE query sends real row id 1001");
+
+        # columns without "id" on updateRecords must still send real row id 1001, NOT {"id": null}
+        handler.reset(makeDataset());
+        assertEq(1, dp.updateRecords({"Name": "updated"}, {"Name": "alpha"}, {"columns": ("Name",)}));
+        assertEq(1001, handler.requests.last().body[0].id, "PUT body sends real row id 1001");
+        assertEq("updated", handler.rows."1001".cells[0].value);
+
+        # Server returns row without id -> error and 0 PUT/DELETE
+        handler.reset(makeDataset(), True);
+        assertThrows("DELETE-RECORDS-ERROR", "SMARTSHEET-DELETE-ERROR", \dp.deleteRecords(),
+            ({"Name": "alpha"},));
+        assertEq(0, handler.mutationCount(), "missing row.id sends 0 DELETE");
+
+        handler.reset(makeDataset(), True);
+        assertThrows("UPDATE-RECORDS-ERROR", "SMARTSHEET-UPDATE-ERROR", \dp.updateRecords(),
+            ({"Name": "x"}, {"Name": "alpha"}));
+        assertEq(0, handler.mutationCount(), "missing row.id sends 0 PUT");
+    }
+
+    testStrictUnsetComparison() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        SmartSheetSheetDataProvider dp = getSheet();
+
+        # Condition with NOTHING on Count must match ONLY row 1003 (unset), NOT row 1001 (Count=0)!
+        handler.reset(makeDataset());
+        assertEq(1, dp.deleteRecords({"Count": NOTHING}));
+        assertEq(("1001", "1002"), sort(keys handler.rows), "Count: NOTHING deletes only unset row 1003, not 0");
+
+        # Condition with NOTHING on Name must match ONLY row 1003 (unset), NOT row 1002 (Name="")!
+        handler.reset(makeDataset());
+        assertEq(1, dp.deleteRecords({"Name": NOTHING}));
+        assertEq(("1001", "1002"), sort(keys handler.rows), "Name: NOTHING deletes only unset row 1003, not ''");
+
+        # Condition with NOTHING on Done must match ONLY row 1003 (unset), NOT row 1001 (Done=False)!
+        handler.reset(makeDataset());
+        assertEq(1, dp.deleteRecords({"Done": NOTHING}));
+        assertEq(("1001", "1002"), sort(keys handler.rows), "Done: NOTHING deletes only unset row 1003, not False");
+
+        # Condition with 0 on Count must match ONLY row 1001 (Count=0), NOT row 1003 (unset)!
+        handler.reset(makeDataset());
+        assertEq(1, dp.deleteRecords({"Count": 0}));
+        assertEq(("1002", "1003"), sort(keys handler.rows), "Count: 0 deletes only row 1001, not unset row 1003");
+
+        # Condition with NULL is treated as unset (matches row 1003, not 0 / "" / False)
+        handler.reset(makeDataset());
+        assertEq(1, dp.deleteRecords({"Count": NULL}));
+        assertEq(("1001", "1002"), sort(keys handler.rows), "Count: NULL deletes only unset row 1003, not 0");
+
+        handler.reset(makeDataset());
+        assertEq(1, dp.deleteRecords({"Done": False}));
+        assertEq(("1002", "1003"), sort(keys handler.rows), "Done: False deletes only row 1001, not unset row 1003");
+    }
+
+    testFixedFieldCollision() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        RestClientIo rest({"url": url + "/2.0"});
+        # Sheet with a user column titled "id" whose cell value is 1005 on row 1001
+        hash<auto> colliding_sheet = {
+            "id": 100,
+            "name": "TasksWithIdCol",
+            "columns": (
+                {"id": 10, "title": "Name", "type": "TEXT_NUMBER"},
+                {"id": 13, "title": "id", "type": "TEXT_NUMBER"},
+            ),
+        };
+        SmartSheetSheetDataProvider dp(rest, colliding_sheet);
+        hash<string, hash<auto>> ds = {
+            "1001": {
+                "id": 1001, "rowNumber": 1,
+                "cells": (
+                    {"columnId": 10, "value": "alpha"},
+                    {"columnId": 13, "value": 1005},
+                ),
+            },
+        };
+        handler.reset(ds);
+
+        # mapRow / searchRecords must keep real row id 1001, never overwritten by cell value 1005
+        list<hash<auto>> found = map $1, dp.searchRecords();
+        assertEq(1, found.size());
+        assertEq(1001, found[0].id, "searchRecords keeps real row id 1001, not cell value 1005");
+        assertEq(1001, dp.mapRowToRecord(ds."1001").id, "mapRowToRecord keeps real row id 1001, not cell value 1005");
+
+        # updateRecords and deleteRecords must refuse sheets with a column colliding with "id"
+        assertThrows("UPDATE-RECORDS-ERROR", "SMARTSHEET-UPDATE-ERROR", \dp.updateRecords(),
+            ({"Name": "changed"}, {"id": 1005}));
+        assertEq(0, handler.mutationCount(), "colliding id column refuses update with 0 PUT");
+
+        assertThrows("DELETE-RECORDS-ERROR", "SMARTSHEET-DELETE-ERROR", \dp.deleteRecords(),
+            ({"id": 1005},));
+        assertEq(0, handler.mutationCount(), "colliding id column refuses delete with 0 DELETE");
+
+        # Another fixed row field ("rowNumber") colliding with a column title is also refused
+        hash<auto> colliding_rn = {
+            "id": 100,
+            "name": "TasksWithRowNumberCol",
+            "columns": (
+                {"id": 10, "title": "Name", "type": "TEXT_NUMBER"},
+                {"id": 14, "title": "rowNumber", "type": "TEXT_NUMBER"},
+            ),
+        };
+        SmartSheetSheetDataProvider dprn(rest, colliding_rn);
+        assertThrows("UPDATE-RECORDS-ERROR", "SMARTSHEET-UPDATE-ERROR", \dprn.updateRecords(),
+            ({"Name": "changed"}, {"Name": "alpha"}));
+        assertThrows("DELETE-RECORDS-ERROR", "SMARTSHEET-DELETE-ERROR", \dprn.deleteRecords(),
+            ({"Name": "alpha"},));
+        assertEq(0, handler.mutationCount(), "colliding rowNumber column sends 0 mutations");
+    }
+
+    testInvalidRowId() {
+%ifdef NoJson
+        testSkip("json module is not available");
+%endif
+        SmartSheetSheetDataProvider dp = getSheet();
+
+        foreach auto bad_id in ((0, NOTHING, NULL, -5)) {
+            handler.reset(makeDataset());
+            assertThrows("DELETE-RECORDS-ERROR", "SMARTSHEET-SEARCH-ERROR", \dp.deleteRecords(),
+                (NOTHING, {"rowId": bad_id}));
+            assertEq(0, handler.mutationCount(), sprintf("rowId=%y refuses delete with 0 DELETE", bad_id));
+            assertEq(("1001", "1002", "1003"), sort(keys handler.rows),
+                sprintf("rowId=%y leaves all rows intact", bad_id));
+
+            handler.reset(makeDataset());
+            assertThrows("UPDATE-RECORDS-ERROR", "SMARTSHEET-SEARCH-ERROR", \dp.updateRecords(),
+                ({"Name": "changed"}, NOTHING, {"rowId": bad_id}));
+            assertEq(0, handler.mutationCount(), sprintf("rowId=%y refuses update with 0 PUT", bad_id));
+        }
+    }
+}

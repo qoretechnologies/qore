@@ -1,0 +1,52 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# fixture of stopped-module-load.qtest: a module that another one requires
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+%requires StopLoadSync
+
+module StopLoadDependency {
+    version = "1.0";
+    desc = "a module that another one requires";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,THREAD_CLASS";
+    init = sub () {
+        ++Sync::started.StopLoadDependency;
+        DataProvider::DataProvider::registerFactory(new StopLoadDependencyFactory());
+        if (Sync::work == "stop in dependency") {
+            Sync::stop();
+        }
+        ++Sync::ended.StopLoadDependency;
+    };
+}
+
+public namespace StopLoadDependency {
+    public class StopLoadDependencyProvider inherits AbstractDataProvider {
+        string getName() {
+            return "StopLoadDependency";
+        }
+
+        private hash<DataProviderInfo> getStaticInfoImpl() {
+            return <DataProviderInfo>{"name": "StopLoadDependency"};
+        }
+    }
+
+    public class StopLoadDependencyFactory inherits AbstractDataProviderFactory {
+        private hash<DataProviderFactoryInfo> getInfoImpl() {
+            return <DataProviderFactoryInfo>{"name": "StopLoadDependency", "desc": "test"};
+        }
+
+        private hash<DataProviderInfo> getProviderInfoImpl() {
+            return <DataProviderInfo>{"name": "StopLoadDependency"};
+        }
+
+        private Class getClassImpl() {
+            return Class::forName("StopLoadDependencyProvider");
+        }
+    }
+}

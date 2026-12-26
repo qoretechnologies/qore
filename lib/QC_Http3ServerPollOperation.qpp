@@ -32,6 +32,7 @@
 */
 
 #include "qore/Qore.h"
+#include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QC_Socket.h"
 #include "qore/intern/QC_SocketPollOperationBase.h"
 #include "qore/intern/QC_Http3ServerPollOperation.h"
@@ -934,9 +935,8 @@ void Http3ServerPollOperationPriv::startSendResponse(int status_code,
 
 void Http3ServerPollOperationPriv::startSendStreamingResponse(int status_code,
         const QoreHashNode* headers, InputStream* body_stream, QoreObject* body_obj,
-        int64_t chunk_size, ExceptionSink* xsink) {
-    // released after op_lock, also the references of the body if the response is refused (qore#9678)
-    ReplacedRefs replaced(xsink);
+        int64_t chunk_size, ReplacedRefs& replaced, ExceptionSink* xsink) {
+    // released after op_lock if the response is refused (qore#9678)
     ReferenceHolder<QoreObject> body_obj_holder(body_obj, xsink);
     ReferenceHolder<InputStream> body_holder(body_stream, xsink);
     ReferenceHolder<SocketPollOperationBase> new_op(xsink);
@@ -1671,12 +1671,19 @@ nothing Http3ServerPollOperation::startSendResponse(int status_code, *hash<auto>
 */
 nothing Http3ServerPollOperation::startSendStreamingResponse(int status_code,
         *hash<auto> headers, InputStream[InputStream] body, *int chunk_size) [flags=NAMED_ARGS] {
+    // the operation replaced is released after the pin of a registered operation
+    Http3ServerPollOperationPriv::ReplacedRefs replaced(xsink);
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "send a stream with", xsink)) {
+        return QoreValue();
+    }
     // body ref is owned by QPP ReferenceHolder; transfer ownership to the operation
     InputStream* body_ptr = body.release();
     QoreObject* body_obj = const_cast<QoreObject*>(obj_body);
     body_obj->ref();
     priv->startSendStreamingResponse((int)status_code, headers, body_ptr, body_obj,
-        chunk_size ? chunk_size : 16384, xsink);
+        chunk_size ? chunk_size : 16384, replaced, xsink);
 }
 
 //! Sets the bounds of the response bodies of the connections that this operation accepts
@@ -1743,6 +1750,9 @@ nothing Http3ServerPollOperation::shutdown(*int session_id) [flags=NAMED_ARGS] {
 /** Does NOT close the UDP socket — it is shared across all QUIC sessions.
 */
 nothing Http3ServerPollOperation::abort() {
+    // not refused to code that a sandbox governs, also if a process-wide registration accepted the operation
+    // (qore#9746): nothing is stored, and the async I/O controller cancels an operation with this method in the sandbox
+    // of the code that submitted it: a refusal would leave its connections open
     priv->abort(xsink);
     // Drop the owning QoreObject refs for persistent-session queues now (on
     // cancel), while the program's data is still valid — not deferred to
@@ -1761,6 +1771,11 @@ nothing Http3ServerPollOperation::abort() {
         old_xsink.clear();
         self->setMemberValue("persistent_session_queue_objs", QC_HTTP3SERVERPOLLOPERATION,
             new QoreHashNode(objectTypeInfo), &member_xsink);
+    }
+    if (member_xsink && qore_object_private::get(*self)->isRegistered()) {
+        // code that a sandbox governs cannot remove the objects from a registered operation: they stay until the host
+        // aborts the operation or it is released, and nothing uses their queues any more
+        member_xsink.clear();
     }
     xsink->assimilate(member_xsink);
 }
@@ -1807,10 +1822,17 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
     QoreValue tgt_arg = args->retrieveEntry(2);
     if (ctrl_arg.getType() == NT_OBJECT) {
         set_completion_controller(self, ctrl_arg, xsink);
+        if (*xsink) {
+            // refused (see @ref sandbox_registered_objects): nothing else is stored
+            return QoreValue();
+        }
     }
     if (lsnr_arg.getType() == NT_OBJECT) {
         self->setMemberValue("completion_listener", QC_HTTP3SERVERPOLLOPERATION,
             const_cast<QoreObject*>(lsnr_arg.get<const QoreObject>())->refSelf(), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
     }
     // a deleted target is kept as no value, and so is no target: the member is always set, so that an operation
     // submitted again does not keep the target of an earlier call; a target deleted after this test is given to the
@@ -1820,6 +1842,9 @@ nothing Http3ServerPollOperation::setCompletionContext(object controller, object
         : nullptr;
     self->setMemberValue("completion_target", QC_HTTP3SERVERPOLLOPERATION,
         tgt_obj && tgt_obj->isValid() ? QoreValue(tgt_obj->refSelf()) : QoreValue(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     self->setMemberValue("completion_owner", QC_HTTP3SERVERPOLLOPERATION,
         owner->refSelf(), xsink);
 }
@@ -1835,9 +1860,16 @@ nothing Http3ServerPollOperation::setConnectionCompletionContext(object controll
     QoreValue ctrl_arg = args->retrieveEntry(0);
     if (ctrl_arg.getType() == NT_OBJECT) {
         set_completion_controller(self, ctrl_arg, xsink);
+        if (*xsink) {
+            // refused (see @ref sandbox_registered_objects): nothing else is stored
+            return QoreValue();
+        }
     }
     self->setMemberValue("conn_completion_uh", QC_HTTP3SERVERPOLLOPERATION,
         connection_unique_hash->refSelf(), xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     self->setMemberValue("conn_completion_state", QC_HTTP3SERVERPOLLOPERATION,
         state->refSelf(), xsink);
 }
@@ -2003,6 +2035,10 @@ nothing Http3ServerPollOperation::registerStreamListener(int session_id, int str
         }
         self->setMemberValue("stream_listeners", QC_HTTP3SERVERPOLLOPERATION,
             listeners, xsink);
+        if (*xsink) {
+            // the listener was not stored (a registered operation refuses it, for example)
+            return QoreValue();
+        }
     }
 
     // Mirror the registration in the priv so the I/O thread can queue a close
@@ -2052,17 +2088,27 @@ nothing Http3ServerPollOperation::registerStreamListener(int session_id, int str
     @param session_id the QUIC session ID
     @param stream_id the QUIC stream ID
 
+    @return True if the stream could no longer carry data to the peer (see @ref isStreamPeerClosed()); the record of
+    this is removed with the listener, and a later end of the stream is reported to the next listener
+
     @since %Qore 3.0
 */
-nothing Http3ServerPollOperation::deregisterStreamListener(int session_id, int stream_id) {
+bool Http3ServerPollOperation::deregisterStreamListener(int session_id, int stream_id) {
+    // the values are released after the lock and the pin of a registered operation
+    H3TakenMember removed(xsink);
+    // a removal from an object that a process-wide registration accepted is checked before anything is changed
+    // (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove a stream listener of", xsink)) {
+        return QoreValue();
+    }
     std::string skey = std::to_string((int64_t)session_id) + ":" + std::to_string((int64_t)stream_id);
 
-    priv->deregisterStreamCloseNotify(skey);
+    bool closed = priv->deregisterStreamCloseNotify(skey);
 
-    // released after the lock
-    H3TakenMember removed(xsink);
     AutoLocker ml(priv->stream_member_lock);
     h3_take_member_key(self, "stream_listeners", skey.c_str(), removed, xsink);
+    return closed;
 }
 
 //! Watches the response on a stream so that the result of its transmission is reported to a callback
@@ -2185,9 +2231,11 @@ nothing Http3ServerPollOperation::onStreamData(string stream_key) [flags=NAMED_A
         const bool& tunnel_released;
     } release_apply(self, priv, skey, queue_released, tunnel_released);
     {
+        // before the lock: another thread can delete the object, and its values are then released with the hash
+        ValueHolder listeners(xsink);
         AutoLocker ml(priv->stream_member_lock);
         priv->takeStreamRelease(skey, queue_released, tunnel_released);
-        ValueHolder listeners(self->getReferencedMemberNoMethod("stream_listeners", xsink), xsink);
+        listeners = self->getReferencedMemberNoMethod("stream_listeners", xsink);
         if (!*xsink && !listeners->isNullOrNothing() && listeners->getType() == NT_HASH) {
             QoreHashNode* lhash = listeners->get<QoreHashNode>();
             listener_count = lhash->size();
@@ -2256,15 +2304,18 @@ hash<auto> Http3ServerPollOperation::getStreamRegistrationInfo() [flags=RET_VALU
     {
         // the member hashes and the counts of the priv are read together (lock order: stream_member_lock, then
         // op_lock, as onStreamData()), so that a release is counted either as recorded or as done
+        // before the lock; see onStreamData()
+        ValueHolder q(xsink);
+        ValueHolder l(xsink);
         AutoLocker ml(priv->stream_member_lock);
-        ValueHolder q(self->getReferencedMemberNoMethod("stream_queue_objs", xsink), xsink);
+        q = self->getReferencedMemberNoMethod("stream_queue_objs", xsink);
         if (*xsink) {
             return QoreValue();
         }
         if (q->getType() == NT_HASH) {
             queue_objs = q->get<const QoreHashNode>()->size();
         }
-        ValueHolder l(self->getReferencedMemberNoMethod("stream_listeners", xsink), xsink);
+        l = self->getReferencedMemberNoMethod("stream_listeners", xsink);
         if (*xsink) {
             return QoreValue();
         }
@@ -2353,16 +2404,21 @@ nothing Http3ServerPollOperation::registerPersistentSessionQueue(int session_id,
     @since %Qore 3.0
 */
 nothing Http3ServerPollOperation::deregisterPersistentSessionQueue(int session_id) {
+    // the values are released after the lock and the pin of a registered operation
+    Http3QueueRef queue_ref;
+    H3TakenMember removed(xsink);
+    // a removal from an object that a process-wide registration accepted is checked before anything is changed
+    // (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "remove the session queue of", xsink)) {
+        return QoreValue();
+    }
     // Erase the C++ map entry first (under op_lock) so a concurrent I/O-thread
     // delivery sees nothing, then drop the QoreObject ref.
-    priv->deregisterPersistentSessionQueue((int64_t)session_id);
-    {
-        // released after the lock
-        H3TakenMember removed(xsink);
-        AutoLocker ml(priv->stream_member_lock);
-        h3_take_member_key(self, "persistent_session_queue_objs",
-            std::to_string((int64_t)session_id).c_str(), removed, xsink);
-    }
+    queue_ref = priv->deregisterPersistentSessionQueue((int64_t)session_id);
+    AutoLocker ml(priv->stream_member_lock);
+    h3_take_member_key(self, "persistent_session_queue_objs",
+        std::to_string((int64_t)session_id).c_str(), removed, xsink);
 }
 
 //! Notifies all registered stream listeners that the connection is closed
@@ -2397,8 +2453,10 @@ nothing Http3ServerPollOperation::notifyStreamListenersClosed() {
 
     std::vector<QoreObject*> listeners_to_notify;
     {
+        // before the lock; see onStreamData()
+        ValueHolder listeners(xsink);
         AutoLocker ml(priv->stream_member_lock);
-        ValueHolder listeners(self->getReferencedMemberNoMethod("stream_listeners", xsink), xsink);
+        listeners = self->getReferencedMemberNoMethod("stream_listeners", xsink);
         if (*xsink || listeners->isNullOrNothing() || listeners->getType() != NT_HASH) {
             return QoreValue();
         }

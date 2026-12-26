@@ -29,6 +29,7 @@
 */
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreForkHandlers.h"
 #include "qore/intern/QoreNeverDestroyed.h"
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -37,6 +38,13 @@
 #include "qore/intern/QoreAllocFailure.h"
 
 #include <mutex>
+#ifdef DEBUG
+#include "qore/intern/ql_debug.h"
+
+#include <future>
+#include <memory>
+#include <thread>
+#endif
 
 bool QoreClosureBase::createdByModuleInit(const QoreClosureParseNode* n) {
     // only while library module code is initialized
@@ -246,6 +254,7 @@ int QoreClosureParseNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
     if (parse_context.pflag & PF_CONST_EXPRESSION) {
         qore_program_private::get(*parse_context.pgm)->deferCodeInitialization(this);
         deferred_pgm = parse_context.pgm;
+        deferred_serial = qore_program_private::get(*deferred_pgm)->getDeferralSerial();
         is_deferred = true;
 
         parse_qc = parse_get_class_priv();
@@ -322,6 +331,119 @@ int QoreClosureParseNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
 static QoreNeverDestroyed<std::recursive_mutex> deferred_closure_init_lock_storage;
 static std::recursive_mutex& deferred_closure_init_lock = deferred_closure_init_lock_storage.value;
 
+//! how many times the current thread holds deferred_closure_init_lock
+static constinit thread_local unsigned deferred_closure_init_depth = 0;
+
+namespace {
+//! Holds deferred_closure_init_lock and counts the hold, so that a child process created with fork() can restore it
+class DeferredClosureInitLockHelper {
+public:
+    DeferredClosureInitLockHelper() {
+        deferred_closure_init_lock.lock();
+        ++deferred_closure_init_depth;
+    }
+
+    ~DeferredClosureInitLockHelper() {
+        assert(deferred_closure_init_depth);
+        --deferred_closure_init_depth;
+        deferred_closure_init_lock.unlock();
+    }
+
+    DeferredClosureInitLockHelper(const DeferredClosureInitLockHelper&) = delete;
+    DeferredClosureInitLockHelper& operator=(const DeferredClosureInitLockHelper&) = delete;
+};
+
+//! The fork handler of the lock, which is held while a closure is initialized, so fork() does not wait for it
+/** In the child it is created again and held again as often as the forking thread held it.  A closure that another
+    thread was initializing belongs to a Program that it was parsing, which cannot be used in the child (see
+    design/fork-handlers.md, "What is not covered").
+*/
+class DeferredClosureInitForkHandler : public QoreForkHandler {
+public:
+    DeferredClosureInitForkHandler() : QoreForkHandler(QFLR_DEFERRED_CLOSURE_INIT, "deferred_closure_init") {
+    }
+
+    void prepare() noexcept override {
+    }
+
+    void parent() noexcept override {
+    }
+
+    void child() noexcept override {
+        new (&deferred_closure_init_lock) std::recursive_mutex();
+        for (unsigned i = 0; i < deferred_closure_init_depth; ++i) {
+            deferred_closure_init_lock.lock();
+        }
+    }
+};
+
+QoreNeverDestroyed<DeferredClosureInitForkHandler> deferred_closure_init_fork_handler;
+}
+
+#ifdef DEBUG
+// documented in ql_debug.h
+int qore_dbg_ut_fork_deferred_closure_init() {
+    // true if a thread other than the calling one can take the lock
+    auto is_free = []() -> bool {
+        bool got = false;
+        std::thread t([&got]() {
+            if (deferred_closure_init_lock.try_lock()) {
+                got = true;
+                deferred_closure_init_lock.unlock();
+            }
+        });
+        t.join();
+        return got;
+    };
+    int rc = 0;
+    {
+        // another thread initializes a closure
+        std::promise<void> held;
+        std::promise<void> release;
+        std::thread holder([&held, &release]() {
+            DeferredClosureInitLockHelper lg;
+            held.set_value();
+            release.get_future().wait();
+        });
+        held.get_future().wait();
+        QoreUtForkPipe fpipe;
+        pid_t pid = fork();
+        if (!pid) {
+            fpipe.childExit(is_free() ? 0 : 1);
+        }
+        if (pid < 0 || fpipe.waitChild(pid)) {
+            rc |= 1;
+        }
+        release.set_value();
+        holder.join();
+    }
+    {
+        // the forking thread initializes a closure that initializes another one
+        std::unique_ptr<DeferredClosureInitLockHelper> outer(new DeferredClosureInitLockHelper);
+        std::unique_ptr<DeferredClosureInitLockHelper> inner(new DeferredClosureInitLockHelper);
+        QoreUtForkPipe fpipe;
+        pid_t pid = fork();
+        if (!pid) {
+            int crc = is_free() ? 1 : 0;
+            inner.reset();
+            if (is_free()) {
+                crc |= 2;
+            }
+            outer.reset();
+            if (!is_free()) {
+                crc |= 4;
+            }
+            fpipe.childExit(crc);
+        }
+        int crc = pid > 0 ? fpipe.waitChild(pid) : -1;
+        if (crc) {
+            rc |= crc < 0 ? 0x80 : (crc << 1);
+        }
+    }
+    return rc;
+}
+#endif
+
 int QoreClosureParseNode::parseInitDeferred() {
     // a deferred closure (of a constant expression) is initialized out of the code that it is in, which can be the
     // parse of a generic function: it names no type parameters (qore#5733)
@@ -333,16 +455,16 @@ int QoreClosureParseNode::parseInitDeferred() {
     }
     // another thread waits until the closure has been initialized; the thread initializing it does nothing if it
     // reaches it again while it is initialized
-    std::lock_guard<std::recursive_mutex> lg(deferred_closure_init_lock);
+    DeferredClosureInitLockHelper lg;
     if (!is_deferred.load(std::memory_order_relaxed) || deferred_init_running) {
         return 0;
     }
     assert(uf);
+    assert(deferred_pgm);
+    qore_program_private* pp = qore_program_private::get(*deferred_pgm);
     // the closure is no longer initialized by the commit: it can be freed before it, which must not find it
     // (qore#9207)
-    if (deferred_pgm) {
-        qore_program_private::get(*deferred_pgm)->removeDeferredCode(this);
-    }
+    pp->removeDeferredCode(this);
     deferred_init_running = true;
     // the closure is initialized once, also if its initialization fails
     struct DeferredInitDone {
@@ -352,6 +474,8 @@ int QoreClosureParseNode::parseInitDeferred() {
             n.is_deferred.store(false, std::memory_order_release);
         }
     } done{*this};
+    // what a committed closure declares stays with it, also if a parse that the commit runs initializes it
+    QoreDeferredCodeInitHelper code_init(pp, deferred_serial != pp->commit_serial);
     int rc;
     {
         const qore_class_private* old_qc;

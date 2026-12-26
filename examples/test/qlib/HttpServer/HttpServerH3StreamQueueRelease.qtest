@@ -12,11 +12,16 @@
 # qoretechnologies/qore#7836: the Queue of a stream whose session closed before the Queue was registered (after the
 # server had read the CONNECT request) was registered all the same and kept for the life of the listener, as the
 # close of the session had been delivered already; the stream's handler never got the end of the stream.
+#
+# The registrations of a stream that the server itself cancels are released too, with the data that they hold, and
+# without waiting for the client, which need not let the stream close.
 
 %modern
+%allow-weak-references
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires reflection
 %requires Logger
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
@@ -37,6 +42,12 @@ const StartGuard = 20s;
 
 #! The number of WebSocket connections that a case opens and closes on one QUIC session
 const Connections = 50;
+
+#! The number of WebSocket connections that the server cancels on one QUIC session
+const ServerCancels = 260;
+
+#! A protocol of an extended CONNECT whose data the server gives to the handler as it arrives
+const RawProtocol = "test-protocol";
 
 #! The streams whose release may not have been reported to the poll operation when a case checks while their session
 #! is open: the last ones, whose closing the client may not have completed yet (its answer to the server's
@@ -66,6 +77,13 @@ class ConnectSeen inherits LoggerAppenderWithLayout {
 class EchoConnection inherits WebSocketConnection {
     private {
         Queue closed;
+        bool force_stopped = False;
+    }
+    public {
+        #! zero when the thread that reads the frames is held by the message "hold"
+        Counter reader_held(1);
+        #! that thread goes on when it is zero
+        Counter reader_release(1);
     }
 
     constructor(WebSocketHandler handler, Queue closed) : WebSocketConnection(handler) {
@@ -73,11 +91,68 @@ class EchoConnection inherits WebSocketConnection {
     }
 
     gotMessage(string msg) {
-        send(msg);
+        if (msg == "force") {
+            # the server cancels the stream
+            force_stopped = True;
+            forceStop();
+            return;
+        }
+        if (msg == "hold") {
+            reader_held.dec();
+            reader_release.waitForZero(HangGuard);
+            return;
+        }
+        if (!force_stopped) {
+            send(msg);
+        }
     }
 
     connectionClosed() {
         closed.push(getCloseCode());
+    }
+}
+
+#! Put in the Queue of a stream: reports the destruction of the Queue
+/** The thread that reads the frames of a connection can read the Queue once more after the connection was stopped, and
+    takes the report then, before the stream is cancelled: a report that is destroyed while its Queue exists puts
+    another one in the Queue
+*/
+class ReleaseReport {
+    private {
+        #! the Queue of the stream, held weakly
+        *Queue stream_queue;
+        #! gets an entry when the Queue of the stream is gone
+        Queue released;
+        #! True if the report has nothing to do when it is destroyed
+        bool done = False;
+    }
+
+    private constructor(Queue stream_queue, Queue released) {
+        self.stream_queue := stream_queue;
+        self.released = released;
+    }
+
+    destructor() {
+        if (!done) {
+            put(stream_queue, released);
+        }
+    }
+
+    #! Puts a report in the Queue of a stream, or reports at once that the Queue is gone
+    static put(*Queue stream_queue, Queue released) {
+        if (stream_queue) {
+            ReleaseReport report(stream_queue, released);
+            try {
+                stream_queue.push(report);
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                report.done = True;
+                if (ex.err != "OBJECT-ALREADY-DELETED") {
+                    rethrow;
+                }
+            }
+        }
+        released.push(True);
     }
 }
 
@@ -86,13 +161,33 @@ class EchoHandler inherits WebSocketHandler {
     public {
         #! gets the close code of each connection when it has closed
         Queue closed();
+        #! if True, the server cancels each stream before its handler returns
+        bool cancel_in_dispatch = False;
+        #! the Queue of the last stream, held weakly
+        *Queue stream_queue;
+        #! the last connection, held weakly, as it holds the Queue of its stream
+        *EchoConnection connection;
+        #! the QUIC session of the last connection
+        *int session_id;
     }
 
     constructor(*hash<auto> opts) : WebSocketHandler(NOTHING, opts) {
     }
 
+    bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Qore::Socket sock) {
+        stream_queue := cx."header-info".stream_data_queue;
+        bool rv = WebSocketHandler::startImpl(lid, cx, hdr, sock);
+        if (cancel_in_dispatch) {
+            sock.cancelQuicStream(cx."header-info".session_id, cx."header-info".stream_id);
+        }
+        return rv;
+    }
+
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
-        return new EchoConnection(self, closed);
+        session_id = cx."header-info".session_id;
+        EchoConnection rv(self, closed);
+        connection := rv;
+        return rv;
     }
 }
 
@@ -100,6 +195,51 @@ class EchoHandler inherits WebSocketHandler {
 class PlainHandler inherits AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return makeResponse(200, "OK", {"Content-Type": "text/plain"});
+    }
+}
+
+#! Runs a closure of the test in the dispatch of an extended CONNECT request, and gives its result on a queue
+class RawHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! gets {session_id, stream_id} of each request
+        Queue entered();
+        #! each request goes on when it gets an entry
+        Queue go();
+        #! gets the result of each request, or its exception
+        Queue results();
+        #! called with the server's socket, the session, the stream, the stream's Queue and the handler
+        *code<auto(Socket, int, int, Queue, RawHandler)> action;
+    }
+
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hash<auto> info = cx."header-info";
+        entered.push({"session_id": info.session_id, "stream_id": info.stream_id});
+        try {
+            results.push(action(s, info.session_id, info.stream_id, info.stream_data_queue, self));
+        } catch (hash<ExceptionInfo> ex) {
+            # an action that gives its result after the dispatch has returned throws TEST-RETURN
+            if (ex.err != "TEST-RETURN") {
+                results.push(ex);
+            }
+        }
+        return makeResponse(200, "done");
+    }
+}
+
+#! Two requests that wait for each other: both are answered only when two handler threads are free
+class MeetHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter both(2);
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        both.dec();
+        return makeResponse(both.waitForZero(HangGuard) ? 500 : 200, "met");
     }
 }
 
@@ -111,14 +251,75 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("HttpServerH3StreamQueueRelease", "1.0") {
+        # testServerCancelSilentClient() needs a client connection that another I/O thread than the server's serves; the
+        # number of threads is set while the controller has no operation
+        if (AsyncIoController::getInfo().io_threads < 2) {
+            AsyncIoController::setMaxIoThreads(2);
+        }
         addTestCase("HTTP/3: the registrations of closed WebSocket streams are released while their session is open",
             \testReleasedWhileOpen());
         addTestCase("HTTP/3: the registrations of WebSocket streams that the client resets are released",
             \testReleasedAfterReset());
+        addTestCase("HTTP/3: the registrations of WebSocket streams that the server cancels are released",
+            \testReleasedAfterServerCancel());
+        addTestCase("HTTP/3: a WebSocket connection whose stream the server cancels before its handler returns ends",
+            \testServerCancelInDispatch());
+        addTestCase("HTTP/3: the server's cancel releases a WebSocket stream whose client does not answer",
+            \testServerCancelSilentClient());
+        addTestCase("HTTP/3: the end of a tunnel is reported once: the server cancels it, then its stream closes",
+            \testEndOnce(), \cancelThenClose());
+        addTestCase("HTTP/3: the end of a tunnel is reported once: the server resets it, then its stream closes",
+            \testEndOnce(), \resetThenClose());
+        addTestCase("HTTP/3: the end of a tunnel is reported once: its stream closes, then the server cancels it",
+            \testEndOnce(), \closeThenCancel());
+        addTestCase("HTTP/3: a tunnel that is released before its stream closes has given its Queue the end",
+            \testReleasedBeforeClose(), False);
+        addTestCase("HTTP/3: a tunnel that is released before its stream closes has given its messages the end",
+            \testReleasedBeforeClose(), True);
+        addTestCase("HTTP/3: a Queue registered after the server's cancel gets the end of the tunnel",
+            \testEndOnce(), \cancelThenRegister());
+        addTestCase("HTTP/3: WebSocket messages registered after the server's cancel get the end of the tunnel",
+            \testEndOnce(), \cancelThenRegisterMessages());
+        addTestCase("HTTP/3: WebSocket messages registered after the stream closed get the end of the tunnel",
+            \testEndOnce(), \closeThenRegisterMessages());
+        addTestCase("HTTP/3: nothing is sent on a tunnel after the server's cancel", \testEndOnce(), \cancelThenSend());
+        addTestCase("HTTP/3: nothing is sent on a tunnel after the server's reset and cancel", \testEndOnce(),
+            \resetCancelThenSend());
+        addTestCase("HTTP/3: what a cancelled tunnel reports before and after its connection closes",
+            \testCancelledTunnelState());
+        addTestCase("HTTP/3: the end of a tunnel is reported once: the server cancels it, then the connection closes",
+            \testEndThenSessionClose(), "cancel");
+        addTestCase("HTTP/3: the end of a tunnel is reported once: the server resets it, then the connection closes",
+            \testEndThenSessionClose(), "reset");
+        addTestCase("HTTP/3: the end of a tunnel is reported once: the client ends it, then the connection closes",
+            \testEndThenSessionClose(), "fin");
+        addTestCase("HTTP/3: the end of a tunnel is reported once: its stream closes, then the connection closes",
+            \testEndThenSessionClose(), "close");
+        addTestCase("HTTP/3: a send after the server's cancel is refused for it, also if the client answered a "
+            "reset", \testEndOnce(), \resetAnsweredCancelThenSend());
+        addTestCase("HTTP/3: a send reports the client's reset of a tunnel that the server only stopped reading",
+            \testEndOnce(), \resetThenSend());
+        addTestCase("HTTP/3: a thread that waits for room on a tunnel is woken by the server's cancel",
+            \testCancelWhileWaitingForRoom());
+        addTestCase("HTTP/3: WebSocket messages registered after the client's end get the data and then the end",
+            \testEndOnce(), \endThenRegisterMessages());
+        addTestCase("HTTP/3: the record of a tunnel's close frame can be taken until the tunnel is released",
+            \testEndOnce(), \closeFrameThenRecord());
+        addTestCase("HTTP/3: the record of a released tunnel's close frame stays until its connection ends the stream",
+            \testEndOnce(), \recordUsedThenEnded());
+        addTestCase("HTTP/3: the record of a released tunnel's close frame goes when its connection is gone",
+            \testEndOnce(), \recordUsedThenGone());
+        addTestCase("HTTP/3: a consumer registered after the server's cancel gets the end before the dispatch returns",
+            \testEndOnce(), \registerAndWait());
+        addTestCase("HTTP/3: the client's answer to the server's cancel does not end the persistent session",
+            \testPersistentSession());
+        addTestCase("HTTP/3: the server cancels a tunnel whose bounded Queue is full",
+            \testEndOnce(), \cancelFullQueue());
         addTestCase("HTTP/3: the registrations of the WebSocket streams of a session are released when it closes",
             \testReleasedAtSessionClose());
         addTestCase("HTTP/3: the registrations of open WebSocket streams are released when the client drops their "
             "session", \testReleasedAtSessionDrop());
+        addTestCase("HTTP/3: each WebSocket connection is told of its end once, however it ended", \testClosedOnce());
         addTestCase("HTTP/3: the Queue of a WebSocket stream whose session closed before it was registered is not kept",
             \testQueueAfterSessionClose());
         set_return_value(main());
@@ -137,7 +338,7 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
         hs.setHandler("ws", "/ws", NOTHING, ws_handler);
         hs.setDefaultHandler("plain", new PlainHandler());
         int port = hs.addListener(<HttpListenerOptionInfo>{
-            "node": "localhost",
+            "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(TestCertificates::CertPem),
             "key": new SSLPrivateKey(TestCertificates::KeyPem),
@@ -159,7 +360,11 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
 
     #! Opens a WebSocket connection and exchanges a message; returns the stream
     private HttpClientIo::HttpClientStreamHandle open(HttpClientIo::HttpClientConnectionManager mgr, int port) {
-        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://localhost:%d/ws", port));
+        return open(mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port)));
+    }
+
+    #! Opens a WebSocket connection with a new stream and exchanges a message; returns the stream
+    private HttpClientIo::HttpClientStreamHandle open(HttpClientIo::HttpClientStreamHandle stream) {
         stream.startStreaming("CONNECT", "/ws", {
             ":protocol": "websocket",
             "Sec-WebSocket-Key": get_random_string(16).toBase64(),
@@ -171,7 +376,27 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
         stream.sendData(ws_encode_message("hello", WSOP_Text, True));
         auto echo = stream.readData(HangGuard);
         assertTrue(exists echo, "the server echoes the message");
+        assertTrue(exists ws_handler.stream_queue, "the stream has a Queue");
         return stream;
+    }
+
+    #! Returns a manager and a new stream of its connection, which is not served by the I/O thread of the server
+    /** The client and the server have the same I/O threads, and the thread of a connection depends on its socket: a
+        client that holds its I/O thread would hold the server as well if they had the same one
+    */
+    private list<auto> getClientOnOtherThread(HttpServer hs, int port) {
+        int server_thread = call_function("dbg_async_io_route_thread", getServerOperation(hs).getSocket());
+        for (int i = 0; i < 100; ++i) {
+            HttpClientIo::HttpClientConnectionManager mgr = getManager();
+            on_error delete mgr;
+            HttpClientIo::HttpClientStreamHandle stream
+                = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port));
+            if (call_function("dbg_async_io_route_thread", stream.getConnection().getSocket()) != server_thread) {
+                return (mgr, stream);
+            }
+            delete mgr;
+        }
+        fail("no client connection has another I/O thread than the server");
     }
 
     #! Opens a WebSocket connection, exchanges a message and closes the connection
@@ -211,10 +436,11 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
             openAndClose(mgr, port);
         }
         # a request on the same session: its response is sent after the server has read what the client sent before
-        assertEq(200, mgr.request(sprintf("https://localhost:%d", port), "GET", "/plain", NOTHING, NOTHING)
+        assertEq(200, mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/plain", NOTHING, NOTHING)
             .status_code, "a request after the WebSocket connections is answered");
 
         checkReleased(getRegistrations(hs), LastStreams);
+        checkCloseRecords(hs);
     }
 
     #! Checks that the registrations of the streams that have ended are released or their releases recorded
@@ -227,6 +453,13 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
             "streams are released: %y", r));
         assertLe(open_streams, r.queues, sprintf("the Queues that the I/O thread checks: %y", r));
         assertLe(open_streams, r.pending, sprintf("no notifications are kept for the ended streams: %y", r));
+    }
+
+    #! Checks that the session keeps no records of the close frames of the ended WebSocket streams
+    private checkCloseRecords(HttpServer hs) {
+        if (*hash<auto> r = getRecords(hs, ws_handler.session_id)) {
+            assertLe(LastStreams, r.ws_close_records, sprintf("the records of close frames: %y", r));
+        }
     }
 
     #! Many WebSocket connections whose streams the client resets without closing the connection
@@ -243,9 +476,726 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
             # the server's connection ends without a close frame
             assertTrue(exists ws_handler.closed.get(HangGuard), "the server's connection closed");
         }
-        assertEq(200, mgr.request(sprintf("https://localhost:%d", port), "GET", "/plain", NOTHING, NOTHING)
+        assertEq(200, mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/plain", NOTHING, NOTHING)
             .status_code, "a request after the WebSocket connections is answered");
         checkReleased(getRegistrations(hs), LastStreams);
+        checkCloseRecords(hs);
+    }
+
+    #! Reads the rest of a stream until it ends
+    private static readToEnd(HttpClientIo::HttpClientStreamHandle stream) {
+        try {
+            while (True) {
+                auto d = stream.readData(HangGuard);
+                if (!exists d || (d.typeCode() == NT_HASH && (d.end_stream || d.error || d.err))) {
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the reset of the stream is reported as an error
+            if (ex.err !~ /^(HTTPCLIENT-STREAM-CLOSED|QUIC-|HTTP3-)/) {
+                rethrow;
+            }
+        }
+    }
+
+    #! Reports the destruction of the Queue of the last stream
+    private reportRelease(Queue released) {
+        ReleaseReport::put(ws_handler.stream_queue, released);
+    }
+
+    #! Many WebSocket connections whose streams the server cancels on one QUIC session, which stays open
+    testReleasedAfterServerCancel() {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        int port = startServer(hs);
+
+        HttpClientIo::HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+        Queue released();
+        for (int i = 0; i < ServerCancels; ++i) {
+            HttpClientIo::HttpClientStreamHandle stream = open(mgr, port);
+            # data that arrives before and after the cancel, more than the connection's window (1 MiB) in all: what
+            # nobody takes from the Queue is released with it, and its credit is not lost
+            binary message = ws_encode_message(strmul("x", 4000), WSOP_Text, True);
+            try {
+                map stream.sendData(message), xrange(3);
+                stream.sendData(ws_encode_message("force", WSOP_Text, True));
+                map stream.sendData(message), xrange(3);
+            } catch (hash<ExceptionInfo> ex) {
+                # the reset of the stream can arrive while the client still sends
+                if (ex.err !~ /^(HTTPCLIENT-STREAM-CLOSED|QUIC-|HTTP3-)/) {
+                    rethrow;
+                }
+            }
+            assertTrue(exists ws_handler.closed.get(HangGuard), "the server's connection closed");
+            reportRelease(released);
+            readToEnd(stream);
+        }
+        assertEq(200, mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/plain", NOTHING, NOTHING)
+            .status_code, "a request after the WebSocket connections is answered");
+        for (int i = 0; i < ServerCancels; ++i) {
+            if (!released.get(HangGuard)) {
+                fail(sprintf("only %d of the Queues are released", i));
+            }
+        }
+        checkReleased(getRegistrations(hs), 0);
+        checkCloseRecords(hs);
+        assertEq(0, ws_handler.closed.size(), "each connection ended once");
+    }
+
+    #! The server cancels the stream of a WebSocket connection while the dispatch of its request still runs
+    /** The end of the stream was not reported to the connection when the dispatch returned before the client had
+        answered the cancel, as the return released the stream's Queue in the session
+    */
+    testServerCancelInDispatch() {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        int port = startServer(hs);
+        ws_handler.cancel_in_dispatch = True;
+
+        HttpClientIo::HttpClientConnectionManager mgr = getManager();
+        on_exit delete mgr;
+        for (int i = 0; i < Connections; ++i) {
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port));
+            stream.startStreaming("CONNECT", "/ws", {
+                ":protocol": "websocket",
+                "Sec-WebSocket-Key": get_random_string(16).toBase64(),
+                "Sec-WebSocket-Version": "13",
+            }, True);
+            assertTrue(exists ws_handler.closed.get(StartGuard), "the server's connection closed");
+            readToEnd(stream);
+        }
+        assertEq(200, mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/plain", NOTHING, NOTHING)
+            .status_code, "a request after the WebSocket connections is answered");
+        checkReleased(getRegistrations(hs), LastStreams);
+        assertEq(0, ws_handler.closed.size(), "each connection ended once");
+    }
+
+    #! The server cancels the stream of a client that does not answer the cancel, but keeps the connection
+    /** The client's I/O thread, which is not the server's, is held before it reads the server's reset, so that the
+        stream stays open.  The thread that reads the connection's frames is held in the delivery of a message, so that
+        it reads the Queue again after the connection was stopped (see ReleaseReport)
+    */
+    testServerCancelSilentClient() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to hold the client");
+        }
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        int port = startServer(hs);
+
+        (HttpClientIo::HttpClientConnectionManager mgr, HttpClientIo::HttpClientStreamHandle stream)
+            = getClientOnOtherThread(hs, port);
+        on_exit delete mgr;
+        open(stream);
+        Counter reader_held = ws_handler.connection.reader_held;
+        Counter reader_release = ws_handler.connection.reader_release;
+        on_exit if (reader_release.getCount()) {
+            reader_release.dec();
+        }
+        stream.sendData(ws_encode_message("hold", WSOP_Text, True));
+        assertEq(0, reader_held.waitForZero(HangGuard), "the thread that reads the frames is held");
+
+        Counter reached(1);
+        Counter release(1);
+        call_function("dbg_http_hold_at", "continue-poll", reached, release,
+            stream.getConnection().getPollOperation());
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        ws_handler.connection.forceStop();
+        Queue released();
+        reportRelease(released);
+        reader_release.dec();
+        assertEq(0, reached.waitForZero(HangGuard), "the client is held before it reads the server's reset");
+        # without the fix, the Queue was kept until the connection closed
+        assertTrue(released.get(HangGuard), "the stream's Queue is released");
+        checkReleased(getRegistrations(hs), 0);
+        *hash<auto> r = getRecords(hs, ws_handler.session_id);
+        assertEq(0, r.streams, sprintf("the stream has no record: %y", r));
+        assertEq(1, r.cancelled_server_tunnels, "the cancel is noted until the stream closes");
+
+        release.dec();
+        readToEnd(stream);
+        assertEq(200, mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/plain", NOTHING, NOTHING)
+            .status_code, "the connection goes on");
+        checkReleased(getRegistrations(hs), 0);
+    }
+
+    #! Returns the poll operation of the server's HTTP/3 listener
+    private static Http3ServerPollOperation getServerOperation(HttpServer hs) {
+        auto ctrl = hs.getHttpAsyncIo();
+        hash<auto> listeners = cast<NormalMember>(Class::getClass(ctrl).getMember("listeners")).getValue(ctrl);
+        return (map $1.h3op, listeners.iterator(), $1.h3op)[0];
+    }
+
+    #! Returns the numbers of the records that the server keeps for the streams of a session
+    private static *hash<auto> getRecords(HttpServer hs, int session_id) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        return call_function("dbg_socket_stream_records", getServerOperation(hs).getSocket(), session_id);
+    }
+
+    #! Returns when the handler of an earlier request has returned and the server has released what it had for it
+    /** The response to another request does not tell that, as another thread gives it.  The server has two handler
+        threads: two requests that wait for each other are answered only when the thread of the earlier request is free
+    */
+    private waitHandlerReturned(HttpServer hs, HttpClientIo::HttpClientConnectionManager mgr, string url) {
+        MeetHandler meet();
+        hs.setHandler("meet", "/meet", NOTHING, meet);
+        list<HttpClientIo::HttpClientStreamHandle> streams = map mgr.acquireStream(url + "/meet"), xrange(2);
+        map $1.startStreaming("GET", "/meet", NOTHING, False), streams;
+        map readToEnd($1), streams;
+        # a request that waits too long gets another status, and gives its thread to the other one
+        assertEq((200, 200), (map $1.getResponse().status_code, streams), "both handler threads are free");
+    }
+
+    #! Runs an action in the dispatch of a CONNECT tunnel; the client has sent "abc" on it
+    private testEndOnce(code<auto(Socket, int, int, Queue, RawHandler)> action) {
+        # see waitHandlerReturned()
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "max_handler_threads": 2});
+        on_exit hs.stop();
+        RawHandler handler();
+        handler.action = action;
+        hs.setHandler("raw", "/raw", NOTHING, handler);
+        int port = startServer(hs);
+
+        HttpClientIo::HttpClientConnectionManager mgr = getManager();
+        # a dispatch that a failed check left waiting goes on
+        on_exit {
+            map handler.go.push(NOTHING), xrange(5);
+            delete mgr;
+        }
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url + "/raw");
+        stream.startStreaming("CONNECT", "/raw", {":protocol": RawProtocol}, True);
+        int session_id = handler.entered.get(HangGuard).session_id;
+        map stream.sendData(binary($1)), ("a", "b", "c");
+        # each step of the action starts once the server has read what the client sent before
+        while (True) {
+            assertEq(200, mgr.request(url, "GET", "/plain", NOTHING, NOTHING).status_code, "the connection works");
+            handler.go.push(stream);
+            auto result = handler.results.get(HangGuard);
+            if (result == "client") {
+                # the client ended its side: the server has read that before the next request
+                continue;
+            }
+            if (result == "next") {
+                # the server has ended the tunnel: the client gets that, and its answer closes the stream
+                readToEnd(stream);
+                continue;
+            }
+            assertEq(NOTHING, result.err, sprintf("the action has no error: %y", result.desc));
+            assertEq("abc", result.data, "the data of the tunnel");
+            assertEq(0, result.more, "the end is reported once");
+            break;
+        }
+        readToEnd(stream);
+        # the server's reset has reached the client, and after that the client's own end of the tunnel has reached the
+        # server, also if a packet was lost
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            assertTrue(call_function("dbg_quic_wait_idle", session_id, HangGuard), "the client has the reset");
+            assertTrue(call_function("dbg_quic_wait_all_idle", HangGuard), "the server has the client's end");
+        }
+        # the dispatch returns after its result is known here: the handler gives its response
+        waitHandlerReturned(hs, mgr, url);
+        checkReleased(getRegistrations(hs), LastStreams);
+        if (*hash<auto> r = getRecords(hs, session_id)) {
+            # the two last streams can still be open, but the client has let the tunnel close
+            assertLe(LastStreams, r.streams, sprintf("the streams with a record: %y", r));
+            assertLe(LastStreams, r.open_bidi_streams, sprintf("the open streams: %y", r));
+            assertEq(0, r.streaming_body_data, sprintf("no data waits to be sent: %y", r));
+            assertEq(0, r.peer_reset_streams, sprintf("no reset is recorded for a stream that has closed: %y", r));
+            assertEq(0, r.cancelled_server_tunnels, sprintf("no cancel is noted for one: %y", r));
+        }
+    }
+
+    #! The server cancels a tunnel and releases it, as it does when the dispatch returns, before the stream closes
+    /** The test drives the client, which does not answer the cancel before the tunnel is released: an end that is only
+        given when the stream closes is then lost
+        @param messages if True, WebSocket messages are read from the tunnel
+    */
+    private testReleasedBeforeClose(bool messages) {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        RawHandler handler();
+        handler.action = auto sub (Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+            if (messages) {
+                q = new Queue();
+                s.registerQuicConnectStreamFrameState(session_id, stream_id, q);
+            }
+            s.cancelQuicStream(session_id, stream_id);
+            s.cleanupQuicStream(session_id, stream_id);
+            h.results.push("released");
+            h.go.get(HangGuard);
+            return map q.get(HangGuard), xrange(q.size());
+        };
+        # if a check fails
+        on_exit handler.go.push(NOTHING);
+        hs.setHandler("raw", "/raw", NOTHING, handler);
+        int port = startServer(hs);
+
+        Socket sock();
+        on_exit sock.close();
+        sock.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        sock.setSslVerifyMode(SSL_VERIFY_NONE);
+        AbstractPollOperation op = sock.startPollQuicConnect("127.0.0.1", port);
+        on_exit op.abort();
+        while (op.getState() != "reading") {
+            assertTrue(drive(op), "the client connects");
+        }
+        # the server's settings, which allow a CONNECT tunnel, arrive before its response
+        requestPlain(sock, op);
+        sock.submitQuicRequestStreaming("CONNECT", "/raw", {":protocol": RawProtocol});
+        # sends the request
+        op.continuePoll();
+        assertEq("released", handler.results.get(HangGuard), "the tunnel is released");
+
+        # the client has read the cancel when it has this response, as it is sent before it, and maybe not earlier: its
+        # answer to the cancel is sent before its next request
+        requestPlain(sock, op);
+        requestPlain(sock, op);
+        # taken before the dispatch goes on
+        int session_id = handler.entered.get(HangGuard).session_id;
+        *hash<auto> r = getRecords(hs, session_id);
+        # if a packet with one of them was lost, it is sent again after a few more packets have been acknowledged
+        for (int i = 0; i < 10 && r.cancelled_server_tunnels; ++i) {
+            requestPlain(sock, op);
+            r = getRecords(hs, session_id);
+        }
+        handler.go.push(True);
+        assertEq((NOTHING,), handler.results.get(HangGuard), "one end, and nothing else");
+        if (r) {
+            assertEq(0, r.cancelled_server_tunnels, sprintf("the stream had closed: %y", r));
+        }
+    }
+
+    #! Makes a request with a client that the test drives; another stream can end before the response arrives
+    private requestPlain(Socket sock, AbstractPollOperation op) {
+        int plain = sock.submitQuicRequest("GET", "/plain", suppress_wake: True);
+        *hash<auto> response;
+        do {
+            while (drive(op)) {
+            }
+            response = op.getOutput();
+            assertTrue(exists response, sprintf("a response in state %y", op.getState()));
+        } while (response.stream_id != plain);
+        assertEq(200, response.status_code, "the connection works");
+    }
+
+    #! Runs one step of a client's operation and waits for its socket; returns False if the operation has a result
+    private static bool drive(AbstractPollOperation op) {
+        *hash<SocketPollInfo> info = op.continuePoll();
+        if (!info) {
+            return False;
+        }
+        if (!Socket::poll((info,), HangGuard) && !exists info.poll_timeout_ms) {
+            throw "TEST-ERROR", sprintf("no event within %y", HangGuard);
+        }
+        return True;
+    }
+
+    #! A server's cancel of a tunnel is not an abort by the client, whose own reset ends the persistent session
+    /** A dedicated handler thread serves a session until the client abandons a stream of it; the client's answer to the
+        cancel (its own RESET_STREAM) was taken for that
+    */
+    testPersistentSession() {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        RawHandler handler();
+        handler.action = nothing sub (Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+            if (h.go.get(HangGuard)) {
+                s.cancelQuicStream(session_id, stream_id);
+            }
+            readQueue(q);
+        };
+        hs.setHandler("raw", "/raw", NOTHING, handler);
+        int port = startServer(hs);
+        HttpClientIo::HttpClientConnectionManager mgr = getManager();
+        on_exit {
+            map handler.go.push(True), xrange(3);
+            delete mgr;
+        }
+        string url = sprintf("https://127.0.0.1:%d", port);
+        Queue persistent();
+        foreach bool server_cancels in (True, False) {
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url + "/raw");
+            stream.startStreaming("CONNECT", "/raw", {":protocol": RawProtocol}, True);
+            int session_id = handler.entered.get(HangGuard).session_id;
+            if (server_cancels) {
+                getServerOperation(hs).registerPersistentSessionQueue(session_id, persistent);
+                handler.go.push(True);
+                readToEnd(stream);
+            } else {
+                stream.cancel();
+                handler.go.push(False);
+            }
+            assertEq(NOTHING, handler.results.get(HangGuard), "the tunnel ends");
+            # read by the server after what the client sent before
+            assertEq(200, mgr.request(url, "GET", "/plain", NOTHING, NOTHING).status_code, "the connection works");
+            if (server_cancels) {
+                assertEq(0, persistent.size(), "the persistent session goes on");
+            } else {
+                assertEq({"type": "close"}, persistent.get(HangGuard), "the client's reset ends it");
+                assertEq(0, persistent.size(), "once");
+            }
+        }
+    }
+
+    #! Reads a tunnel's Queue until the end of the tunnel
+    private static string readQueue(Queue q) {
+        string rv = "";
+        while (*binary b = q.get(HangGuard)) {
+            rv += b.toString();
+        }
+        return rv;
+    }
+
+    private static hash<auto> cancelThenClose(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        h.go.get(HangGuard);
+        s.cancelQuicStream(session_id, stream_id);
+        return endThenClose(q, h);
+    }
+
+    private static hash<auto> resetThenClose(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        h.go.get(HangGuard);
+        s.resetQuicStream(session_id, stream_id);
+        # the reset ends the client's side only
+        hash<auto> rv = {"data": readQueue(q)};
+        s.cancelQuicStream(session_id, stream_id);
+        h.results.push("next");
+        h.go.get(HangGuard);
+        return rv + {"more": q.size()};
+    }
+
+    #! The server has ended the tunnel; checks its Queue again after its stream has closed
+    private static hash<auto> endThenClose(Queue q, RawHandler h) {
+        hash<auto> rv = {"data": readQueue(q)};
+        h.results.push("next");
+        h.go.get(HangGuard);
+        return rv + {"more": q.size()};
+    }
+
+    private static hash<auto> closeThenCancel(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        HttpClientIo::HttpClientStreamHandle stream = h.go.get(HangGuard);
+        stream.cancel();
+        hash<auto> rv = {"data": readQueue(q)};
+        s.cancelQuicStream(session_id, stream_id);
+        h.results.push("next");
+        h.go.get(HangGuard);
+        return rv + {"more": q.size()};
+    }
+
+    private static hash<auto> cancelThenRegister(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        h.go.get(HangGuard);
+        s.cancelQuicStream(session_id, stream_id);
+        hash<auto> rv = {"data": readQueue(q)};
+        Queue late();
+        s.registerQuicConnectStreamQueue(session_id, stream_id, late);
+        return returnThenEnd(rv, late, h);
+    }
+
+    private static hash<auto> cancelThenRegisterMessages(Socket s, int session_id, int stream_id, Queue q,
+            RawHandler h) {
+        h.go.get(HangGuard);
+        s.cancelQuicStream(session_id, stream_id);
+        hash<auto> rv = {"data": readQueue(q)};
+        Queue late();
+        s.registerQuicConnectStreamFrameState(session_id, stream_id, late);
+        return returnThenEnd(rv, late, h);
+    }
+
+    #! The stream closes, as the client resets it, before the dispatch registers the Queue of the messages
+    private static hash<auto> closeThenRegisterMessages(Socket s, int session_id, int stream_id, Queue q,
+            RawHandler h) {
+        HttpClientIo::HttpClientStreamHandle stream = h.go.get(HangGuard);
+        stream.cancel();
+        # the end is reported when the stream has closed
+        hash<auto> rv = {"data": readQueue(q)};
+        Queue late();
+        s.registerQuicConnectStreamFrameState(session_id, stream_id, late);
+        return returnThenEnd(rv, late, h);
+    }
+
+    private static hash<auto> cancelThenSend(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        h.go.get(HangGuard);
+        s.cancelQuicStream(session_id, stream_id);
+        return checkSendRefused(s, session_id, stream_id) + endThenClose(q, h);
+    }
+
+    private static hash<auto> resetCancelThenSend(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        h.go.get(HangGuard);
+        s.resetQuicStream(session_id, stream_id);
+        s.cancelQuicStream(session_id, stream_id);
+        return checkSendRefused(s, session_id, stream_id) + endThenClose(q, h);
+    }
+
+    #! The client's answer to the reset arrives before the cancel; in resetCancelThenSend() it arrives when it does
+    private static hash<auto> resetAnsweredCancelThenSend(Socket s, int session_id, int stream_id, Queue q,
+            RawHandler h) {
+        HttpClientIo::HttpClientStreamHandle stream = h.go.get(HangGuard);
+        s.resetQuicStream(session_id, stream_id);
+        stream.cancel();
+        h.results.push("next");
+        h.go.get(HangGuard);
+        s.cancelQuicStream(session_id, stream_id);
+        return checkSendRefused(s, session_id, stream_id) + endThenClose(q, h);
+    }
+
+    private static hash<auto> resetThenSend(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        HttpClientIo::HttpClientStreamHandle stream = h.go.get(HangGuard);
+        s.resetQuicStream(session_id, stream_id);
+        hash<auto> rv = {"data": readQueue(q)};
+        stream.cancel();
+        h.results.push("next");
+        h.go.get(HangGuard);
+        try {
+            s.submitQuicStreamData(session_id, stream_id, "data");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "QUIC-STREAM-RESET") {
+                return rv + {"more": q.size()};
+            }
+            rethrow;
+        }
+        throw "TEST-ERROR", "the data was accepted";
+    }
+
+    #! Data is refused on a cancelled tunnel; the end of the stream is not, as there is nothing left to end
+    private static hash<auto> checkSendRefused(Socket s, int session_id, int stream_id) {
+        s.submitQuicStreamData(session_id, stream_id, NOTHING, True);
+        foreach bool datagram in ((False, True)) {
+            try {
+                if (datagram) {
+                    s.submitQuicDatagram(session_id, stream_id, binary("data"));
+                } else {
+                    s.submitQuicStreamData(session_id, stream_id, "data");
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "QUIC-STREAM-CLOSED") {
+                    continue;
+                }
+                rethrow;
+            }
+            throw "TEST-ERROR", (datagram ? "the datagram" : "the data") + " was accepted";
+        }
+        return {};
+    }
+
+    testCancelWhileWaitingForRoom() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to drop the client's packets");
+        }
+        testEndOnce(\cancelWhileWaitingForRoom());
+    }
+
+    #! The server's data does not drain when the server cancels the tunnel, as what the client sends is dropped
+    /** Without the client's acknowledgements, the server sends less than the first piece of the data.  The client's
+        answer to the cancel, which would close the stream and wake the thread too, is dropped as well
+    */
+    private static hash<auto> cancelWhileWaitingForRoom(Socket s, int session_id, int stream_id, Queue q,
+            RawHandler h) {
+        h.go.get(HangGuard);
+        s.submitQuicResponseStreaming(session_id, stream_id, 200);
+        code drop = sub (bool on) {
+            call_function("dbg_quic_drop_session_input", session_id, on);
+        };
+        drop(True);
+        on_exit drop(False);
+        # the I/O thread serves this call after a packet that it was reading
+        s.getQuicMaxDatagramSize(session_id, stream_id);
+        binary data = binary(strmul("x", 65536));
+        # returns when the buffer is full
+        while (!s.submitQuicStreamData(session_id, stream_id, data)) {
+        }
+        Queue waited();
+        Counter reached(1);
+        Counter release(1);
+        # the handler's socket passes the call on to the socket of the listener
+        Socket listener = cast<NormalMember>(Class::getClass(s).getMember("real")).getValue(s);
+        call_function("dbg_http_hold_at", "sync-exec-submitted", reached, release, listener);
+        background sub () {
+            try {
+                waited.push(s.waitForQuicStreamDrain(session_id, stream_id, StartGuard));
+            } catch (hash<ExceptionInfo> ex) {
+                waited.push(ex);
+            }
+        }();
+        {
+            on_exit release.dec();
+            if (reached.waitForZero(HangGuard)) {
+                throw "TEST-ERROR", "the wait for room is not submitted";
+            }
+            # the I/O thread serves this call after the wait, which has then found no room
+            s.getQuicMaxDatagramSize(session_id, stream_id);
+        }
+        if (waited.size()) {
+            throw "TEST-ERROR", sprintf("the wait for room did not wait: %y", waited.get());
+        }
+        s.cancelQuicStream(session_id, stream_id);
+        auto rc = waited.get(HangGuard);
+        if (rc != -1) {
+            throw "TEST-ERROR", sprintf("the wait for room returned %y", rc);
+        }
+        drop(False);
+        return endThenClose(q, h);
+    }
+
+    #! The client sends a message and its end before the messages have a Queue; the stream stays open for the server
+    private static hash<auto> endThenRegisterMessages(Socket s, int session_id, int stream_id, Queue q,
+            RawHandler h) {
+        HttpClientIo::HttpClientStreamHandle stream = h.go.get(HangGuard);
+        string data;
+        while (q.size()) {
+            data += q.get(HangGuard).toString();
+        }
+        s.deregisterQuicConnectStreamQueue(session_id, stream_id);
+        stream.sendData(ws_encode_message("last", NOTHING, True), True);
+        h.results.push("client");
+        h.go.get(HangGuard);
+        Queue messages();
+        s.registerQuicConnectStreamFrameState(session_id, stream_id, messages);
+        auto msg = messages.get(StartGuard);
+        if (msg.data.toString() != "last") {
+            throw "TEST-ERROR", sprintf("not the client's message: %y", msg);
+        }
+        auto end = messages.get(StartGuard);
+        if (exists end) {
+            throw "TEST-ERROR", sprintf("not the end: %y", end);
+        }
+        return {"data": data, "more": messages.size()};
+    }
+
+    #! A WebSocket connection fails and its stream closes before the dispatch asks for the record of the close frame
+    private static hash<auto> closeFrameThenRecord(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        HttpClientIo::HttpClientStreamHandle stream = h.go.get(HangGuard);
+        s.submitQuicResponseStreaming(session_id, stream_id, 200);
+        string data;
+        while (q.size()) {
+            data += q.get(HangGuard).toString();
+        }
+        s.deregisterQuicConnectStreamQueue(session_id, stream_id);
+        Queue messages();
+        s.registerQuicConnectStreamFrameState(session_id, stream_id, messages);
+        # a reserved opcode: the session itself answers with a close frame (RFC 6455 section 5.2)
+        stream.sendData(ws_encode_message("x", 3, True), True);
+        # the messages end with the client's side of the stream, after that
+        while (exists messages.get(HangGuard)) {
+        }
+        s.submitQuicStreamData(session_id, stream_id, NOTHING, True);
+        h.results.push("next");
+        h.go.get(HangGuard);
+        *WebSocketCloseRecord rec = s.getQuicStreamWebSocketCloseRecord(session_id, stream_id);
+        if (!rec || !rec.isCloseSent()) {
+            throw "TEST-ERROR", "the close frame is not known after the stream has closed";
+        }
+        # as when the dispatch returns
+        s.cleanupQuicStream(session_id, stream_id);
+        if (s.getQuicStreamWebSocketCloseRecord(session_id, stream_id)) {
+            throw "TEST-ERROR", "the session still has the record of the released tunnel";
+        }
+        if (!rec.isCloseSent()) {
+            throw "TEST-ERROR", "the record that was taken before has changed";
+        }
+        return {"data": data, "more": messages.size()};
+    }
+
+    #! A tunnel is released while code uses the record of its close frame, as the stream context of a connection does
+    /** The client resets the stream, which closes, and the server has not ended it.  The record is also what keeps a
+        closed session for the connection
+        @return the record, the data of the Queue before the reset, and the number of values after the end
+    */
+    private static hash<auto> releaseUsedRecord(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        HttpClientIo::HttpClientStreamHandle stream = h.go.get(HangGuard);
+        s.submitQuicResponseStreaming(session_id, stream_id, 200);
+        string data;
+        while (q.size()) {
+            data += q.get(HangGuard).toString();
+        }
+        s.deregisterQuicConnectStreamQueue(session_id, stream_id);
+        Queue messages();
+        s.registerQuicConnectStreamFrameState(session_id, stream_id, messages);
+        *WebSocketCloseRecord rec = s.getQuicStreamWebSocketCloseRecord(session_id, stream_id);
+        stream.cancel();
+        while (exists messages.get(HangGuard)) {
+        }
+        h.results.push("next");
+        h.go.get(HangGuard);
+        # as when the dispatch returns
+        s.cleanupQuicStream(session_id, stream_id);
+        if (!rec || !s.getQuicStreamWebSocketCloseRecord(session_id, stream_id)) {
+            throw "TEST-ERROR", "the session does not have the record that is in use";
+        }
+        return {"rec": rec, "data": data, "more": messages.size()};
+    }
+
+    #! The connection ends its stream after the tunnel was released
+    private static hash<auto> recordUsedThenEnded(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        hash<auto> rv = releaseUsedRecord(s, session_id, stream_id, q, h);
+        s.cancelQuicStream(session_id, stream_id);
+        if (s.getQuicStreamWebSocketCloseRecord(session_id, stream_id)) {
+            throw "TEST-ERROR", "the session still has the record after the connection has ended the stream";
+        }
+        return rv - "rec";
+    }
+
+    #! The connection is destroyed without ending its stream after the tunnel was released
+    private static hash<auto> recordUsedThenGone(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        hash<auto> rv = releaseUsedRecord(s, session_id, stream_id, q, h);
+        remove rv.rec;
+        # the next release of a stream with a record releases it
+        s.cleanupQuicStream(session_id, stream_id);
+        if (s.getQuicStreamWebSocketCloseRecord(session_id, stream_id)) {
+            throw "TEST-ERROR", "the session still has the record that nothing uses";
+        }
+        return rv;
+    }
+
+    #! The dispatch itself waits for the end in what it registered after the cancel
+    private static hash<auto> registerAndWait(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        h.go.get(HangGuard);
+        s.cancelQuicStream(session_id, stream_id);
+        hash<auto> rv = {"data": readQueue(q)};
+        Queue data();
+        s.registerQuicConnectStreamQueue(session_id, stream_id, data);
+        Queue messages();
+        s.registerQuicConnectStreamFrameState(session_id, stream_id, messages);
+        foreach Queue late in ((data, messages)) {
+            if (exists late.get(StartGuard)) {
+                throw "TEST-ERROR", "data after the end";
+            }
+        }
+        return rv + {"more": data.size() + messages.size()};
+    }
+
+    #! Returns from the dispatch; a Queue registered after the end of the tunnel then gets the end once
+    private static hash<auto> returnThenEnd(hash<auto> rv, Queue late, RawHandler h) {
+        background sub () {
+            try {
+                auto end = late.get(StartGuard);
+                h.results.push(rv + {"more": exists end ? 1 : late.size()});
+            } catch (hash<ExceptionInfo> ex) {
+                h.results.push(ex);
+            }
+        }();
+        throw "TEST-RETURN";
+    }
+
+    private static hash<auto> cancelFullQueue(Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+        # takes the place of the stream's Queue before the client's data arrives
+        Queue bounded(1);
+        s.registerQuicConnectStreamQueue(session_id, stream_id, bounded);
+        h.go.get(HangGuard);
+        # what the stream's own Queue got before
+        string data;
+        while (q.size()) {
+            data += q.get().toString();
+        }
+        # the cancel returns although the Queue is full
+        s.cancelQuicStream(session_id, stream_id);
+        hash<auto> rv = endThenClose(bounded, h);
+        return rv + {"data": data + rv.data};
     }
 
     #! The WebSocket connections of a session that then closes (the server's drain closes it)
@@ -289,6 +1239,143 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
         checkReleased(getRegistrations(hs), 0);
     }
 
+    #! The end of a WebSocket connection is reported once: by its stream, and not again when its session closes
+    testClosedOnce() {
+        {
+            HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+            # the stop ends the server's sessions and waits for its handlers: no report can follow it
+            on_exit hs.stop();
+            int port = startServer(hs);
+
+            HttpClientIo::HttpClientConnectionManager mgr = getManager();
+            on_exit delete mgr;
+            # the close handshake
+            openAndClose(mgr, port);
+            # the client's reset
+            HttpClientIo::HttpClientStreamHandle reset = open(mgr, port);
+            reset.cancel();
+            assertTrue(exists ws_handler.closed.get(HangGuard), "the connection that the client reset has closed");
+            # the server's cancel
+            HttpClientIo::HttpClientStreamHandle forced = open(mgr, port);
+            forced.sendData(ws_encode_message("force", WSOP_Text, True));
+            assertTrue(exists ws_handler.closed.get(HangGuard), "the connection that the server cancelled has closed");
+            # the close of the session, with this stream open
+            HttpClientIo::HttpClientStreamHandle dropped = open(mgr, port);
+            delete mgr;
+            assertTrue(exists ws_handler.closed.get(HangGuard), "the connection of the closed session has closed");
+        }
+        assertEq(0, ws_handler.closed.size(), "no connection was told of its end again");
+    }
+
+    #! The connection of a tunnel closes after the tunnel has ended and before its dispatch has returned
+    private testEndThenSessionClose(string how) {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        RawHandler handler();
+        handler.action = auto sub (Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+            HttpClientIo::HttpClientStreamHandle stream = h.go.get(HangGuard);
+            if (how == "cancel") {
+                s.cancelQuicStream(session_id, stream_id);
+            } else if (how == "reset") {
+                s.resetQuicStream(session_id, stream_id);
+            } else if (how == "fin") {
+                stream.sendData(binary(), True);
+            } else {
+                stream.cancel();
+            }
+            remove stream;
+            string data = readQueue(q);
+            h.results.push("ended");
+            h.go.get(HangGuard);
+            return {"data": data, "more": q.size()};
+        };
+        # if a check fails
+        on_exit map handler.go.push(NOTHING), xrange(2);
+        hs.setHandler("raw", "/raw", NOTHING, handler);
+        int port = startServer(hs);
+        {
+            HttpClientIo::HttpClientConnectionManager mgr = getManager();
+            # its handler tells when the server has got the close of the connection: the Queues of all of its streams
+            # have got what they get for it then
+            HttpClientIo::HttpClientStreamHandle ws = open(mgr, port);
+            string url = sprintf("https://127.0.0.1:%d", port);
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url + "/raw");
+            stream.startStreaming("CONNECT", "/raw", {":protocol": RawProtocol}, True);
+            stream.sendData(binary("abc"));
+            assertEq(200, mgr.request(url, "GET", "/plain", NOTHING, NOTHING).status_code, "the server has the data");
+            handler.go.push(stream);
+            assertEq("ended", handler.results.get(HangGuard), "the tunnel has ended");
+            delete mgr;
+        }
+        assertTrue(exists ws_handler.closed.get(HangGuard), "the connection has closed");
+        handler.go.push(True);
+        hash<auto> r = handler.results.get(HangGuard);
+        assertFalse(exists r.err, sprintf("the action has no error: %y", r{"err", "desc"}));
+        assertEq({"data": "abc", "more": 0}, r, "the data and one end");
+        checkReleased(getRegistrations(hs), 0);
+    }
+
+    #! What a tunnel that the server cancelled reports while its connection is open, and after that has closed
+    private testCancelledTunnelState() {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
+        on_exit hs.stop();
+        RawHandler handler();
+        handler.action = auto sub (Socket s, int session_id, int stream_id, Queue q, RawHandler h) {
+            code<hash<auto>()> state = hash<auto> sub () {
+                int acked = s.getQuicStreamAckedBytes(session_id, stream_id);
+                int drain = s.waitForQuicStreamDrain(session_id, stream_id, StartGuard);
+                *string send;
+                try {
+                    s.submitQuicStreamData(session_id, stream_id, "data");
+                } catch (hash<ExceptionInfo> ex) {
+                    send = ex.err + ": " + ex.desc;
+                }
+                # there is nothing left to end
+                s.submitQuicStreamData(session_id, stream_id, NOTHING, True);
+                return {"acked": acked, "drain": drain, "send": send};
+            };
+            s.submitQuicResponseStreaming(session_id, stream_id, 200);
+            # held, so that the stream has data when it is cancelled
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                call_function("dbg_quic_hold_stream_data", session_id, stream_id);
+            }
+            s.submitQuicStreamData(session_id, stream_id, binary(strmul("x", 65536)));
+            s.cancelQuicStream(session_id, stream_id);
+            h.results.push(state());
+            h.go.get(HangGuard);
+            return state();
+        };
+        # if a check fails
+        on_exit handler.go.push(NOTHING);
+        on_exit if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_quic_release_stream_data");
+        }
+        hs.setHandler("raw", "/raw", NOTHING, handler);
+        int port = startServer(hs);
+        {
+            HttpClientIo::HttpClientConnectionManager mgr = getManager();
+            # its handler tells when the server has got the close of the connection
+            HttpClientIo::HttpClientStreamHandle ws = open(mgr, port);
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/raw",
+                port));
+            stream.startStreaming("CONNECT", "/raw", {":protocol": RawProtocol}, True);
+            hash<auto> r = handler.results.get(HangGuard);
+            assertFalse(exists r.err, sprintf("the action has no error: %y", r{"err", "desc"}));
+            assertEq(-1, r.acked, "a cancelled tunnel is gone");
+            assertEq(-1, r.drain, "there will be no room");
+            assertRegex("^QUIC-STREAM-CLOSED: .*: the stream is closed$", r.send, "a send reports the stream");
+            delete mgr;
+        }
+        assertTrue(exists ws_handler.closed.get(HangGuard), "the connection has closed");
+        handler.go.push(True);
+        hash<auto> r = handler.results.get(HangGuard);
+        assertFalse(exists r.err, sprintf("the action has no error: %y", r{"err", "desc"}));
+        assertEq(-1, r.acked, "the tunnel is gone");
+        assertEq(-1, r.drain, "there will be no room");
+        assertRegex("^QUIC-STREAM-CLOSED: .*: the QUIC connection is closed ", r.send, "a send reports the "
+            "connection");
+    }
+
     #! A WebSocket connection whose session the client closes after the server has read its CONNECT request and
     #! before the server has registered the stream's Queue (qore#7836)
     /** The window is widened by the QORE_H3_CONNECT_QUEUE_DELAY_MS hook of HttpAsyncSocketIoController, which is
@@ -311,7 +1398,7 @@ class HttpServerH3StreamQueueReleaseTest inherits QUnit::Test {
         on_exit unsetenv("QORE_H3_CONNECT_QUEUE_DELAY_MS");
         {
             HttpClientIo::HttpClientConnectionManager mgr = getManager();
-            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://localhost:%d/ws", port));
+            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d/ws", port));
             stream.startStreaming("CONNECT", "/ws", {
                 ":protocol": "websocket",
                 "Sec-WebSocket-Key": get_random_string(16).toBase64(),

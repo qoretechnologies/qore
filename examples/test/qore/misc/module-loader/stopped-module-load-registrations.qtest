@@ -1,0 +1,48 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - each case runs in child processes with their own --exec-mode
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires Util
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+%include stopped-module-load/StoppedModuleLoadBase.qc
+
+%exec-class StoppedModuleLoadRegistrationsTest
+
+#! The registrations of modules whose first load is stopped, or fails (qore#10144)
+/** A load that raises an exception was taken for one that did not initialize the module: the registrations of the
+    module, and of the modules that it requires, were removed although the modules stay loaded.  See also
+    stopped-module-load.qtest.
+*/
+class StoppedModuleLoadRegistrationsTest inherits StoppedModuleLoadBase {
+    constructor() : StoppedModuleLoadBase("stopped module load registrations test") {
+        addTestCase("registrations of the modules of a load", \registrationsTest());
+        addTestCase("a module of Qore that is loaded on demand", \onDemandTest());
+        set_return_value(main());
+    }
+
+    registrationsTest() {
+        string both = "ended: dependency 1, outer 1\nfactories: dependency True, outer True\n";
+        check("registrations.q", "registrations none", "first: loaded\nlater: loaded, loaded\n" + both);
+        check("registrations.q", "registrations stop", "first: THREAD-CANCELLED\nlater: loaded, loaded\n" + both);
+        # stopped after the dependency was initialized and before the module itself is
+        check("registrations.q", "registrations 'stop in dependency'",
+            "first: THREAD-CANCELLED\nlater: loaded, loaded\n" + both);
+        # the registration of the module that fails is rolled back, not the one of the module that it requires
+        check("registrations.q", "registrations error",
+            "first: STOP-LOAD-FAILURE\nlater: LOAD-MODULE-ERROR, loaded\n"
+            "ended: dependency 1, outer 0\nfactories: dependency True, outer False\n");
+    }
+
+    onDemandTest() {
+        check("registrations.q", "on-demand",
+            "first: THREAD-CANCELLED\ncalled: True\nlater: loaded\nfactory: True\n", True);
+    }
+}

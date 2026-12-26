@@ -41,11 +41,11 @@ public class FreshBooksDeleteServiceDataProvider inherits FreshBooksDataProvider
         const ConstructorOptions = BaseConstructorOptions;
 
         #! Request type - requires service ID
-        const RequestType = new HashDataType("FreshBooksDeleteServiceRequest",
+        const RequestType = new HashDataType("FreshBooksDeleteServiceRequest").addQoreFields(
             FreshBooksDataProviderBase::BusinessIdField + {
             "id": {
                 "display_name": "Service ID",
-                "type": IntType,
+                "type": new FreshBooksRecordIdDataType(),
                 "desc": "The ID of the service to delete",
                 "required": True,
             },
@@ -80,11 +80,11 @@ public class FreshBooksDeleteServiceDataProvider inherits FreshBooksDataProvider
     /** Performs a DELETE request to remove the service
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string business_id = getBusinessIdFromReq(\req);
-        if (!req.id) {
-            throw "FRESHBOOKS-ERROR", "id is required for delete operation";
+        string business_id = getPathId("business_id", getBusinessIdFromReq(\req));
+        if (req.id <= 0) {
+            throw "FRESHBOOKS-ERROR", "id is required for delete operation; an ID is greater than 0";
         }
-        doDelete(businessPath(sprintf("/service/%d", req.id), business_id));
+        doDelete(commentsPath(sprintf("/service/%d", req.id), business_id));
         return {"id": req.id, "vis_state": 1};
     }
 

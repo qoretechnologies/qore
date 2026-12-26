@@ -2098,6 +2098,9 @@ bool RObject::hasInValidSet(const RObject& o) {
 }
 
 RObject* RSet::findPinnedMember(RObject* exclude) {
+    if (lockedByVanishedThread()) {
+        return nullptr;
+    }
     QoreAutoRWReadLocker al(rwl);
     if (!valid) {
         return nullptr;
@@ -2169,6 +2172,9 @@ void RObject::removeInvalidateRSetIntern(RSetOrphans& keep) {
 }
 
 void RSet::invalidateDerefKeep(RSetOrphans& keep, RObject* except) {
+    if (lockedByVanishedThread()) {
+        return;
+    }
     bool del = false;
     {
         QoreAutoRWWriteLocker al(rwl);
@@ -2659,6 +2665,9 @@ RSet::~RSet() {
 }
 
 void RSet::clearClosed() {
+    if (lockedByVanishedThread()) {
+        return;
+    }
     QoreAutoRWReadLocker al(rwl);
     if (!valid) {
         return;
@@ -2771,6 +2780,11 @@ int RSet::canDelete(int ref_copy, int rcount, bool rescanned, RObject& initiator
     }
     if (decided) {
         *decided = ref_copy;
+    }
+
+    // checked first: such a set can also have been left invalid, and a rescan asked for here could not replace it
+    if (lockedByVanishedThread()) {
+        return 0;
     }
 
     if (!valid)
@@ -3576,6 +3590,10 @@ bool RSetHelper::removeInvalidate(RSet* ors, int tid) {
             deccnt();
         }
     });
+
+    if (ors->lockedByVanishedThread()) {
+        return false;
+    }
 
     {
         QoreAutoRWReadLocker al(ors->rwl);

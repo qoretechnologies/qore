@@ -78,6 +78,10 @@ public class ServiceNowTablesDataProvider inherits ServiceNowRestDataProviderBas
         @see getChildProviderEx()
     */
     private *DataProvider::AbstractDataProvider getChildProviderImpl(string name) {
+        # the name is a part of queries and paths; no table has a name with other characters
+        if (name !~ /^[A-Za-z0-9_]+\z/) {
+            return;
+        }
         *hash<auto> obj_access = getAccess(name);
         if (obj_access) {
             return new ServiceNowTableDataProvider(rest, name, obj_access, getMetadata(name));

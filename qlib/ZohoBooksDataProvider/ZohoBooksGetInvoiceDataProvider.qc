@@ -49,7 +49,8 @@ public class ZohoBooksGetInvoiceDataProvider inherits ZohoBooksDataProviderBase 
         };
 
         #! Request type
-        const RequestType = new HashDataType("GetInvoiceRequest", {
+        const RequestType = new HashDataType("GetInvoiceRequest").addQoreFields(
+            ZohoBooksDataProviderBase::OrganizationIdField + {
             "invoice_id": {
                 "display_name": "Invoice ID",
                 "type": SoftStringType,
@@ -96,11 +97,9 @@ public class ZohoBooksGetInvoiceDataProvider inherits ZohoBooksDataProviderBase 
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string id = req.invoice_id ?? request_options.invoice_id ?? invoice_id;
-        if (!id) {
-            throw "ZOHOBOOKS-ERROR", "invoice_id is required for get operation";
-        }
-        hash<auto> response = doGet(sprintf("/invoices/%s", id));
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("invoice_id", req.invoice_id ?? request_options.invoice_id ?? invoice_id, "get");
+        hash<auto> response = doGet(sprintf("/invoices/%s", id), NOTHING, org_id);
         return response.invoice;
     }
 

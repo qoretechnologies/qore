@@ -474,7 +474,7 @@ public class History {
             list<string> words = last.split(" ");
             # Remove empty entries from trailing spaces
             while (words.size() > 0 && words[words.size() - 1] == "") {
-                splice words, words.size() - 1, 1;
+                pop words;
             }
             if (!words.size()) {
                 return NOTHING;

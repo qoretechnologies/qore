@@ -49,7 +49,7 @@ public class ZohoInventoryGetContactDataProvider inherits ZohoInventoryDataProvi
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryGetContactRequest",
+        const RequestType = new HashDataType("ZohoInventoryGetContactRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "contact_id": {
                 "display_name": "Contact ID",
@@ -97,11 +97,8 @@ public class ZohoInventoryGetContactDataProvider inherits ZohoInventoryDataProvi
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.contact_id ?? request_options.contact_id ?? contact_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "contact_id is required for get operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("contact_id", req.contact_id ?? request_options.contact_id ?? contact_id, "get");
         hash<auto> response = doGet(sprintf("/contacts/%s", id), NOTHING, org_id);
         return response.contact;
     }

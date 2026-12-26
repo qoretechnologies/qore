@@ -33,7 +33,11 @@
 #define _QORE_QC_TREEMAP_H
 
 #include <qore/Qore.h>
+#include "qore/intern/QoreForkHandlers.h"
+#include "qore/intern/QoreProgramObjectLockOps.h"
+
 #include <map>
+#include <mutex>
 #include <string>
 
 // forward declarations for DGC support
@@ -65,6 +69,8 @@ static inline bool isPathPrefix(const std::string& prefix, const std::string& pa
 class TreeMapData : public AbstractPrivateData {
 public:
     DLLLOCAL TreeMapData() {
+        // no code runs with the lock held, so no thread holds it while it calls fork() (qore#10075)
+        qore_rwlock_ops(rwl).setInternal(true);
     }
 
     // called from destructor - does not call decScanPrivateData (object being destroyed)
@@ -110,8 +116,12 @@ public:
             return QoreValue();
         }
 
-        QoreAutoRWReadLocker al(rwl);
-        if (!data.empty()) {
+        // the reference is assigned after the lock is released: the assignment can release the value that the lvalue
+        // held, whose destructor can use the map or call fork()
+        ValueHolder rv(xsink);
+        ValueHolder rest(xsink);
+        {
+            QoreAutoRWReadLocker al(rwl);
             std::string path(keyStr->c_str());
 
             Map::const_iterator b = data.begin();
@@ -125,25 +135,23 @@ public:
                         if (isPathEnd(path[l])) {
                             l++;
                         }
-                        QoreTypeSafeReferenceHelper ref(unmatched, xsink);
-                        if (!ref)
+                        rest = key->substr(l, xsink);
+                        if (*xsink) {
                             return QoreValue();
-                        SimpleRefHolder<QoreStringNode> path(key->substr(l, xsink));
-                        if (*xsink || ref.assign(path.release()))
-                            return QoreValue();
+                        }
                     }
-                    return it->second.refSelf();
+                    rv = it->second.refSelf();
+                    break;
                 }
             }
         }
         if (unmatched) {
             QoreTypeSafeReferenceHelper ref(unmatched, xsink);
-            if (!ref)
+            if (!ref || ref.assign(rest.release())) {
                 return QoreValue();
-            if (ref.assign(&Nothing))
-                return QoreValue();
+            }
         }
-        return QoreValue();
+        return rv.release();
     }
 
     //! returns a hash of all the values, typed with \a valueTypeInfo, the type of the values; nullptr if there are none
@@ -152,8 +160,17 @@ public:
     // return value must be dereferenced
     DLLLOCAL QoreValue take(QoreObject* self, const QoreStringNode* key, ExceptionSink* xsink);
 
+#ifdef DEBUG
+    //! returns the lock of the map (used by unit tests)
+    DLLLOCAL QoreRWLock& dbgGetRWLock() {
+        return rwl;
+    }
+#endif
+
 private:
     typedef std::map<std::string, QoreValue> Map;
+    //! changed only with rwl's write lock and the lock of qore_cache_stripe_lock() for this map held, in this order, so
+    //! that a child of fork() gets it complete (qore#10075)
     Map data;
     mutable QoreRWLock rwl;
 

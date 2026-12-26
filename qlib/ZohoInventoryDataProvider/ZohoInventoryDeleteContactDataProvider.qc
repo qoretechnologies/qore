@@ -49,7 +49,7 @@ public class ZohoInventoryDeleteContactDataProvider inherits ZohoInventoryDataPr
         };
 
         #! Request type
-        const RequestType = new HashDataType("ZohoInventoryDeleteContactRequest",
+        const RequestType = new HashDataType("ZohoInventoryDeleteContactRequest").addQoreFields(
             ZohoInventoryDataProviderBase::OrganizationIdField + {
             "contact_id": {
                 "display_name": "Contact ID",
@@ -59,7 +59,7 @@ public class ZohoInventoryDeleteContactDataProvider inherits ZohoInventoryDataPr
         });
 
         #! Response type
-        const ResponseType = new HashDataType("ZohoInventoryDeleteContactResponse", {
+        const ResponseType = new HashDataType("ZohoInventoryDeleteContactResponse").addQoreFields({
             "code": {
                 "display_name": "Code",
                 "type": SoftIntType,
@@ -111,11 +111,8 @@ public class ZohoInventoryDeleteContactDataProvider inherits ZohoInventoryDataPr
 
     #! Makes a request and returns the response
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        *string org_id = getOrganizationIdFromReq(\req);
-        string id = req.contact_id ?? request_options.contact_id ?? contact_id;
-        if (!id) {
-            throw "ZOHOINVENTORY-ERROR", "contact_id is required for delete operation";
-        }
+        string org_id = getRequiredOrganizationId(getOrganizationIdFromReq(\req));
+        string id = getPathId("contact_id", req.contact_id ?? request_options.contact_id ?? contact_id, "delete");
         return doDelete(sprintf("/contacts/%s", id), org_id);
     }
 

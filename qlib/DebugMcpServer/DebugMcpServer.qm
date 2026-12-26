@@ -47,7 +47,7 @@ module DebugMcpServer {
     # (DebugMcpLocalSession); never a Program, Expression or ProgramControl that a caller gives, also through a member
     # that a subclass sets or a method that it calls (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing an MCP server that debugs Qore programs for coding agents";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -125,6 +125,11 @@ int port = http.addListener(http_get_listener_options_from_bind("127.0.0.1:0")).
     \c 127.0.0.1 and a token (see \c qdbg-mcp \c -k).
 
     @section debugmcpserver_relnotes Release Notes
+
+    @subsection debugmcpserver_v1_2 DebugMcpServer v1.2
+    - YAML messages of the debugged process are read with the limits for aliases, nesting depth and number exponents
+      that \c yaml_peer_parse_options() of the yaml module returns; a message that exceeds them is not processed, and
+      a text message gives the error
 
     @subsection debugmcpserver_v1_1 v1.1
     - @ref DebugMcpServer::DebugMcpRemoteSession::constructor() "DebugMcpRemoteSession::constructor()"

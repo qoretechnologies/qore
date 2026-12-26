@@ -463,8 +463,14 @@ public class XeroRecordTables {
                 return sprintf("DateTime(%d,%d,%d)", value.years(), value.months(), value.days());
             case NT_INT:
             case NT_FLOAT:
-            case NT_NUMBER:
-                return value.toString();
+            case NT_NUMBER: {
+                *string text = DataProvider::getNumberText(value);
+                if (!exists text) {
+                    throw "WHERE-ERROR", sprintf("field %y cannot be compared with a number that is not finite or "
+                        "is outside the range of a float", field);
+                }
+                return text;
+            }
         }
         string str = value.toString();
         if (field.length() > 2 && field.substr(-2) == "ID") {

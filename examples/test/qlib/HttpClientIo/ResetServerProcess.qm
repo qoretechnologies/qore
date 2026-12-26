@@ -1,0 +1,131 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file ResetServerProcess.qm runs a server in a process of its own that ends a client's connection
+
+/*  ResetServerProcess.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+module ResetServerProcess {
+    version = "1.0";
+    desc    = "a server in a process of its own that ends a client's connection";
+    author  = "Qore Technologies, s.r.o.";
+    url     = "https://qore.org";
+    license = "MIT";
+}
+
+/** Every operation on a socket, also a blocking one, runs on an I/O thread of the process.  A test that holds the I/O
+    thread of its client can therefore hold a server in its own process as well; this server cannot be held.  The test
+    and the server exchange lines through FIFOs, whose reads and writes run in the calling thread.
+*/
+public namespace ResetServerProcess {
+public class ServerProcess {
+    public {
+        #! the port that the server listens on (on 127.0.0.1)
+        int port;
+    }
+
+    private {
+        TmpDir tmp("reset-server-");
+        File from_server();
+        File to_server();
+        #! the exit status of the server process
+        Queue status();
+        bool ended = False;
+        const GuardMs = 60000;
+    }
+
+    #! Starts the server
+    /** @param script the path of the test: \c get_script_path() called in the test
+        @param server_script the path of \c reset-server.qr
+        @param args its arguments after the FIFOs
+    */
+    constructor(string script, string server_script, list<string> args) {
+        string out_path = tmp.path + "/out";
+        string in_path = tmp.path + "/in";
+        mkfifo(out_path, 0600);
+        mkfifo(in_path, 0600);
+        # neither open waits for the other process
+        from_server.open2(out_path, O_RDWR);
+        to_server.open2(in_path, O_RDWR);
+        list<string> words = (TestInterpreter::qore_interpreter(),)
+            + TestInterpreter::child_interpreter_options(script, ("-b",))
+            + (server_script, out_path, in_path) + args;
+        string command = (map "'" + replace($1, "'", "'\\''") + "'", words).join(" ");
+        # not a closure, which would keep this object
+        background ServerProcess::run(command, status);
+        # the destructor is not run if the constructor fails
+        on_error end();
+        port = readLine().toInt();
+    }
+
+    #! Ends the server process if it has not ended
+    destructor() {
+        end();
+    }
+
+    #! Waits for the line that the server writes once it has read the requests
+    waitForRequests() {
+        string line = readLine();
+        if (line != "read") {
+            throw "RESET-SERVER-ERROR", sprintf("unexpected line %y", line);
+        }
+    }
+
+    #! Lets the server answer the requests, or refuse the client, and end the connection
+    answer() {
+        to_server.write("go\n");
+    }
+
+    #! Waits until the server has ended the connection and its process, and returns its exit status
+    int wait() {
+        int rc = status.get(GuardMs);
+        ended = True;
+        return rc;
+    }
+
+    private static run(string command, Queue status) {
+        status.push(system(command));
+    }
+
+    private end() {
+        if (!ended) {
+            to_server.write("stop\n");
+            status.get();
+            ended = True;
+        }
+    }
+
+    private string readLine() {
+        if (!from_server.isDataAvailable(GuardMs)) {
+            throw "RESET-SERVER-ERROR", "the server process gave no answer in time";
+        }
+        string line = trim(from_server.readLine());
+        if (line =~ /^error/) {
+            throw "RESET-SERVER-ERROR", line;
+        }
+        return line;
+    }
+}
+}

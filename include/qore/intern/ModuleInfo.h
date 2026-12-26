@@ -843,6 +843,16 @@ public:
         return findModuleUnlocked(name);
     }
 
+    //! Returns true if code that is not trusted chose the registered module (see QoreAbstractModule::isTenantChosen())
+    DLLLOCAL bool isTenantChosenModule(const char* name) {
+        if (!name) {
+            return false;
+        }
+        AutoLocker al(mutex);
+        const QoreAbstractModule* mi = findModuleUnlocked(name);
+        return mi && mi->isTenantChosen();
+    }
+
     //! Marks a registered module whose initialization failed (an AOT module, registered before it is initialized)
     /** The module stays registered, but a later load reports the failure, and code that requires it fails
         (qore#6217)
@@ -853,6 +863,19 @@ public:
         if (mi) {
             mi->setInitFailed(xsink);
         }
+    }
+
+    //! Raises the error of a load of a registered module whose initialization failed on a prior attempt
+    /** @return true if the exception was raised, false if there is no such module or its initialization did not fail
+    */
+    DLLLOCAL bool reportModuleInitFailed(const char* name, ExceptionSink& xsink) {
+        AutoLocker al(mutex);
+        QoreAbstractModule* mi = findModuleUnlocked(name);
+        if (!mi || !mi->isInitFailed()) {
+            return false;
+        }
+        mi->reportInitFailure(xsink, name);
+        return true;
     }
 
     //! Sets the parse option mask applied to every user module loaded from now on; see QoreModuleParseOptionMask

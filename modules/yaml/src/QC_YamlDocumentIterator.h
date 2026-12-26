@@ -38,17 +38,25 @@
 
 class QoreYamlDocumentIterator : public AbstractPrivateData {
 public:
+    struct AnchoredNode {
+        QoreValue value;
+        uint64_t sub_nodes;
+        uint64_t sub_bytes;
+        uint64_t sub_depth;
+    };
     // Alias map type for anchor/alias support
-    typedef std::map<std::string, QoreValue> alias_map_t;
+    typedef std::map<std::string, AnchoredNode> alias_map_t;
     // Constructor for string input
     DLLLOCAL QoreYamlDocumentIterator(const QoreStringNode* yaml_str,
                                        bool skip_empty, int max_docs,
+                                       const YamlParseLimits& limits,
                                        ExceptionSink* xsink);
 
     // Constructor for stream input; the stream and reader internal members of the iterator object (self) hold the
     // references to the stream and to the StreamReader the iterator reads text in another encoding with
     DLLLOCAL QoreYamlDocumentIterator(QoreObject* self, QoreObject* stream, const QoreEncoding* encoding,
                                        bool skip_empty, int max_docs,
+                                       const YamlParseLimits& limits,
                                        ExceptionSink* xsink);
 
     DLLLOCAL virtual ~QoreYamlDocumentIterator();
@@ -83,6 +91,14 @@ private:
     // Stream read handler for true streaming input (null for string input)
     std::unique_ptr<YamlStreamReadHandler> read_handler;
 
+    // Parse limits
+    YamlParseLimits limits;
+    uint64_t total_nodes = 0;
+    uint64_t total_bytes = 0;
+    // What is counted against max_alias_nodes and max_alias_bytes in the current document
+    YamlAliasCounts alias_counts;
+    YamlNesting nesting;
+
     // Alias map for anchor/alias support
     alias_map_t alias_map;
 
@@ -94,12 +110,16 @@ private:
     DLLLOCAL void discardEvent();
     DLLLOCAL int getEvent(ExceptionSink* xsink);
     DLLLOCAL QoreValue parseDocument(ExceptionSink* xsink);
-    DLLLOCAL QoreValue parseNode(ExceptionSink* xsink);
-    DLLLOCAL QoreListNode* parseSequence(ExceptionSink* xsink);
-    DLLLOCAL QoreHashNode* parseMapping(ExceptionSink* xsink);
-    DLLLOCAL QoreValue parseScalar(ExceptionSink* xsink);
+    // pos: where the node stands in the value of a merge key; source: filled in for a list with pos = Value
+    DLLLOCAL QoreValue parseNode(ExceptionSink* xsink, uint64_t* out_sub_depth = nullptr,
+        YamlMergePos pos = YamlMergePos::None, YamlMergeSource* source = nullptr);
+    DLLLOCAL QoreListNode* parseSequence(ExceptionSink* xsink, uint64_t& sub_depth, YamlMergePos pos,
+        YamlMergeSource* source);
+    DLLLOCAL QoreHashNode* parseMapping(ExceptionSink* xsink, uint64_t& sub_depth, YamlMergePos pos);
+    DLLLOCAL QoreValue parseScalar(ExceptionSink* xsink, uint64_t& number_text_bytes);
     DLLLOCAL void clearAliasMap(ExceptionSink* xsink);
-    DLLLOCAL void storeAnchor(const std::string& anchor, QoreValue val, ExceptionSink* xsink);
+    DLLLOCAL void storeAnchor(const std::string& anchor, QoreValue val, uint64_t sub_nodes,
+        uint64_t sub_bytes, uint64_t sub_depth, ExceptionSink* xsink);
 };
 
 // Class ID for the QoreYamlDocumentIterator class
@@ -116,6 +136,7 @@ DLLLOCAL QoreClass* initYamlDocumentIteratorClass(QoreNamespace& ns);
 DLLLOCAL TypedHashDecl* init_hashdecl_YamlDocumentIteratorOptions(QoreNamespace& ns);
 
 // Function to parse all documents from a string
-DLLLOCAL QoreListNode* parse_yaml_documents_intern(const QoreStringNode* yaml, ExceptionSink* xsink);
+DLLLOCAL QoreListNode* parse_yaml_documents_intern(const QoreStringNode* yaml, const YamlParseLimits& limits,
+    ExceptionSink* xsink);
 
 #endif

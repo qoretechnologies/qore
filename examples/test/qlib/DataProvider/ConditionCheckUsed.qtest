@@ -1,0 +1,160 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class ConditionCheckUsedTest
+
+#! Each update and delete implementation checks its condition with DataProviderCondition, or is listed with a reason
+public class ConditionCheckUsedTest inherits QUnit::Test {
+    private {
+        #! An implementation of an update or a delete
+        const ImplPattern = "^    (?:[a-z:]+ +)*(?:int|bool) "
+            "((?:updateRecords|deleteRecords|updateSingleRecord)Impl)\\(";
+
+        #! A direct or indirect use of the check; the indirect ones are checked in the module's files
+        const CheckPattern = "DataProviderCondition::prepare\\(|\\bprepareCondition\\(|\\bupdateRecordsImpl\\(";
+
+        #! The implementations that do not use the check
+        /** A line for a file that uses the check, or that has no update or delete, fails the test
+        */
+        const NotChecked = {
+            # the base class
+            "DataProvider/AbstractDataProvider.qc": "the methods only refuse the operation",
+
+            # conditions evaluated by the service or the database
+            "CdsRestDataProvider/AbstractODataEntityDataProvider.qc":
+                "the service evaluates the condition as an OData filter",
+
+            # databases
+            "DbDataProvider/DbTableDataProvider.qc": "the database evaluates the condition",
+            "MongoDbDataProvider/MongoDbCollectionDataProvider.qc": "the database evaluates the condition as a filter",
+
+            # only the ID of the document is accepted, and any other condition is refused
+            "ElasticSearchDataProvider/ElasticSearchIndexTableDataProvider.qc":
+                "accepts only the ID of one document and refuses any other condition",
+            "OpenSearchDataProvider/OpenSearchIndexTableDataProvider.qc":
+                "accepts only the ID of one document and refuses any other condition",
+            "QdrantDataProvider/QdrantCollectionTableDataProvider.qc":
+                "accepts only the IDs of points and refuses any other condition",
+
+            # conditions evaluated by the service
+            "SalesforceRestDataProvider/SalesforceRestObjectDataProvider.qc":
+                "the service evaluates the condition as a query, except for a condition with the ID of the record",
+            "ServiceNowRestDataProvider/ServiceNowTableDataProvider.qc":
+                "the service evaluates the condition as a query",
+
+            # the client part of an expression can have any function, which the check does not support
+            "RestSchemaActions/RestSchemaTableDataProvider.qc":
+                "evaluates the part of an expression that the service does not evaluate",
+
+            # the model registry
+            "QoreModelRegistry/ModelRegistryDataProvider.qc": "has its own rule for the condition",
+        };
+    }
+
+    constructor() : Test("ConditionCheckUsedTest", "1.0") {
+        addTestCase("all updates and deletes", \usedTest());
+        addTestCase("the pattern finds what it must", \patternTest());
+        set_return_value(main());
+    }
+
+    #! Returns the names of the implementations in the source without a use of the check
+    private static hash<auto> scan(string source) {
+        list<string> found = ();
+        list<string> unchecked = ();
+        *string name;
+        bool checked = False;
+        foreach string line in (source.split("\n")) {
+            if (!name) {
+                *list<*string> m = regex_extract(line, ImplPattern);
+                if (m) {
+                    name = m[0];
+                    checked = False;
+                    push found, name;
+                }
+                continue;
+            }
+            if (line == "    }") {
+                if (!checked) {
+                    push unchecked, name;
+                }
+                delete name;
+            } else if (line !~ /^\s*#/ && regex(line, CheckPattern)) {
+                checked = True;
+            }
+        }
+        return {"found": found, "unchecked": unchecked};
+    }
+
+    usedTest() {
+        string qlib = realpath(get_script_dir() + "/../../../../qlib");
+        list<string> files = ();
+        code walk = sub (string path) {
+            Dir d();
+            d.chdir(path);
+            foreach string name in (d.listDirs() ?? ()) {
+                walk(path + "/" + name);
+            }
+            foreach string name in (d.listFiles("\\.q[mc]$") ?? ()) {
+                push files, path + "/" + name;
+            }
+        };
+        walk(qlib);
+        assertGt(1000, files.size(), "the source files are found");
+
+        list<string> wrong = ();
+        hash<string, bool> seen;
+        int n = 0;
+        foreach string path in (files) {
+            string source = File::readTextFile(path);
+            string file = path.substr(qlib.size() + 1);
+            if (source.find("Impl(") < 0) {
+                continue;
+            }
+            hash<auto> r = ConditionCheckUsedTest::scan(source);
+            if (!r.found) {
+                continue;
+            }
+            n += r.found.size();
+            seen{file} = True;
+            *string reason = NotChecked{file};
+            if (r.unchecked && !reason) {
+                push wrong, sprintf("%s: %s does not check the condition with DataProviderCondition::prepare() and is "
+                    "not listed with a reason", file, r.unchecked.join(", "));
+            }
+            if (!r.unchecked && reason) {
+                push wrong, sprintf("%s: uses the check but is listed as %y", file, reason);
+            }
+            # a helper method must use the shared check
+            if (source =~ /\bprepareCondition\(/) {
+                string dir = path.substr(0, path.rfind("/"));
+                Dir d();
+                d.chdir(dir);
+                string module_source = (map File::readTextFile(dir + "/" + $1), d.listFiles("\\.q[mc]$")).join("\n");
+                if (module_source !~ /DataProviderCondition::prepare\(/) {
+                    push wrong, sprintf("%s: prepareCondition() does not use DataProviderCondition::prepare()", file);
+                }
+            }
+        }
+        map (push wrong, sprintf("%s: listed but has no update or delete", $1)), keys NotChecked, !seen{$1};
+        assertEq((), wrong);
+        assertGt(35, n, "the implementations are found");
+        printf("%d implementations in %d files; not checked:\n", n, seen.size());
+        map printf("- %s: %s\n", $1.key, $1.value), NotChecked.pairIterator();
+    }
+
+    patternTest() {
+        assertEq({"found": ("deleteRecordsImpl", "updateRecordsImpl"), "unchecked": ("deleteRecordsImpl",)},
+            ConditionCheckUsedTest::scan("    private int deleteRecordsImpl(*hash<auto> where_cond) {\n"
+                "        # DataProviderCondition::prepare(where_cond)\n        return 1;\n    }\n"
+                "    private:internal int updateRecordsImpl(hash<auto> set) {\n"
+                "        prepareCondition(where_cond);\n    }\n"));
+    }
+}

@@ -32,6 +32,9 @@ Each handler belongs to one rank (the lock order below) and one mode:
   (module loading, LLVM compilation, running compiled initializers): waiting for them before `fork()` could
   deadlock the parent, which before these handlers could always fork.
 - A leaf lock that a handled object owns and that its holders take only briefly, with no lock order of its own (a Program's parse option lock `po_mutex` and the condition of the copies of its external data, the parse option mask locks of the module manager and of each module, the debug lock of the thread list's records of cancellable waits), is initialized again in the child by the handler of its owner, which also drops the state of the parent's other threads (ex: their copies of a Program's external data in progress).
+- A `std::shared_mutex` (`QoreForkSharedMutex`) is acquired exclusively before `fork()`, and is created again in the child
+  after it has been released: glibc counts the threads that wait to read it in the lock itself and gives the lock to
+  them when the writer releases it, so a child that only released it could never take it exclusively again.
 - Conditions bound to a lock are initialized again in the child too: their waiters do not exist there, and a glibc
   condition variable with waiters that never return can block a later signal or broadcast.
 - A plain mutex (`std::mutex`, a non-recursive `QoreThreadLock`) that the forking thread acquired before `fork()` is
@@ -65,7 +68,9 @@ cannot deadlock with a thread that keeps to the order.
 | 50 | module manager (`QMM.mutex`) | RESET | anything (held across `dlopen()`) |
 | 60 | module locks held across user code or input (`QFR_MODULE_RESET`: linenoise) | RESET | anything |
 | 70 | the stripes of the locks that serialize the writes through weak references to one list or hash that no registered graph holds (`qore_weak_write_lock()`, qore#9641) | RESET | nothing: a thread holding one takes no lock of a variable or an object and runs no Qore code (the lvalue helper releases it first, after referencing the object that it goes on to, copies the members of an object that `+=` adds with it released, and binds the reference elements that it stores with it released; debug builds assert it in `qore_var_rwlock_ops::wrlockImpl()`/`rdlockImpl()` and `UserVariantBase::evalIntern()`), and it is never acquired before `fork()` |
+| 80 | the lock that serializes the deferred initialization of closures (`deferred_closure_init_lock`): a recursive lock held while a closure of a constant expression is initialized; held again in the child as often as the forking thread held it | RESET | anything |
 | 100 | signal manager (`QSM.mutex`, with `QSM.tcount`) | ACQUIRE | thread list, signal thread counter |
+| 110 | the thread counter of the signal manager (`QSM.tcount`): no handler of its own, the handler of the signal manager takes and releases it | with rank 100 | nothing registered |
 | 150 | JIT compile lock (`QoreJIT::compile_mutex`) | TRY | JIT caches, JIT queue, type caches, environment |
 | 200 | async I/O controller singleton | ACQUIRE | Program cleanup callbacks |
 | 300 | AOT module state | ACQUIRE | condition waker, thread list |
@@ -81,16 +86,25 @@ cannot deadlock with a thread that keeps to the order.
 | 900 | the registry of the tombstones of retired declarations (`QoreTombstoneRegistry`): making a tombstone creates declarations and types | ACQUIRE | leaf locks (complex types, class IDs), the type registries below |
 | 940 | the lock of the registry of the data of builtin classes (`DataRegistry::lck` in `lib/QoreClass.cpp`, qore#7702): taken when a class is published (`qore_class_private::markReachable()`), when the data of classes are completed or their abstract methods resolved, and when the abstract methods of a class whose data are not final are read | ACQUIRE | the member additions lock (950), leaf locks, the class data locks, the registry of ancestries (not registered) |
 | 950 | the lock that serializes the member additions of classes with their publication (`qore_class_private::addMemberApi()`) | ACQUIRE | leaf locks, the type registries |
-| 1000 | leaf locks: caches and registries (among them the JIT caches, the AOT pending constants, the AOT regex cache, the registry of the native fast entries of AOT modules, the content hashes of the sources of linked AOT modules, the DBI object registry, the sandbox watchdog's deadline map, the insertion into the value sets of the parse options of Programs (`qore_parse_options_values_mutex`, held only while a value is inserted: a Program's options lock is held across checks and parses and cannot be acquired before `fork()`), the stripe locks of the records of Programs that other threads change at run time (`program_thread_containers`: the containers that record the threads of Programs, the records of a thread's Programs and of its thread-local data, the records of Programs that change at run time and at module load, their breakpoints, and the Programs of debug programs; held only while one of them is changed, under the owner's lock: these locks are per object, and held across waits, user code or other locks, so they cannot be acquired before `fork()`), the set of Programs left allocated at exit (`left_programs`), the registry of the records of the fast entries of threads into Programs (`fast_program_entries`, taken with a Program's lock held while the records are checked; the child keeps only the forking thread's records), the count of thread data of debug builds (`tpd_live_count`), the table of the records of the frames that were running when a debugger attached (`debug_attach_frames`: held only while a record is made, dropped or looked up), and the QUIC idle-close test hook of debug builds), and the leaf locks of modules (`QFR_MODULE_LEAF`: the i18n locale data fallbacks, the logger_bin event start time and id sequence, the ml ONNX provider list) | ACQUIRE | environment, the secret key of the keyed hashes (1600), debug output, allocation tracking |
+| 960 | the lock that serializes the first setting of the location of a namespace (`namespace_locations`): the paths of the declarations of the namespace are updated with it held | ACQUIRE | leaf locks and the locks below |
+| 970 | the lock that serializes the creation of the per-Program cache of library classes (`program_cache_create`) | ACQUIRE | leaf locks (the registry of the caches, the stripe locks of the records of Programs) |
+| 1000 | leaf locks: caches and registries (among them the JIT caches, the AOT pending constants, the AOT regex cache, the registry of the native fast entries of AOT modules, the content hashes of the sources of linked AOT modules, the DBI object registry, the sandbox watchdog's deadline map, the insertion into the value sets of the parse options of Programs (`qore_parse_options_values_mutex`, held only while a value is inserted: a Program's options lock is held across checks and parses and cannot be acquired before `fork()`), the stripe locks of the records of Programs that other threads change at run time (`program_thread_containers`: the containers that record the threads of Programs, the records of a thread's Programs and of its thread-local data, the records of Programs that change at run time and at module load, their breakpoints, and the Programs of debug programs; held only while one of them is changed, under the owner's lock: these locks are per object, and held across waits, user code or other locks, so they cannot be acquired before `fork()`), the set of Programs left allocated at exit (`left_programs`), the registry of the records of the fast entries of threads into Programs (`fast_program_entries`, taken with a Program's lock held while the records are checked; the child keeps only the forking thread's records), the count of thread data of debug builds (`tpd_live_count`), the table of the records of the frames that were running when a debugger attached (`debug_attach_frames`: held only while a record is made, dropped or looked up), the keys of AOT code converted at run time (`aot_keys`), the list of thread cleanup functions (`thread_cleanup_list`), the binary modules loaded with isolated dependencies (`isolated_modules`), the shared certificate stores (`ssl_trust_stores`), the registry of the per-Program caches (`program_caches`), the enforcement levels of sandbox managers and the thread pools that wait for a slot of one (`sandbox_enforcement_level`, `sandbox_slot_waiters`), and the QUIC idle-close test hook of debug builds), and the leaf locks of modules (`QFR_MODULE_LEAF`: the i18n locale data fallbacks, the logger_bin event start time and id sequence, the ml ONNX provider list) | ACQUIRE | environment, the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1005 | the queue of the JIT's background compiler (`bg_queue_mutex`), taken with the program registry's lock held when a compile is queued for Programs that are still registered (`runWithRegisteredPrograms()`, qore#7814) | ACQUIRE | the type epoch holds (1030) |
 | 1010 | the class data locks (`qore_class_data_locks`, which every construction of an object through a copied class handle takes, qore#6732), taken with the complex types lock held when a class is referenced under it (`QoreTypeDeclRefs::addMortalDecls()`, qore#7812) | ACQUIRE | nothing registered |
+| 1015 | the registry of the pending classes (`QorePendingClassRegistry`, qore#7703), taken with the complex types lock held when a union or a wildcard type made from the types of a pending class registers its copies of their specs (`qore_pending_class_track_copied_specs()`) | ACQUIRE | nothing registered |
 | 1020 | the registry of the generic caches by the types their keys name (`QoreGenericCacheRegistry`), taken with the complex types lock held | ACQUIRE | the locks of the caches (one per object, not registered) |
 | 1025 | the stripes of the locks of the caches of generics that belong to one object each (`qore_cache_stripe_lock()`): the cache of the concrete declarations of a generic hashdecl, the specialized IR of a user variant and the extended type counts of an IR type profile, taken with the generic cache registry's lock held | ACQUIRE | — |
 | 1030 | the registry of the epoch holds of type retirement (`QoreTypeEpochHold`), taken with the JIT's background queue lock held | ACQUIRE | — |
 | 1040 | the debug registries of the live types and declarations (debug builds only), taken whenever a type or a declaration is created or destroyed; and the debug holds of the retirement and free of declarations (`type_retirement_hold`, debug builds only, taken with no type lock held; its condition is initialized again in the child) | ACQUIRE | — |
+| 1050 | the locks of the table of the objects that builtin methods pin while they store values (`registered_store_pins`, `QoreRegisteredStore` in `lib/QoreObject.cpp`), taken after every other lock; a pin is on the stack of its thread, so the child keeps only the pins of the forking thread, and an object that sandboxed code was changing by name is marked as if the change had ended (`registered-store-fork.qtest`) | ACQUIRE | the descriptions of the changes of governed code (1060); for an object that is marked, also a try-lock of the object and the lock of the rules for the private data of builtin classes (`private_data_rule_lock` in `lib/QoreSandboxManager.cpp`), shared, whose holders take no lock |
+| 1060 | the descriptions of the changes of governed code that marked objects (`governed_attach_records`), taken when an object is marked or destroyed | ACQUIRE | — |
+| 1065 | the registry of the rules for the private data of builtin classes (`private_data_rules`, a `std::shared_mutex`), read when an object is checked or marked | ACQUIRE | — |
+| 1070 | the registry of the provenance of call references and closures (`call_reference_provenance`, a `std::shared_mutex`), used when one is created, called or destroyed where a sandbox is involved | ACQUIRE | the registry below |
+| 1080 | the registry of the sandbox managers that untrusted code created (`sandbox_untrusted_creators`), taken when a manager is destroyed, which can be under any lock above | ACQUIRE | — |
 | 1100 | LLVM target initialization (`qore_llvm_initialize_targets()`): held while LLVM registers its targets, once per process | ACQUIRE | — |
 | 1500 | environment (`SystemEnvironment`) | ACQUIRE | the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1550 | the close-on-exec window of the pipes (`qore_cloexec_window` in `lib/QoreFile.cpp`, qore#8595): a POSIX read-write lock held shared only between `pipe()` and the `fcntl()` calls that make the ends close-on-exec where the running system has no `pipe2()` (macOS before 27), exclusively by the prepare handler and by the library's own `posix_spawn()` and `exec()` calls (`QoreCloexecWindowSpawnHelper`, after the environment lock); see "The close-on-exec window of pipes" | ACQUIRE (exclusive) | — |
+| 1560 | the registry of the owned descriptors (`owned_descriptors`), taken by the socket functions of the resolvers, also with the environment held | ACQUIRE | — |
 | 1600 | the creation of the secret key of the keyed hashes (`hash_process_key`, qore#7750): taken when the key is first needed, under any lock above (an insert into a hash can need it); the random bytes are read before it is taken, so its holder only stores the key | ACQUIRE | — |
 | 1610 | the registry of the keyed hash sites of debug builds (`dbg_keyed_hash_sites`, qore#7750): taken when a container with a keyed hash is constructed | ACQUIRE | allocation tracking |
 | 1620 | the table of the sites of the smart locks held exclusively, of debug builds (`dbg_smart_lock_sites`, qore#8166): taken at each exclusive grab and release of a smart lock (`Mutex`, an `RWLock`'s write lock, the gates of synchronized code), which the error of a lock deleted while another thread holds it names; it is taken with the smart lock's own lock held, so a prepare handler that waited for it would leave that lock held in the child: the child tries it, keeps the table if it is free (no thread was changing it at the fork), and otherwise creates it again and abandons the table, which stays reachable | RESET | allocation tracking |
@@ -103,7 +117,8 @@ that creates processes or calls libraries that read the environment holds anothe
 acquire (see "The environment" below).
 
 The striped leaf lock arrays (the 64 constant value locks, the 64 class data locks, the 64 opaque target shard locks
-and the 64 stripe locks of the records of Programs) are acquired like other leaf locks, except with ThreadSanitizer:
+and the 64 stripe locks of the records of Programs, and the 16 locks of the table of the objects that builtin methods
+pin while they store values) are acquired like other leaf locks, except with ThreadSanitizer:
 its deadlock detector handles at most 128 locks held by one thread, which the stripes alone would exceed, so TSan
 builds only initialize them again in the child (`QFLM_STRIPED`). The child handler of the stripes of the records of
 Programs releases the locks that the forking thread acquired before `fork()`, and initializes them again in TSan
@@ -111,6 +126,10 @@ builds.
 
 ### Rules
 
+- A handler runs no code that can use a lock of another handler: in the child, the handlers of lower ranks have not run
+  yet, and their locks are still held.  The queues of the subscriptions of a Program whose thread events the child
+  closes are released by a handler: this destroys no value, as a queue is emptied when its `Queue` object is destroyed,
+  and an object that exists holds a reference to its queue.
 - A handler is registered when its object is constructed (static initialization, or the first use of a
   function-local static) and must not be registered while another registered lock is held.
 - A thread must not call `fork()` while it holds a registered lock that is acquired before `fork()`: it would wait
@@ -433,14 +452,12 @@ Besides the locks:
     stamp starts at the current generation: the locks of objects created in a child are never repaired.
   - The checks are made where a thread counts itself or waits, and where the waiters are woken; in a process that has
     forked, `qore_var_rwlock_priv::tryReadFast()` also checks `qore_fork_vanished_generation` (one load of the global
-    when never forked) and falls back under `l` once on a stale lvalue lock (`lvalue_lock`: `RSectionLock` on objects
-    and closure-bound variables, and `QoreVarRWLock` on global variables `Var::rwl` and static class variables
-    `QoreVarInfo::rwl`, not public `QoreRWLock`) so vanished plain read locks are dropped before any live child reader
-    is counted (qore#10067); only the shared
-    acquisition of an r-section, made for each object that a scan in shared mode enters, and a deferred scan of an
+    when never forked) and falls back under `l` once on a stale lock, so that what vanished threads counted is dropped
+    before any live child reader is counted (qore#10067, and "Holds and waiters of read-write locks" below); only the
+    shared acquisition of an r-section, made for each object that a scan in shared mode enters, and a deferred scan of an
     object in a set (`RObject::checkDeferScan()`) otherwise check on a path without contention (a load of the global and
-    one of the stamp).  A writer that cannot take the lock repairs it before it waits
-    (`qore_var_rwlock_priv::repairVanishedReadersIntern()`), and the destructors of both repair a lock with a stale
+    one of the stamp).  Every locking and unlocking call that takes `l` repairs a stale lock first
+    (`qore_var_rwlock_priv::checkForkIntern()`), and the destructors of both repair a lock with a stale
     stamp in a process that has forked (one load of the global otherwise): an object in no recursive set can be deleted
     with a scan waiting for its scan lock without anything else waking or counting there (`RObject`), and a deletion,
     which takes the write lock, repairs an r-section only while a holder is counted, whereas a waiter that the last
@@ -479,18 +496,39 @@ Besides the locks:
   - a lock held by a signal handler when a `fork()` that did not stop the signal thread was made (one made by native
     code; Qore's `fork()` stops it): the signal thread has TID 0, which the child's signal thread gets again, so the
     holder is not recognized as vanished (its counts are dropped, as above);
-  - a write lock of a vanished thread, or the writers and readers waiting for the lock (`write_waiting`, `read_waiting`
-    and their conditions `write_cond`/`read_cond`, which every write lock counts): any other read or write of the
-    object waits for ever, and if a vanished parent thread waited on `write_cond` or `read_cond` (for example, a writer
-    waiting for a vanished reader), destroying the lock's `QoreCondition` (`pthread_cond_destroy()`) waits for that
-    vanished waiter for ever on glibc.  Plain read locks of vanished threads on lvalue locks (`RSectionLock` on
-    `QoreObject::rml` and `ClosureVarValue::rwl`, and `QoreVarRWLock` on `Var::rwl` and `QoreVarInfo::rwl`) are
-    repaired (qore#10067, `examples/test/qore/misc/fork-vanished-plain-reader.qtest`,
-    `examples/test/qore/misc/fork-vanished-var-reader.qtest`); public `QoreRWLock` (`lvalue_lock == false`) is left
-    alone so a read lock held by the forking thread across `fork()` is preserved.
+  - a write lock of a vanished thread on an lvalue: any other read or write of the object or variable waits for ever,
+    as that thread can have left the value half changed.
 
   The counts that only change what scans do (`scan_awaiting`, `private_scan_tries`, `collect_pending`) make the child
   advance generations, rescan or take the locking path more often than needed, and nothing else.
+- **Holds and waiters of read-write locks** (qore#10067, qore#10075): the copy of a `qore_var_rwlock_priv` keeps the
+  read locks of vanished threads (`readers`) and counts the threads that waited for it (`write_waiting`,
+  `read_waiting`), which also stay counted in its conditions: the destruction of the lock, and a signal or broadcast to
+  one of them, can wait for those threads for ever (glibc).  A writer that waited for the reader of a global variable
+  when another thread called `fork()` made the child wait for ever when it deleted the Program.  The lock has the
+  generation stamp described above (in existing padding), and the first call that takes `l` in the child, or the
+  destructor, drops what the stale stamp covers (`checkForkIntern()`, `repairForkIntern()`).  The waiters are always
+  dropped, and their conditions initialized again: the forking thread waits for no lock.  What happens to the holds
+  depends on what the lock is for (`QoreRWLockKind`), that is, on whether the forking thread can be one of the holders:
+
+  | Kind | Used for | Read locks | Write lock of a vanished thread |
+  |---|---|---|---|
+  | `Lvalue` | objects, closure-bound, global and static class variables: no thread calls `fork()` with a read lock held, but it can hold the write lock | dropped | kept |
+  | `Public` | `QoreRWLock`: the forking thread can hold it either way | kept | kept |
+  | `Internal` | recursive sets (`RSet::rwl`): no thread calls `fork()` with it held | dropped | kept; the owner of the lock asks for it (`writeLockedByVanishedThread()`) |
+  | `InternalStriped` | `TreeMapData::rwl`: as `Internal`, and the data is only changed with a stripe lock held as well | dropped | released |
+
+  - A write lock that is kept is never released: only the owner of the lock knows whether its data is consistent.
+  - **Recursive sets**: a set whose lock a vanished thread held for writing can be half changed.  It is left as it is:
+    nothing invalidates it, removes a member from it or collects with it (`RSet::lockedByVanishedThread()`), so its
+    objects stay allocated as those of an object that a vanished thread locked; every other graph is collected.
+  - **TreeMap**: a change of the map is made with a stripe of `qore_cache_stripe_lock()` held in addition to the write
+    lock.  `fork()` waits for it, so the map is always consistent in the child and the write lock of a vanished thread
+    is only released.  `TreeMap::get()` assigns its reference argument after it has released the lock, as the
+    assignment can run code that uses the map or calls `fork()`.
+
+  `examples/test/qore/misc/fork-vanished-waiters.qtest` checks each kind with each hold and waiter,
+  `fork-vanished-plain-reader.qtest` and `fork-vanished-var-reader.qtest` the read locks of lvalues.
 - **Thread counters**: `thread_counter` and `tp_thread_counter` keep only the forking thread's share
   (`qore_thread_counter_share`, `qore_tp_thread_counter_share`: its own run, and the ThreadPool task it runs), so
   that the end of the child's Programs and `qore_cleanup()` do not wait for threads that do not exist.
@@ -566,6 +604,9 @@ Besides the locks:
   index of the debugger): it is not consistent in a child created while another thread parsed or tore down that
   Program.  The teardown of such a Program does not finish in the child, so the Program, and the references that
   the records of its threads hold, stay allocated there; the records themselves are consistent.
+- The locks that serialize the C library functions without a reentrant version, on systems that lack one
+  (`localtime()`, `gmtime()`, `getpwnam()`, `getgrnam()` and their relatives), and the lock of `qcc`'s collected JSON
+  diagnostics.
 - Locks of third-party libraries (OpenSSL, LLVM, PCRE2, c-ares) and of the C++ runtime (the guard of a function-local
   static that another thread was initializing, for the statics that do not read the environment, and the per-object
   once flags of IR lowering).

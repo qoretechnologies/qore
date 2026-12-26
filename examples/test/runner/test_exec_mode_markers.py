@@ -346,6 +346,8 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   started without an execution mode, whose module path makes RestClient library code
         # - ProviderIndexUtilRestrictedReadNotKept (#9153): its checks run in child processes of the qore interpreter
         #   started without an execution mode, whose module path makes ProviderIndexUtil library code
+        # - diag-format-execution (#10137): its checks run child processes of the qore interpreter started without an
+        #   execution mode, as the checks are of which command-line options execute the program
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
                                  "examples/test/ir/AOTEnumMemberIdentity.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
@@ -398,6 +400,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/library-registry-origin.qtest",
                                  "examples/test/qore/lists/broken-list-range-past-end.qtest",
                                  "examples/test/qore/threads/thread-reaper/thread-reaper.qtest",
+                                 "examples/test/qore/diagnostics/diag-format-execution.qtest",
                                  "examples/test/qore/diagnostics/exception-report-limit.qtest",
                                  "examples/test/qore/threads/unhandled-exception-report.qtest",
                                  "examples/test/qore/threads/fork-child-signal-thread.qtest",
@@ -415,6 +418,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/threads/deferred-callback-runtime-parse-options.qtest",
                                  "examples/test/qore/threads/thread-data-clear-reentrant.qtest",
                                  "examples/test/qore/vars/constant-teardown-bg-compile.qtest",
+                                 "examples/test/ir/BgCompileDroppedClosure.qtest",
                                  "examples/test/ir/BgCompileHoldTeardown.qtest",
                                  "examples/test/qore/vars/timezone-spelling-casefold.qtest",
                                  "examples/test/ir/AOTModuleMissingDependencyFallback.qtest",
@@ -448,6 +452,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-6.qtest",
                                  "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-7.qtest",
                                  "examples/test/qore/functions/user-functional-domains/ConnectionProviderDomains-8.qtest",
+                                 "examples/test/qlib/DataProvider/ModuleVariantOwner.qtest",
                                  "examples/test/qlib/DataProvider/TabularProfilerEncoding.qtest",
                                  "examples/test/qlib/DataProvider/QdpNoTty.qtest",
                                  "examples/test/qlib/DataProvider/QdpAppActionList.qtest",
@@ -461,6 +466,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/parser/type-name-encoding.qtest",
                                  "examples/test/qlib/HttpClientIo/ConnectionManagerTeardown.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaImportTool.qtest",
+                                 "examples/test/qlib/HttpClientIo/ExitWithRaceInFlight.qtest",
                                  "examples/test/qlib/HttpClientIo/HttpClientCreatorProofTenantFirst.qtest",
                                  "examples/test/qlib/HttpClientIo/ModuleCleanupCancel.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerControllerCallbackError.qtest",

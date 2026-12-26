@@ -654,6 +654,10 @@ DLLLOCAL std::map<std::string, uint64_t> qore_dbg_get_keyed_hash_sites();
 //! of the checks that failed
 DLLLOCAL int qore_dbg_ut_fork_smart_lock_sites();
 
+//! the lock of the deferred initialization of closures in a child created with fork(): free if another thread held it,
+//! and held as often as before if the forking thread held it; returns 0 if so, or a mask of the checks that failed
+DLLLOCAL int qore_dbg_ut_fork_deferred_closure_init();
+
 #ifndef _Q_WINDOWS
 //! Result pipe for fork-child unit tests so Valgrind --error-exitcode=99 on _exit() does not mask child pass status
 class QoreUtForkPipe {
@@ -1038,6 +1042,13 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! a streamed response of an HTTPClient was given up: its channel is closed and marked, and the client still holds
     //! it (the thread that gives up the response, with the client's lock held; qore#9828)
     StreamGivenUp,
+    //! an HTTP/1 client poll operation checked its connection and is about to write a request, or an HTTP/2 client poll
+    //! operation completed the TLS handshake and is about to write the connection preface (the I/O thread, with no lock
+    //! held; qore#9096)
+    ClientFirstWrite,
+    //! a read pass of an HTTP/2 client poll operation that has output to send is about to run (the I/O thread, with the
+    //! operation's submission lock held; qore#9096)
+    Http2WritePass,
     //! the number of hold points
     Count,
 };

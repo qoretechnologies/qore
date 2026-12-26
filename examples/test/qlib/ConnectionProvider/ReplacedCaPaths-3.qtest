@@ -1,0 +1,26 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-timeout: 900
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+%requires ../../ServiceTlsTestPki.qm
+
+%include ReplacedCaPaths.qc
+
+%exec-class ReplacedCaPathsPart3
+
+#! runs part 3 of 3 of the cases of ReplacedCaPathsBase: the clients of a lent connection in jit and tiered mode
+class ReplacedCaPathsPart3 inherits ReplacedCaPathsBase {
+    constructor() : ReplacedCaPathsBase("ReplacedCaPathsPart3", 3) {
+    }
+}

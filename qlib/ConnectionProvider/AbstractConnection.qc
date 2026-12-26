@@ -425,6 +425,23 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         */
         transient DataProvider::DataProviderSandboxCheck sandbox_check();
 
+        #! The options in which environment variables were replaced, as they were written
+        *hash<string, string> given_opts;
+
+        #! The values with which the clients use these options: \c opts is public, and other code can change it
+        *hash<string, string> used_opts;
+
+        #! If the code that created the connection may receive the values of the host
+        /** Other code can create a connection of a class of its own, which returns a client that it was lent
+        */
+        transient bool creator_may_receive = SandboxManager::callerMayReceiveHostSecrets();
+
+        #! The path of the URL as it was written if environment variables were replaced in it
+        *string given_path;
+
+        #! The path of the URL with the values of the environment variables
+        *string used_path;
+
         #! Serializes the changes of the connection's state (@ref up and @ref status) and their reads (issue #7236)
         transient Mutex state_lock();
 
@@ -696,7 +713,8 @@ conn.checkSandboxAccess(True);
             checkSandboxAccess(True);
         }
         # the redirect's location is derived from the connection's members (qore#7327)
-        return getLentTargetSource().getFileLocationRedirectImpl(path, write);
+        # no client is created here
+        return getLentTargetSourceIntern().getFileLocationRedirectImpl(path, write);
     }
 
     #! Returns @ref True if this connection provides a native file location handler
@@ -738,7 +756,9 @@ conn.checkSandboxAccess(True);
             checkSandboxAccess(True);
         }
         # the handler's client is created from the connection's members (qore#7327)
-        return getLentTargetSource().getFileLocationHandlerImpl();
+        AbstractConnection src = getLentTargetSourceIntern();
+        # the handler's client is created with getAsync(), which reads the certificates for the client
+        return src.getFileLocationHandlerImpl();
     }
 
     #! Sets or clears the default post-processing code of the objects that every connection creates
@@ -1062,10 +1082,17 @@ conn.checkSandboxAccess(True);
         } catch (hash<ExceptionInfo> ex) {
             # the start of the ping, not last_check, which a connection made by the ping sets as well
             date delta = now_us() - start;
+            *hash<ExceptionInfo> path_error = getPathError(ex);
+            if (path_error) {
+                ex = path_error;
+            }
             # issue #7236: a failed ping marks the connection down, also when the error is thrown; a connection made
             # by the ping before it failed has marked it up
             handlePingFailedIntern(delta, ex);
             if (ping_flags & PF_THROW_EXCEPTION) {
+                if (path_error) {
+                    throw ex.err, ex.desc, ex.arg;
+                }
                 rethrow;
             }
             return rv += {
@@ -2876,12 +2903,17 @@ conn.checkSandboxAccess(True);
         }
         # the object that the client is created from: the connection itself, or for restricted code that was lent it,
         # a private copy with its creator's target (see getLentTargetSource(); qore#7327)
-        AbstractConnection src = getLentTargetSource(rtopts);
+        AbstractConnection src = getLentTargetSourceIntern(rtopts);
         if (!connect) {
-            object o = src.getImpl(False, rtopts);
-            delegateClientLogger(src, o);
-            postProcess(o);
-            return o;
+            try {
+                object o = src.getReadCaSource(True, rtopts).getImpl(False, rtopts);
+                delegateClientLogger(src, o);
+                postProcess(o);
+                return o;
+            } catch (hash<ExceptionInfo> ex) {
+                throwPathError(ex);
+                rethrow;
+            }
         }
 
         on_exit
@@ -2890,7 +2922,7 @@ conn.checkSandboxAccess(True);
         # issue #4852: a connection that cannot be made does not mark the connection down; only a failed ping does
 
         try {
-            object o = src.getImpl(True, rtopts);
+            object o = src.getReadCaSource(True, rtopts).getImpl(True, rtopts);
             delegateClientLogger(src, o);
             postProcess(o);
             # issue #7236: a connection made with the connection proves that it is up
@@ -2898,6 +2930,7 @@ conn.checkSandboxAccess(True);
             return o;
         } catch (hash<ExceptionInfo> ex) {
             setErrorStatus(ex);
+            throwPathError(ex);
             rethrow;
         }
     }
@@ -2974,17 +3007,22 @@ conn.checkSandboxAccess(True);
         }
         # the client is created from the connection's members, which restricted code that was lent the connection can
         # change: for such code, from a private copy with its creator's target (see getLentTargetSource(); qore#7327)
-        AbstractConnection src = getLentTargetSource(rtopts);
+        AbstractConnection src = getLentTargetSourceIntern(rtopts);
         if (!connect) {
-            object o = src.getAsyncImpl(False, rtopts);
-            delegateClientLogger(src, o);
-            postProcess(o);
-            watchFirstConnection(o);
-            return o;
+            try {
+                object o = src.getReadCaSource(False, rtopts).getAsyncImpl(False, rtopts);
+                delegateClientLogger(src, o);
+                postProcess(o);
+                watchFirstConnection(o);
+                return o;
+            } catch (hash<ExceptionInfo> ex) {
+                throwPathError(ex);
+                rethrow;
+            }
         }
 
         try {
-            object o = src.getAsyncImpl(True, rtopts);
+            object o = src.getReadCaSource(False, rtopts).getAsyncImpl(True, rtopts);
             delegateClientLogger(src, o);
             postProcess(o);
             # issue #7236: an async object does not prove that the connection is up, as async objects connect on
@@ -2995,6 +3033,7 @@ conn.checkSandboxAccess(True);
         } catch (hash<ExceptionInfo> ex) {
             last_check = now_us();
             setErrorStatus(ex);
+            throwPathError(ex);
             rethrow;
         }
     }
@@ -3045,6 +3084,120 @@ conn.checkSandboxAccess(True);
                 }
             }
         };
+    }
+
+    #! Records the path of the connection's URL as it was written, if environment variables were replaced in it
+    /** The status of the connection then gives the path as it was written
+
+        @param given the path as it was written
+        @param used the path with the values of the environment variables
+
+        @since %ConnectionProvider 3.26
+    */
+    final private setGivenPath(string given, string used) {
+        given_path = given;
+        used_path = used;
+    }
+
+    #! Raises an error that names a path in which environment variables were replaced as the calling code may get it
+    /** Called with an error that was raised when a client or a poll operation was created from the connection's
+        options.  Code that may not receive the values of the host gets the path as the option or the URL was written
+        (see @ref Util::get_expanded_path_error() "get_expanded_path_error()").  Returns if the error can be given as it
+        is; the caller then rethrows it.
+
+        @param ex the error
+
+        @since %ConnectionProvider 3.26
+    */
+    final private throwPathError(hash<ExceptionInfo> ex) {
+        if (*hash<ExceptionInfo> e = getPathError(ex)) {
+            throw e.err, e.desc, e.arg;
+        }
+    }
+
+    #! Returns code that raises an error as throwPathError() does, for a client that reads the paths later
+    /** The calling code decides what the errors of the client show, as another thread can use it, also after the
+        connection was deleted.
+
+        @return code that is called with an error, and returns if the error can be given as it is, or @ref nothing if
+        the calling code may receive the values of the host, or no environment variables were replaced
+
+        @since %ConnectionProvider 3.26
+    */
+    final private *code<nothing(hash<ExceptionInfo>)> getPathErrorCode() {
+        if ((!given_opts && !exists given_path) || SandboxManager::callerMayReceiveHostSecrets()) {
+            return;
+        }
+        return AbstractConnection::pathErrorCode(getGivenPaths());
+    }
+
+    #! Returns @ref True if the connection may decide what the errors of the given client show
+    /** A connection that the host created may do this for each client that it returns.  A connection that restricted
+        code created can return a client that this code was lent: it decides only for one that its own sandbox created.
+
+        @param client a client that the connection returns
+
+        @since %ConnectionProvider 3.26
+    */
+    final private bool mayGivePathErrorsTo(object client) {
+        return creator_may_receive
+            || (SandboxManager::isSandboxed() && SandboxManager::isObjectOwnedByCaller(client));
+    }
+
+    # a static method, so that the closure is none of the connection, and does not need it
+    private:internal static code<nothing(hash<ExceptionInfo>)> pathErrorCode(GivenPaths paths) {
+        return nothing sub (hash<ExceptionInfo> ex) {
+            if (*hash<ExceptionInfo> e = paths.getError(ex)) {
+                throw e.err, e.desc, e.arg;
+            }
+        };
+    }
+
+    #! Returns the poll operation, which raises its errors as throwPathError() does
+    /** Called with a new poll operation that reads the files of the connection's options when it is continued; the
+        code that creates the operation decides what its errors show, as another thread can continue it.
+
+        The first call for an operation decides: if a connection returns the same operation again, all its users get
+        these errors once code that may not receive the values of the host was given it.  If restricted code created
+        the connection, the call has no effect on an operation that was created for the code of another %Program.
+
+        @param op the new poll operation
+
+        @return \a op
+
+        @throw CONNECTION-VERSION-ERROR the operation cannot give its errors like this, as its module is too old
+
+        @since %ConnectionProvider 3.26
+    */
+    final private AbstractPollOperation givePathErrors(AbstractPollOperation op) {
+        if (given_opts && !SandboxManager::callerMayReceiveHostSecrets()) {
+            if (!(op instanceof GivenPathsUser)) {
+                # an operation of an older version of another module gives its errors as they are
+                throw "CONNECTION-VERSION-ERROR", sprintf("class %y is from a version of its module that does not "
+                    "support options with environment variables for this code", op.className());
+            }
+            cast<GivenPathsUser>(op).setGivenPaths(getGivenPaths(), !creator_may_receive);
+        }
+        return op;
+    }
+
+    #! Returns the error to give instead of one that names a path in which environment variables were replaced
+    /** @param ex the error
+        @param always return the error with the path as it was written also for code that may receive the values of
+        the host: for the status of the connection, which other code can read later
+
+        @return the error to give, or @ref nothing if the error can be given as it is
+    */
+    private:internal *hash<ExceptionInfo> getPathError(hash<ExceptionInfo> ex, bool always = False) {
+        if ((!given_opts && !exists given_path) || (!always && SandboxManager::callerMayReceiveHostSecrets())) {
+            return;
+        }
+        return getGivenPaths().getError(ex);
+    }
+
+    #! Returns the paths in which environment variables were replaced
+    private:internal GivenPaths getGivenPaths() {
+        return new GivenPaths(given_opts, used_opts, given_path, used_path);
     }
 
     #! Marks the connection up when the async client that getAsync() created was first connected
@@ -3234,7 +3387,13 @@ conn.checkSandboxAccess(True);
             checkLentClientTarget();
         }
         # the client is created from a private copy with the creator's target for restricted code (qore#7327)
-        return getLentTargetSource().getImpl(False);
+        AbstractConnection src = getLentTargetSourceIntern().getReadCaSource(True);
+        try {
+            return src.getImpl(False);
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
     }
 
     #! Returns @ref True if the connection supports the async request API
@@ -3314,7 +3473,9 @@ conn.checkSandboxAccess(True);
     /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingFailed().
     */
     private:hierarchy handlePingFailedIntern(date delta, hash<ExceptionInfo> ex) {
-        setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
+        # the status can be read by other code
+        hash<ExceptionInfo> e = getPathError(ex, True) ?? ex;
+        setState(False, sprintf("%s: %s", e.err, e.desc), True);
     }
 
     #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
@@ -3407,6 +3568,18 @@ conn.checkSandboxAccess(True);
         @since %ConnectionProvider 3.1
     */
     private bool hasCreatorBoundClients() {
+        return False;
+    }
+
+    #! Returns @ref True if the connection's synchronous client reads its CA certificates when it is created
+    /** Such a client of getImpl() and of the poll operations fails when it is created if the certificates cannot be
+        read, also for a URL without TLS, and code that is restricted from the \c FILESYSTEM domain cannot create it
+        with their paths, also if the connection's creator gave them; this implementation returns @ref False, and that
+        of @ref HttpBasedConnection returns @ref True
+
+        @since %ConnectionProvider 3.26
+    */
+    private bool syncClientNeedsFileAccess() {
         return False;
     }
 
@@ -3746,6 +3919,28 @@ conn.checkSandboxAccess(True);
         @since %ConnectionProvider 3.1
     */
     final private AbstractConnection getLentTargetSource(*hash<auto> rtopts) {
+        return getLentTargetSourceIntern(rtopts).getReadCaSource(False, rtopts);
+    }
+
+    #! Returns the object that a synchronous client is created from for the calling code
+    /** As getLentTargetSource(); if the client is one that reads its CA certificates when it is created (see
+        syncClientNeedsFileAccess()), certificates that cannot be read are an error here also for a URL without TLS,
+        and code that may not give such a client the paths gets the client's own error
+
+        @param rtopts the runtime options of the client
+
+        @return the object to take the members that the client is created from
+
+        @throw PERMISSION-DENIED as getLentTargetSource()
+
+        @since %ConnectionProvider 3.26
+    */
+    final private AbstractConnection getLentSyncTargetSource(*hash<auto> rtopts) {
+        return getLentTargetSourceIntern(rtopts).getReadCaSource(True, rtopts);
+    }
+
+    #! Returns the object to use for the calling code; its CA certificates are read by the clients created from it
+    private:internal AbstractConnection getLentTargetSourceIntern(*hash<auto> rtopts) {
         # the common path is one call: only code restricted from a domain that the connection can use is checked
         if (!SandboxManager::isLentToRestricted(getConnectionDomainsImpl() | DOM_FILESYSTEM)) {
             return self;
@@ -3768,10 +3963,160 @@ conn.checkSandboxAccess(True);
         @since %ConnectionProvider 3.1
     */
     final private AbstractConnection getLentDataProviderSource(*hash<auto> constructor_options) {
-        if (!SandboxManager::isLentToRestricted(getConnectionDomainsImpl() | DOM_FILESYSTEM)) {
+        AbstractConnection src = SandboxManager::isLentToRestricted(getConnectionDomainsImpl() | DOM_FILESYSTEM)
+            ? getLentSource(constructor_options, "data provider option(s)")
+            : self;
+        return src.getReadCaSource(False, constructor_options);
+    }
+
+    #! Returns the object to create a client from that can read its CA certificates when it connects
+    /** Under a sandbox file-system policy, such a client names the paths of its CA certificates in an error that no
+        code of the connection sees.  If environment variables were replaced in them, and the calling code may not
+        receive the values of the host, the certificates are read here instead, as the client reads them, and the
+        client gets them as a trust store.  As every trust store, it implies the verification of the server, unless an
+        option turns it off.
+
+        Without such a policy, the connection is returned: the errors of its clients do not name the paths.  It is also
+        returned for code that is restricted from the file system, but not from the network: it gets no client that
+        reads the paths.
+
+        @param sync @ref True for a synchronous client
+        @param rtopts the runtime options of the client
+
+        @return the connection, or a private copy with a trust store in place of the paths
+    */
+    private:internal AbstractConnection getReadCaSource(bool sync = False, *hash<auto> rtopts) {
+        if (!(exists given_opts.ssl_ca_file || exists given_opts.ssl_ca_path)
+            || SandboxManager::callerMayReceiveHostSecrets()
+            # the clients of code that is restricted from the network as well read the paths that the connection's
+            # creator gave, but for a synchronous client that is refused
+            || (SandboxManager::isLentToRestricted(DOM_FILESYSTEM)
+                && ((sync && syncClientNeedsFileAccess()) || !SandboxManager::isLentToRestricted(DOM_NETWORK)))
+            || !getConnectionSchemeInfoImpl().options.ssl_trust_store) {
             return self;
         }
-        return getLentSource(constructor_options, "data provider option(s)");
+        AbstractConnection c = copy();
+        # the private copy creates the connection's clients: it keeps the creator's proof (see copy())
+        c.creator_proof = creator_proof;
+        try {
+            # a certificate that the caller pins, or another trust setting of the caller, would be used without the
+            # certificates that cannot be read
+            return c.readCaPaths((sync && syncClientNeedsFileAccess()) || rtopts{TrustRuntimeOptions}) ? c : self;
+        } catch (hash<ExceptionInfo> ex) {
+            throwPathError(ex);
+            rethrow;
+        }
+    }
+
+    #! Replaces the paths of CA certificates in the options with a trust store; only on a private copy
+    /** For a URL without TLS, certificates that cannot be read are no error: its client needs them only if it is
+        redirected to a TLS server, or uses a TLS proxy.  It then refuses that server, as its trust store has no
+        certificate, no certificate is pinned, and it verifies the server also if an option turned this off: a client
+        that reads the certificates itself would fail there.
+
+        @param strict @ref True if certificates that cannot be read are always an error
+
+        @return @ref True if the options were changed, @ref False if a client can read the certificates itself
+    */
+    private:internal bool readCaPaths(bool strict) {
+        bool rv = False;
+        # each set of locations is read once
+        hash<string, SSLTrustStore> stores;
+        # the sets of locations that cannot be read
+        hash<string, bool> unreadable;
+        foreach string m in (getLentOptionMembers()) {
+            hash<auto> o = self{m};
+            # a location with a scheme, and data with a file, are read when a client is created, with errors that do
+            # not name them
+            if (o.ssl_ca_cert_data.val()
+                || o.ssl_ca_file =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//) {
+                continue;
+            }
+            string key = sprintf("%y", (o.ssl_ca_file, o.ssl_ca_path));
+            *SSLTrustStore store = stores{key};
+            if (!store) {
+                try {
+                    store = SSLTrustStore::fromCaLocations(o.ssl_ca_file, o.ssl_ca_path);
+                } catch (hash<ExceptionInfo> ex) {
+                    if ((ex.err != "SSLTRUSTSTORE-ERROR" && ex.err != "FILESYSTEM-ACCESS-DENIED")
+                        || strict || !isPlainUrl()) {
+                        rethrow;
+                    }
+                    store = SSLTrustStore::getEmpty();
+                    unreadable{key} = True;
+                }
+            }
+            if (store) {
+                stores{key} = store;
+                self{m} = AbstractConnection::withTrustStore(o, store, unreadable{key});
+                rv = True;
+            }
+        }
+        if (rv) {
+            replaceCaPathsImpl(hash<auto> sub (hash<auto> o) {
+                if (o.ssl_ca_cert_data.val()) {
+                    return o;
+                }
+                string key = sprintf("%y", (o.ssl_ca_file, o.ssl_ca_path));
+                *SSLTrustStore store = stores{key};
+                return store ? AbstractConnection::withTrustStore(o, store, unreadable{key}) : o;
+            });
+        }
+        return rv;
+    }
+
+    private:internal {
+        # runtime options that change what a client trusts
+        const TrustRuntimeOptions = ("ssl_pinned_cert", "ssl_verify_cert", "ssl_verify_mode", "accept_all_certs",
+            "ssl_trust_store");
+    }
+
+    #! Returns the options with a trust store in place of the paths of CA certificates
+    /** @param o the options
+        @param store the certificates
+        @param is_empty @ref True if the certificates could not be read: \a store then has none
+    */
+    private:internal static hash<auto> withTrustStore(hash<auto> o, SSLTrustStore store, *bool is_empty) {
+        if (is_empty) {
+            o.ssl_trust_store = store;
+            # a pinned certificate would be accepted without the trust store
+            remove o.ssl_pinned_cert;
+            if (exists o.ssl_verify_cert) {
+                o.ssl_verify_cert = True;
+            }
+        } else {
+            # a trust store that is given takes precedence over the certificates that were read, as in a client
+            o.ssl_trust_store = o.ssl_trust_store ?? store;
+        }
+        return o - ("ssl_ca_file", "ssl_ca_path");
+    }
+
+    #! Called on a private copy of the connection when the paths of CA certificates in its options were replaced
+    /** A connection class that keeps a record of its options to compare them with the current ones makes the same
+        replacement in the record; this implementation does nothing
+
+        @param replace returns the options that are given to it with the same replacement; options with other paths are
+        returned unchanged
+
+        @since %ConnectionProvider 3.26
+    */
+    private replaceCaPathsImpl(code<hash<auto>(hash<auto>)> replace) {
+    }
+
+    #! Returns @ref True if the clients of the connection use HTTP or WebSocket without TLS
+    private:internal bool isPlainUrl() {
+        string u = real_url ?? url;
+        *string scheme = (u =~ x/^([A-Za-z][A-Za-z0-9+.\-]*):\/\//)[0];
+        if (!scheme) {
+            return False;
+        }
+        scheme = scheme.lwr();
+        if (scheme != "http" && scheme != "ws") {
+            # the URL that the clients of an HTTP-based connection use
+            u = AbstractConnection::getRealUrl(u, getConnectionSchemeInfoImpl(), getType());
+            return u.equalPartial("http://") || u.equalPartial("ws://");
+        }
+        return True;
     }
 
     #! Returns the object that a client or data provider is created from for code restricted from a domain
@@ -4003,7 +4348,13 @@ conn.checkSandboxAccess(True);
     }
 
     #! Sets the status of the connection after an error, without changing @ref up
+    /** The status can be read by other code: a path in which environment variables were replaced is given as it was
+        written, for any caller
+    */
     private:internal setErrorStatus(hash<ExceptionInfo> ex) {
+        if (*hash<ExceptionInfo> e = getPathError(ex, True)) {
+            ex = e;
+        }
         AutoLock al(state_lock);
         status = sprintf("%s: %s", ex.err, ex.desc);
     }
@@ -4183,7 +4534,8 @@ scheme://user:pass@hostname:port/path
             url += "@";
         }
         # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-        url += format_url_host(h.host);
+        # (a host that a URL cannot have is masked, as the result is only displayed)
+        url += format_safe_url_host(h.host);
         if (h.port) {
             url += ":" + h.port;
         }
@@ -5021,8 +5373,17 @@ scheme://user:pass@hostname:port/path
             }
         }
 
-        opts = validateOptions(getHash(config, "opts") ?? {});
+        *hash<auto> given = getHash(config, "opts");
+        opts = validateOptions(given ?? {});
         orig_opts = opts;
+        # the options in which environment variables were replaced, as they were written
+        foreach hash<auto> i in (given.pairIterator()) {
+            if (i.value.typeCode() == NT_STRING && i.value.find("$") != -1 && opts{i.key}.typeCode() == NT_STRING
+                && opts{i.key} !== i.value) {
+                given_opts{i.key} = i.value;
+                used_opts{i.key} = opts{i.key};
+            }
+        }
 
         if (opts.disable_automatic_pings) {
             disable_automatic_pings = True;
@@ -5150,6 +5511,10 @@ scheme://user:pass@hostname:port/path
 
     #! Returns a native file location handler object for this connection
     /** The default implementation throws an exception; override in child classes that provide a native handler
+
+        A handler that needs a client gets it with @ref getAsync() or @ref get(), which read the CA certificates that
+        the options of the connection name for code that a sandbox governs; they are not read before this method is
+        called
 
         @throw FILE-LOCATION-UNSUPPORTED this connection does not provide a native file location handler
 
@@ -5284,6 +5649,7 @@ scheme://user:pass@hostname:port/path
         creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(members.real_url ?? members.url,
             AbstractConnection::getCreatorProofOptions(members.opts));
         creator_program_id = SandboxManager::getCallerProgramId();
+        creator_may_receive = SandboxManager::callerMayReceiveHostSecrets();
         checkCreation(members.name);
         # the transient and internal members are the deserializing process's own, never the serialized data's
         self += members - TransientMembers;
@@ -5347,7 +5713,7 @@ scheme://user:pass@hostname:port/path
     #! The members that deserializeMembers() assigns itself
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
         "creator_proof", "creator_program_id", "creator_target", "creator_may_load_classes",
-        "creator_lent_restrictions", "own_safe_url");
+        "creator_lent_restrictions", "own_safe_url", "creator_may_receive");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
     const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);
