@@ -450,6 +450,10 @@ class RequestContentEncodingTest inherits QUnit::Test {
 
     noValueTest() {
         foreach string cls in (Clients) {
+            check(cls + ": omit a default in another case", "gzip", plain, True, ("ok",), sub () {
+                getClient(cls, {"headers": {"content-encoding": "identity"}}).restDoRequest("POST", "/", plain,
+                    {"Content-Encoding": NOTHING});
+            });
             check(cls + ": in the request", "gzip", plain, True, ("ok",), sub () {
                 getClient(cls).restDoRequest("POST", "/", plain, {"Content-Encoding": NOTHING});
             });

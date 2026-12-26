@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 2.32
+%requires(reexport) RestClient >= 2.40
 %requires(reexport) RestClientIo >= 1.19
 %requires(reexport) ConnectionProvider >= 3.19
 
@@ -43,7 +43,7 @@
 %requires Logger >= 1.8
 
 module SalesforceRestClient {
-    version = "2.9";
+    version = "2.10";
     desc = "user module for calling Salesforce.com REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -170,6 +170,10 @@ rc.bulkJobClose(h.id);
     functionality and a more detailed example of code using this module.
 
     @section salesforcerestclientrelnotes Release Notes
+
+    @subsection salesforcerestclientv2_10 SalesforceRestClient v2.10
+    - \c bulkJobAddBatch() omits a default header set to \c NOTHING in a request regardless of letter case
+      (<a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
 
     @subsection salesforcerestclientv2_9 SalesforceRestClient v2.9
     - instance, ID service, and API discovery URLs in log and error messages are masked with
@@ -1266,7 +1270,7 @@ printf("batch ID: %y batch state: %y\n", h.id, h.state);
             "Authorization": "",
         );
 
-        hdr = headers + hdr + (
+        hdr = AbstractRestClient::mergeRequestHeaders(headers, hdr) + (
             "Content-Type": ct,
         );
 
