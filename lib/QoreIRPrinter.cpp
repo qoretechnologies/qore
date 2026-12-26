@@ -445,6 +445,7 @@ static const char* opcodeName(QoreIROpcode op) {
         case QoreIROpcode::GtPlugin: return "gt.plugin";
         case QoreIROpcode::GePlugin: return "ge.plugin";
         case QoreIROpcode::HandlerReturn: return "handler.return";
+        case QoreIROpcode::IteratorElementType: return "iterator.element.type";
         case QoreIROpcode::IteratorRelease: return "iterator.release";
         case QoreIROpcode::ReleasePlainLocalRead: return "release.plain.local.read";
         case QoreIROpcode::ReadReferenceThrough: return "read.reference.through";

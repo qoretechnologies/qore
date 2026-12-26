@@ -1718,6 +1718,9 @@ void qore_rt_hash_reserve(uint64_t hash_bits, int64_t capacity);
 //! Create a reverse iterator from a list/iterable (for foldr); returns opaque iterator pointer
 void* qore_rt_iterator_create_reverse(uint64_t iterable_bits, ExceptionSink* xsink);
 
+//! The type state of a streaming source, before its iterator can be exhausted (qore#10175)
+int64_t qore_rt_iterator_element_type(void* iterator);
+
 //! Create an iterator with `iterate` source semantics; returns opaque iterator pointer
 void* qore_rt_iterator_create_iterate(uint64_t iterable_bits, ExceptionSink* xsink);
 void* qore_rt_iterator_create_iterate_throwing(uint64_t iterable_bits, ExceptionSink* xsink);

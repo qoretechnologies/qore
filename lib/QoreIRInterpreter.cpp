@@ -96,7 +96,7 @@
 // Compile-time guard: forces review of interpreter dispatch when opcodes change.
 // Update this value after verifying the new opcode is handled (or deliberately
 // falls through to the default case).
-static_assert(QORE_IR_MAX_OPCODE == 453,
+static_assert(QORE_IR_MAX_OPCODE == 454,
     "New IR opcode added — review QoreIRInterpreter.cpp dispatch switch "
     "and update this assertion.  Also check QoreIRToLLVM.cpp.");
 #include <qore/intern/QoreJIT.h>
@@ -22947,6 +22947,12 @@ load_local_done:
                     }
                     return returnAfterUnhandledException();
                 }
+                ++ip;
+                break;
+            }
+            case QoreIROpcode::IteratorElementType: {
+                auto* iter = ir_value_pointer<FunctionalOperatorInterface>(getIRValue(values, inst->operands[0]));
+                setValueSlotDirect(values, inst->result.id, QoreValue(qore_rt_iterator_element_type(iter)));
                 ++ip;
                 break;
             }

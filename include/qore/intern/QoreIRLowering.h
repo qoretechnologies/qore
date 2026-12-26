@@ -590,6 +590,9 @@ private:
     QoreIRValue lowerHashMapNative(const QoreHashMapOperatorNode* hm, const QoreValue& expr, std::string& error);
     //! Native IR lowering for hash map+select operator
     QoreIRValue lowerHashMapSelectNative(const QoreHashMapSelectOperatorNode* hms, const QoreValue& expr, std::string& error);
+    //! Apply the element type read before entering a streaming loop
+    bool applyStreamingSourceType(QoreIRValue list, QoreIRValue type_state, const QoreProgramLocation* loc,
+        std::string& error);
     //! Native IR lowering for streaming operators
     QoreIRValue lowerStreamingNative(const QoreStreamingOperatorNode* op, const QoreValue& expr, std::string& error);
     //! Stage descriptor for fused lazy streaming/functional pipelines.
