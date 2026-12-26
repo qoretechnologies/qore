@@ -2168,12 +2168,12 @@
           "message": "Roh"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.short_desc": {
-          "source": "The complete message as base64url-encoded MIME data",
-          "message": "Die vollständige Nachricht als base64url-codierte MIME-Daten"
+          "source": "The complete message as MIME data",
+          "message": "Die vollständige Nachricht als MIME-Daten"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.desc": {
-          "source": "The complete message as base64url-encoded MIME data in `raw`; the body is not parsed",
-          "message": "Die vollständige Nachricht als base64url-codierte MIME-Daten in `raw`; der Text wird nicht geparst"
+          "source": "The complete message as MIME data in `raw`, which is a binary value; the body is not parsed",
+          "message": "Die vollständige Nachricht als MIME-Daten in `raw`, einem Binärwert; der Text wird nicht geparst"
         },
         "app.R21haWw.action.c2VuZC1kcmFmdA.display_name": {
           "source": "Send a draft",

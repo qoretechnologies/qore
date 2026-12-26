@@ -77,16 +77,8 @@ public class GmailListWithMetadataDataProvider inherits GmailApiDataProviderBase
             \GmailListWithMetadataDataProvider::buildResponseType());
     }
 
-    private {
-
-        #! The type of each retrieved message
-        AbstractDataProviderType message_type;
-    }
-
     #! Creates the object from a REST connection
     constructor(GoogleRestClient::GoogleRestClientIo rest) : GmailApiDataProviderBase(rest, ResourceAction) {
-        message_type = GoogleDataProviderBase::getResponseTypeForSchema(GoogleDiscoveryGmailApiName,
-            GetResourceAction);
     }
 
     #! Returns the data provider name
@@ -146,8 +138,9 @@ public class GmailListWithMetadataDataProvider inherits GmailApiDataProviderBase
             }
             string uri = sprintf("%s/%s%s", MessagesUri, encode_url(minfo.id, True),
                 GmailListWithMetadataDataProvider::getQuery(get_args));
-            messages += message_type.acceptsValue(restGet(uri));
+            messages += restGet(uri);
         }
+        # the response type converts each message, once
         # "+" rather than a key assignment, so a response hash narrowed to another value type is not an error
         return getResponseTypeImpl().acceptsValue(rv + {"messages": messages});
     }

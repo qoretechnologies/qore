@@ -739,12 +739,17 @@ public class GmailMessageWatchDataProviderBase inherits GoogleDataProvider::Goog
         if (!filename.val() && content_type.val() && (*string fn = (content_type =~ x/name=([^;]+)/)[0]).val()) {
             filename = fn;
         }
-        data body;
-        if (content_type.val() && is_mime_text(content_type)) {
-            body = parse_base64_url_string_to_string(att."data", encoding);
-        } else {
-            body = parse_base64_url_string(att."data");
+        # Watch attachments bypass the action response type. Apply the same check before decoding text.
+        binary bytes;
+        try {
+            bytes = GoogleDataProvider::Base64UrlBinaryOutputType.acceptsValue(att."data");
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TYPE-VALUE-ERROR") {
+                rethrow ex.err, sprintf("attachment member 'data': %s", ex.desc);
+            }
+            rethrow;
         }
+        data body = content_type.val() && is_mime_text(content_type) ? bytes.toString(encoding) : bytes;
         hash<auto> attachment = {
             "hdr": hdr,
             "body": body,

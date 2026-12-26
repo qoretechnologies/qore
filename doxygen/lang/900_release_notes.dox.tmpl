@@ -96,6 +96,10 @@
     \c HEAD, \c 1xx, \c 204, \c 304, and \c 2xx to \c CONNECT (see @ref httpclient_response_body;
     <a href="https://github.com/qoretechnologies/qore/issues/10081">issue 10081</a>).
 
+    @par Gmail Responses Return Binary Data
+    Gmail message and attachment data returned as base64url text in 2.2.1 now comes as binary values, so remove
+    any decoding of these @ref googledataprovider_binary "response members".
+
     @par A Static Method Cannot Be Named copy
     A class that declares a static method with the name \c copy is refused with \c ILLEGAL-STATIC-METHOD when it is
     parsed; give the method another name (see @ref static_methods).
@@ -4315,6 +4319,8 @@
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
       - draft, label, trash and metadata actions, and reply options for \c send-message
+      - remove any decoding of message and attachment data in responses, which now contain binary values,
+        and supply update IDs in the request or constructor (see @ref gmaildataprovider_v1_4)
       - see @ref gmaildataprovider_v1_3 and @ref gmaildataprovider_v1_2 for all changes
 
     - @ref googlecalendardataproviderintro "GoogleCalendarDataProvider" module
@@ -4325,6 +4331,7 @@
         \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
         @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
       - Discovery documents are fetched with the TLS peer verified
+      - see @ref googledataprovider_v2_7 for binary data and path arguments
       - see @ref googledataprovider_v2_3 and @ref googledataprovider_v2_2 for all changes
 
     - @ref googlerestclientintro "GoogleRestClient" module
