@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.0
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.15
+%requires(reexport) RestSchemaValidator >= 2.16
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.18";
+    version = "2.19";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,15 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_19 Swagger v2.19
+    - the external references of a document that comes from a location other than a local file, such as an HTTP server,
+      read local files only below the directory given in the \c def_path option, and none without it; the
+      \c try_import option is not affected
+    - @ref Swagger::SwaggerLoader::fromUrl() "SwaggerLoader::fromUrl()" knows the location; code that gets the text of
+      a document from elsewhere itself and calls
+      @ref Swagger::SwaggerLoader::fromString() "SwaggerLoader::fromString()" can give it in the new
+      \c document_location option
 
     @section swagger_2_18 Swagger v2.18
     - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
@@ -827,7 +836,8 @@ public class SwaggerLoader {
             # be found reliably (qore#8959)
             rethrow $1.err, sprintf("%s (from URL %y)", $1.desc, get_masked_url(url));
         }
-        return SwaggerLoader::fromString(FileLocationHandler::getTextFileFromLocation(url), json, opts);
+        return SwaggerLoader::fromString(FileLocationHandler::getTextFileFromLocation(url), json,
+            {} + opts + {"document_location": url});
     }
 
     #! Load a schema definition from a file
@@ -1113,6 +1123,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
             - \c compact_serialization (default @ref True "True"): (type *bool) optimize the size of serialized data
               strings
             - \c def_path: (type *string) the default path to use when retrieving external schema references
+            - \c document_location: (type *string) the location that the document comes from; if it is not a local file,
+              external schema references read files only below \c def_path
             - \c try_import: (type *code) a call reference or closure to be passed a string name for external schema
               references, must take a string argument (the resource name) and return a string (the resource data)
             - \c parse_flags: (type *int) a binary or combination of @ref ParseOptionFlags
@@ -1122,6 +1134,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         const SwaggerOptions = (
             "compact_serialization": True,
             "def_path": True,
+            "document_location": True,
             "try_import": True,
             "parse_flags": True,
             "utc_dates": True,
@@ -1237,6 +1250,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         # process options
         compact_serialization = remove opts.compact_serialization ?? True;
         def_path = remove opts.def_path;
+        *string document_location = remove opts.document_location;
         try_import = remove opts.try_import;
         opt_flags = remove opts.parse_flags;
         utc_dates = remove opts.utc_dates;
@@ -1247,7 +1261,8 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         {
             hash<string, bool> refs = {};
             SwaggerSchema::addExtRefs(oh, \refs);
-            ext_refs = new RestSchemaValidator::RestSchemaExternalReferences("Swagger", hash_str, refs, def_path);
+            ext_refs = new RestSchemaValidator::RestSchemaExternalReferences("Swagger", hash_str, refs, def_path,
+                document_location);
         }
         if (opts) {
             # an option key that is not valid in its encoding cannot be written (qore#9006)
@@ -2627,8 +2642,9 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         if (int_ref) {
             if (!h.hasKey(int_ref))
                 throw "INVALID-REFERENCE", sprintf("%y: external reference %y loaded (%d bytes) and parsed, but "
-                    "internal reference %y is not available; known internal references: %y", refstr, ext_ref,
-                    content.size(), int_ref, keys h);
+                    "internal reference %y is not available%s", refstr, ext_ref, content.size(), int_ref,
+                    # a document from elsewhere gets no content of the file
+                    ext_refs.isRemote() ? "" : sprintf("; known internal references: %y", keys h));
             if (h{int_ref}.typeCode() != NT_HASH)
                 throw "INVALID-REFERENCE", sprintf("%y: external reference %y loaded (%d bytes) and parsed, but "
                     "internal reference %y is not a hash; got type %y instead", refstr, ext_ref, content.size(),

@@ -417,7 +417,8 @@ public class RestSchemaImporter {
             if (opts.validate ?? True) {
                 on_error rethrow $1.err, sprintf("%s (the pruned document written to %y does not load; this "
                     "is a defect in the import, not in the application)", $1.desc, doc.output);
-                OpenApi3::OpenApi3Loader::fromFile(doc.output);
+                # the text comes from the source, so its references do not choose local files
+                OpenApi3::OpenApi3Loader::fromFile(doc.output, {"document_location": doc.source});
             }
         }
 

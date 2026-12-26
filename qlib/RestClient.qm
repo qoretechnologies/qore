@@ -42,9 +42,9 @@
 %requires(reexport) ConnectionProvider >= 3.26
 %requires HttpClientIo >= 1.6
 %requires reflection
-%requires(reexport) RestSchemaValidator >= 2.15
-%requires Swagger >= 2.18
-%requires OpenApi3 >= 1.10
+%requires(reexport) RestSchemaValidator >= 2.16
+%requires Swagger >= 2.19
+%requires OpenApi3 >= 1.11
 %requires(reexport) Logger >= 1.8
 
 %requires yaml
@@ -15279,7 +15279,8 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
 
             if (state == SPS_GET_OPENAPI3) {
                 # create OpenAPI 3 validator from file and preserve swagger_base_path (qore#9708)
-                *hash<auto> loader_opts = real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING;
+                hash<auto> loader_opts = {"document_location": real_opts.openapi3}
+                    + (real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING);
                 AbstractRestSchemaValidator v = OpenApi3Loader::fromString(
                     RestClient::getSchemaText(poller.getOutput()), NOTHING, loader_opts);
                 RestClientSignerAccess::setPingValidator(rc, v,
@@ -15297,7 +15298,8 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto>, C
 
             if (state == SPS_GET_SWAGGER) {
                 # create Swagger validator from file and preserve swagger_base_path (qore#9708)
-                *hash<auto> loader_opts = real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING;
+                hash<auto> loader_opts = {"document_location": real_opts.swagger}
+                    + (real_opts.swagger_lax_parsing ? {"parse_flags": -1} : NOTHING);
                 AbstractRestSchemaValidator v = SwaggerLoader::fromString(
                     RestClient::getSchemaText(poller.getOutput()), NOTHING, loader_opts);
                 RestClientSignerAccess::setPingValidator(rc, v,
