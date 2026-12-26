@@ -274,7 +274,8 @@ ProtobufSchema::constructor(list<binary> serialized_descriptors) {
     @throw PROTOBUF-LIBRARY-CONFLICT if another version of the protobuf library is loaded in the process and the
     module could not isolate its own from it (see @ref protobuflibraryconflict)
     @throw PROTOBUF-SCHEMA-ERROR if the definition is invalid, if \c syntax is not a string, if a value that must be a
-    hash or a list has another type (the error gives its location, ex: <tt>messages.Person.fields[0]</tt>), if
+    hash, a list, or a 32-bit integer (field \c number, \c oneof_index, or enum value) has another type or is out of
+    range (the error gives its location, ex: <tt>messages.Person.fields[0]</tt>), if
     messages are nested more than 32 levels deep or deeper than protobuf allows (31 levels in protobuf 3.21), if
     the definition has more than 100000 elements (see @ref protobufschemasize), if the package name has too many parts
     (see @ref protobufschemanesting), if an element has an option other than \c packed for a field (see
