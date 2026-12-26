@@ -123,6 +123,38 @@ class FixedBodyHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! An event-stream handler that sends one SSE event and then holds the stream open until released (for the
+#! cancellation test); the hold is bounded, so the server always ends cleanly even if the test does not release it
+class HoldingSseHandler inherits AbstractHttpRequestHandler {
+    private {
+        Queue hold();
+        int sends = 0;
+    }
+
+    #! releases a send callback that is holding the stream open, so the server can stop cleanly
+    release() {
+        hold.push(True);
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeSse},
+            "send_callback": \nextChunk(),
+        };
+    }
+
+    #! returns one SSE event, then holds the stream open (bounded) until release() before ending the response
+    auto nextChunk() {
+        if (++sends == 1) {
+            return "event: message\ndata: {}\n\n";
+        }
+        # QUEUE-TIMEOUT bounds the hold, so a send callback never blocks the server forever
+        hold.get(20s);
+        return;
+    }
+}
+
 class A2aClientTest inherits QUnit::Test {
     private {
         Logger logger;
@@ -141,6 +173,7 @@ class A2aClientTest inherits QUnit::Test {
         addTestCase("connection scheme test", \connectionSchemeTest());
         addTestCase("error handling test", \errorHandlingTest());
         addTestCase("stream error body encoding test", \streamErrorBodyEncodingTest());
+        addTestCase("stream cancellation test", \streamCancellationTest());
         addTestCase("push notification config test", \pushNotificationConfigTest());
         addTestCase("multiple messages test", \multipleMessagesTest());
         addTestCase("callback test", \callbackTest());
@@ -392,14 +425,12 @@ class A2aClientTest inherits QUnit::Test {
         client.close();
     }
 
-    #! qore#9841 follow-up (B1): a streaming response that is an application/json error body of invalid UTF-8 is
-    #! reported as a content-type error, with the undecodable document swallowed and no INVALID-ENCODING surfaced
+    #! A non-event-stream response with an application/json error body is reported as a content-type error with the
+    #! undecodable document swallowed; a thread interruption during the decode propagates to the caller
     /** \c checkStreamResponse() decodes a non-event-stream body with \c parse_json((body).toString("UTF-8")): a body
-        that is not valid UTF-8 makes \c parse_json() raise \c INVALID-ENCODING, not \c ENCODING-CONVERSION-ERROR (the
-        tag-only \c toString() does not validate).  The catch gate must swallow \c INVALID-ENCODING so the document is
-        reported only as the wrong content type; the earlier gate swallowed only \c JSON-PARSE-ERROR and the
-        unreachable \c ENCODING-CONVERSION-ERROR, so it rethrew the \c INVALID-ENCODING, which was then re-masked into
-        the error description, and this case would have failed against it.
+        that is not valid UTF-8 (\c INVALID-ENCODING) or not valid JSON (\c JSON-PARSE-ERROR) is reported only as the
+        wrong content type, without the text of the document; any other error (for example a thread cancellation or a
+        program interrupt) propagates to the caller.
     */
     streamErrorBodyEncodingTest() {
         # an application/json error body that is not valid UTF-8 (a lone 0xff byte is not a valid UTF-8 sequence)
@@ -424,7 +455,56 @@ class A2aClientTest inherits QUnit::Test {
         assertEq("A2A-ERROR", ex.err, "a non-event-stream response is reported as A2A-ERROR");
         assertRegex("content type", ex.desc ?? "", "the error names the unexpected content type, not the decode failure");
         assertNRegex("INVALID-ENCODING", ex.desc ?? "",
-            "the undecodable body's INVALID-ENCODING must not surface (qore#9841 B1)");
+            "the undecodable body's decode failure must not surface");
+    }
+
+    #! qore#9841: a thread cancellation during a streaming call reaches the caller as THREAD-CANCELLED, not A2A-ERROR
+    /** The stream delivers one event, so the background thread is known to be inside the streaming call and about to
+        block waiting for the next event (a cancellation point); the thread is then cancelled and the call must
+        terminate with \c THREAD-CANCELLED rather than the error being re-masked into an \c A2A-ERROR.  All waits are
+        bounded (\c QUEUE-TIMEOUT / a Counter timeout), so the test ends cleanly even if cancellation does not fire.
+    */
+    streamCancellationTest() {
+        HoldingSseHandler handler();
+        HttpServer local_http(<HttpServerOptionInfo>{"logger": logger});
+        on_exit {
+            handler.release();
+            local_http.stop();
+            delete local_http;
+        }
+        local_http.setDefaultHandler("sse", handler);
+        int sse_port = local_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        A2aClient::A2aClient client(sprintf("http://127.0.0.1:%d", sse_port));
+        on_exit client.close();
+
+        Queue event_seen();
+        Counter done(1);
+        *hash<ExceptionInfo> ex_info;
+        bool returned_normally = False;
+        code on_event = sub (string event_type, hash<auto> event_data) {
+            event_seen.push(True);
+        };
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                client.sendMessageStream({"role": "user", "parts": ({"type": "text", "text": "hi"},)}, on_event);
+                returned_normally = True;
+            } catch (hash<ExceptionInfo> ex) {
+                ex_info = ex;
+            }
+        }();
+
+        # deterministic handshake: the first event has arrived, so the stream thread is inside the streaming call and
+        # about to block waiting for the next event; QUEUE-TIMEOUT bounds this wait so it never hangs
+        event_seen.get(20s);
+        cancel_thread(tid);
+        # the timeout is only a hang guard; the cancellation wakes the blocked read deterministically
+        done.waitForZero(20000);
+        assertEq(0, done.getCount(), "the cancelled streaming thread terminated");
+        assertFalse(returned_normally, "the cancelled streaming call did not return normally");
+        assertEq("THREAD-CANCELLED", ex_info.err,
+            "a cancellation during a streaming call reaches the caller as THREAD-CANCELLED, not A2A-ERROR");
     }
 
     pushNotificationConfigTest() {

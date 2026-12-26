@@ -1384,6 +1384,10 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
             stream = mgr.acquireAndStartStreaming(url, "POST", url_path, stream_headers, False, body,
                 timeout > 0 ? deadline : NOTHING);
         } catch (hash<ExceptionInfo> ex) {
+            # a thread cancellation or program interrupt must reach the caller, not be masked (qore#9841)
+            if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                rethrow;
+            }
             if (ex.err != "HTTPCLIENT-TIMEOUT") {
                 rethrow;
             }
@@ -1449,9 +1453,11 @@ client.sendMessageStream(msg, sub (string kind, hash<auto> data) {});
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
+            # a thread cancellation or program interrupt must reach the caller, not be masked (qore#9841)
             if (ex.err == "SOCKET-CONNECT-ERROR" || ex.err == "SOCKET-ERROR"
                     || ex.err == "SOCKET-CLOSED" || ex.err == "HTTPCLIENT-STREAM-CLOSED"
-                    || ex.err == "A2A-HTTP-ERROR" || ex.err == "A2A-ERROR") {
+                    || ex.err == "A2A-HTTP-ERROR" || ex.err == "A2A-ERROR"
+                    || ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                 rethrow;
             }
             throw "A2A-ERROR", sprintf("Stream request failed for %y: %s: %s", method, ex.err, ex.desc);
