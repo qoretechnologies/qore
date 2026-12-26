@@ -146,6 +146,38 @@ Program p(opts);
       the call stack, is compiled with the restrictions that the module gives it, so a module compiles such source
       within the caller's call, or in a %Program that it creates with the caller's restrictions when it takes the
       source
+    - <b>Calls inside module code (run-time vs. parse-time variant resolution)</b>: when a sandboxed %Program calls
+      module code, the module code runs with the caller's inherited parse-option restrictions in the runtime override
+      mask (@ref Qore::PO_LOCKDOWN "PO_LOCKDOWN", @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC",
+      @ref Qore::PO_NO_LOCALE_CONTROL "PO_NO_LOCALE_CONTROL", @ref Qore::PO_NO_DEBUGGING "PO_NO_DEBUGGING", and the
+      opt-in options @ref Qore::PO_ALLOW_INJECTION "PO_ALLOW_INJECTION" and
+      @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER", which apply only when both the module and the sandboxed caller
+      have them), excluding @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" and
+      @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", which always come from the module's own %Program:
+      - <b>Call resolved at run time</b> (dynamic calls such as @ref Qore::call_function() "call_function()" and calls
+        whose overload is selected at run time): every inherited restriction in the override mask is checked at run
+        time against the composed options (subject to library-module declared-domain relief for the module's own code
+        and the @ref OWN_PROGRAM_STATE, @ref CURRENT_THREAD_ONLY and @ref MODULE_OWNED rules).
+      - <b>Call whose builtin variant was fixed at parse time</b>: the variant was checked at parse time against the
+        module %Program's own options.  At run time, the caller's inherited parse-option restrictions are not
+        re-checked for domains without builtin-level caller checks (such as thread control, thread classes, locale
+        control, debugging, or debugger builtins in a module parsed with
+        @ref Qore::PO_ALLOW_DEBUGGER "PO_ALLOW_DEBUGGER"; the run-time debugger check for fixed variants applies only
+        to host-%Program code in a lent call, not to module code).  For fixed builtin variants inside module code:
+        - <b>External information</b> (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"): checked at run time
+          against the sandboxed caller's inherited restrictions (unless relieved by a library-module domain
+          declaration or a host grant).
+        - <b>Uncontrolled APIs</b>: the governing @ref Qore::SandboxManager "SandboxManager" uncontrolled-API policy
+          (and its restriction classes) is always checked at run time; the caller's inherited
+          @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" parse option is checked for a fixed variant
+          only while a system-policy capability runs (whereas a run-time-resolved call checks both the sandbox policy
+          and @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS").
+        - <b>Builtin-level policy checks</b>: filesystem, network, database, uncontrolled APIs, process control and
+          terminal I/O are checked in the builtin code against the governing sandbox and calling code (see
+          @ref sandbox_filesystem, @ref sandbox_process_control and @ref sandbox_uncontrolled_api).
+      - <b>Sandbox policies are always enforced</b>: the network, filesystem and SQL policies of the governing
+        @ref Qore::SandboxManager "SandboxManager" (as well as resource limits, interrupts and cancellation) are always
+        checked when an operation runs, whether the call's variant was fixed at parse time or resolved at run time.
     - <b>Code of other Programs</b>: only module code, the code of a %Program with
       @ref Qore::PO_IN_MODULE "PO_IN_MODULE" (the %Program of a user module), inherits the restrictions of a sandboxed
       caller.  The code of any other %Program that a sandboxed %Program calls, such as a function imported with
