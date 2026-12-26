@@ -26,8 +26,8 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires(reexport) DataStreamUtil >= 1.7
-%requires RestClient >= 2.29
+%requires(reexport) DataStreamUtil >= 1.8
+%requires RestClient >= 2.33
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.12";
+    version = "1.13";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -188,6 +188,11 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_13 DataStreamClient v1.13
+    - harmless fields of an error that the server returned, such as \c auth_state, keep their types and values in the
+      argument of the exception raised for it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
 
     @subsection datastreamclient_v1_12 DataStreamClient v1.12
     - YAML response bodies are read with the limits for aliases, nesting depth and number exponents that
@@ -526,7 +531,8 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
         # get receive callback with appropriate framing
         code recv_cb = use_connect
             ? connect_get_recv(recv_callback, eod_callback)
-            : ds_get_recv(recv_callback, eod_callback);
+            : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
+                \RestDiagnostics::noteRemoteError());
 
         try {
             sendWithRecvCallback(recv_cb, body, method, path, hdr, timeout_ms, False, \info);
@@ -542,7 +548,8 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                 path = save_path;
                 prepareMsg(method, path, \body, \hdr);
                 preparePath(\path);
-                recv_cb = ds_get_recv(recv_callback, eod_callback);
+                recv_cb = ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
+                    \RestDiagnostics::noteRemoteError());
                 sendWithRecvCallback(recv_cb, body, method, path, hdr, timeout_ms, False, \info);
                 return;
             }
@@ -714,7 +721,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         # get receive callback with appropriate framing
         code dsrecv_callback = use_connect
             ? connect_get_recv(recv_data_callback, eod_callback)
-            : ds_get_recv(recv_data_callback, eod_callback);
+            : ds_get_recv(recv_data_callback, eod_callback, NOTHING, NOTHING,
+                \RestDiagnostics::noteRemoteError());
         # save response header
         hash<auto> rhdr;
         # send aborted flag
@@ -766,7 +774,8 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
                 rhdr = {};
                 send_aborted = False;
                 send_error = NOTHING;
-                dsrecv_callback = ds_get_recv(recv_data_callback, eod_callback);
+                dsrecv_callback = ds_get_recv(recv_data_callback, eod_callback, NOTHING, NOTHING,
+                    \RestDiagnostics::noteRemoteError());
                 recv_callback = sub (hash<auto> h) {
                     if (h.hdr && !rhdr) {
                         rhdr = h.hdr;
@@ -798,7 +807,9 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
 
         # rethrow exceptions returned from the sender
         if (rhdr.status_code >= 300 && rmd.err && rmd.desc) {
-            throw rmd.err, rmd.desc, ds_http_error_arg(rmd.arg, rhdr.status_code);
+            hash<auto> arg = ds_http_error_arg(rmd.arg, rhdr.status_code);
+            RestDiagnostics::noteRemoteError(arg);
+            throw rmd.err, rmd.desc, arg;
         }
 
         if (send_aborted) {
@@ -960,7 +971,8 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
             : ds_get_send(scb, seh.func);
         code recv_cb = use_connect
             ? connect_get_recv(recv_callback, eod_callback)
-            : ds_get_recv(recv_callback, eod_callback);
+            : ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
+                \RestDiagnostics::noteRemoteError());
 
         try {
             sendWithCallbacks(send_cb, recv_cb, method, path, hdr, timeout_ms, False, \info);
@@ -976,7 +988,8 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
                 ds_set_chunked_headers(\hdr, seh.ce, True);
                 preparePath(\path);
                 send_cb = ds_get_send(scb, seh.func);
-                recv_cb = ds_get_recv(recv_callback, eod_callback);
+                recv_cb = ds_get_recv(recv_callback, eod_callback, NOTHING, NOTHING,
+                    \RestDiagnostics::noteRemoteError());
                 sendWithCallbacks(send_cb, recv_cb, method, path, hdr, timeout_ms, False, \info);
                 return;
             }
@@ -1357,7 +1370,8 @@ rest.setContentEncoding("gzip");
         # This is needed because the server auto-upgrades to Connect on HTTP/2 (DataStream v1's
         # chunked-transfer trailers are not supported in HTTP/2 binary framing), so even when
         # the client sends DataStream v1 headers, the server may return Connect-framed responses.
-        code ds_callback = ds_get_recv(recv_data_callback, eod_callback, body_callback, True);
+        code ds_callback = ds_get_recv(recv_data_callback, eod_callback, body_callback, True,
+            \RestDiagnostics::noteRemoteError());
         code connect_callback = connect_get_recv(recv_data_callback, eod_callback, body_callback,
             True, m_max_message_size);
         # flag to track whether protocol has been selected from response headers
@@ -1486,14 +1500,19 @@ rest.setContentEncoding("gzip");
         if (rv.status_code >= 300 && !getErrorPassthru()) {
             if (rv.body.err && rv.body.desc) {
                 if (decode_errors && rv.body.arg.body) {
-                    on_error rethrow $1.err, $1.desc, ds_http_error_arg($1.arg, rv.status_code);
+                    on_error {
+                        auto arg = ds_http_error_arg($1.arg, rv.status_code);
+                        RestDiagnostics::noteRemoteError(arg);
+                        rethrow $1.err, $1.desc, arg;
+                    }
                     decodeError(rv.body.arg, \info);
                 }
+                hash<auto> arg = ds_http_error_arg(rv.body.arg, rv.status_code);
+                RestDiagnostics::noteRemoteError(arg);
                 # the server gives the location of the exception only with debugging enabled (qore#6780)
                 throw rv.body.err, rv.body.file
                     ? sprintf("server-side error: %s: %s", get_ex_pos(rv.body), rv.body.desc)
-                    : sprintf("server-side error: %s", rv.body.desc),
-                    ds_http_error_arg(rv.body.arg, rv.status_code);
+                    : sprintf("server-side error: %s", rv.body.desc), arg;
             }
             # the response headers and status message can hold a URL with credentials (qore#8885, qore#9392)
             # and echoed credential-derived header values (qore#9536); RestDiagnostics::redact() masks both

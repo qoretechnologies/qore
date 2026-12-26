@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.32";
+    version = "2.33";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_33 RestClient v2.33
+    - harmless fields of an error that an application returned in a response body, such as \c auth_state,
+      \c max_tokens or \c authoring_contract, keep their types and values in the argument of the exception raised for it;
+      before, they were replaced with \c "<redacted>" as if they were HTTP headers
+      (see @ref RestClient::RestDiagnostics::noteRemoteError() "RestDiagnostics::noteRemoteError()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/10146">issue 10146</a>)
 
     @section restclientv2_32 RestClient v2.32
     - @ref RestClient::RestClient::getConstructorOptions() "RestClient::getConstructorOptions()" now returns the logger
@@ -1178,6 +1185,10 @@ thread_local *hash<auto> rest_settings_copy;
 */
 thread_local *hash<auto> rest_setup_copy;
 
+# The digests of the arguments of the last errors that applications returned to the thread in response bodies, the newest
+# last (see RestDiagnostics::noteRemoteError()); no data of the errors is kept (qore#10146)
+thread_local *list<string> rest_remote_errors;
+
 #! the RestClient namespace contains all the objects in the RestClient module
 public namespace RestClient {
 #! Removes authentication headers and echoed credentials from diagnostic values
@@ -1212,7 +1223,28 @@ public namespace RestClient {
 
     @since RestClient 2.9 the values of headers that carry a URL are masked
 
+    The argument of an error that an application returned in a response body (see @ref noteRemoteError()) and a
+    \c decoded_body are the application's data, not header fields.  There, the values of these fields are kept although
+    their names match @ref SensitiveHeaderPattern, unless the name is one of @ref SensitiveHeaders or is declared
+    sensitive by the client:
+    - a boolean value, @ref nothing and @ref null, which hold no credential
+    - a string or a number whose name is one of @ref HarmlessFieldNames, such as \c auth_state or \c token_type
+    - a number whose name is that of a count (@ref HarmlessCountPattern), such as \c max_tokens or \c auth_count
+    - any value whose name matches the pattern only with a word such as \c author, \c authoring or \c authority, if
+      the name is not that of a credential, such as \c authoring_contract; in a list or hash with such a name, a value is
+      also replaced if @ref HttpServer::http_is_sensitive_key() "http_is_sensitive_key()" takes its name or the
+      \c name or \c key next to it (as in \c <tt>{"name": "password", "value": "..."}</tt>), and binary data is replaced
+
+    The values of all other fields whose names match the pattern are replaced also if they hold no credential.  The
+    strings that are kept under these rules are masked with @ref HttpServer::http_mask_data() "http_mask_data()", as a
+    text can have a credential in it.  The hashes of header and trailer fields in
+    such data, and a hash that has the fields of an HTTP response, are redacted like those of the client.  The values of
+    the credentials sent with the request are replaced there wherever they are echoed, and URLs are masked, as everywhere
+    outside of a message body.
+
     @since RestClient 2.12 the user information of URLs in all strings outside of message bodies is masked
+
+    @since RestClient 2.33 the rule for the data of an application's error
 */
 public class RestDiagnostics {
     public {
@@ -1223,6 +1255,29 @@ public class RestDiagnostics {
         /** @since RestClient 2.7
         */
         const SensitiveHeaderPattern = ConnectionProvider::AbstractConnection::SensitiveHeaderPattern;
+
+        #! Names of the fields of an application's error that are no credentials although they match the pattern
+        /** The names are in lower case with \c "_" between their words, also if the field has another form, such as
+            \c authState.  A name that is not here stays redacted: add only names whose values describe something.
+
+            @since RestClient 2.33
+        */
+        const HarmlessFieldNames = {
+            "auth_method": True,
+            "auth_mode": True,
+            "auth_state": True,
+            "auth_status": True,
+            "auth_type": True,
+            "token_state": True,
+            "token_status": True,
+            "token_type": True,
+        };
+
+        #! Names of the fields of an application's error whose values are counts; the form is that of the names above
+        /** @since RestClient 2.33
+        */
+        const HarmlessCountPattern = "^(auth_count|token_(count|limit)|tokens_(used|remaining|limit)"
+            "|((max|min|num|total|prompt|completion|input|output|cached|reasoning|remaining|used)_)+tokens)$";
 
         #! Keys whose values are message bodies, whose keys are not header names
         /** In a body, only the keys named in @ref SensitiveHeaders or declared by the client are redacted: a body key
@@ -1335,6 +1390,10 @@ public class RestDiagnostics {
         # and token_type_hint fields of OAuth2 (qore#9564)
         const NonSecretFieldPattern = "(?:_type|_hint|_method)$";
 
+        # the number of errors of applications that are recognized on a thread: an error is redacted by each layer that
+        # it leaves, where the redacted data takes a place too, and can have other errors chained to it (qore#10146)
+        const MaxRemoteErrors = 16;
+
         # the size of a regex of the forms of a secret up to which it is known to compile; a larger one, as of a very
         # long token, can exceed the limit of the regex engine and is checked first (qore#9564)
         const LargeRegexSize = 8192;
@@ -1360,6 +1419,125 @@ public class RestDiagnostics {
     static bool isSensitiveHeader(string name, *hash<string, bool> extra) {
         # the definition of credential headers is shared with the HTTP redirect handling of HTTPClient
         return HTTPClient::isCredentialHeader(name) || (extra && extra{name.lwr()});
+    }
+
+    #! Notes that the argument of an error is data that an application returned in a response body
+    /** Call it directly before an exception is raised for an error in a decoded response body:
+        @code{.py}
+RestDiagnostics::noteRemoteError(body.arg);
+throw body.err, body.desc, body.arg;
+        @endcode
+
+        @ref redact() then handles this argument, in an exception that the same thread redacts, as the data of the
+        application and not as header fields, so that the types and values of its harmless fields are kept.  It is
+        recognized by its content, with a digest; without a note, or if the content is another one, the argument is
+        redacted by the rules for header fields.
+
+        @param arg the argument of the error as decoded from the response body; only a hash or a list has fields
+
+        @note This method does not throw an exception
+
+        @since RestClient 2.33 (qore#10146)
+    */
+    static noteRemoteError(auto arg) {
+        if (arg.typeCode() != NT_HASH && arg.typeCode() != NT_LIST) {
+            return;
+        }
+        defer_thread_cancel(sub () {
+            *string id = RestDiagnostics::getRemoteErrorId(arg);
+            if (id && !inlist(id, rest_remote_errors)) {
+                list<string> ids = rest_remote_errors ?? ();
+                ids += id;
+                rest_remote_errors = ids.size() > MaxRemoteErrors ? ids[(ids.size() - MaxRemoteErrors)..] : ids;
+            }
+        });
+    }
+
+    # returns the digest of the argument of an error, or NOTHING if it cannot be made (qore#10146)
+    private static *string getRemoteErrorId(auto arg) {
+        try {
+            return digest("SHA256", Serializable::serialize(arg)).toHex();
+        } catch () {
+            # the argument has data that no response body gives
+        }
+    }
+
+    # returns True if the value is the argument of an error noted on this thread (qore#10146)
+    private static bool isRemoteError(auto arg) {
+        if (!rest_remote_errors || (arg.typeCode() != NT_HASH && arg.typeCode() != NT_LIST)) {
+            return False;
+        }
+        *string id = RestDiagnostics::getRemoteErrorId(arg);
+        return id && inlist(id, rest_remote_errors);
+    }
+
+    # notes the argument of an exception that was rewritten if that of the exception before was noted (qore#10146)
+    private static keepRemoteError(auto before, auto after) {
+        if (before.typeCode() == NT_HASH && after.typeCode() == NT_HASH && before.hasKey("err")) {
+            if (RestDiagnostics::isRemoteError(before.arg)) {
+                RestDiagnostics::noteRemoteError(after.arg);
+            }
+            RestDiagnostics::keepRemoteError(before.next, after.next);
+        }
+    }
+
+    # returns True if a field of the data of an application's error must be redacted; a name that the rule for header
+    # fields takes is redacted unless it or its value is known as harmless (qore#10146)
+    /*  in_named: the field is in a list or hash whose own name the rule for header fields takes; such a value was
+        replaced as a whole, so one of the two rules for names is enough in it
+    */
+    private static bool isSensitiveRemoteField(string name, auto value, *hash<string, bool> extra, bool in_named) {
+        string lname = name.lwr();
+        if (SensitiveHeaders{lname} || (extra && extra{lname})) {
+            return True;
+        }
+        bool number;
+        switch (value.typeCode()) {
+            case NT_NOTHING:
+            case NT_NULL:
+            case NT_BOOLEAN:
+                return False;
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+                number = True;
+        }
+        if (!RestDiagnostics::isSensitiveHeader(name)) {
+            return in_named && http_is_sensitive_key(name);
+        }
+        if (http_is_sensitive_key(name)) {
+            return True;
+        }
+        # authState, auth-state and AUTH_STATE have the form auth_state
+        string words = regex_subst(name, "([a-z0-9])([A-Z])", "$1_$2", RE_Global).lwr();
+        words = regex_subst(words, "[-_. ]+", "_", RE_Global);
+        if (HarmlessFieldNames{words}) {
+            return !(number || value.typeCode() == NT_STRING);
+        }
+        if (number && regex(words, HarmlessCountPattern)) {
+            return False;
+        }
+        # the names that only a word such as "author" makes a match, but not "authorize"
+        string rest = regex_subst(words, "(^|_)(co)?author(?!i[sz])[a-z]*(?=_|$)", "", RE_Global);
+        return rest == words || RestDiagnostics::isSensitiveHeader(rest)
+            || rest =~ /(^|_)(basic|blob|codes?|digest|nonce|raw|tickets?|values?)(_|$)/;
+    }
+
+    # returns True if a hash is a pair of a name and a value and the name is that of a credential (qore#10146)
+    private static bool hasCredentialName(hash<auto> h) {
+        foreach string key in (keys h) {
+            if (key =~ /^(name|key)$/i && h{key}.typeCode() == NT_STRING
+                    && (http_is_sensitive_key(h{key}) || RestDiagnostics::isSensitiveHeader(h{key}))) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    # returns True if a hash has the fields of an HTTP response, which can be next to its header fields; a status code
+    # alone does not tell: the data stream clients add it to the data of the error (qore#10146)
+    private static bool isResponseHash(hash<auto> h) {
+        return h.hasKey("status_code") && (h.hasKey("http_version") || h.hasKey("status_message"));
     }
 
     #! Returns a set of lower-case header names
@@ -1443,7 +1621,8 @@ public class RestDiagnostics {
 
         @return sanitized diagnostic value, retaining HTTP status and structured metadata: the values of keys that
         are sensitive header names are replaced (outside of message bodies, also those matching
-        @ref SensitiveHeaderPattern), and the values of sensitive and credential-derived request headers (of at least
+        @ref SensitiveHeaderPattern; in the data of an application's error, see @ref noteRemoteError(), only those that
+        name a credential), and the values of sensitive and credential-derived request headers (of at least
         @ref MinimumEchoedSecretLength characters) are replaced in every string and binary value, whatever its
         encoding, as are their encoded forms; outside of message bodies, the host of a \c Host value (a string or a
         list; a value that is not text or a hash is given as \c "<masked>") is masked if it can hold credentials, as by
@@ -3021,11 +3200,13 @@ public class RestDiagnostics {
     }
 
     private static auto redactIntern(auto value, hash<auto> ctx, int depth, *hash<string, bool> extra,
-            bool in_body, bool in_fields = False) {
+            bool in_body, bool in_fields = False, bool in_remote = False, bool in_named = False) {
         if (depth > 32) { return "<diagnostic nesting omitted>"; }
         switch (value.typeCode()) {
             case NT_HASH: {
                 hash<auto!> result = {};
+                # the data of an application's error has fields, not headers, except where it reports headers
+                bool remote_fields = in_remote && !in_fields && !RestDiagnostics::isResponseHash(value);
                 foreach hash<auto> item in (value.pairIterator()) {
                     string lkey = item.key.lwr();
                     # the peer that chooses the keys can put a secret there as well (qore#9741)
@@ -3039,14 +3220,31 @@ public class RestDiagnostics {
                     }
                     bool sensitive = in_body
                         ? (SensitiveHeaders{lkey} || extra{lkey})
-                        : RestDiagnostics::isSensitiveHeader(item.key, extra);
+                        : (remote_fields
+                            ? RestDiagnostics::isSensitiveRemoteField(item.key, item.value, extra, in_named)
+                            : (RestDiagnostics::isSensitiveHeader(item.key, extra)
+                                || (in_named && http_is_sensitive_key(item.key))));
+                    # a pair with the name of a credential, as {"name": "password", "value": "..."} (qore#10146)
+                    sensitive = sensitive || in_named && lkey == "value" && exists item.value
+                        && RestDiagnostics::hasCredentialName(value);
                     if (sensitive) {
                         result{key} = "<redacted>";
                         continue;
                     }
+                    # the argument of an exception raised for an error that an application returned
+                    bool remote_arg = !in_body && !in_fields && item.key == "arg" && value.hasKey("err")
+                        && RestDiagnostics::isRemoteError(item.value);
                     # a body key is a header in a hash of headers or trailers ("Body: ..."; qore#9392)
+                    # (a value whose name the rule for header fields takes was replaced as a whole before qore#10146)
                     auto v = redactIntern(item.value, ctx, depth + 1, extra,
-                        in_body || (!in_fields && BodyKeys{lkey}), !in_body && regex(lkey, FieldHashKeyPattern));
+                        in_body || (!in_fields && !in_named && BodyKeys{lkey}),
+                        !in_body && regex(lkey, FieldHashKeyPattern),
+                        !in_fields && (in_remote || remote_arg || lkey == "decoded_body"),
+                        in_named || (remote_fields && !in_body && RestDiagnostics::isSensitiveHeader(item.key)));
+                    if (remote_arg) {
+                        # another layer that the exception leaves redacts the new argument
+                        RestDiagnostics::noteRemoteError(v);
+                    }
                     # a header that carries a URL, as a Location header can carry one with credentials (qore#8885)
                     if (!in_body && UrlHeaders{lkey}) {
                         v = RestDiagnostics::maskUrlHeader(lkey, lkey == "location"
@@ -3071,11 +3269,18 @@ public class RestDiagnostics {
                 }
                 return result;
             }
-            case NT_LIST: return map redactIntern($1, ctx, depth + 1, extra, in_body, in_fields), value;
+            case NT_LIST: return map redactIntern($1, ctx, depth + 1, extra, in_body, in_fields,
+                in_remote, in_named), value;
             case NT_STRING: case NT_BINARY: {
                 # a value that cannot be scrubbed is replaced whole: the scrub never lets it through (qore#9536)
                 try {
-                    return RestDiagnostics::scrubData(value, ctx, in_body);
+                    data rv = RestDiagnostics::scrubData(value, ctx, in_body);
+                    # a text that is kept although its name looks like that of a credential can have one in it; binary
+                    # data that is no text is not kept (qore#10146)
+                    if (in_named) {
+                        return rv.typeCode() == NT_BINARY ? binary("<redacted>") : http_mask_data(rv);
+                    }
+                    return rv;
                 } catch () {
                     return value.typeCode() == NT_BINARY ? binary("<redacted>") : "<redacted>";
                 }
@@ -3376,7 +3581,9 @@ public class RestDiagnostics {
         @since %RestClient 2.7
     */
     static hash<ExceptionInfo> maskUrlPathException(code<string(string)> mask, hash<ExceptionInfo> ex) {
-        return MaskingLoggerWrapper::maskException(ex, (RestDiagnostics::getUrlPathTextMask(mask),));
+        hash<ExceptionInfo> rv = MaskingLoggerWrapper::maskException(ex, (RestDiagnostics::getUrlPathTextMask(mask),));
+        RestDiagnostics::keepRemoteError(ex, rv);
+        return rv;
     }
 
     #! Masks secret URL path segments in every string of a value
@@ -3389,7 +3596,9 @@ public class RestDiagnostics {
         @since %RestClient 2.7
     */
     static auto maskUrlPathValue(code<string(string)> mask, auto value) {
-        return MaskingLoggerWrapper::maskValue(value, (RestDiagnostics::getUrlPathTextMask(mask),));
+        auto rv = MaskingLoggerWrapper::maskValue(value, (RestDiagnostics::getUrlPathTextMask(mask),));
+        RestDiagnostics::keepRemoteError(value, rv);
+        return rv;
     }
 }
 
@@ -12180,6 +12389,7 @@ RestRequestPollOperation poller = rest.startPollPatch("/api/resource", body);
         if (h.body.err) {
             if (h.body.desc.typeCode() == NT_STRING)
                 trim h.body.desc;
+            RestDiagnostics::noteRemoteError(h.body.arg);
             throw h.body.err, h.body.desc, h.body.arg;
         }
         if (h.body && h.body.typeCode() == NT_STRING) {
