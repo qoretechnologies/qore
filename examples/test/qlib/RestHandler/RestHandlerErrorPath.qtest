@@ -33,12 +33,17 @@
 %requires HttpServer
 %requires RestHandler
 %requires RestSchemaValidator
+%requires Swagger
+%requires OpenApi3
 %requires json
 
 %exec-class RestHandlerErrorPathTest
 
 #! a dummy value that is sent in the query of each request
 const Dummy = "dummy-query-value";
+
+#! the text of an error of a request body
+const BodyErrorText = "the text %25d %3Fb %% is given as it is";
 
 #! keeps every message logged
 class CapturingAppender inherits LoggerAppenderWithLayout {
@@ -66,6 +71,11 @@ class ItemRestClass inherits AbstractRestClass {
         return RestHandler::makeResponse(200, "ok");
     }
 
+    #! raises an error of the body of the request, as a body that is read when the method is called does
+    hash<HttpHandlerResponseInfo> patch(hash<auto> cx, *hash<auto> ah) {
+        throw ah.error, BodyErrorText;
+    }
+
     AbstractRestStreamRequestHandler streamPost(hash<auto> cx, *hash<auto> ah) {
         throw "STREAM-ERROR", "the stream is refused";
     }
@@ -79,10 +89,23 @@ class NoMethodValidator inherits NullRestSchemaValidator {
     }
 }
 
+#! gives the path and the body of each request in the text of its error; a chunked body is parsed after the header
+class QuotingValidator inherits NullRestSchemaValidator {
+    private hash<RestRequestServerInfo> parseRequestImpl(string method, string path, *data http_body,
+            reference<hash> headers) {
+        if (method == "PATCH" && !http_body) {
+            return NullRestSchemaValidator::parseRequestImpl(method, path, http_body, \headers);
+        }
+        throw "SCHEMA-VALIDATION-ERROR", sprintf("path %y, body %y", path, (http_body ?? "").toString());
+    }
+}
+
 class RestHandlerErrorPathTest inherits QUnit::Test {
     constructor() : Test("RestHandlerErrorPathTest", "1.0", \ARGV) {
         addTestCase("answers", \answerTest());
         addTestCase("the answer for a method that the schema does not have", \schemaTest());
+        addTestCase("percent signs in the texts of answers", \percentTest());
+        addTestCase("percent signs in the errors of schemas", \schemaPercentTest());
         addTestCase("errors of methods that take a stream", \streamTest());
         addTestCase("errors of handleExternalRequest()", \externalTest());
         set_return_value(main());
@@ -129,7 +152,7 @@ class RestHandlerErrorPathTest inherits QUnit::Test {
 
     #! serves the requests of the rows and checks each answer, and then the log
     /** @param rows label, HTTP method, request target, body, code of the answer, text of the answer, and True if the
-        body is sent only whole
+        body is sent only whole, and the answers that are JSON strings: "all", or "chunked" for chunked bodies only
     */
     private check(*AbstractRestSchemaValidator validator, list<list<auto>> rows) {
         CapturingAppender appender();
@@ -144,7 +167,8 @@ class RestHandlerErrorPathTest inherits QUnit::Test {
                 string label = row[0] + (chunked ? " (chunked body)" : "");
                 list<auto> answer = request(port, row[1], row[2], row[3], chunked);
                 assertEq(row[4], answer[0], label);
-                assertEq(row[5], answer[1], label);
+                bool json = row[7] == "all" || (chunked && row[7] == "chunked");
+                assertEq(row[5], json ? parse_json(answer[1]) : answer[1], label);
             }
         }
         server.stop();
@@ -180,6 +204,57 @@ class RestHandlerErrorPathTest inherits QUnit::Test {
             ("without a body", "DELETE", "/item?token=" + Dummy, NOTHING, 405, sprintf(text, "DELETE")),
             ("with a body", "POST", "/item?token=" + Dummy, "{\"a\":1}", 405, sprintf(text, "POST")),
         ));
+    }
+
+    #! an answer without header fields of its own gives a text from the request as it is
+    percentTest() {
+        string quoted = "SCHEMA-VALIDATION-ERROR: path \"%s\", body \"%s\"";
+        check(new QuotingValidator(), (
+            ("without a body", "GET", "/item/a%3Fb%25d", NOTHING, 400, sprintf(quoted, "item/a%3Fb%25d", "")),
+            ("with a body", "PATCH", "/item?a%3Fb", "\"%d %y %%\"", 400,
+                sprintf(quoted, "item?a%3Fb", "\\\"%d %y %%\\\""), False, "chunked"),
+        ));
+        check(NOTHING, (
+            ("a body with an encoding error", "PATCH", "/item?error=HTTP-BODY-ENCODING-ERROR", "{\"a\":1}", 400,
+                "HTTP-BODY-ENCODING-ERROR: " + BodyErrorText, False, "all"),
+            ("a body that is too large", "PATCH", "/item?error=HTTP-BODY-TOO-LARGE", "{\"a\":1}", 413,
+                "HTTP-BODY-TOO-LARGE: " + BodyErrorText, False, "all"),
+            ("a body with an unknown encoding", "PATCH", "/item?error=HTTP-UNSUPPORTED-CONTENT-ENCODING", "{\"a\":1}",
+                415, "HTTP-UNSUPPORTED-CONTENT-ENCODING: " + BodyErrorText, False, "all"),
+        ));
+    }
+
+    #! the errors of the validators of the schema modules name the path and the parameters of the request
+    schemaPercentTest() {
+        hash<auto> operation = {"get": {"responses": {"200": {"description": "ok"}}}};
+        hash<string, AbstractRestSchemaValidator> validators = {
+            "Swagger": SwaggerLoader::fromString(make_json({
+                "swagger": "2.0",
+                "info": {"title": "test", "version": "1.0"},
+                "paths": {"/item": operation},
+            })),
+            "OpenApi3": OpenApi3Loader::fromString(make_json({
+                "openapi": "3.0.3",
+                "info": {"title": "test", "version": "1.0"},
+                "paths": {"/item": operation},
+            })),
+        };
+        foreach hash<auto> i in (validators.pairIterator()) {
+            HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelFatal())});
+            on_exit server.stop();
+            server.setHandler("item", "^item", NOTHING, handler(new CapturingAppender(), i.value));
+            int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            foreach list<string> row in ((
+                ("/item/a%3Fb", "/item/a%3Fb"),
+                ("/item/%25d", "/item/%25d"),
+                ("/item?a%25d=1", "a%d"),
+            )) {
+                list<auto> answer = request(port, "GET", row[0], NOTHING, False);
+                string label = i.key + " " + row[0];
+                assertEq(400, answer[0], label);
+                assertGe(0, answer[1].toString().find(row[1]), label + ": " + answer[1]);
+            }
+        }
     }
 
     #! the error of a method that takes the body as a stream, and of one that does not exist
@@ -223,6 +298,8 @@ class RestHandlerErrorPathTest inherits QUnit::Test {
             assertEq(row[2], ex.err);
             assertRegex(row[3], ex.desc ?? "", row[2]);
             assertEq(-1, (ex.desc ?? "").find(Dummy), row[2]);
+            # a helper method of the class is no REST class
+            assertEq(-1, (ex.desc ?? "").find("ithoutQuery"), row[2]);
         }
         assertEq("ok", rest.handleExternalRequest("GET", "item?token=" + Dummy), "a request that succeeds");
         assertEq((), (select appender.messages, $1.find(Dummy) != -1), "the log");

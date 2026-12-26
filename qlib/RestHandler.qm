@@ -487,7 +487,9 @@ Content-Length: 16
 
     @section rh_1_14 RestHandler v1.14
     - answers, errors and log messages that name the path of a request no longer repeat its query
-    - the texts of <tt>405 Method Not Allowed</tt> and <tt>406 Not Acceptable</tt> answers are no longer formatted twice
+    - the texts of <tt>400 Bad Request</tt>, <tt>405 Method Not Allowed</tt>, <tt>406 Not Acceptable</tt> and
+      <tt>413 Content Too Large</tt> answers are no longer formatted twice
+    - the error for URI arguments that are not key-value pairs no longer gives their value
 
     @section rh_1_13 RestHandler v1.13
     - the log text of request arguments is made only when it is logged: a handler with no logger whose class does not
@@ -1462,7 +1464,7 @@ public namespace RestHandler {
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err == "QUIC-STREAM-TIMEOUT") {
                         return cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(408,
-                            "Request Timeout", rh.errorResponseHeaders(cx)));
+                            "Request Timeout", rh.errorResponseHeaders(cx) ?? {}));
                     }
                     rethrow;
                 }
@@ -1490,7 +1492,7 @@ public namespace RestHandler {
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err == "QUEUE-TIMEOUT") {
                             return cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(408,
-                                "Request Timeout", rh.errorResponseHeaders(cx)));
+                                "Request Timeout", rh.errorResponseHeaders(cx) ?? {}));
                         }
                         rethrow;
                     }
@@ -2026,7 +2028,7 @@ public namespace RestHandler {
         auto handleExternalRequest(string method, string path, *hash<auto> body, hash<auto> cx = {}) {
             if (!Methods{method}) {
                 throw "UNKNOWN-REST-METHOD", sprintf("unsupported HTTP method %y given in REST call %y; known "
-                    "methods: %y", method, RestHandler::getPathWithoutQuery(path), Methods), 400;
+                    "methods: %y", method, RestHandler::pathWithoutQuery(path), Methods), 400;
             }
 
             # REST call context hash; the caller's hash may be narrowed to one value type (e.g. hash<string, string>
@@ -2049,7 +2051,7 @@ public namespace RestHandler {
                     rethrow;
                 }
                 throw "INVALID-URI-PATH", sprintf("cannot parse arguments in REST call %y: %s",
-                    RestHandler::getPathWithoutQuery(path), ex.desc), 400;
+                    RestHandler::pathWithoutQuery(path), ex.desc), 400;
             }
 
             *hash<auto> args;
@@ -2057,7 +2059,7 @@ public namespace RestHandler {
                 if (ah.params.typeCode() != NT_HASH)
                     throw "INVALID-URI-PATH", sprintf("cannot parse arguments in REST call %y, URI arguments must be "
                         "key/value pairs with an 'action' key; got type %y instead",
-                        RestHandler::getPathWithoutQuery(path), ah.params.type()), 400;
+                        RestHandler::pathWithoutQuery(path), ah.params.type()), 400;
                 args = ah.params;
             }
 
@@ -2097,7 +2099,7 @@ public namespace RestHandler {
                 if (action) {
                     if (action.typeCode() != NT_STRING) {
                         throw "INVALID-REST-ARGS", sprintf("cannot parse arguments in REST call %y, the 'action' key "
-                            "is not assigned to a string; got %y instead", RestHandler::getPathWithoutQuery(path),
+                            "is not assigned to a string; got %y instead", RestHandler::pathWithoutQuery(path),
                             action.type()), 400;
                     }
                     mn = action;
@@ -2151,7 +2153,7 @@ public namespace RestHandler {
                     if (!c) {
                         *hash<string, bool> subclasses = doGetPossibleSubClasses(rcx, args);
                         throw "REST-CLASS-ERROR", sprintf("unknown root REST class %y in path %y (valid classes: %y)",
-                            cls, RestHandler::getPathWithoutQuery(path),
+                            cls, RestHandler::pathWithoutQuery(path),
                             subclasses ? sort(keys subclasses) : NOTHING), 404;
                     }
                 }
@@ -2242,12 +2244,12 @@ public namespace RestHandler {
                 # return a 400 Bad Request response to encoding, serialization, or validation errors
                 if (isRequestBodyError(ex.err))
                     return AbstractHttpRequestHandler::makeResponse(400, sprintf("%s: %s", ex.err, ex.desc),
-                        errorResponseHeaders(cx));
+                        errorResponseHeaders(cx) ?? {});
                 if (ex.err == "INVALID-METHOD") {
                     string ml = (foldl $1 + "," + $2, ex.arg) ?? "";
                     return AbstractHttpRequestHandler::makeResponse(405, sprintf("HTTP method %y is not supported "
                         "with URI path %y; supported methods: %s", hdr.method,
-                        RestHandler::getPathWithoutQuery(path), ml ?* "<none>"),
+                        RestHandler::pathWithoutQuery(path), ml ?* "<none>"),
                         errorResponseHeaders(cx) + {"Allow": ml});
                 }
                 rethrow;
@@ -2265,7 +2267,7 @@ public namespace RestHandler {
                 if (ah.params.typeCode() != NT_HASH)
                     return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, URI "
                         "arguments must be key/value pairs with an 'action' key; got type %y instead",
-                        RestHandler::getPathWithoutQuery(path), ah.params.type());
+                        RestHandler::pathWithoutQuery(path), ah.params.type());
                 args += ah.params;
             }
 
@@ -2287,7 +2289,7 @@ public namespace RestHandler {
 
             if (!Methods.(hdr.method)) {
                 return AbstractHttpRequestHandler::make400("unsupported HTTP method %y given in REST call %y",
-                    hdr.method, RestHandler::getPathWithoutQuery(path));
+                    hdr.method, RestHandler::pathWithoutQuery(path));
             }
 
             if (hdr.method == "OPTIONS") {
@@ -2300,7 +2302,7 @@ public namespace RestHandler {
             if (args.action) {
                 if (args.action.typeCode() != NT_STRING)
                     return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, the 'action' "
-                        "key is not assigned to a string; got %y instead", RestHandler::getPathWithoutQuery(path),
+                        "key is not assigned to a string; got %y instead", RestHandler::pathWithoutQuery(path),
                         args.action.type());
                 mn = args.action;
                 remove args.action;
@@ -2312,7 +2314,7 @@ public namespace RestHandler {
             } else if (body.action) {
                 if (body.action.typeCode() != NT_STRING)
                     return AbstractHttpRequestHandler::make400("cannot parse arguments in REST call %y, the 'action' "
-                        "key is not assigned to a string; got %y instead", RestHandler::getPathWithoutQuery(path),
+                        "key is not assigned to a string; got %y instead", RestHandler::pathWithoutQuery(path),
                         body.action.type());
                 mn = body.action;
                 cx.orig_method = mn;
@@ -2431,11 +2433,11 @@ public namespace RestHandler {
                         break;
                     case "HTTP-BODY-ENCODING-ERROR":
                         rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(400,
-                            sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx)));
+                            sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
                         break;
                     case "HTTP-BODY-TOO-LARGE":
                         rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(413,
-                            sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx)));
+                            sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
                         break;
                     default:
                         # the location of the exception in the server's code and its call stack are given to the
@@ -2785,7 +2787,7 @@ public namespace RestHandler {
                 }
                 if (isRequestBodyError(ex.err)) {
                     return cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(400,
-                        sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx)));
+                        sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
                 }
                 rethrow;
             }
@@ -2836,8 +2838,11 @@ public namespace RestHandler {
 
         #! Returns the path of a request without its query, for the texts of answers, errors and log messages
         /** A query can have a credential, and the text of an error is sent to the client and logged
+
+            The name does not begin with that of an HTTP method, as the methods of the root class whose names do are
+            given as subclasses in answers
         */
-        private:internal static string getPathWithoutQuery(string path) {
+        private:internal static string pathWithoutQuery(string path) {
             int i = path.find("?");
             return i == -1 ? path : path.substr(0, i);
         }

@@ -9330,7 +9330,7 @@ public class AbstractHttpRequestHandler {
 
                 if (!body_streaming || headers_end_stream) {
                     # Non-streaming path (GET, or body already buffered)
-                    return makeResponse(200, body ?? "no body");
+                    return makeResponse(200, "%s", body ?? "no body");
                 }
 
                 # the server does not limit the total size of a streamed body; enforce the listener's limit
@@ -9377,7 +9377,7 @@ public class AbstractHttpRequestHandler {
                         if (chunk.typeCode() == NT_HASH) {
                             if (chunk.err == "HTTP-BODY-TOO-LARGE") {
                                 # the body exceeds the server's maximum request body size
-                                return makeResponse(413, chunk.desc);
+                                return makeResponse(413, "%s", chunk.desc);
                             }
                             # the body is incomplete: never process the part received
                             throw chunk.err, chunk.desc;

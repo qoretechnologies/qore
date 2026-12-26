@@ -35,16 +35,24 @@
 
 %exec-class ConnectErrorPathTest
 
+#! gets each path with a slash at its start
+class SlashHandler inherits Connect::ConnectHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return Connect::ConnectHandler::handleRequest(listener, s, cx, hdr + {"path": "/" + hdr.path}, body);
+    }
+}
+
 class ConnectErrorPathTest inherits QUnit::Test {
     constructor() : Test("ConnectErrorPathTest", "1.0", \ARGV) {
-        addTestCase("a path without a method", \pathTest());
+        addTestCase("a path without a method", \pathTest(), (new Connect::ConnectHandler(), "service"));
+        addTestCase("a path with a slash at its start", \pathTest(), (new SlashHandler(), "/service"));
         set_return_value(main());
     }
 
-    pathTest() {
+    pathTest(Connect::ConnectHandler handler, string path) {
         HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
         on_exit server.stop();
-        Connect::ConnectHandler handler();
         server.setHandler("connect", "", NOTHING, handler);
         server.setDefaultHandler("connect", handler);
         int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
@@ -60,7 +68,7 @@ class ConnectErrorPathTest inherits QUnit::Test {
                 }
                 assertEq(404, ex.arg.status_code, type + query);
                 string body = (ex.arg.body ?? "").toString();
-                assertRegex("invalid path: .*service.*; expected /.service./.method.", body, type + query);
+                assertRegex("invalid path: .{1,2}" + path + ".{1,2}; expected /.service./.method.", body, type + query);
                 assertEq(-1, body.find("dummy-query-value"), type + query);
             }
         }
