@@ -5493,9 +5493,9 @@ connect to the checked address only; refused (\c NETWORK-ACCESS-DENIED) for othe
     Java:
     - \c checkNetworkAccess(host, port) resolves the host name once with the %Qore resolver and checks every
       address it resolves to with the policy of %Qore sockets (see @ref sandbox_net_rules), with the host name, so
-      that allowed host patterns apply; it raises \c NETWORK-ACCESS-DENIED naming a denied address, and returns the
-      checked addresses, which the Java code must connect to instead of resolving the host name again, so that no
-      DNS rebinding can occur between the check and the connection
+      that allowed host patterns apply; it raises \c NETWORK-ACCESS-DENIED naming the host as given if one is
+      denied, and returns the checked addresses, which the Java code must connect to instead of resolving the host
+      name again, so that no DNS rebinding can occur between the check and the connection
     - \c checkFileAccess(path, mode) checks a path with the policy of %Qore file operations (see
       @ref sandbox_fs_path_resolution) and raises \c FILESYSTEM-ACCESS-DENIED
     - \c capture() captures the policy for work that Java runs on threads of its own (executors, connection pools,

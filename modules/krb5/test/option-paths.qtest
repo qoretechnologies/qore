@@ -1,0 +1,185 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires krb5
+%requires ../../../examples/test/TestInterpreter.qm
+%requires ../../../examples/test/ExecModeHarness.qm
+
+%exec-class Krb5OptionPathsTest
+
+#! An error of a connection's Kerberos option gives its path as it was written to code of a sandbox
+/** The option can have the type of the credential cache or keytab in front of the path, which the error does not name.
+    The environment variables are replaced with the values that the process started with, so the checks are in
+    option-paths/option-paths.q, which is run in each execution mode with an invented value
+*/
+class Krb5OptionPathsTest inherits QUnit::Test {
+    public {
+        #! the value in the paths
+        const InventedValue = "inventedvalue77";
+
+        #! what the errors of governed code say for each case
+        const Expected = {
+            "cache": "the path of the \"negotiate_credential_cache\" option: \"$TEST_DIR/cc\": ",
+            "cache, FILE:": "the path of the \"negotiate_credential_cache\" option: \"$TEST_DIR/cc\": ",
+            "cache, DIR:": "the path of the \"negotiate_credential_cache\" option: \"$TEST_DIR/cc\": ",
+            "cache, DIR::": "the path of the \"negotiate_credential_cache\" option: \"$TEST_DIR/tkt\": ",
+            "cache, DIR::, relative":
+                "the path of the \"negotiate_credential_cache\" option: \"no-such/$TEST_NAME/tkt\": ",
+            "cache, DIR::, //":
+                "the path of the \"negotiate_credential_cache\" option: \"/no-such//$TEST_NAME//tkt\": ",
+            "cache, DIR::, ./":
+                "the path of the \"negotiate_credential_cache\" option: \"/no-such/./$TEST_NAME/tkt\": ",
+            "cache, DIR::, ../":
+                "the path of the \"negotiate_credential_cache\" option: \"/no-such/../no-such/$TEST_NAME/tkt\": ",
+            "key table in memory": "the path of the \"negotiate_keytab\" option: \"$TEST_NAME\": ",
+            # a name after its kind looks like a user and a password
+            "cache in a keyring": "the path of the \"negotiate_credential_cache\" option: \"<masked>\": ",
+            "cache in a keyring, no collection":
+                "the path of the \"negotiate_credential_cache\" option: \"<masked>\": ",
+            "cache, type in the value": "the path of the \"negotiate_credential_cache\" option: \"$TEST_CACHE\": ",
+        };
+    }
+
+    private {
+        #! the number of checked errors that name a cache in a keyring
+        int keyring_errors = 0;
+        #! if this system allows kernel keyrings, as the errors of the host's own connections show
+        *bool has_keyrings;
+    }
+
+    constructor() : QUnit::Test("krb5 option paths", "1.0", \ARGV) {
+        addTestCase("errors in each execution mode", \testExecModes());
+        addTestCase("errors that name a cache in a keyring", \testKeyrings());
+        addTestCase("connections and clients that code was lent", \testLent());
+        set_return_value(main());
+    }
+
+    #! runs a program with the invented values in the given mode and returns its output
+    private string runProgram(string program, string mode) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        return ExecModeHarness::run(sprintf("env TEST_DIR=/no-such/inventedvalue77 "
+            "TEST_CACHE=FILE:/no-such/inventedvalue77/cc TEST_NAME=inventedvalue77 TEST_LETTER=e "
+            "LD_LIBRARY_PATH='%s' "
+            "DYLD_LIBRARY_PATH='%s' '%s' -b --enable-debug --exec-mode=%s '%s/option-paths/%s'",
+            libqore_dir, libqore_dir, qore_bin, mode, get_script_dir(), program), ExecModeHarness::NativeCheck::None);
+    }
+
+    #! code that was lent a connection or a client does not change what an error shows, to itself or to others
+    testLent() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            int count = 0;
+            foreach string line in (runProgram("lent-connections.q", mode).split("\n")) {
+                if (!line.val()) {
+                    continue;
+                }
+                ++count;
+                list<string> l = line.split("|");
+                string label = sprintf("%s: %s: %s", mode, l[0], l[1]);
+                assertNRegex(InventedValue, l[2], label);
+                if (l[1] =~ /the host's error|the error of/) {
+                    assertEq("the same", l[2], label);
+                } else if (l[1] =~ /returned by a class/) {
+                    # a sandbox may not set the callback of an async client that it does not own
+                    if (l[0] == "sandbox" && l[1] =~ /^async/) {
+                        assertRegex("^PERMISSION-DENIED: ", l[2], label);
+                    } else {
+                        assertEq("no error: returned", l[2], label);
+                    }
+                } else if (l[1] == "operation of the host") {
+                    assertEq("no error: given", l[2], label);
+                } else if (l[1] =~ /own connection/) {
+                    assertRegex("the path of the \"negotiate_keytab\" option: \"\\$TEST_DIR/no-such-own\": ", l[2],
+                        label);
+                } else if (l[0] == "sandbox" && l[1] =~ /from data/) {
+                    assertRegex("^DESERIALIZATION-ERROR: ", l[2], label);
+                } else if (l[1] =~ /key table/ || l[1] =~ /from data/ || l[1] =~ /^operation/
+                        || l[1] == "other code") {
+                    assertRegex("the path of the \"negotiate_keytab\" option: \"\\$TEST_DIR/kt\": ", l[2], label);
+                } else if (l[0] == "sandbox" && l[1] =~ /changed$/) {
+                    # the locations in the public options are read too: the path is the one that the code gave
+                    assertRegex("^FILESYSTEM-ACCESS-DENIED: .*'/other'", l[2], label);
+                } else if (l[0] == "sandbox") {
+                    assertRegex("the path of the \"ssl_ca_file\" option: \"\\$TEST_DIR/ca.pem\": ", l[2], label);
+                } else {
+                    # the client reads the file when it connects, and its error does not name it
+                    assertNRegex("^no error", l[2], label);
+                }
+            }
+            # two kinds of code: sync and async with 2 options in 3 forms, a returned client (2 lines), a client of
+            # other code and 2 connections that the code creates; two operations and other code; 4 more lines for
+            # operations of the restricted Program and 2 for a connection of other code
+            assertEq(2 * (2 * (2 * 3 + 2 + 1 + 2) + 3) + 4 + 2, count, mode + ": result count");
+        }
+    }
+
+    #! Shows whether the errors of caches in keyrings were checked by testExecModes()
+    testKeyrings() {
+        if (exists has_keyrings && !has_keyrings) {
+            testSkip("this system does not allow kernel keyrings");
+        }
+        # two cases, each in eight ways with two policies
+        assertEq(2 * 8 * 2 * ExecModeHarness::ExecModes.size(), keyring_errors);
+    }
+
+    testExecModes() {
+        *string first;
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = runProgram("option-paths.q", mode);
+            int count = 0;
+            # the host's cache has the name that the option gives it, so its error does not depend on the caller
+            has_keyrings = (out =~ /^host\|-\|cache in a keyring\|/m)
+                && (out !~ /^host\|-\|cache in a keyring\|.*resolving credential cache: /m);
+            foreach string line in (out.split("\n")) {
+                if (!line.val()) {
+                    continue;
+                }
+                list<string> l = line.split("|");
+                ++count;
+                string label = sprintf("%s: %s, files %s: %s", mode, l[0], l[1], l[2]);
+                if (l[0] == "host") {
+                    # the host gets the error of the library; the connection's status gives the path as it was written
+                    # to every caller
+                    assertNRegex("the path of the", l[4].split(" STATUS: ")[0], label);
+                    assertNRegex(InventedValue, l[4].split(" STATUS: ")[1] ?? "", label + ": status");
+                    continue;
+                }
+                assertEq("hidden", l[3], label);
+                string name = l[2];
+                name =~ s/, (ping that throws|poll|((async )?client( for another URL)?)|platform client)$//;
+                if (name == "short name in memory") {
+                    # the error does not name the cache
+                    assertNRegex("the path of the", l[4], label);
+                }
+                if (name =~ /^cache in a keyring/) {
+                    if (l[4] =~ /resolving credential cache: /) {
+                        # the kernel has no keyrings, or their system calls are refused: the error does not name the
+                        # cache
+                        continue;
+                    }
+                    ++keyring_errors;
+                }
+                # with files allowed, the module refuses the key table for the path of the replay cache, which no option
+                # names
+                if ((*string text = Expected{name}) && (name != "key table in memory" || l[1] == "refused")) {
+                    assertGt(-1, l[4].find(text), label + ": " + l[4]);
+                }
+            }
+            # 15 cases, each once by the host and in eight ways by governed code with two policies
+            assertEq(15 * 17, count, mode + ": result count");
+            if (!exists first) {
+                first = out;
+            } else {
+                assertEq(first, out, mode + ": as in the first mode");
+            }
+        }
+    }
+}

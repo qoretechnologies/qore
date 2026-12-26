@@ -262,6 +262,9 @@ resp = rc.restGet("/api/data");
     - the operation of an asynchronous request or of the start of an event stream that is started a second time raises
       \c RESTCLIENT-STATE-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/9992">issue 9992</a>)
+    - an error of a file that an option of the connection names, raised by the poll operation of a ping or by a request
+      of a client that the connection created for this code, gives the path as the option gives it to code that may not
+      receive the values of the host
 
     @subsection restclientio_v1_18 Version 1.18
     - a copy of a client made with @ref RestClientIo::RestClientIo::copyWithUrl() "copyWithUrl()" or
@@ -4776,9 +4779,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             load_module("Krb5Util");
             hash<auto> target = getNegotiateTargetInfo();
-            return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
-                (target.service, www_authenticate_header, gss_context, cache, keytab,
-                    target.opts, req_logger));
+            try {
+                return call_function_args("Krb5Util::buildHttpNegotiateClientAuthorization",
+                    (target.service, www_authenticate_header, gss_context, cache, keytab,
+                        target.opts, req_logger));
+            } catch (hash<ExceptionInfo> ex) {
+                throwPathError(ex);
+                rethrow;
+            }
         }
 
         #! Finds a Negotiate challenge in response headers
@@ -11054,7 +11062,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
     OAuth2 token refresh is attempted once before the first request (if the token is
     in the expiry window) and once after a 401 response (if not already retried).
 */
-public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<auto> {
+public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<auto>,
+    ConnectionProvider::GivenPathsUser {
     public {
         #! Waiting for the OAuth2 token endpoint connection to become ready
         const string SPS_OAUTH2_CONNECTING = "oauth2-connecting";
@@ -11335,6 +11344,16 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     }
 
     *hash<SocketPollInfo> continuePoll() {
+        try {
+            return continuePollIntern();
+        } catch (hash<ExceptionInfo> ex) {
+            throwGivenPathError(ex);
+            rethrow;
+        }
+    }
+
+    #! Continues the operation (see @ref continuePoll())
+    private:internal *hash<SocketPollInfo> continuePollIntern() {
         # secret URL path segments are masked in every exception of the ping (see RestClientIo::setUrlPathMask())
         on_error {
             *hash<auto> mex = rcio

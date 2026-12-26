@@ -251,6 +251,7 @@ gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getLent
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getPollImpl  # the connection's own domains (getModuleClientDomains())
 getter handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::getPostProcessing
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::isLentTargetConfined  # the connection's own domains (getLentDomains())
+gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::mayGivePathErrorsTo  # what the errors of a client show
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::ping
 entry handed-out-live:f+code qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::setPostProcessing
 entry never-handed-out+code qlib/ConnectionProvider/ConnectionProvider.qm module::init scheme-lookup-callback
@@ -832,6 +833,7 @@ getter frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::getTran
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerSynthesizerFactory
 entry frozen-on-publish qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
+gate - qlib/RestClient.qm AbstractRestConnection::givePathErrorsOf  # what the errors of a client show
 gate - qlib/RestClient.qm RestClient::checkNewCopy  # accepts only a new copy from a class of a sandboxed Program
 entry never-handed-out+code qlib/RestClientDataProvider/RestClientDataProvider.qm module::init generic-api-call-builder
 gate - qlib/HttpClientIo/AbstractOwnedObjects.qc AbstractOwnedObjects::copy  # the code that makes the copy is its owner (qore#9899)

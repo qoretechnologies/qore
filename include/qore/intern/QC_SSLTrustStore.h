@@ -85,6 +85,11 @@ public:
     */
     DLLLOCAL static QoreSSLTrustStore* get(X509* const* certs, size_t count, ExceptionSink* xsink);
 
+    //! Returns a trust store without certificates, with which no certificate is verified
+    /** @return the trust store, whose reference the caller owns, or nullptr if an exception has been raised
+    */
+    DLLLOCAL static QoreSSLTrustStore* getEmpty(ExceptionSink* xsink);
+
     //! Returns a trust store for the CA certificates of CA locations, read with the filesystem policy of the caller
     /** Under a sandbox policy, CA locations are read when they are set, into a trust store, so that no file is read by
         its name when a connection is verified (qore#7518); the CA path gives the certificates of its files with
@@ -101,6 +106,9 @@ protected:
     DLLLOCAL virtual ~QoreSSLTrustStore();
 
 private:
+    //! Returns a trust store for a set of certificates, which can be empty; see get()
+    DLLLOCAL static QoreSSLTrustStore* getIntern(X509* const* certs, size_t count, ExceptionSink* xsink);
+
     //! The shared store; one reference per cache entry, freed with the last user
     X509_STORE* store;
     //! The identity of the certificate set

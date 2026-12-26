@@ -2584,8 +2584,9 @@ static code SandboxManager::bindCall(code call) [flags=RET_VALUE_ONLY] {
     default encoding, as a host name in a URL that @ref Qore::HTTPClient "HTTPClient" connects to is
     @param port the TCP port of the destination
 
-    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination, \a host contains a
-    NUL character, or \a port is not a valid port
+    @throw NETWORK-ACCESS-DENIED the policy denies a connection to an address of the destination (the message names
+    \a host as given, not the address that it resolves to), \a host contains a NUL character, or \a port is not a valid
+    port
     @throw ENCODING-CONVERSION-ERROR \a host cannot be converted to the default encoding
     @throw QOREADDRINFO-GETINFO-ERROR \a host cannot be resolved
 

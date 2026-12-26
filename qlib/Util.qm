@@ -121,6 +121,9 @@ module Util {
       in a URL cannot have
     - added @ref Util::format_safe_url_host() "format_safe_url_host()", which gives such a host as \c "<masked>" for
       URLs that are only displayed
+    - an error of a file that get_file_from_url() cannot read gives the path as the URL gives it to code that may not
+      receive the values of the host
+    - added get_expanded_path_error()
 
     @section util_3_11 Util 3.11
     - input with <tt>%EVAL=</tt> that is parsed in a governed call is also checked against the restrictions of the
@@ -4387,10 +4390,25 @@ public data sub get_file_from_url(string url, *hash<UrlRetrievalOptions> options
             bool env_allowed = SandboxManager::callerMayReadExternalInfo();
             map path = replace(path, "\$" + $1, env_allowed ? (ENV.$1 ?? "") : ""), (path =~ x/\$(\w+)/g);
 
-            if (exists options.default_path && !absolute_path(path)) {
+            bool use_default = exists options.default_path && !absolute_path(path);
+            if (use_default) {
                 path = options.default_path + DirSep + path;
             }
-            return get_local_file(path, options);
+            try {
+                return get_local_file(path, options);
+            } catch (hash<ExceptionInfo> ex) {
+                # the error gives the path as the URL gives it to code that may not have the values of the host
+                string given = (url_info.host ?? "")
+                    + (url_info.host && url_info.path && !absolute_path(url_info.path) ? DirSep : "")
+                    + (url_info.path ?? "");
+                if (use_default) {
+                    given = options.default_path + DirSep + given;
+                }
+                if (*hash<auto> e = get_expanded_path_error(given, path, ex)) {
+                    throw e.err, e.desc, e.arg;
+                }
+                rethrow;
+            }
         }
 
         case /^http(s)?$/: {
@@ -4539,6 +4557,59 @@ string sub substitute_env_vars_intern(string str, hash<auto> env) {
     }
 
     return str;
+}
+
+#! Returns the error to give instead of one that can show a path with values that the calling code may not have
+/** Library code that replaces environment variables in a path of its caller (see substitute_env_vars()), or that takes
+    the path from an object of the host, calls this function with an error that was raised when the path was used.  Code
+    that may receive the values of the host (see @ref Qore::SandboxManager::callerMayReceiveHostSecrets()
+    "SandboxManager::callerMayReceiveHostSecrets()") gets the error as it is.  For other code, such as code that a
+    sandbox governs, the error to give keeps the error code and an integer argument (such as the error number of a
+    file error); its description is made from \a given and the reason, and any other argument and the chained
+    exceptions are left out: nothing of the description of \a ex is given.
+
+    @param given the path as the caller wrote it
+    @param path the path that was used
+    @param ex the error
+    @param always return the error with the path as it was written for any calling code, for example for a status that
+    other code can read later
+
+    @return the error to give (keys \c err, \c desc and \c arg), or @ref nothing if the error can be given as it is
+
+    @par Example:
+    @code{.py}
+string used = substitute_env_vars(path);
+try {
+    return File::readTextFile(used);
+} catch (hash<ExceptionInfo> ex) {
+    if (*hash<auto> e = get_expanded_path_error(path, used, ex)) {
+        throw e.err, e.desc, e.arg;
+    }
+    rethrow;
+}
+    @endcode
+
+    @since %Util 3.12
+*/
+public *hash<auto> sub get_expanded_path_error(string given, string path, hash<ExceptionInfo> ex,
+        bool always = False) {
+    if (given == path || (!always && SandboxManager::callerMayReceiveHostSecrets())) {
+        return;
+    }
+    string reason;
+    if (ex.err =~ /-ACCESS-DENIED$/ || ex.err == "PERMISSION-DENIED" || ex.err =~ /^SANDBOX-/
+        || ex.err == "ILLEGAL-FILESYSTEM-ACCESS") {
+        reason = "access is not permitted by the security policy";
+    } else if (ex.arg.typeCode() == NT_INT && ex.arg > 0) {
+        reason = strerror(ex.arg);
+    } else {
+        reason = "the file or directory cannot be used";
+    }
+    return {
+        "err": ex.err,
+        "desc": sprintf("%y: %s", get_masked_url(given), reason),
+        "arg": ex.arg.typeCode() == NT_INT ? ex.arg : NOTHING,
+    };
 }
 
 #! Refuses a local file-system path or file location that the calling code gives if that code is restricted from the file system
