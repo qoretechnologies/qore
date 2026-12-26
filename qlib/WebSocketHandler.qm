@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.16";
+    version = "2.17";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,12 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_17 Version 2.17
+    - an HTTP/2 or HTTP/3 connection ends when the thread that processes its messages is cancelled, for example with
+      @ref Qore::cancel_thread() "cancel_thread()" while
+      @ref WebSocketHandler::WebSocketConnection::gotMessage() "WebSocketConnection::gotMessage()" runs; its client got
+      no further message and no close before
 
     @section websockethandler_v2_16 Version 2.16
     - a connection over HTTP/2 or HTTP/3 that is dropped with
@@ -2021,6 +2027,15 @@ conn.stop(4001, "login expired");
         }
     }
 
+    #! Lets a later call of @ref signalTransportClose() start the close that an exception stopped
+    private:internal clearTransportCloseSignal() {
+        # a cancelled thread gets no lock without the deferral
+        defer_thread_cancel(sub () {
+            AutoLock al(io_mutex);
+            transport_close_signaled = False;
+        });
+    }
+
     #! Signals the wired async transport (H1 poll op or H2/H3 stream processor) to begin closing
     /** Idempotent and safe to call from any thread.  Called by @ref stop() and @ref forceStop() and replayed by
         the handler's @ref WebSocketHandler::startImpl() after the transport is wired: a stop that arrives during
@@ -2075,6 +2090,8 @@ conn.stop(4001, "login expired");
                         async_ws_poll_op.sendClose(code, reason);
                     } catch () {}
                 } else {
+                    # a thread that is cancelled while it waits for the lock has closed nothing: a later call does
+                    on_error clearTransportCloseSignal();
                     AutoLock al(send_lock);
                     if (!direct_send_enabled) {
                         # frames buffered before direct sends are enabled must be written before the close frame;
@@ -2125,6 +2142,8 @@ conn.stop(4001, "login expired");
                     stream_processor.forceClose();
                 } catch () {}
             } else if (queue_close) {
+                # as for HTTP/1.1
+                on_error clearTransportCloseSignal();
                 AutoLock al(send_lock);
                 if (!direct_send_enabled) {
                     # as on HTTP/1.1, startImpl() replays this call after enableDirectSend() has written the
@@ -2633,23 +2652,31 @@ class WebSocketStreamProcessor {
     setDoneCallback(code<nothing()> cb) {
         # the code is called in another thread: an async I/O worker that closes the stream (qore#7056)
         check_thread_callable(cb, "WebSocketStreamProcessor::setDoneCallback()");
-        {
+        # also in a thread that has been cancelled, which gets no lock: nothing else ends the connection
+        if (defer_thread_cancel(bool sub () {
             AutoLock al(close_lock);
             if (!closed) {
                 done_callback = cb;
-                return;
             }
+            return closed;
+        })) {
+            cb();
         }
-        cb();
     }
 
     #! Atomic check-and-set: marks the stream closed and decrements @ref done exactly once
     /** Uses @ref close_lock (never held during I/O) so shutdown is not blocked by
         a worker thread stuck in @ref notifyIo() (which holds @ref process_mutex).  Calls the done callback, if set
         (see @ref setDoneCallback()).
+        The end is complete also in a cancelled thread, which gets no lock otherwise: the cancellation is deferred.
         @return @ref True if this call performed the close; @ref False if already closed
     */
     private bool markClosedOnce() {
+        return defer_thread_cancel(bool sub () { return markClosedOnceIntern(); });
+    }
+
+    #! Marks the stream closed, called with the cancellation of the thread deferred; see @ref markClosedOnce()
+    private:internal bool markClosedOnceIntern() {
         *int close_timer;
         *code<nothing()> cb;
         *code<nothing()> dereg;
@@ -2883,19 +2910,11 @@ class WebSocketStreamProcessor {
             processing = True;
             notify_pending = False;
         }
+        # True while frames can wait that this thread has not read
+        bool unread = True;
         # exception safety: the gate must be released on ANY exit path, or the stream
-        # would silently stop processing frames
-        on_error {
-            list<int> left;
-            {
-                AutoLock al(notify_lock);
-                processing = False;
-                # the work handed over to this thread that it will not do: the cleanup does not wait for it
-                left = pending_cleanup_work;
-                pending_cleanup_work = ();
-            }
-            map AsyncIoController::releaseModuleCleanupWork($1), left;
-        }
+        # would silently stop processing frames; a cancelled thread gets no lock without the deferral
+        on_error defer_thread_cancel(sub () { endFrameLoop(unread); });
 
         while (True) {
             # the handles of the work of the module cleanup that this pass reads the stream for, released after it
@@ -2915,6 +2934,7 @@ class WebSocketStreamProcessor {
             } else {
                 processFrames();
             }
+            unread = False;
 
             AutoLock al(notify_lock);
             if (!notify_pending) {
@@ -2922,7 +2942,37 @@ class WebSocketStreamProcessor {
                 return;
             }
             notify_pending = False;
+            unread = True;
         }
+    }
+
+    #! Releases the claim on the processing of the stream's frames after an exception, for example in a cancelled thread
+    /** Called with the cancellation of the thread deferred.  No other notification needs to come for frames that wait:
+        the stream is then ended, before the claim is released, so that no other thread processes a frame that follows
+        one that was not processed.
+
+        @param unread True if frames can wait that the thread has not read
+    */
+    private:internal endFrameLoop(bool unread) {
+        list<int> left;
+        on_exit map AsyncIoController::releaseModuleCleanupWork($1), left;
+        {
+            AutoLock al(notify_lock);
+            if (!unread && !notify_pending) {
+                processing = False;
+                # the work handed over to this thread that it will not do: the cleanup does not wait for it
+                left = pending_cleanup_work;
+                pending_cleanup_work = ();
+                return;
+            }
+        }
+        on_exit {
+            AutoLock al(notify_lock);
+            processing = False;
+            left = pending_cleanup_work;
+            pending_cleanup_work = ();
+        }
+        markClosedOnce();
     }
 
     #! Drains and dispatches all WebSocket frames currently available on the stream
@@ -2931,7 +2981,7 @@ class WebSocketStreamProcessor {
 
         Frame-dispatch errors are handled internally (logged, then the stream is marked
         closed); anything that does escape is caught by @ref notifyIo()'s \c on_error,
-        which releases the admission gate.
+        which releases the admission gate, and ends the stream if frames wait (see @ref endFrameLoop()).
     */
     private:internal processFrames() {
         AutoLock al(process_mutex);
@@ -3164,8 +3214,9 @@ class WebSocketStreamProcessor {
             if (ex.err == "OBJECT-ALREADY-DELETED") {
                 return;
             }
+            # also if the error cannot be logged, as in a cancelled thread; process_mutex is held here
+            on_exit markClosedOnce();
             handler.logError("H2/H3 WebSocket stream error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
-            markClosedOnce();
         }
     }
 

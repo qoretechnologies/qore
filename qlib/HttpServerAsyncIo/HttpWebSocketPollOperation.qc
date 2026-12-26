@@ -323,6 +323,14 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         Mutex dm_pin = dispatch_mutex;
         # the code runs on a thread of the handler pool or a new thread (qore#7056)
         check_thread_callable(cb, "HttpWebSocketPollOperation::setDoneCallback()");
+        # also in a thread that has been cancelled, which gets no lock: nothing else ends the connection
+        defer_thread_cancel(sub () { setDoneCallbackIntern(remove cb); });
+    }
+
+    #! Called by @ref setDoneCallback() with the cancellation of the thread deferred
+    private:internal setDoneCallbackIntern(code<nothing()> cb) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex dm_pin = dispatch_mutex;
         bool do_call = False;
         {
             AutoLock al(dispatch_mutex);
@@ -400,6 +408,12 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         setting @ref completed stops further frame dispatch and makes a later
         @ref setDone() release the counter if this races the setup window. */
     public forceClose() {
+        # a cancelled thread gets no lock without the deferral
+        defer_thread_cancel(sub () { forceCloseIntern(); });
+    }
+
+    #! Called by @ref forceClose() with the cancellation of the thread deferred
+    private:internal forceCloseIntern() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex dm_pin = dispatch_mutex;
         bool do_signal = False;
@@ -580,20 +594,36 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         }
     }
 
-    #! Releases this thread's claim on frame processing
-    /** @return the result of an @ref onComplete() call that arrived while the claim was held; the caller must
-        then call @ref finishCompletion() with it
+    #! Hands this drainer's work over to a new one, as an exception ended it
+    /** For example when the thread was cancelled while it processed a frame: it gets no lock any more, so it can
+        neither process the other frames nor release the claim.  The new drainer runs on another thread; it keeps the
+        claim, a result handed over by @ref onComplete(), and the work of the module cleanup.  Called with the
+        cancellation of the thread deferred: no user code runs here.
+
+        @param progress True if this drainer took a frame; otherwise the new one could fail in the same way without
+        end, and the work is ended as when no drainer can run (see @ref abortDrain())
     */
-    private *hash<SocketPollResultInfo> releaseDispatchClaim(reference<list<int>> handed) {
+    private:internal handOverDrain(bool progress) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex dm_pin = dispatch_mutex;
-        AutoLock al(dispatch_mutex);
-        dispatching = False;
-        # the handles of the work of the module cleanup that was handed over to the claim (qore#7239), taken with it:
-        # the caller releases them once it has done what it does next
-        handed = pending_cleanup_work;
-        pending_cleanup_work = ();
-        return remove pending_completion;
+        *HttpAsyncSocketIoController c;
+        *HttpAsyncTarget t;
+        auto log_handler;
+        if (progress) {
+            AutoLock al(dispatch_mutex);
+            c = completion_controller;
+            t = completion_target;
+            log_handler = handler;
+        }
+        if (c && t) {
+            try {
+                submitDrainer(c, t, log_handler);
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                # the controller was deleted meanwhile, or the handler pool is stopping
+            }
+        }
+        abortDrain();
     }
 
     #! Drains queued frames on a handler-pool thread
@@ -601,7 +631,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         the @ref dispatching claim already taken.  Frames are taken one at a time under @ref dispatch_mutex and
         processed with the mutex released, so callback dispatcher workers never wait for user code.  The claim is
         released in the same critical section that finds the receive queue empty; if @ref onComplete() arrived in
-        the meantime, this thread finishes the operation.
+        the meantime, this thread finishes the operation.  If the thread is cancelled, for example in the code that
+        processes a frame, a new drainer processes the frames that follow (see @ref handOverDrain()).
 
         A drainer whose task cannot run it normally runs with \c Priv::aborting_task set (qore#7011): its controller
         was deleted, the pool canceled its task, or the target's dispatch context could not be saved.  The received
@@ -631,12 +662,13 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         # the handles of the work of the module cleanup handed over to this drainer, taken when it releases its claim
         list<int> handed;
         on_exit map AsyncIoController::releaseModuleCleanupWork($1), handed;
+        # True once this drainer took a frame
+        bool progress = False;
         on_exit if (!released) {
-            # an unexpected exception left the loop with the claim held
-            result = releaseDispatchClaim(\handed);
-            if (exists result) {
-                finishCompletion(result);
-            }
+            # an exception left the loop with the claim held, for example as the thread was cancelled; as below, the
+            # drainer gives the connection up first
+            releaseConnection(\conn, log_handler);
+            defer_thread_cancel(sub () { handOverDrain(progress); });
         }
         while (True) {
             *hash<auto> frame;
@@ -650,6 +682,7 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                 log_handler = handler;
                 if (!deleted && exists conn && hasReceivedFrames()) {
                     frame = getReceivedFrame();
+                    progress = True;
                     counted_handle = pending_cleanup_work[0] ?? 0;
                 }
                 if (!frame) {
@@ -695,6 +728,8 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         # Wake the controller to send any queued data (echo responses,
         # close echoes) that processServerFrame() pushed to send_queue.
         if (!deleted && exists conn) {
+            # the data waits for the next frame otherwise, if the thread has been cancelled since the claim was released
+            on_error defer_thread_cancel(sub () { conn.notifyIo(); });
             conn.notifyIo();
         }
         releaseConnection(\conn, log_handler);
@@ -714,6 +749,12 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         The connection is failed once (see @ref connection_failed).
     */
     private abortDrain() {
+        # a cancelled thread gets no lock without the deferral; no user code but the log runs here
+        defer_thread_cancel(sub () { abortDrainIntern(); });
+    }
+
+    #! Called by @ref abortDrain() with the cancellation of the thread deferred
+    private:internal abortDrainIntern() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex dm_pin = dispatch_mutex;
         *hash<SocketPollResultInfo> result;
@@ -930,10 +971,13 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
         context that is gone, see @ref onComplete())
     */
     private finishCompletion(hash<SocketPollResultInfo> result, bool drop_frames = False) {
+        # the end of the operation, also in a thread that is cancelled, for example by the code that processes a frame
+        # below: it gets no lock without the deferral, and nothing else ends the operation
+        on_exit defer_thread_cancel(sub () { endOperation(result); });
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex dm_pin = dispatch_mutex;
-        bool do_dec = False;
         {
+            # released before the end above
             AutoLock al(dispatch_mutex);
             if (drop_frames) {
                 dropReceivedFramesLocked();
@@ -950,6 +994,18 @@ public class HttpWebSocketPollOperation inherits HttpWebSocketPollOperationBase,
                     } catch () {}
                 }
             }
+        }
+    }
+
+    #! Ends the operation once its frames are processed or dropped; see @ref finishCompletion()
+    /** Called with the cancellation of the thread deferred
+    */
+    private:internal endOperation(hash<SocketPollResultInfo> result) {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex dm_pin = dispatch_mutex;
+        bool do_dec = False;
+        {
+            AutoLock al(dispatch_mutex);
             # Clear references to prevent further dispatch
             wsc = NOTHING;
             handler = NOTHING;

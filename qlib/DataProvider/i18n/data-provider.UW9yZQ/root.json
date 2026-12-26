@@ -1896,8 +1896,8 @@
           "message": "Returns a substring"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.desc": {
-          "source": "Returns a substring from a string",
-          "message": "Returns a substring from a string"
+          "source": "Returns a substring, or no value if any supplied argument has no value",
+          "message": "Returns a substring, or no value if any supplied argument has no value"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.arg.0.display_name": {
           "source": "String value",

@@ -2069,6 +2069,12 @@
     stood for all errors in %Qore 2.2.1, and an integer with a bit that is no flag is refused; @ref True "True" and
     \c -1 stand for all errors (issue #10153).
 
+    @par A Content-Encoding Header of a RestClient Request Is Kept
+    @ref restclientintro "RestClient" sends a request with a \c Content-Encoding header, given with the request or in the
+    client's default headers, as given: code that sets this header but passes a body that is not compressed must
+    compress the body or leave out the header
+    (<a href="https://github.com/qoretechnologies/qore/issues/10182">issue 10182</a>).
+
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
     @parblock
     The \c ssl_verify_cert option of @ref Qore::HTTPClient "HTTPClient" and of the clients that give it to one

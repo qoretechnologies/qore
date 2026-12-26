@@ -1,0 +1,257 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class RefusedContainerCyclesTest
+
+#! An object that the data holds as it is; its destructor shows that the list or hash that holds it was released
+class HeldValue {
+    public {
+        static int destroyed = 0;
+    }
+
+    destructor() {
+        ++destroyed;
+    }
+}
+
+#! Its destructor raises an exception
+class RaisingValue {
+    public {
+        static int destroyed = 0;
+    }
+
+    destructor() {
+        ++destroyed;
+        throw "RAISING-VALUE-ERROR", "raised by the destructor";
+    }
+}
+
+#! The deserialization makes the object, as the data do not have the member
+hashdecl DefaultObjectRecord {
+    auto other;
+    HeldValue value = new HeldValue();
+}
+
+#! The same with an object whose destructor raises an exception
+hashdecl RaisingObjectRecord {
+    auto other;
+    RaisingValue value = new RaisingValue();
+}
+
+#! Keeps the list that it is given
+class ListKeeper inherits Serializable {
+    public {
+        static *list<auto> kept;
+        static int calls = 0;
+        auto value;
+    }
+
+    private:internal deserializeMembers(hash<auto> members) {
+        ++calls;
+        kept = members.value;
+    }
+}
+
+#! An object without methods that holds a list
+class ListHolder inherits Serializable {
+    public {
+        auto value;
+    }
+}
+
+#! Data that are refused leave no list or hash behind that holds itself
+class RefusedContainerCyclesTest inherits QUnit::Test {
+    private {
+        #! A value that no data can have
+        const Missing = {"_index": "missing"};
+        const MissingError = "'_index' value 'missing' is invalid; no such index exists";
+    }
+
+    constructor() : Test("RefusedContainerCycles", "1.0") {
+        addTestCase("lists and hashes that hold themselves", \cycleTest());
+        addTestCase("a long cycle", \longTest());
+        addTestCase("objects that only the refused data hold", \destructorTest());
+        addTestCase("objects in the index", \objectTest());
+        addTestCase("a list that a method kept", \keptTest());
+        set_return_value(main());
+    }
+
+    #! Returns a list or a hash with the values in the form of serialized data
+    private hash<auto> container(string kind, list<auto> values) {
+        return kind == "list"
+            ? {"_list": "auto", "_elements": values}
+            : {"_hash": "^auto", "_members": map {"k" + $#: $1}, values};
+    }
+
+    #! Returns the same as an entry of the index
+    private hash<auto> entry(string kind, list<auto> values) {
+        hash<auto> c = container(kind, values);
+        return kind == "list" ? <ListSerializationInfo>{"_list": c._list, "_elements": c._elements}
+            : <HashSerializationInfo>{"_hash": c._hash, "_members": c._members};
+    }
+
+    private hash<SerializationInfo> data(hash<auto> index, auto value) {
+        hash<SerializationInfo> info = Serializable::serializeToData(1);
+        info._index = index;
+        info._data = value;
+        return info;
+    }
+
+    #! Deserializes data that are refused; returns the exception
+    private hash<ExceptionInfo> refused(hash<SerializationInfo> info) {
+        try {
+            Serializable::deserialize(info);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NOT-REFUSED", "the data were accepted";
+    }
+
+    private checkRefused(hash<SerializationInfo> info, string what) {
+        hash<ExceptionInfo> ex = refused(info);
+        assertEq(("DESERIALIZATION-ERROR", MissingError, False), (ex.err, ex.desc, exists ex.next), what);
+    }
+
+    private cycleTest() {
+        hash<auto> self_ref = {"_index": "self"};
+        foreach string kind in ("list", "hash") {
+            string other = kind == "list" ? "hash" : "list";
+            foreach string place in ("value", "container before", "container after", "same container") {
+                # each form returns the entries of the index, given the object
+                hash<string, code> forms = {
+                    "itself": hash<auto> sub (HeldValue v) {
+                        return {"self": entry(kind, (v, self_ref))};
+                    },
+                    "itself twice": hash<auto> sub (HeldValue v) {
+                        return {"self": entry(kind, (self_ref, v, self_ref))};
+                    },
+                    "through a container in its place": hash<auto> sub (HeldValue v) {
+                        return {"self": entry(kind, (container(other, (self_ref, v)),))};
+                    },
+                    "through another entry": hash<auto> sub (HeldValue v) {
+                        return {
+                            "other": entry(other, (self_ref, v)),
+                            "self": entry(kind, ({"_index": "other"},)),
+                        };
+                    },
+                    "with a weak reference": hash<auto> sub (HeldValue v) {
+                        return {"self": entry(kind, (self_ref, v, {"_weak": "self"}))};
+                    },
+                };
+                foreach hash<auto> form in (forms.pairIterator()) {
+                    HeldValue::destroyed = 0;
+                    hash<auto> index = form.value(new HeldValue());
+                    switch (place) {
+                        case "container before":
+                            index = {"bad": entry("list", (Missing,))} + index;
+                            break;
+                        case "container after":
+                            index.bad = entry("list", (Missing,));
+                            break;
+                        case "same container":
+                            if (kind == "list") {
+                                index.self._elements += (Missing,);
+                            } else {
+                                index.self._members.last = Missing;
+                            }
+                            break;
+                    }
+                    string what = sprintf("%s that holds itself: %s; refused: %s", kind, form.key, place);
+                    hash<SerializationInfo> info = data(index, place == "value" ? Missing : self_ref);
+                    remove index;
+                    checkRefused(info, what);
+                    assertEq(0, HeldValue::destroyed, what + ": the data hold the object");
+                    remove info;
+                    assertEq(1, HeldValue::destroyed, what + ": the object is released with the data");
+                }
+            }
+        }
+    }
+
+    private longTest() {
+        foreach string kind in ("list", "hash") {
+            HeldValue::destroyed = 0;
+            int n = 100000;
+            hash<auto> index = map {"e" + $1: entry(kind, ({"_index": "e" + ($1 + 1) % n},))}, xrange(0, n);
+            index.e7 = entry(kind, ({"_index": "e8"}, new HeldValue()));
+            hash<SerializationInfo> info = data(index, Missing);
+            remove index;
+            checkRefused(info, kind);
+            remove info;
+            assertEq(1, HeldValue::destroyed, kind);
+        }
+    }
+
+    #! Destructors that run when refused data are released: a hash that holds itself is as one that does not
+    private destructorTest() {
+        foreach bool cycle in (False, True) {
+            string what = cycle ? "a hash that holds itself" : "a hash that does not hold itself";
+            hash<auto> members = {"other": cycle ? {"_index": "self"} : 1};
+            hash<auto> index = {
+                "self": <HashSerializationInfo>{"_hash": "DefaultObjectRecord", "_members": members},
+            };
+            HeldValue::destroyed = 0;
+            checkRefused(data(index, Missing), what);
+            assertEq(1, HeldValue::destroyed, what);
+
+            index.self._hash = "RaisingObjectRecord";
+            RaisingValue::destroyed = 0;
+            hash<ExceptionInfo> ex = refused(data(index, Missing));
+            assertEq(("DESERIALIZATION-ERROR", MissingError), (ex.err, ex.desc), what + ": the first exception");
+            assertEq("RAISING-VALUE-ERROR", ex.next.err, what + ": the exception of the destructor");
+            assertEq(1, RaisingValue::destroyed, what);
+        }
+    }
+
+    #! An object of the index that is in a cycle with a list
+    private objectTest() {
+        ListHolder obj();
+        obj.value = 1;
+        hash<SerializationInfo> info = Serializable::serializeToData(obj);
+        hash<auto> ref = info._data;
+        hash<auto> object_entry = info._index{ref._index};
+        string cls = object_entry._class_data.firstKey();
+        object_entry._class_data{cls}.value = {"_index": "self"};
+        foreach string kind in ("list", "hash") {
+            foreach bool before in (True, False) {
+                HeldValue::destroyed = 0;
+                hash<auto> index = {
+                    "self": entry(kind, (ref, new HeldValue())),
+                    ref._index: object_entry,
+                };
+                if (before) {
+                    index.bad = entry("list", (Missing,));
+                }
+                hash<SerializationInfo> bad = data(index, Missing);
+                remove index;
+                string what = sprintf("%s, refused %s the object is filled", kind, before ? "before" : "after");
+                checkRefused(bad, what);
+                remove bad;
+                assertEq(1, HeldValue::destroyed, what);
+            }
+        }
+    }
+
+    #! A list that a method got before the refusal keeps its elements
+    private keptTest() {
+        ListKeeper obj();
+        obj.value = 1;
+        hash<SerializationInfo> info = Serializable::serializeToData(obj);
+        hash<auto> ref = info._data;
+        hash<auto> object_entry = info._index{ref._index};
+        string cls = object_entry._class_data.firstKey();
+        object_entry._class_data{cls}.value = {"_index": "list"};
+        hash<auto> index = {
+            "inner": entry("hash", (1, "text")),
+            "list": entry("list", (1, "text", {"_index": "inner"})),
+            ref._index: object_entry,
+        };
+        ListKeeper::calls = 0;
+        checkRefused(data(index, Missing), "refused after the method was called");
+        assertEq(1, ListKeeper::calls, "calls");
+        assertEq((1, "text", {"k0": 1, "k1": "text"}), ListKeeper::kept, "the list that the method kept");
+        remove ListKeeper::kept;
+    }
+}

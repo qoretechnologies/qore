@@ -6994,6 +6994,9 @@ static constexpr const char* QORE_SHORTENED_TYPE_NAME = "...#";
 //! if QoreTypeBeyondLimitException is thrown for a type beyond a limit; see QoreTypeLimitRefusalHelper
 static thread_local constinit bool refuse_types_beyond_limit = false;
 
+// the thread-local value below can be used by code that runs while a thread ends
+static_assert(std::is_trivially_destructible_v<QoreTypeTextState>);
+
 //! why the last text of a type was not resolved at run time in this thread
 static thread_local constinit QoreTypeTextState type_text_failure = QoreTypeTextState::Ok;
 
@@ -7260,7 +7263,7 @@ static QoreTypeTextState qore_check_type_text_compared(const char* str) {
     // the last character that is not white space before the current name
     char prev = 0;
     auto is_name = [] (char c) -> bool {
-        return isalnum((unsigned char)c) || c == '_' || c == ':' || (c & 0x80);
+        return qore_isalnum(c) || c == '_' || c == ':' || (c & 0x80);
     };
     // no size needs more than this to be beyond the limit
     auto weight = [] (unsigned levels) -> size_t {
@@ -7273,7 +7276,7 @@ static QoreTypeTextState qore_check_type_text_compared(const char* str) {
                 ++p;
             }
             w.len = p - w.str;
-            while (isspace((unsigned char)*p)) {
+            while (qore_isspace(*p)) {
                 ++p;
             }
             bool in_hash = prev == '<' && !open.empty() && open.back() == Level::Hash;
@@ -7316,7 +7319,7 @@ static QoreTypeTextState qore_check_type_text_compared(const char* str) {
             }
             open.pop_back();
         }
-        if (!isspace((unsigned char)*p)) {
+        if (!qore_isspace(*p)) {
             prev = *p;
         }
         ++p;

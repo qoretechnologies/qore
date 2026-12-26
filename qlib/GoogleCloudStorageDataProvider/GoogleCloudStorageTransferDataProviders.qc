@@ -430,7 +430,7 @@ public class GoogleCloudStorageDownloadObjectDataProvider inherits GoogleCloudSt
                 # is what is stored; Google Cloud Storage otherwise may serve a gzip-stored object
                 # decompressed, which would not match the stored MD5
                 "Accept-Encoding": "identity",
-            });
+            }, True);
 
         binary content = GoogleCloudStorageDownloadObjectDataProvider::getRawBody(resp);
         hash<auto> hashes = GoogleCloudStorageDownloadObjectDataProvider::parseGoogHash(

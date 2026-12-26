@@ -370,6 +370,8 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
         @param query any query arguments
         @param body the request body, if any
         @param hdr any additional request headers
+        @param raw_response if @ref True "True", the body of the response is returned as the bytes that S3 sent, for
+        the content of an object, whose content type says nothing about the API
 
         @return the response hash
 
@@ -377,7 +379,7 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
         carried them
     */
     private hash<auto> doS3Request(string method, *string bucket, *string key, *hash<auto> query, auto body,
-            *hash<auto> hdr) {
+            *hash<auto> hdr, *bool raw_response) {
         string path = getRequestPath(bucket, key, query);
 
         checkAddressing(bucket);
@@ -387,6 +389,10 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
             try {
                 if (isDebugEnabled()) {
                     debug("S3 %s %y", method, http_mask_url(path));
+                }
+                if (raw_response) {
+                    return AwsS3DataProviderBase::normalizeResponse(
+                        rest.restDoRequestWithOptions(method, path, body, hdr, {"raw_response": True}));
                 }
                 # NOTE: "restDoRequestAssumingXml()", not "restDoRequest()".  S3 answers
                 # CreateMultipartUpload and CompleteMultipartUpload with XML and no Content-Type header at
@@ -674,7 +680,8 @@ public class AwsS3PollOperation inherits Qore::AbstractPollOperation<auto> {
         self.path = path;
         self.bucket = bucket;
         self.key = key;
-        op = rest.startPollRequest(method, path, NOTHING, NOTHING);
+        # the output is the content of an object, whose content type says nothing about the API
+        op = rest.startPollRequestWithOptions(method, path, NOTHING, NOTHING, {"raw_response": True});
     }
 
     #! Returns a description of what the operation is trying to do
@@ -709,7 +716,8 @@ public class AwsS3PollOperation inherits Qore::AbstractPollOperation<auto> {
                     # a poll operation cannot be rewound, so the retry is a new one; it is prepared and
                     # signed afresh, which it must be -- a SigV4 signature carries the time it was made and
                     # AWS rejects one that has aged out
-                    op = rest.startPollRetry(method, path, NOTHING, NOTHING);
+                    op = rest.startPollRequestWithOptions(method, path, NOTHING, NOTHING, {"raw_response": True},
+                        True);
                     continue;
                 }
                 AwsS3DataProviderBase::rethrowS3Error(ex, method, bucket, key);

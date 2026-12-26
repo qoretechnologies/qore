@@ -38,7 +38,7 @@
 %requires FtpClientIo
 
 module FileLocationHandler {
-    version = "3.15";
+    version = "3.16";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -709,6 +709,13 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_16 FileLocationHandler v3.16
+    - a <tt>conn://</tt> location of a REST connection is read as a file: text and binary data are returned as the server
+      sent them, whatever their content type is, as a resource and a poller already returned them; a JSON resource raised
+      \c REST-DATA-ERROR, and one with a content type such as \c text/csv raised \c DESERIALIZATION-ERROR
+    - errors of a <tt>conn://</tt> location that is served by the connection's own handler name the location with the
+      connection
 
     @section filelocationhandler_v3_15 FileLocationHandler v3.15
     - location URLs in error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"

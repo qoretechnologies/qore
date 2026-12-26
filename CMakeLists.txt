@@ -4405,6 +4405,8 @@ if (Protobuf_FOUND)
         message(STATUS "google/protobuf/compiler/importer.h not found (install libprotoc-dev on Debian/Ubuntu or protobuf-devel on Fedora/RHEL/openSUSE) - protobuf module will NOT be built")
     endif()
 else()
+    # an include directory that an earlier configuration found does not count without the library
+    unset(PROTOBUF_COMPILER_IMPORTER_INCLUDE_DIR CACHE)
     message(STATUS "libprotobuf not found (install libprotobuf-dev and libprotoc-dev on Debian/Ubuntu or protobuf-devel on Fedora/RHEL/openSUSE) - protobuf module will NOT be built")
 endif()
 
@@ -4607,7 +4609,13 @@ qore_user_module("qlib/AvroUtil.qm")
 qore_user_module("qlib/DataProviderML" "ml-logo.svg")
 qore_user_module("qlib/DataProviderDataFrame")
 qore_user_module("qlib/QoreModelRegistry")
-qore_user_module("qlib/QoreOnnxExport")
+# QoreOnnxExport, Connect and ConnectDataProvider (see below) require the protobuf module, which is built only if this
+# directory is found: without it, they could not be compiled, documented or loaded, so they are not built or installed
+if (PROTOBUF_COMPILER_IMPORTER_INCLUDE_DIR)
+    qore_user_module("qlib/QoreOnnxExport")
+else()
+    message(STATUS "protobuf module not built - QoreOnnxExport, Connect and ConnectDataProvider will not be built")
+endif()
 qore_user_module("qlib/QoreOnnxTools")
 qore_user_module("qlib/QoreMLUtils")
 qore_user_module("qlib/QoreTokenizerUtils")
@@ -5113,8 +5121,10 @@ qore_user_module("qlib/OneRecordClient")
 qore_user_module("qlib/OneRecordServerHandler")
 
 # Modules migrated from module-yaml; dependencies are derived from %requires.
-qore_user_module("qlib/Connect")
-qore_user_module("qlib/ConnectDataProvider" "connect-logo.svg")
+if (PROTOBUF_COMPILER_IMPORTER_INCLUDE_DIR)
+    qore_user_module("qlib/Connect")
+    qore_user_module("qlib/ConnectDataProvider" "connect-logo.svg")
+endif()
 qore_user_module("qlib/DataStreamClient.qm")
 set(QORE_DOC_EXTRA_MODULES_DataStreamClientIo DataStreamClient)
 qore_user_module("qlib/DataStreamClientIo.qm")
@@ -5336,6 +5346,12 @@ endif()
     set(QORE_DOC_REFERENCE_MODULES_yaml Connect ConnectDataProvider DataProvider DataStreamClient
         DataStreamClientIo DataStreamRequestHandler DataStreamUtil HttpClientIo HttpServerUtil RestClient Schema
         YamlDocumentDataProvider YamlRpcClient YamlRpcClientIo YamlRpcHandler YamlSchema YamlTagHandler)
+    if (NOT PROTOBUF_COMPILER_IMPORTER_INCLUDE_DIR)
+        # the user modules that are not built without the protobuf module (see above)
+        foreach(mod json ml yaml)
+            list(REMOVE_ITEM QORE_DOC_REFERENCE_MODULES_${mod} Connect ConnectDataProvider QoreOnnxExport)
+        endforeach()
+    endif()
 
     # Native module landing pages link back into qlib. Keep their final rendering
     # behind all initial indexes, and keep the shared language index immutable.

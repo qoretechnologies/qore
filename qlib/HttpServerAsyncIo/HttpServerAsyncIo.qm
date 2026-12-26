@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.7";
+    version = "1.8";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -212,6 +212,13 @@ module HttpServerAsyncIo {
     background from a listener where every handshake fails.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_8 Version 1.8
+    - the messages of an HTTP/1.1 WebSocket connection that follow are processed also if the thread that processes one
+      is cancelled, for example with @ref Qore::cancel_thread() "cancel_thread()"; the connection processed no further
+      message and could not end before
+    - the streams of an HTTP/2 connection or HTTP/3 listener that has ended learn of the end also if the thread that
+      tells them is cancelled
 
     @subsection httpserverasyncio_v1_7 Version 1.7
     - the operation of an HTTP/3 listener is replaced when it fails, at once after a first error and with a growing

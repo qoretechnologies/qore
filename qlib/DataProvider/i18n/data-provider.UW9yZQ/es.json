@@ -2780,8 +2780,8 @@
           "message": "Devuelve una subcadena"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.desc": {
-          "source": "Returns a substring from a string",
-          "message": "Devuelve una subcadena de una cadena"
+          "source": "Returns a substring, or no value if any supplied argument has no value",
+          "message": "Devuelve una subcadena, o ningún valor si alguno de los argumentos indicados no tiene valor"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.arg.0.display_name": {
           "source": "String value",

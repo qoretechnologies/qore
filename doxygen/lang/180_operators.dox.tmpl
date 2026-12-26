@@ -2712,7 +2712,7 @@ if (x || y)
     change through it after the statement raises \c HASH-ERROR or \c LIST-ERROR.  A hash or a list that a weak
     reference designates needs a scan by the garbage collector whatever it holds, so that a change made through a weak
     reference keeps the object counts of the containers and objects that hold it, and a recursive reference made
-    through it is collected.\n<br>
+    through it is collected if it runs through an object or a captured variable (see @ref garbage_collection).\n<br>
     A hash or a list that a weak reference designates is a value like any other, so that a change made through the
     weak reference reaches only the holder that the weak reference was made from (ex: after <tt>w := src; b = src;</tt>,
     <tt>w[0] = 9</tt> changes \c src but not \c b):

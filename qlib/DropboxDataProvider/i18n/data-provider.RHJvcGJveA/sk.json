@@ -1808,12 +1808,12 @@
           "message": "Získať ukážku"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.short_desc": {
-          "source": "Get a PDF preview of a document",
-          "message": "Získať ukážku dokumentu vo formáte PDF"
+          "source": "Get a preview of a document",
+          "message": "Získať ukážku dokumentu"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.desc": {
-          "source": "Returns a PDF preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read - a Word file, a spreadsheet, a presentation - can still be shown or archived as a PDF.",
-          "message": "Vráti ukážku dokumentu vo formáte PDF.\n\nDropbox ju vykreslí, takže dokument vo formáte, ktorý tento systém nedokáže prečítať – súbor programu Word, tabuľku, prezentáciu – je stále možné zobraziť alebo archivovať ako PDF."
+          "source": "Returns a preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read can still be shown or archived. The preview of a spreadsheet is an HTML page; the preview of a Word file or a presentation is a PDF.",
+          "message": "Vráti ukážku dokumentu.\n\nDropbox ju vykreslí, takže dokument vo formáte, ktorý tento systém nedokáže prečítať, je stále možné zobraziť alebo archivovať. Ukážka tabuľky je stránka HTML; ukážka súboru programu Word alebo prezentácie je PDF."
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
           "source": "File path",
@@ -1824,8 +1824,8 @@
           "message": "Cesta k súboru"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.desc": {
-          "source": "The path of the document to render as a PDF preview",
-          "message": "Cesta k dokumentu, ktorý sa má vykresliť ako ukážka vo formáte PDF"
+          "source": "The path of the document to render as a preview",
+          "message": "Cesta k dokumentu, ktorý sa má vykresliť ako ukážka"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.display_name": {
           "source": "Share file with people",

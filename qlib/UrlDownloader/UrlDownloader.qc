@@ -798,6 +798,10 @@ public class UrlDownloader inherits HttpClientIo::AbstractOwnedObjects {
             throw "DOWNLOAD-URL-ERROR", sprintf("%y is not a URL, and no connection with this name can be found: "
                 "%s", mask_diagnostic_url(name), ex.desc);
         }
+        if (conn instanceof FilesystemConnection) {
+            # the files of a directory have no URL that a server could be asked for
+            return sprintf("conn://%s%s", conn_name, path ?? "");
+        }
         string url = conn.getRealUrl(conn.url, conn.getConnectionSchemeInfo(), "");
         if (path) {
             url =~ s/\/+$//;

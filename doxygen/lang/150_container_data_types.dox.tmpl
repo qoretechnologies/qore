@@ -957,6 +957,10 @@ sub test() {
     the value's methods and closures find the graph intact.  A call of the closure that starts once the value has been
     taken, through a reference to the closure taken after that, reads @ref nothing for the variable.
 
+    Every cycle that is collected runs through an object or through a variable that a closure or a reference captures.
+    Lists and hashes that hold only each other in a cycle are not collected.  Storing a list or a hash directly in
+    itself does not make such a cycle, as a copy is stored.
+
     A cycle can also be closed by a value stored in a @ref Qore::Thread::Queue "Queue" or a
     @ref Qore::TreeMap "TreeMap" (for example a reference to an object's member pushed into a queue that the object
     holds), or in the private data of an object of a binary module that reports its values to the collector (C++ API:

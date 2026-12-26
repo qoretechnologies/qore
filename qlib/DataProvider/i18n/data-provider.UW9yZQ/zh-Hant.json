@@ -2780,8 +2780,8 @@
           "message": "返回一個子字符串"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.desc": {
-          "source": "Returns a substring from a string",
-          "message": "返回字符串的子字符串"
+          "source": "Returns a substring, or no value if any supplied argument has no value",
+          "message": "返回子字符串；如果提供的任一參數沒有值，則不返回值"
         },
         "app.UW9yZQ.expression.c3Vic3Ry.arg.0.display_name": {
           "source": "String value",

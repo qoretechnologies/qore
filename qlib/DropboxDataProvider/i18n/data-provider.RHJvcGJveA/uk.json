@@ -1808,12 +1808,12 @@
           "message": "Отримати попередній перегляд"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.short_desc": {
-          "source": "Get a PDF preview of a document",
-          "message": "Отримати попередній перегляд документа у форматі PDF"
+          "source": "Get a preview of a document",
+          "message": "Отримати попередній перегляд документа"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.desc": {
-          "source": "Returns a PDF preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read - a Word file, a spreadsheet, a presentation - can still be shown or archived as a PDF.",
-          "message": "Повертає попередній перегляд документа у форматі PDF.\n\nDropbox відтворює його, тому документ у форматі, який ця система не може прочитати (файл Word, електронна таблиця, презентація), усе одно можна відобразити або заархівувати як PDF."
+          "source": "Returns a preview of a document.\n\nDropbox renders it, so a document in a format this system cannot read can still be shown or archived. The preview of a spreadsheet is an HTML page; the preview of a Word file or a presentation is a PDF.",
+          "message": "Повертає попередній перегляд документа.\n\nDropbox відтворює його, тому документ у форматі, який ця система не може прочитати, усе одно можна відобразити або заархівувати. Попередній перегляд електронної таблиці — це сторінка HTML, а файлу Word або презентації — PDF."
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.display_name": {
           "source": "File path",
@@ -1824,8 +1824,8 @@
           "message": "Шлях до файлу"
         },
         "app.RHJvcGJveA.action.Z2V0LXByZXZpZXc.option.cGF0aA.desc": {
-          "source": "The path of the document to render as a PDF preview",
-          "message": "Шлях до документа для відтворення як попередній перегляд PDF"
+          "source": "The path of the document to render as a preview",
+          "message": "Шлях до документа для відтворення як попередній перегляд"
         },
         "app.RHJvcGJveA.action.YWRkLWZpbGUtbWVtYmVy.display_name": {
           "source": "Share file with people",

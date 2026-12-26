@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.20";
+    version = "2.21";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,12 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_21 Swagger v2.21
+    - for array, integer, number and boolean definitions, \c getDataType(), \c getTypeForReference() and
+      \c getSchemaDataType() now return the declared type, including its optional variant, instead of a hash
+      so callers can check values against the definition. An array without an item schema accepts any element type
+      (<a href="https://github.com/qoretechnologies/qore/issues/10201">issue 10201</a>)
 
     @section swagger_2_20 Swagger v2.20
     - the errors for a file that an external reference names (\c FILE-OPEN2-ERROR and \c INVALID-REFERENCE) name it as
@@ -5817,22 +5823,26 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         @ref RestSchemaValidator::AbstractRestSchemaObject::buildDataType() "AbstractRestSchemaObject::buildDataType()"
     */
     private AbstractDataProviderType buildDataType(bool required, *object rest) {
-        if (!described_reference) {
+        if (!described_reference && type != "array" && type != "integer" && type != "number" && type != "boolean") {
             return AbstractRestSchemaObject::buildDataType(required, rest);
         }
         if (*AbstractDataProviderType t = getReplacedDataType(required)) {
             return t;
         }
-        if (required) {
-            if (!dataType) {
-                setCachedDataType(True, allOf[0].getDataType(True, rest));
-            }
-            return dataType;
+        if (*AbstractDataProviderType cached = required ? dataType : orNothingDataType) {
+            return cached;
         }
-        if (!orNothingDataType) {
-            setCachedDataType(False, allOf[0].getDataType(False, rest));
+        # Use the same type and constraints as a field of this schema, keeping each variant independently.
+        AbstractDataProviderType result;
+        if (described_reference) {
+            result = allOf[0].getDataType(required, rest);
+        } else {
+            # As in getArrayItemType(), an array accepted without items has unconstrained elements.
+            result = (type == "array" && !items ? new SoftListDataType(AbstractDataProviderTypeMap."auto", !required)
+                : getSchemaType("/", type, format, items, required)).copyWithConstraints(getConstraintInfo());
         }
-        return orNothingDataType;
+        setCachedDataType(required, result);
+        return result;
     }
 
     #! Returns @ref True if a schema only describes a use of the one object schema it refers to

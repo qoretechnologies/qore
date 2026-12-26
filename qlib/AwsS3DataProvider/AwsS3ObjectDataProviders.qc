@@ -324,7 +324,7 @@ public class AwsS3DownloadFileDataProvider inherits AwsS3DataProviderBase {
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         *hash<auto> query = req.version_id.val() ? {"versionId": req.version_id} : NOTHING;
-        hash<auto> resp = doS3Request("GET", req.bucket, req.object_key, query);
+        hash<auto> resp = doS3Request("GET", req.bucket, req.object_key, query, NOTHING, NOTHING, True);
         binary content = resp.body.typeCode() == NT_BINARY ? resp.body : binary(resp.body ?? "");
         return AwsS3GetObjectDataProvider::getMetadata(resp, req.object_key) + {
             "content": make_base64_string(content),
