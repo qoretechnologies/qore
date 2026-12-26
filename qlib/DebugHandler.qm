@@ -41,7 +41,7 @@
 %allow-debugger
 
 module DebugHandler {
-    version = "0.3.0";
+    version = "0.4";
     desc = "user module for providing debug server via WebSocket server services";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -60,6 +60,11 @@ module DebugHandler {
 
     @see
     - @ref DebugProgramControl::DebugProgramControl "DebugProgramControl"
+
+    @subsection debughandler_v0_4 DebugHandler v0.4
+    - YAML messages of a debugger client are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; the client gets an error response with
+      \c YAML-LIMIT-ERROR for a message that exceeds them
 
     @subsection debughandler_v0_3_0 DebugHandler Version 0.3.0
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -264,7 +269,7 @@ public namespace DebugHandler {
         public receiveData(hash<auto> cx, string msg) {
             *hash<auto> sd;
             try {
-                auto rd = parse_yaml(msg);
+                auto rd = parse_yaml(msg, yaml_peer_parse_options(msg.size()));
                 sd = debugProgram.processCommand(cx, rd);
                 if (exists sd) {
                     sendData(cx, sd);

@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.14";
+    version = "2.15";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,15 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_15 RestSchemaValidator v2.15
+    - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a message body that exceeds them raises
+      \c DESERIALIZATION-ERROR with \c YAML-LIMIT-ERROR in the description
+    - the YAML text of a schema document is read with the limits for aliases in YAML documents that
+      \c yaml_peer_parse_options() of the yaml module returns, but with at least 100,000 values, wherever the text comes
+      from; a document that exceeds them raises \c YAML-LIMIT-ERROR, which can happen if hundreds of paths share large
+      blocks by alias
 
     @subsection restschemavalidator_2_14 RestSchemaValidator v2.14
     - added @ref RestSchemaValidator::RestSchemaLoader::isSchemaText() "RestSchemaLoader::isSchemaText()", which tells
@@ -6050,7 +6059,13 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             const DeserializeYaml = (
                 "code": "yaml",
-                "in": \parse_yaml(),
+                "in": auto sub (auto s) {
+                    if (s.typeCode() != NT_STRING) {
+                        # raises the exception of parse_yaml()
+                        return parse_yaml(s);
+                    }
+                    return parse_yaml(s, yaml_peer_parse_options(s.size()));
+                },
             );
 %ifndef NoXml
             const DeserializeXml = (
@@ -6742,6 +6757,30 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             return "yaml";
         }
 
+        #! The smallest number of values that aliases can give in the YAML text of an API document
+        /** API documents written by hand often take the same responses or parameters into each path with an alias, so a
+            short document can have many values
+
+            @since RestSchemaValidator 2.15
+        */
+        const MinYamlDocumentAliasNodes = 100000;
+
+        #! Returns the limits for aliases with which the YAML text of an API document is read
+        /** @param str the text of the document
+
+            @return the limits that \c yaml_peer_parse_options() of the yaml module returns for the size of the text, with
+            at least @ref MinYamlDocumentAliasNodes as \c max_alias_nodes
+
+            @since RestSchemaValidator 2.15
+        */
+        static hash<YamlParseOptions> getYamlDocumentLimits(string str) {
+            hash<YamlParseOptions> rv = yaml_peer_parse_options(str.size());
+            if (rv.max_alias_nodes < MinYamlDocumentAliasNodes) {
+                rv.max_alias_nodes = MinYamlDocumentAliasNodes;
+            }
+            return rv;
+        }
+
         #! Parses schema source from a string
         /** @param str the schema source string
             @param ser the serialization type ("json", "yaml", or "xml")
@@ -6759,7 +6798,8 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     break;
                 }
                 case "yaml": {
-                    rv = parse_yaml(str);
+                    # the document can come from anybody
+                    rv = parse_yaml(str, RestSchemaLoader::getYamlDocumentLimits(str));
                     break;
                 }
                 case "xml": {

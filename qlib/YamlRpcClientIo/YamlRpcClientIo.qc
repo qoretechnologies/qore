@@ -424,7 +424,7 @@ auto result = client.callArgsWithInfo(\info, "method.name", arg_list);
             throw "YAMLRPCCLIENTIO-RESPONSE-ERROR", "empty response body from server";
         }
 
-        return parse_yaml(resp.body);
+        return parse_yaml(resp.body, yaml_peer_parse_options(resp.body.size()));
     }
 
     #! Internal: Sends a YAML-RPC request via HTTP POST, populates debug info, and returns the parsed response
@@ -456,7 +456,7 @@ auto result = client.callArgsWithInfo(\info, "method.name", arg_list);
             throw "YAMLRPCCLIENTIO-RESPONSE-ERROR", "empty response body from server";
         }
 
-        return parse_yaml(resp.body);
+        return parse_yaml(resp.body, yaml_peer_parse_options(resp.body.size()));
     }
 
     #! Internal: Creates a new HttpClientConnectionManager

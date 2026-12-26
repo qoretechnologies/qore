@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamUtil {
-    version = "1.6";
+    version = "1.7";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -330,6 +330,10 @@ message: "Hello, Hello, World!!"
 /** @page datastreamutilrelnotes Release Notes
 
 
+    @section datastreamutil_v1_7 DataStreamUtil v1.7
+    - YAML documents of a data stream are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a document that exceeds them raises \c YAML-LIMIT-ERROR
+
     @section datastreamutil_v1_6 DataStreamUtil v1.6
     - @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" reports the error
       @ref DataStreamUtil::ConnectTruncatedError "ConnectTruncatedError" for a Connect stream that ends within a
@@ -459,11 +463,18 @@ public namespace DataStreamUtil {
     #! YAML deserialization support hash
     /** Contains:
         - \c code: "yaml" - the serialization code
-        - \c in: a call reference to @ref Qore::YAML::parse_yaml() for deserializing YAML data
+        - \c in: a closure that deserializes YAML data with @ref Qore::YAML::parse_yaml() and the limits that
+          @ref Qore::YAML::yaml_peer_parse_options() returns
     */
     public const DataStreamDeserializeYaml = {
         "code": "yaml",
-        "in": \parse_yaml(),
+        "in": auto sub (auto s) {
+            if (s.typeCode() != NT_STRING) {
+                # raises the exception of parse_yaml()
+                return parse_yaml(s);
+            }
+            return parse_yaml(s, yaml_peer_parse_options(s.size()));
+        },
     };
 
 %ifndef NoXml
@@ -1665,7 +1676,8 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                     }
 
                     # Deserialize YAML and deliver
-                    auto parsed = parse_yaml(payload.toString("utf-8"));
+                    string yaml_str = payload.toString("utf-8");
+                    auto parsed = parse_yaml(yaml_str, yaml_peer_parse_options(yaml_str.size()));
                     recv_cb(parsed);
                 }
             }

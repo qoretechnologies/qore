@@ -5856,7 +5856,12 @@ public const hash<auto> YamlExpressionImplementations = {
             "return_type": AbstractDataProviderTypeMap."any",
         },
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
-            return parse_yaml(dp_eval_arg(rec, exp, 0, tc));
+            auto text = dp_eval_arg(rec, exp, 0, tc);
+            if (text.typeCode() != NT_STRING) {
+                return parse_yaml(text);
+            }
+            # the string can come from any data source
+            return parse_yaml(text, yaml_peer_parse_options(text.size()));
         },
     },
 };

@@ -26,7 +26,7 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires(reexport) DataStreamUtil >= 1.4
+%requires(reexport) DataStreamUtil >= 1.7
 %requires RestClient >= 2.29
 %requires yaml
 %requires Mime >= 1.7
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.11";
+    version = "1.12";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -188,6 +188,10 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_12 DataStreamClient v1.12
+    - YAML response bodies are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a document that exceeds them raises \c YAML-LIMIT-ERROR
 
     @subsection datastreamclient_v1_11 DataStreamClient v1.11
     - opted @ref DataStreamClient::DataStreamClient::sendAndDecodeResponse() "DataStreamClient::sendAndDecodeResponse()"
@@ -1079,7 +1083,8 @@ hash<auto> h = rest.sendRawStream(sender, "POST", uri_path, 20s);
         }
         hash<auto> h = sendWithSendCallback(scb, method, path, req_hdr, timeout_ms, False, \info);
         if (ds_is_yaml_type(h.headers."content-type") && h.body) {
-            h.body = parse_yaml(h.body.typeCode() == NT_BINARY ? h.body.toString("utf-8") : h.body);
+            string yaml_str = h.body.typeCode() == NT_BINARY ? h.body.toString("utf-8") : h.body;
+            h.body = parse_yaml(yaml_str, yaml_peer_parse_options(yaml_str.size()));
         }
         return h;
     }

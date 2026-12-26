@@ -164,6 +164,17 @@
     OpenAiDataProvider removes the retired Assistants API providers and actions. See @ref openaidataprovidermigration
     for migration to Responses and Conversations (<a href="https://github.com/qoretechnologies/qore/issues/9733">issue 9733</a>).
 
+    @par YAML Parsers Enforce Limits for Aliases, Nesting Depth, and Number Exponents
+    @parblock
+    @ref Qore::YAML::parse_yaml() "parse_yaml()" and the other YAML readers have default limits for aliases in YAML
+    documents (500,000 values, 64 MiB), for the nesting depth (256), and for the exponents of arbitrary-precision
+    numbers (10,000), and raise \c YAML-LIMIT-ERROR if a document exceeds one; see @ref yamlreleasehistory.
+
+    Modules that receive YAML from another process or host, and those that load API documents, use the limits that
+    @ref Qore::YAML::yaml_peer_parse_options() "yaml_peer_parse_options()" returns for the size of the document; an API
+    document can have at least 100,000 values from aliases.
+    @endparblock
+
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names

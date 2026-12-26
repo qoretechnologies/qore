@@ -41,7 +41,7 @@
 %requires ProducerClose
 %requires HttpClientIo >= 1.2
 %requires HttpUtil
-%requires AsyncApi >= 1.0
+%requires AsyncApi >= 1.2
 
 %requires yaml
 
@@ -459,6 +459,9 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     @section wsc_v2_17 v2.17
     - an error of a file that an option of the connection names, also one raised by a poll operation, gives the path as
       the option gives it to code that may not receive the values of the host
+    - YAML messages of the server are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a message that exceeds them is reported to the observers
+      with \c EVENT_WS_ERROR, as other messages that cannot be read
 
     @section wsc_v2_16 v2.16
     - added protected hooks (\c getPollConnectUrl(), \c pollConnectUsesHttpToken(), and
@@ -8544,7 +8547,7 @@ class MyObserver inherits Observer {
             case "json":
                 return parse_json(buf);
             case "yaml":
-                return parse_yaml(buf);
+                return parse_yaml(buf, yaml_peer_parse_options(buf.size()));
             case "none":
                 return buf;
         }

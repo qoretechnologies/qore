@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.11
 %requires(reexport) Util >= 3.0
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.11
+%requires(reexport) RestSchemaValidator >= 2.15
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.33
 
@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.17";
+    version = "2.18";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,15 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_18 Swagger v2.18
+    - YAML message bodies are read with the limits for aliases, nesting depth and number exponents that
+      \c yaml_peer_parse_options() of the yaml module returns; a message body that exceeds them raises
+      \c DESERIALIZATION-ERROR with \c YAML-LIMIT-ERROR in the description
+    - the YAML text of a schema document is read with the limits for aliases in YAML documents that
+      \c yaml_peer_parse_options() of the yaml module returns, but with at least 100,000 values, wherever the text comes
+      from; a document that exceeds them raises \c YAML-LIMIT-ERROR, which can happen if hundreds of paths share large
+      blocks by alias
 
     @section swagger_2_17 Swagger v2.17
     - the locations in the references of a document are taken as written, also in a reference that is given to a method
@@ -580,7 +589,13 @@ public const ValidStringFormatsHash = map {$1: True}, ValidStringFormats;
 const YamlSerialization = {
     "serialize": \make_yaml(),
     "serialize_verbose": string sub (auto val) {return make_yaml(val, BlockStyle);},
-    "deserialize": \parse_yaml(),
+    "deserialize": auto sub (auto s) {
+        if (s.typeCode() != NT_STRING) {
+            # raises the exception of parse_yaml()
+            return parse_yaml(s);
+        }
+        return parse_yaml(s, yaml_peer_parse_options(s.size()));
+    },
     "module": "yaml",
 };
 
@@ -852,7 +867,8 @@ public class SwaggerLoader {
                 break;
             }
             case "yaml": {
-                rv = parse_yaml(str);
+                # the document can come from anybody
+                rv = parse_yaml(str, RestSchemaLoader::getYamlDocumentLimits(str));
                 break;
             }
             case "xml": {
