@@ -470,9 +470,9 @@ foreach string text in ("list<int>", "list< *int>", "hash<KeyValueInfo<int>>", "
 '));
     }
 
-    #! a value can get a type with more levels than the text of a type can have; it is written, and refused when it is read
+    #! a value can get a type with more levels than the text of a type can have: it is not written, as it cannot be read
     testSerialized() {
-        assertEq("5 written read\n6 written read\n7 written limit\nafter read\n", run('%modern
+        assertEq("5 read\n6 read\n7 not written\nafter read\n", run('%modern
 %exec-class T
 class V<T> inherits Serializable { public { *T v; } }
 class T {
@@ -485,20 +485,19 @@ class T {
         }
         # the class is one more level, and the type that is written for a list is the type of its elements
         foreach int i in ((5, 6, 7)) {
-            binary b = Serializable::serialize(all[i - 1]);
-            printf("%d written %s\n", i, T::read(b));
+            printf("%d %s\n", i, T::save(all[i - 1]));
         }
-        printf("after %s\n", T::read(Serializable::serialize(all[0])));
+        printf("after %s\n", T::save(all[0]));
     }
 
-    static string read(binary b) {
+    static string save(auto v) {
         try {
-            Serializable::deserialize(b);
+            auto r = Serializable::deserialize(Serializable::serialize(v));
+            return r.fullType() == v.fullType() ? "read" : "read with the type " + r.fullType();
         } catch (hash<ExceptionInfo> ex) {
-            return ex.err == "DESERIALIZATION-ERROR" && ex.desc =~ /at most COMPARED levels/ ? "limit"
+            return ex.err == "SERIALIZATION-ERROR" && ex.desc =~ /at most COMPARED levels/ ? "not written"
                 : ex.err + ": " + ex.desc;
         }
-        return "read";
     }
 }
 '));
