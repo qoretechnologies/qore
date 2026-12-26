@@ -339,6 +339,9 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @return the number of records updated
     */
     private int updateRecordsImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        if (!where_cond) {
+            throw "UPDATE-RECORDS-ERROR", "missing or empty condition for Salesforce update";
+        }
         # ignore fields that are not updateable
         set -= keys record_info.no_update;
         set = fixSalesforceWriteRecord(set);

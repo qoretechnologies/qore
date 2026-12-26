@@ -565,6 +565,13 @@ class SalesforceRestDateSerializationTest inherits QUnit::Test {
         assertEq("StartTime__c = 00:20:30.456+00:00", getWhere(handler.getQueries()[0].path),
             "delete StartTime__c full decoded WHERE matches written clock time");
         assertEq("DELETE", handler.getRequests()[0].method);
+
+        # Empty where_cond on update must be refused before any query or PATCH
+        handler.clearRequests();
+        assertThrows("UPDATE-RECORDS-ERROR", "empty condition", \obj.updateRecords(), ({"Name": "abc"}, {}),
+            "update with empty hash condition is refused");
+        assertEq((), handler.getQueries(), "update with empty hash sends no query");
+        assertEq((), handler.getRequests(), "update with empty hash sends no PATCH");
     }
 
     testTimeTypeSerialize() {
