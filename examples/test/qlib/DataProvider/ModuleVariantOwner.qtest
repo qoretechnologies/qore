@@ -147,6 +147,17 @@ module OwnerReader {
 public class OwnerReaderClass {}
 ";
 
+        #! Reads the deferred app of another module while it is loaded
+        const CallerSource = Common + "
+module OwnerCaller {
+    version = \"1.0\"; desc = \"module owner test\"; author = \"Qore\"; license = \"MIT\";
+    init = sub () {
+        DataProviderActionCatalog::getApp(\"OwnerPendingApp\");
+    };
+}
+public class OwnerCallerClass {}
+";
+
         #! Prints what the catalog has for the modules
         const Script = "%modern
 %requires DataProvider
@@ -250,6 +261,16 @@ sub nested() {
     printf(\"nested and removed, mark: %s, the other: %s\\n\", mark(\"OwnerNested\"), mark(\"OwnerPending\"));
 }
 
+# a module that reads the deferred app of another module while it is loaded does not become its owner
+sub caller() {
+    load_module(\"OwnerPending\");
+    load_module(\"OwnerCaller\");
+    printf(\"caller, mark: %s, the owner: %s\\n\", mark(\"OwnerCaller\"), mark(\"OwnerPending\"));
+    printf(\"caller, class: %s, the owner: %s\\n\", check_class(\"OwnerCallerClass\"),
+        check_class(\"OwnerPendingClass\"));
+    printf(\"caller, texts: %s, the owner: %s\\n\", texts(\"OwnerCaller\"), texts(\"OwnerPending\"));
+}
+
 # apps that trusted code gives to no module: a module that is being loaded when they are first read does not become
 # their owner
 sub given_to_none() {
@@ -316,6 +337,7 @@ switch (ARGV[0]) {
     case \"pending\": pending(); break;
     case \"remove\": remove_apps(); break;
     case \"nested\": nested(); break;
+    case \"caller\": caller(); break;
     case \"given\": given_to_none(); break;
     case \"none\": no_module(); break;
     default: main(); break;
@@ -324,7 +346,7 @@ switch (ARGV[0]) {
 
         #! The test modules that are compiled
         const Modules = ("OwnerLoaded", "OwnerPending", "OwnerDynamic", "OwnerNested", "OwnerGiver",
-            "OwnerReader");
+            "OwnerReader", "OwnerCaller");
 
         const Denied = "APP-SANDBOX-ACCESS-DENIED";
 
@@ -360,6 +382,11 @@ switch (ARGV[0]) {
                 "nested, texts: OwnerNestedApp True (nested)",
                 "nested, texts of the other: OwnerPendingApp True (pending)",
                 "nested and removed, mark: allowed, the other: " + Denied,
+            ),
+            "caller": (
+                "caller, mark: allowed, the owner: " + Denied,
+                "caller, class: allowed, the owner: " + Denied,
+                "caller, texts: none, the owner: OwnerPendingApp True (pending)",
             ),
             "given": (
                 "given to none, class of the giver: allowed",
@@ -400,6 +427,7 @@ switch (ARGV[0]) {
         write("source/OwnerNested.qm", NestedSource);
         write("source/OwnerGiver.qm", GiverSource);
         write("source/OwnerReader.qm", ReaderSource);
+        write("source/OwnerCaller.qm", CallerSource);
         write("script.q", Script);
     }
 
