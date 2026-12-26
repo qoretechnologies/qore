@@ -2350,7 +2350,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       equality (an empty list evaluates to @ref False, while hash arguments retain key lookup), \c regex accepts a
       single pattern argument without options as well as a \c (pattern, options) list, and
       @ref DataProvider::dp_op_like() "dp_op_like()" escapes regex metacharacters so only \c %% is a wildcard and
-      matches line endings
+      matches line endings; integer regex option bits without a public \c RE_* constant (such as raw \c PCRE2_UTF
+      \c 0x80000) are refused now (UTF is always on)
     - added @ref DataProvider::DataProviderCondition "DataProviderCondition", which checks the condition of an update or
       a delete that is compared with the records locally, once and before anything is read or changed, and refuses a
       condition that cannot be evaluated; searches are not changed.  "in" with an empty list is such a condition: skip
