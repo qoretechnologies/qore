@@ -6,7 +6,7 @@
 %modern
 %allow-weak-references
 
-%prepend-module-path ../../../../../qlib
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 
 %requires QUnit
 
