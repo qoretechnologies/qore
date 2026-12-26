@@ -408,7 +408,11 @@ QoreSSLTrustStore* QoreSSLTrustStore::fromCaLocations(const char* ca_file, const
     }
     // the files of the directory that OpenSSL reads for its CA path: those of its hashed names
     if (ca_path && trust_store_read_dir(ca_path, holder, true, xsink, true, caller_policy)) {
-        return nullptr;
+        // for the locations of a client, as for OpenSSL, a directory that cannot be read only has no certificates
+        if (caller_policy || holder.certs.empty()) {
+            return nullptr;
+        }
+        xsink->clear();
     }
     if (holder.certs.empty()) {
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "the CA locations (file: '%s', path: '%s') have no PEM "

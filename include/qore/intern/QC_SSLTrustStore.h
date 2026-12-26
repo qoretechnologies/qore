@@ -96,7 +96,8 @@ public:
         OpenSSL hashed names; the caller owns the reference returned
 
         @param caller_policy false to read the locations without the policy of the calling code: only for the
-        locations that a client holds, which the policy of the code that gave them allowed
+        locations that a client holds, which the policy of the code that gave them allowed; as with OpenSSL, a CA path
+        that cannot be read is then no error if the CA file has certificates
 
         @return the trust store, or nullptr if an exception has been raised
     */

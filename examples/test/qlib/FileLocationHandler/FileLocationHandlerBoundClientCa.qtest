@@ -21,10 +21,20 @@
 class TextHandler inherits AbstractHttpRequestHandler {
     public {
         Counter requests();
+        #! the requests that came over TLS
+        Counter tls_requests();
+        #! the URL that requests for /redirect are redirected to
+        string target;
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == "/redirect") {
+            return makeResponse(302, "", {"Location": target});
+        }
         requests.inc();
+        if (cx.ssl) {
+            tls_requests.inc();
+        }
         return makeResponse(200, "invoice-71");
     }
 }
@@ -41,6 +51,10 @@ string sub client(object c) { return c.get('/file.txt').toString(); }
 string sub handler(object c) {
     return FileLocationHandler::getHttpHandlerForClient(c).getTextFile('https', '/file.txt');
 }
+string sub redirected(object c) {
+    return FileLocationHandler::getHttpHandlerForClient(c).getTextFile('http', '/redirect');
+}
+string sub clientRedirected(object c) { return c.get('/redirect').toString(); }
 string sub own(string url, hash<auto> opts) { return handler(new HTTPClient({'url': url} + opts)); }
 string sub other(string url, string file) { return handler(new OtherFileClient(url, file)); }
 auto sub store(object c) { return HTTPClient::getCaTrustStore(c); }
@@ -55,6 +69,8 @@ class FileLocationHandlerBoundClientCaTest inherits QUnit::Test {
         HttpServer server;
         TextHandler handler();
         string url;
+        #! the URL of the server without TLS
+        string plain_url;
         #! a certificate that did not sign the server's
         string other_file = tmp.path + "/test-other.pem";
     }
@@ -65,6 +81,7 @@ class FileLocationHandlerBoundClientCaTest inherits QUnit::Test {
         addTestCase("a client that sandboxed code borrowed", \borrowedClient());
         addTestCase("the files of the sandboxed code's own client", \ownClient());
         addTestCase("CA files that cannot be read", \unreadable());
+        addTestCase("a client for a server without TLS", \plainUrl());
         set_return_value(main());
     }
 
@@ -85,6 +102,11 @@ class FileLocationHandlerBoundClientCaTest inherits QUnit::Test {
             "cert": new SSLCertificate(pki.localhost_cert),
             "key": new SSLPrivateKey(pki.localhost_key),
         }).port);
+        plain_url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port);
+        handler.target = url + "/file.txt";
     }
 
     globalTearDown() {
@@ -138,7 +160,7 @@ class FileLocationHandlerBoundClientCaTest inherits QUnit::Test {
     }
 
     #! Returns a sandboxed Program that may connect to the server only and read no file
-    private Program tenant(int parse_options = 0) {
+    private Program tenant(int parse_options = 0, *string server_url) {
         Program p(PO_NEW_STYLE | parse_options);
         p.loadModule("FileLocationHandler");
         p.parse(TenantCode, "tenant");
@@ -146,7 +168,7 @@ class FileLocationHandlerBoundClientCaTest inherits QUnit::Test {
         sm.setFilesystemDefaultPolicy(False);
         sm.setNetworkDefaultPolicy(False);
         sm.addNetworkAllowedIPRange("127.0.0.1/32");
-        sm.addNetworkAllowedPort(parse_url(url).port);
+        sm.addNetworkAllowedPort(parse_url(server_url ?? url).port);
         p.setSandboxManager(sm);
         return p;
     }
@@ -172,6 +194,7 @@ class FileLocationHandlerBoundClientCaTest inherits QUnit::Test {
             "file": {"ssl_ca_file": pki.ca_file},
             "path": {"ssl_ca_path": pki.ca_path},
             "file and path": {"ssl_ca_file": pki.ca_file, "ssl_ca_path": pki.ca_path},
+            "file and missing path": {"ssl_ca_file": pki.ca_file, "ssl_ca_path": tmp.path + "/missing"},
             "store": {"ssl_trust_store": store},
             "store and another file": {"ssl_trust_store": store, "ssl_ca_file": other_file},
             "another file": {"ssl_ca_file": other_file},
@@ -256,6 +279,59 @@ class FileLocationHandlerBoundClientCaTest inherits QUnit::Test {
         assertThrows("SSLTRUSTSTORE-ERROR", "CA certificates of the HTTP client", \read(), opts);
         assertEq("invoice-71", call(p, "handler", new HTTPClient(opts + {"ssl_verify_cert": False})));
         assertEq("invoice-71", call(p, "handler", new HTTPClient(opts + {"ssl_pinned_cert": pki.localhost_cert})));
+    }
+
+    # a client for an http:// URL needs its CA certificates only for a redirect to a TLS server
+    plainUrl() {
+        TlsVerifyMode saved = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(saved);
+        set_global_tls_verify_mode(TlsVerifyMode::Strict);
+        # a directory without certificates
+        string empty_dir = tmp.path + "/no-certificates";
+        mkdir(empty_dir, 0700);
+        Program host(PO_NEW_STYLE);
+        host.parse(TenantCode, "host");
+        hash<string, Program> programs = {
+            "owner": host,
+            "sandbox": tenant(0, plain_url),
+        };
+        # the redirect goes to the other port of the server
+        programs.sandbox.getSandboxManager().addNetworkAllowedPort(parse_url(url).port);
+        string missing_dir = tmp.path + "/missing";
+        foreach hash<auto> i in ({
+            "missing file": {"opts": {"ssl_ca_file": tmp.path + "/missing.pem"}, "redirected": "SOCKET-SSL-ERROR"},
+            "missing path": {"opts": {"ssl_ca_path": missing_dir}, "redirected": "SOCKET-SSL-ERROR"},
+            "missing file and path": {
+                "opts": {"ssl_ca_file": tmp.path + "/missing.pem", "ssl_ca_path": missing_dir},
+                "redirected": "SOCKET-SSL-ERROR",
+            },
+            "file and missing path": {
+                "opts": {"ssl_ca_file": pki.ca_file, "ssl_ca_path": missing_dir},
+                "redirected": "invoice-71",
+            },
+            "path without certificates": {"opts": {"ssl_ca_path": empty_dir}, "redirected": "SOCKET-SSL-ERROR"},
+            "another file": {"opts": {"ssl_ca_file": other_file}, "redirected": "SOCKET-SSL-ERROR"},
+            "file": {"opts": {"ssl_ca_file": pki.ca_file}, "redirected": "invoice-71"},
+            # the setting is for the client's server, not for one that it is redirected to
+            "missing file, not verified": {
+                "opts": {"ssl_ca_file": tmp.path + "/missing.pem", "ssl_verify_cert": False},
+                "redirected": "SOCKET-SSL-ERROR",
+            },
+        }.pairIterator()) {
+            hash<auto> opts = {"url": plain_url} + i.value.opts;
+            foreach hash<auto> p in (programs.pairIterator()) {
+                string label = i.key + ", " + p.key;
+                assertEq("invoice-71", call(p.value, "client", new HTTPClient(opts)), label + ": client");
+                assertEq("invoice-71", call(p.value, "handler", new HTTPClient(opts)), label + ": handler");
+                int count = handler.tls_requests.getCount();
+                assertEq(i.value.redirected, call(p.value, "clientRedirected", new HTTPClient(opts)),
+                    label + ": client, redirected");
+                assertEq(i.value.redirected, call(p.value, "redirected", new HTTPClient(opts)),
+                    label + ": handler, redirected");
+                assertEq(count + (i.value.redirected == "invoice-71" ? 2 : 0), handler.tls_requests.getCount(),
+                    label + ": requests of the TLS server");
+            }
+        }
     }
 
     # unchanged without a CA
