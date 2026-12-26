@@ -2272,6 +2272,16 @@ private:
         @return false with \a error set on an internal error (an ABI that does not match) or a cancellation
     */
     bool emitStandardEntryWrapper(llvm::Module& module, llvm::Function* llvm_func, std::string& error);
+    //! Returns true if a call gives its callee the cleanup slot of the argument \a value_id
+    /** The one test for the calls that are chosen by whether they give an argument (callGivesArgs(),
+        callCanTakeOverToFastEntry()) and for the slots that they give (buildArgCleanupArray()).
+
+        The slot of the read of a weakly assigned local (weak_load_result_ids) is never given: it holds a reference to
+        the value only if the read took one, which is known at run time.  For the object of a weak reference it holds a
+        weak reference (setWeakLoadCleanup()), so a callee that took it over would release a reference to the object
+        that nothing took.  The caller releases the slot when the call returns (releaseConsumedCallArgs()).
+    */
+    DLLLOCAL bool givesCleanupSlot(uint32_t value_id) const;
     //! Returns true if the call \a inst gives the callee the cleanup slot of an argument (buildArgCleanupArray()):
     //! such a call does not call the fast entry of a callee whose parameter takes its argument over (issue #5958),
     //! unless it can call the entry that takes its arguments over (callCanTakeOverToFastEntry())

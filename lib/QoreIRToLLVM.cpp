@@ -13855,8 +13855,10 @@ bool QoreIRToLLVM::releaseConsumedCallArgs(const QoreIRInstruction* inst, llvm::
         // (f((o,)), f(l + o); qore_ir_find_observable_temp_call_args(), qore#5712); a value borrowed from a variable
         // or a constant has no cleanup slot.
         // A read through a reference keeps its reference in the slot of its read site, which is released if it
-        // still holds the value
-        if (!id || weak_load_result_ids.count(id)) {
+        // still holds the value.
+        // The slot of the read of a weakly assigned local, which is never given to the callee (givesCleanupSlot()),
+        // is released here as well, unless it is also the receiver of a call, which endWeakReceiverCall() releases
+        if (!id || (weak_load_result_ids.count(id) && receiver_value_ids.count(id))) {
             continue;
         }
         auto ref_read_it = reference_read_slots.find(id);
@@ -14938,18 +14940,29 @@ bool QoreIRToLLVM::buildAotFastEntryArgs(const QoreIRInstruction* inst,
 }
 
 // documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::givesCleanupSlot(uint32_t value_id) const {
+    // Virtual implicit arguments can reuse one owned SSA value for multiple calls (for example,
+    // map (f($1), g($1)), (map make($1), xs)).  Only let the callee release its cleanup at the final use; otherwise
+    // the first call frees the value while later operands still refer to it.
+    // An argument that a later execution of the call uses again (a read hoisted out of a loop, whose one static use
+    // runs on every iteration) is not given to the callee either.
+    if (!invoke_alloca_map.count(value_id) || weak_load_result_ids.count(value_id)
+            || (value_id < reused_call_args.size() && reused_call_args[value_id])) {
+        return false;
+    }
+    auto uses_it = operand_remaining_uses.find(value_id);
+    return uses_it == operand_remaining_uses.end() || uses_it->second <= 1;
+}
+
+// documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::callGivesArgs(const QoreIRInstruction* inst) const {
     int arg_start = qore_ir_call_arg_start(inst);
     if (arg_start < 0) {
         return false;
     }
-    // the test of buildArgCleanupArray() for an argument whose cleanup slot is given to the callee
     for (size_t i = static_cast<size_t>(arg_start); i < inst->operands.size(); ++i) {
         uint32_t value_id = inst->operands[i].id;
-        auto uses_it = operand_remaining_uses.find(value_id);
-        if (invoke_alloca_map.count(value_id)
-                && (uses_it == operand_remaining_uses.end() || uses_it->second <= 1)
-                && !(value_id < reused_call_args.size() && reused_call_args[value_id])) {
+        if (givesCleanupSlot(value_id)) {
             return true;
         }
         if (givenReferenceReadSlot(inst, value_id)) {
@@ -15062,18 +15075,8 @@ llvm::Value* QoreIRToLLVM::buildArgCleanupArray(const QoreIRInstruction* inst,
         llvm::Value* cleanup_ptr = null_ptr;
         if (i >= borrowed_prefix) {
             uint32_t value_id = inst->operands[arg_start + i].id;
-            // Virtual implicit arguments can reuse one owned SSA value for
-            // multiple calls (for example, map (f($1), g($1)), (map make($1), xs)).
-            // Only let the callee release its cleanup at the final use; otherwise
-            // the first call frees the value while later operands still refer to it.
-            // An argument that a later execution of the call uses again (a read hoisted out of a loop, whose one
-            // static use runs on every iteration) is not given to the callee either.
-            auto uses_it = operand_remaining_uses.find(value_id);
-            auto alloca_it = invoke_alloca_map.find(value_id);
-            if (alloca_it != invoke_alloca_map.end()
-                    && (uses_it == operand_remaining_uses.end() || uses_it->second <= 1)
-                    && !(value_id < reused_call_args.size() && reused_call_args[value_id])) {
-                cleanup_ptr = alloca_it->second;
+            if (givesCleanupSlot(value_id)) {
+                cleanup_ptr = invoke_alloca_map.find(value_id)->second;
                 if (!cleanup_ptr) {
                     cleanup_ptr = promoteSsaEntryToAlloca(value_id,
                             *current_module, llvm_func);
