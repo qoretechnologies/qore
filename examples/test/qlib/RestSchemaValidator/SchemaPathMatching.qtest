@@ -305,43 +305,89 @@ class SchemaPathMatchingTest inherits QUnit::Test {
     partialTemplatesTest() {
         list<string> paths = ("/f/{name}", "/f/{name}.{type}", "/f/{name}.json", "/f/v-{name}.json", "/f/v-1.json",
             "/{dir}/v-1.json/raw", "/f/{name}.json/info");
-        foreach list<string> order in ((paths, reverse(paths))) {
-            AbstractRestSchemaValidator s = makeSchema("OpenApi3", map {$1: ("get",)}, order);
-            foreach hash<auto> i in ({
-                "/f/v-1.json": "/f/v-1.json",
-                "/f/v-2.json": "/f/v-{name}.json",
-                "/f/a.json": "/f/{name}.json",
-                "/f/a.xml": "/f/{name}.{type}",
-                "/f/a": "/f/{name}",
-                # neither the literal segment nor the first template lead to a path that fits
-                "/f/v-1.json/info": "/f/{name}.json/info",
-                "/f/v-1.json/raw": "/{dir}/v-1.json/raw",
-            }.pairIterator()) {
-                assertEq("get " + i.value, find(s, "GET", i.key), i.key);
-                assertEq("get " + i.value, findFirst(s, i.key), i.key);
+        foreach string mod in (Modules) {
+            foreach list<string> order in ((paths, reverse(paths))) {
+                AbstractRestSchemaValidator s = makeSchema(mod, map {$1: ("get",)}, order);
+                foreach hash<auto> i in ({
+                    "/f/v-1.json": "/f/v-1.json",
+                    "/f/v-2.json": "/f/v-{name}.json",
+                    "/f/a.json": "/f/{name}.json",
+                    "/f/a.xml": "/f/{name}.{type}",
+                    "/f/a": "/f/{name}",
+                    # neither the literal segment nor the first template lead to a path that fits
+                    "/f/v-1.json/info": "/f/{name}.json/info",
+                    "/f/v-1.json/raw": "/{dir}/v-1.json/raw",
+                }.pairIterator()) {
+                    assertEq("get " + i.value, find(s, "GET", i.key), mod + " " + i.key);
+                    assertEq("get " + i.value, findFirst(s, i.key), mod + " " + i.key);
+                }
+                assertEq(sort(paths), sort(map "/" + $1, keys s.getPathOperationHash()), mod);
             }
+
+            # a character that has a meaning in a pattern counts as one, as the others do: five of them are more than
+            # four
+            foreach list<string> order in ((("/a.-.{x}", "/{y}cdefg"), ("/{y}cdefg", "/a.-.{x}"))) {
+                AbstractRestSchemaValidator s = makeSchema(mod, map {$1: ("get",)}, order);
+                assertEq("get /{y}cdefg", find(s, "GET", "/a.-.cdefg"), mod + " " + order[0]);
+            }
+
+            # two with the same number of characters are in the order of their patterns
+            foreach list<string> order in ((("/{x}-b", "/a-{x}"), ("/a-{x}", "/{x}-b"))) {
+                AbstractRestSchemaValidator s = makeSchema(mod, map {$1: ("get",)}, order);
+                assertEq("get /{x}-b", find(s, "GET", "/a-b"), mod + " " + order[0]);
+                assertEq("get /a-{x}", find(s, "GET", "/a-c"), mod + " " + order[0]);
+            }
+
+            # the order is the same below a literal segment, a template and a parameter
+            foreach string parent in ("/p", "/{p}.q", "/{p}") {
+                foreach list<string> order in (((parent + "/a-{x}", parent + "/{x}-bc"),
+                        (parent + "/{x}-bc", parent + "/a-{x}"))) {
+                    AbstractRestSchemaValidator s = makeSchema(mod, map {$1: ("get",)}, order);
+                    string start = replace(parent, "{p}", "v");
+                    assertEq("get " + parent + "/{x}-bc", find(s, "GET", start + "/a-bc"), mod + " " + order[0]);
+                    assertEq("get " + parent + "/a-{x}", find(s, "GET", start + "/a-c"), mod + " " + order[0]);
+                }
+            }
+
+            # a literal segment that leads nowhere, beside a template and no parameter
+            {
+                AbstractRestSchemaValidator s = makeSchema(mod, {"/a.b/c": "get", "/{x}.b/d": "get", "/x.y": "get",
+                    "/{x}.y": "post"});
+                assertEq("get /{x}.b/d", find(s, "GET", "/a.b/d"), mod);
+                assertEq("get /a.b/c", find(s, "GET", "/a.b/c"), mod);
+                assertEq("post /{x}.y", find(s, "POST", "/x.y"), mod);
+                assertEq("get /x.y", find(s, "GET", "/x.y"), mod);
+            }
+
+            # the others are tried in the same order when the first one leads nowhere
+            AbstractRestSchemaValidator t = makeSchema(mod, {
+                "/f/{name}/y": "get", "/f/{name}.json/y": "get", "/f/v-{name}.json/x": "get",
+            });
+            assertEq("get /f/{name}.json/y", find(t, "GET", "/f/v-1.json/y"), mod);
+
+            # the method decides between templates, too
+            AbstractRestSchemaValidator s = makeSchema(mod, {
+                "/f/{name}.json": "get", "/f/v-{name}.json": "put", "/f/{name}": "post",
+            });
+            assertEq("put /f/v-{name}.json", find(s, "PUT", "/f/v-1.json"), mod);
+            assertEq("get /f/{name}.json", find(s, "GET", "/f/v-1.json"), mod);
+            assertEq("post /f/{name}", find(s, "POST", "/f/v-1.json"), mod);
+            assertEq("put /f/v-{name}.json", findFirst(s, "/f/v-1.json"), mod);
+
+            # a template whose text does not fit does not hide another path
+            s = makeSchema(mod, {"/a/b": "put", "/a/{x}.json": "get", "/{y}/{z}": "get"});
+            assertEq("get /{y}/{z}", find(s, "GET", "/a/b"), mod);
+            assertEq("get /a/{x}.json", find(s, "GET", "/a/b.json"), mod);
+            hash<auto> hdr = {};
+            assertEq({"y": "a", "z": "b"}, s.parseRequest("GET", "/a/b", NOTHING, \hdr).path_args, mod);
+            assertEq({"x": "b"}, s.parseRequest("GET", "/a/b.json", NOTHING, \hdr).path_args, mod);
+            s = makeSchema(mod, {"/a/b": "put", "/a/{x}.json": "get"});
+            assertEq("INVALID-METHOD", getError(sub () { find(s, "GET", "/a/b"); }).err, mod);
+            assertEq({
+                "err": "SCHEMA-VALIDATION-ERROR",
+                "desc": "path component \"c\" cannot be matched in \"/a/c\"; expected one of: [\"b\"]",
+            }, getError(sub () { getPaths(s).match("/a/c", "GET"); }){"err", "desc"}, mod);
         }
-
-        # a character that has a meaning in a pattern counts as one, as the others do: five of them are more than four
-        foreach list<string> order in ((("/a.-.{x}", "/{y}cdefg"), ("/{y}cdefg", "/a.-.{x}"))) {
-            AbstractRestSchemaValidator s = makeSchema("OpenApi3", map {$1: ("get",)}, order);
-            assertEq("get /{y}cdefg", find(s, "GET", "/a.-.cdefg"), order[0]);
-        }
-
-        # the others are tried in the same order when the first one leads nowhere
-        AbstractRestSchemaValidator t = makeSchema("OpenApi3", {
-            "/f/{name}/y": "get", "/f/{name}.json/y": "get", "/f/v-{name}.json/x": "get",
-        });
-        assertEq("get /f/{name}.json/y", find(t, "GET", "/f/v-1.json/y"));
-
-        # the method decides between templates, too
-        AbstractRestSchemaValidator s = makeSchema("OpenApi3", {
-            "/f/{name}.json": "get", "/f/v-{name}.json": "put", "/f/{name}": "post",
-        });
-        assertEq("put /f/v-{name}.json", find(s, "PUT", "/f/v-1.json"));
-        assertEq("get /f/{name}.json", find(s, "GET", "/f/v-1.json"));
-        assertEq("post /f/{name}", find(s, "POST", "/f/v-1.json"));
-        assertEq("put /f/v-{name}.json", findFirst(s, "/f/v-1.json"));
     }
 
     serializedTest() {
@@ -351,19 +397,23 @@ class SchemaPathMatchingTest inherits QUnit::Test {
             assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/services/example/logger"), mod);
             assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/jobs/example/logger"), mod);
         }
-        AbstractRestSchemaValidator s = makeSchema("OpenApi3", {"/f/{name}.json": "get", "/f/v-{name}.json": "get"});
-        s = cast<AbstractRestSchemaValidator>(Serializable::deserialize(s.serialize()));
-        assertEq("get /f/v-{name}.json", find(s, "GET", "/f/v-1.json"));
+        foreach string mod in (Modules) {
+            AbstractRestSchemaValidator s = makeSchema(mod, {"/f/{name}.json": "get", "/f/v-{name}.json": "get"});
+            s = cast<AbstractRestSchemaValidator>(Serializable::deserialize(s.serialize()));
+            assertEq("get /f/v-{name}.json", find(s, "GET", "/f/v-1.json"), mod);
+            assertEq("get /f/{name}.json", find(s, "GET", "/f/1.json"), mod);
+        }
 
         # data of a version that kept the templates in the order of the document
+        AbstractRestSchemaValidator s = makeSchema("OpenApi3", {"/f/{name}.json": "get", "/f/v-{name}.json": "get"});
         hash<SerializationInfo> info = s.serializeToData();
-        const string Cls = "OpenApi3::PathComponent";
         int changed;
         foreach hash<auto> entry in (info._index.iterator()) {
-            if (!entry.hasKey("_class") || entry._class !~ /PathComponent$/ || !entry._class_data{Cls}.templates) {
+            *hash<auto> members = getPathMembers(entry, "OpenApi3");
+            if (!members.templates) {
                 continue;
             }
-            string key = entry._class_data{Cls}.templates._index;
+            string key = members.templates._index;
             hash<string, auto> templates = info._index{key}._members;
             assertEq(("^v\\-[^/]+\\.json$", "^[^/]+\\.json$"), keys templates);
             info._index{key}._members = map {$1: templates{$1}}, reverse(keys templates);
@@ -372,6 +422,29 @@ class SchemaPathMatchingTest inherits QUnit::Test {
         assertEq(1, changed);
         s = cast<AbstractRestSchemaValidator>(Serializable::deserialize(info));
         assertEq("get /f/v-{name}.json", find(s, "GET", "/f/v-1.json"));
+
+        # data of a version of the Swagger module that had no templates
+        s = makeSchema("Swagger", LoggerPaths);
+        info = s.serializeToData();
+        changed = 0;
+        foreach string key in (keys info._index) {
+            *hash<auto> members = getPathMembers(info._index{key}, "Swagger");
+            if (members) {
+                assertFalse(members.hasKey("template_res"));
+                remove info._index{key}._class_data{"Swagger::PathComponent"}.templates;
+                ++changed;
+            }
+        }
+        assertEq(9, changed);
+        s = cast<AbstractRestSchemaValidator>(Serializable::deserialize(info));
+        assertEq("post /{interface}/{id_or_name}/logger", find(s, "POST", "/services/example/logger"));
+        assertEq("get /services/{id_or_name}/{method}", find(s, "GET", "/services/example/logger"));
+    }
+
+    #! returns the members of a serialized path component of a module, if the entry is one
+    private static *hash<auto> getPathMembers(hash<auto> entry, string mod) {
+        # only the entries of objects have class data
+        return entry.hasKey("_class_data") ? entry._class_data{mod + "::PathComponent"} : NOTHING;
     }
 
     #! every method of a schema that has the HTTP method uses it to find the operation
