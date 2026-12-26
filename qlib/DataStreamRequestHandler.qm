@@ -374,7 +374,8 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         \c DataStream-Content-Type header, or for a body that the REST handler has deserialized also the name that the
         validator has for its content type, such as \c "json" or \c "cbor", or, if there is none, the media type in
         lower case (an empty string without a content type); also the media type of a data stream in another format,
-        which is refused in any case
+        which is refused in any case; a record of the Connect protocol always has the format \c "yaml", as it has no
+        \c DataStream-Content-Type header
 
         @since DataStreamRequestHandler 1.5
     */
