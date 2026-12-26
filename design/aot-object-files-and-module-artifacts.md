@@ -1317,9 +1317,8 @@ resolves the parent pointers of hashdecls that the match reads.
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
 range. Each format bump sets the minimum to the version that it writes: v59,
-whose format changes the AOT8 batch shares (the type of a cast to a class, if it has
-type parameters in its type arguments, and a third operand of `ListSetScannedType`;
-v58, the AOT7 batch, had among others the closure flag that marks a closure reading
+the version of the AOT8 batch (the type of a cast to a class, if it has type
+parameters in its type arguments; v58, the AOT7 batch, had among others the closure flag that marks a closure reading
 the implicit arguments of its own call, qore#8613; v57, the AOT6
 batch, had the opcodes of a loop's implicit-argument context, qore#7917; v56, the
 AOT5 batch, had the civil fields of ambient date literals, qore#8045, and the exit

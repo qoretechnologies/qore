@@ -889,9 +889,6 @@ constexpr uint16_t QORE_AOT_BATCH_AOT7_VERSION = 58;
 //!      - the class reference of a CAST_CLASS record (AOTExprKind) can have the path of the cast's type before it, for
 //!        a type with type parameters in its type arguments: "@cast-type:<type path>\n<class reference>"; the record's
 //!        layout is unchanged, but a v58 reader would take the whole text for the reference of a class
-//!      - the ListSetScannedType instruction (opcode 416) can have up to 3 operands (up to 2 before): the third, a
-//!        constant, marks the source of a take, drop, takewhile or takeuntil operator; a v58 reader would refuse the
-//!        operand count
 //!        (a v58 reader refuses a v59 image by its version first)
 //! The shared format version for the changes of the AOT8 batch (see v59 above).
 constexpr uint16_t QORE_AOT_BATCH_AOT8_VERSION = 59;
@@ -1015,8 +1012,7 @@ constexpr uint16_t QORE_AOT_TYPED_RELEASE_OWNED_TEMP_VERSION = QORE_AOT_BATCH_AO
 //! (qore#8615), and each LValuePath slot-identity record and serialized IR LValuePath instruction carries the
 //! initial_assignment byte of the defining write of a read-only local (qore#9952)
 //! Old compiled artifacts must be rebuilt (see v59 above): the reader refuses v58 and older images the same way; the
-//! CAST_CLASS records of a v59 image can have the path of the cast's type, and its ListSetScannedType instructions can
-//! have a third operand
+//! CAST_CLASS records of a v59 image can have the path of the cast's type
 constexpr uint16_t QORE_AOT_BINARY_MIN_VERSION = QORE_AOT_BATCH_AOT8_VERSION;
 //! Member-flags bit of an instance member of a CLASSES record: the member's initialization expression needs an object
 //! (it refers to self, a member or a method of the object, or starts a background expression in its context; see
