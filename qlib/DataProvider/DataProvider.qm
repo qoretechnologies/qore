@@ -2350,6 +2350,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       values that are not checked
     - such a condition accepts an empty or blank text again as an element of a list for a list field without an element
       type, and as a single value for a soft list field whose elements take text or have no type
+    - the error for an option value of the wrong type now gives the value also if it is written as \c 0; it was
+      described as a string that is not valid in its encoding
 
     @section dataprovider_v3_45 DataProvider v3.45
     - if a @ref dataprovider_lazy_actions "catalog worker" cannot register and no other worker can take the queued
