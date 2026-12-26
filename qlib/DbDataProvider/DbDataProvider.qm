@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider >= 3.45
+%requires(reexport) DataProvider >= 3.46
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.30
@@ -556,7 +556,7 @@ mv.doRequest({"concurrent": True});
       @ref SqlUtil::wop_or() "wop_or()", @ref SqlUtil::op_not() "op_not()", and
       @ref SqlUtil::op_trunc_date() "op_trunc_date()", in the where clause of the subquery of
       @ref SqlUtil::op_in_select() "op_in_select()", and in conditions given as text or as an expression; before, the
-      text was passed to the database, and other records could be changed; requires DataProvider 3.45
+      text was passed to the database, and other records could be changed; requires DataProvider 3.46
 
     @subsection dbdataprovider_v2_15 DbDataProvider v2.15
     - a number that is compared with an integer column selects no row with another integer: a database can read

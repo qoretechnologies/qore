@@ -8791,7 +8791,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @throw FIELD-VALUE-ERROR a field that does not take text is compared with an empty or blank string
 
-        @since DataProvider 3.45
+        @since DataProvider 3.46
     */
     static checkMutationExpressionValues(hash<string, AbstractDataField> rec, hash<DataProviderExpression> exp,
             *code check_exp) {
