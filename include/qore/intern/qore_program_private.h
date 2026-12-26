@@ -8372,6 +8372,13 @@ public:
         return featureList;
     }
 
+    //! Adds the names of the features of the Program, builtin and of modules, to \a features
+    DLLLOCAL void getFeatures(strset_t& features) const {
+        QoreSafeRWReadLocker rl(featureLock);
+        features.insert(featureList.begin(), featureList.end());
+        features.insert(userFeatureList.begin(), userFeatureList.end());
+    }
+
     DLLLOCAL bool hasFeature(const char* f) const {
         QoreSafeRWReadLocker rl(featureLock);
         return (featureList.find(f) != featureList.end())
@@ -8671,6 +8678,11 @@ public:
     //! Returns true if the Program with the given ID created \a pgm, directly or through Programs it created
     DLLLOCAL static bool programCreatedBy(const QoreProgram& pgm, qore_program_id_t pgm_id) {
         return pgm.priv->isCreatedBy(pgm_id);
+    }
+
+    //! Returns the IDs of the Programs that created \a pgm (see creator_ids)
+    DLLLOCAL static const std::vector<qore_program_id_t>& getCreatorIds(const QoreProgram& pgm) {
+        return pgm.priv->creator_ids;
     }
 
     //! Returns true if module code created this Program, or a Program that module code created did (qore#8703)

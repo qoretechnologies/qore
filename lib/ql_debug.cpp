@@ -53385,9 +53385,9 @@ static QoreValue f_dbg_decl_ns_info(const QoreListNode* params, RuntimeConfig& r
 
 //! creates the Program of dbg_detached_program_create(), held only by a reference of the library, with the namespace
 //! DbgRtDet of dbg_add_runtime_namespace() variant 6 and the user code \a code if given, and returns an object of its
-//! class \a cls (qore#8592)
+//! class \a cls (qore#8592); \a creator is recorded as the Program that created it, if given (qore#9252)
 static QoreValue dbg_detached_program_create(const char* code, size_t code_len, const char* cls, bool module,
-        ExceptionSink* xsink) {
+        const QoreProgram* creator, ExceptionSink* xsink) {
     DetachedProgram& d = detached_program();
     {
         std::lock_guard<std::mutex> l(d.m);
@@ -53398,6 +53398,9 @@ static QoreValue dbg_detached_program_create(const char* code, size_t code_len, 
     // released below if the object cannot be made
     ReferenceHolder<QoreProgram> pgm(module ? new QoreProgram(QoreParseOptions(PO_NEW_STYLE | PO_IN_MODULE))
         : new QoreProgram, xsink);
+    if (creator) {
+        qore_program_private::setCreator(**pgm, *creator);
+    }
     dbg_add_runtime_namespace_variant6(*pgm, "DbgRtDet");
     if (code) {
         // the declarations that the code makes can be freed before library cleanup, as those of a Program that Qore
@@ -53439,12 +53442,13 @@ static QoreValue dbg_detached_program_create(const char* code, size_t code_len, 
 */
 static QoreValue f_dbg_detached_program_create(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
-    return dbg_detached_program_create(nullptr, 0, "DbgRtDet::DbgRtM", false, xsink);
+    return dbg_detached_program_create(nullptr, 0, "DbgRtDet::DbgRtM", false, nullptr, xsink);
 }
 
 //! creates a detached Program as dbg_detached_program_create() does, with the user code \a code parsed in it, and
 //! returns an object of its class \a cls; with \a module, the Program has the options of a user module Program
-//! (PO_IN_MODULE), as dbg_new_module_program() (qore#8565)
+//! (PO_IN_MODULE), as dbg_new_module_program() (qore#8565); with \a creator, that Program is recorded as the one whose
+//! code created it, as for the container of a module (qore#9252)
 /** The classes of the code have the Program as their source Program, which they keep until the teardown of the
     Program releases them: while the teardown that the release of the last reference runs is held
     (dbg_hold_detached_program_teardown()), the Program is being deleted (no reference to it can be taken) and its
@@ -53457,8 +53461,15 @@ static QoreValue f_dbg_detached_program_create_code(const QoreListNode* params, 
     QoreStringDataHelper code(get_param_value(params, 0));
     QoreStringDataHelper cls(get_param_value(params, 1));
     std::string c(cls.c_str(), cls.size());
+    ReferenceHolder<QoreProgram> creator(xsink);
+    if (const QoreObject* pobj = get_param_value(params, 3).get<const QoreObject>()) {
+        creator = static_cast<QoreProgram*>(pobj->getReferencedPrivateData(CID_PROGRAM, xsink));
+        if (!creator) {
+            return QoreValue();
+        }
+    }
     return dbg_detached_program_create(code.c_str(), code.size(), c.c_str(),
-        get_param_value(params, 2).getAsBool(), xsink);
+        get_param_value(params, 2).getAsBool(), *creator, xsink);
 }
 
 //! arms the hold of ProgramTeardownHold (dbg_hold_program_teardown()) for the Program of the last
@@ -68784,8 +68795,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_detached_program_create", f_dbg_detached_program_create, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, objectOrNothingTypeInfo);
     qns.addBuiltinVariant("dbg_detached_program_create", f_dbg_detached_program_create_code, QCF_NO_FLAGS,
-        QDOM_DEBUG_HOOK, objectOrNothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "code", stringTypeInfo,
-        QORE_PARAM_NO_ARG, "cls", boolTypeInfo, QoreValue(false), "module");
+        QDOM_DEBUG_HOOK, objectOrNothingTypeInfo, 4, stringTypeInfo, QORE_PARAM_NO_ARG, "code", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "cls", boolTypeInfo, QoreValue(false), "module", QC_PROGRAM->getOrNothingTypeInfo(),
+        QORE_PARAM_NO_ARG, "creator");
     qns.addBuiltinVariant("dbg_hold_detached_program_teardown", f_dbg_hold_detached_program_teardown, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_reflection_can_see_class", f_dbg_reflection_can_see_class, QCF_NO_FLAGS,

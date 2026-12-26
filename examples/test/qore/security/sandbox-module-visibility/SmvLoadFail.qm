@@ -1,0 +1,16 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires SmvGate
+
+module SmvLoadFail {
+    version = "1.0";
+    desc = "a module whose initialization fails with an error of its loader's choice";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    init = sub () {
+        SmvGate::Gate::wait();
+        throw "SMV-TENANT-ERR", "text of the other tenant";
+    };
+}

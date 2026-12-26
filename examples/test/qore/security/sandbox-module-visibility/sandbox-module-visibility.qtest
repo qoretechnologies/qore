@@ -1,0 +1,349 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%append-module-path "${SCRIPT_DIR}"
+%requires FsUtil
+%requires QUnit
+%requires Util
+%requires SmvGate
+%requires ../../../TestInterpreter.qm
+
+%exec-class SandboxModuleVisibilityTest
+
+#! What the code of a sandboxed Program is told about the modules that other Programs loaded (issue #9004)
+/** The listings of the loaded modules and the messages of module loads describe to the code of a sandboxed Program only
+    what this Program has itself.  Trusted code, code that has only restrictive parse options, and library module code
+    that serves a sandboxed caller get every module in the listings; the messages of the loads that library module code
+    makes for a sandboxed caller are those for that caller, which they can reach.
+*/
+class SandboxModuleVisibilityTest inherits QUnit::Test {
+    public {
+        #! the functions that list the modules
+        const Listings = ("get_module_hash", "get_module_list", "getModuleHash", "getModuleList");
+
+        #! the options of the Programs of the test: modules can be loaded
+        const Options = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_NO_CHILD_PO_RESTRICTIONS;
+
+        #! the code of the Programs of the test
+        const Code = "
+list<string> sub names(string f) {
+    auto v = call_function(f);
+    return v.typeCode() == NT_HASH ? keys v : (map $1.name, v);
+}
+sub load(string mod) { load_module(mod); }
+sub load_into(Program p, string mod) { p.loadModule(mod); }
+*hash<auto> sub info(string mod) { return get_module_hash(){mod}; }
+hash<auto> sub mask(string mod) { return get_module_parse_option_mask(mod); }
+list<string> sub child_names(string f) {
+    Program p(PO_NEW_STYLE);
+    p.parse('list<string> sub n(string f) { return keys call_function(f); }', 'child');
+    return p.callFunction('n', f);
+}
+";
+        #! the time limit of a wait for a thread in milliseconds; reached only when the test fails
+        const Timeout = 60000;
+    }
+
+    private {
+        #! the directory of the modules that the test writes
+        TmpDir dir("qore-smv-");
+    }
+
+    constructor() : QUnit::Test("SandboxModuleVisibilityTest", "1.0") {
+        addTestCase("the listings of the modules", \listingTest());
+        addTestCase("the listings read by module code for a sandboxed caller", \moduleCallerTest());
+        addTestCase("a module that another sandbox loaded", \tenantModuleTest());
+        addTestCase("a module whose initialization failed", \failedInitTest());
+        addTestCase("a library module that requires a module whose initialization failed", \libraryDependencyTest());
+        addTestCase("a load into a Program that the host lends", \lentProgramTest());
+        addTestCase("a child module that could not be loaded", \childModuleTest());
+        addTestCase("the parse option mask of a module", \maskTest());
+        addTestCase("a load that fails in the thread of another Program", \otherThreadTest());
+        addTestCase("a load of the host into a sandboxed Program that fails", \hostThreadTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program with the code of the test
+    private Program getProgram(bool sandboxed, int po = 0) {
+        Program p(Options | po);
+        p.parse(Code, "smv-code");
+        if (sandboxed) {
+            SandboxManager sm();
+            sm.addFilesystemAllowedPath(dir.path, QSEC_READ);
+            sm.addFilesystemAllowedPath(get_script_dir(), QSEC_READ);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! writes a user module in a directory of its own and returns its path
+    private string writeModule(string subdir, string name) {
+        string d = dir.path + "/" + subdir;
+        mkdir_ex(d, 0700, True);
+        string path = d + "/" + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write("%modern\nmodule " + name + " {\n    version = \"1.0\";\n    desc = \"" + subdir + "\";\n    author = "
+            "\"test\";\n    url = \"http://qore.org\";\n}\npublic namespace " + name + " {\n    public string sub "
+            "names() {\n        return (keys get_module_hash()).join(\",\");\n    }\n}\n");
+        f.close();
+        return path;
+    }
+
+    #! runs the code and returns the error of the load that it makes
+    private string getLoadError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+        return "no exception";
+    }
+
+    listingTest() {
+        # a module that only the host has
+        load_module(writeModule("host", "SmvHostMod"));
+        Program tenant = getProgram(True);
+        Program other = getProgram(True);
+        Program restricted = getProgram(False, PO_NO_PROCESS_CONTROL);
+        tenant.callFunction("load", "Util");
+
+        foreach string f in (Listings) {
+            list<string> l = tenant.callFunction("names", f);
+            assertTrue(l.contains("Util"), f + ": the module of the sandboxed Program");
+            assertFalse(l.contains("SmvHostMod"), f + ": the module of the host");
+            assertFalse(l.contains("SmvGate"), f + ": a library module of the host");
+            # the listing is that of the features of the Program
+            assertEq((), (select l, !tenant.getFeatureList().contains($1)), f);
+            assertFalse(other.callFunction("names", f).contains("Util"), f + ": the module of another sandbox");
+            # code that has only restrictive parse options and trusted code see every module
+            assertTrue(restricted.callFunction("names", f).contains("SmvHostMod"), f + ": parse options only");
+        }
+        assertTrue(get_module_hash().hasKey("SmvHostMod"));
+        assertTrue((map $1.name, get_module_list()).contains("SmvHostMod"));
+        # the information about a module is the same
+        assertEq(get_module_hash().Util.version, tenant.callFunction("info", "Util").version);
+        # except for how it was first loaded
+        assertEq(get_module_hash().Util - ("injected", "reinjected"), tenant.callFunction("info", "Util"));
+        # a Program that sandboxed code creates is sandboxed as well
+        assertFalse(tenant.callFunction("child_names", "get_module_hash").contains("SmvHostMod"), "child Program");
+    }
+
+    moduleCallerTest() {
+        # the host gives the sandboxed Program a module that lists the modules for its own work
+        load_module(writeModule("lister", "SmvLister"));
+        Program p = getProgram(False, PO_ALLOW_REPARSE);
+        p.loadModule("SmvLister");
+        p.parse("string sub listed() { return SmvLister::names(); }", "smv-lister");
+        p.setSandboxManager(new SandboxManager());
+        assertTrue(p.callFunction("listed").split(",").contains("SmvGate"), "module code");
+        assertFalse(p.callFunction("names", "get_module_hash").contains("SmvGate"), "the code of the Program");
+    }
+
+    tenantModuleTest() {
+        string path = writeModule("tenant", "SmvTenantMod");
+        Program tenant = getProgram(True);
+        tenant.callFunction("load", path);
+        # the code of another sandbox is not told where the module is from, nor that a sandbox governs its loader
+        Program other = getProgram(True);
+        foreach string mod in ("SmvTenantMod", path) {
+            assertEq("LOAD-MODULE-ERROR: cannot use module 'SmvTenantMod': it is not available to this code",
+                getLoadError(sub () { other.callFunction("load", mod); }), mod);
+        }
+        # the loader itself uses it
+        assertEq("no exception", getLoadError(sub () { tenant.callFunction("load", "SmvTenantMod"); }));
+        # trusted code, and code that has only restrictive parse options, get the whole message
+        assertRegex("^LOAD-MODULE-ERROR: cannot use module 'SmvTenantMod' \\(" + path + "\\): it was loaded from "
+            "outside the module path by code that a sandbox governs", getLoadError(sub () { load_module(path); }));
+        Program restricted = getProgram(False, PO_NO_PROCESS_CONTROL);
+        assertRegex("it was loaded from outside the module path by code that a sandbox governs",
+            getLoadError(sub () { restricted.callFunction("load", path); }));
+    }
+
+    #! a module whose initialization failed when the host loaded it
+    failedInitTest() {
+        string path = get_script_dir() + "/SmvInitFail.qm";
+        assertEq("SMV-HOST-ERR: text of the host", getLoadError(sub () { load_module(path); }));
+        Program tenant = getProgram(True);
+        assertEq("LOAD-MODULE-ERROR: module 'SmvInitFail' cannot be loaded because its initialization failed",
+            getLoadError(sub () { tenant.callFunction("load", path); }), "sandboxed Program");
+        string whole = "LOAD-MODULE-ERROR: module 'SmvInitFail' cannot be loaded because its initialization failed on "
+            "a prior attempt";
+        assertEq(0, getLoadError(sub () { load_module(path); }).find(whole), "the host");
+        Program restricted = getProgram(False, PO_NO_PROCESS_CONTROL);
+        assertEq(0, getLoadError(sub () { restricted.callFunction("load", path); }).find(whole),
+            "parse options only");
+    }
+
+    #! the error of a module that a library module requires reaches the code that loads the library module
+    libraryDependencyTest() {
+        string dir = get_script_dir();
+        # the modules of this directory are library modules in the child process
+        string out = backquote(sprintf("QORE_MODULE_DIR='%s:%s' '%s' '%s/smv-library-child.q' 2>&1", dir,
+            normalize_dir(dir + "/../../../../../qlib"), TestInterpreter::qore_interpreter(), dir));
+        hash<string, string> lines = map {$1.substr(0, $1.find("=")): $1.substr($1.find("=") + 1)}, out.split("\n"),
+            $1 =~ /^(library|sandboxed|child|host)=/;
+        assertEq("True", lines.library, out);
+        assertRegex("module 'SmvInitFail' cannot be loaded because its initialization failed", lines.sandboxed);
+        assertNRegex("prior attempt|SMV-HOST-ERR|text of the host", lines.sandboxed);
+        # the warning about a child module that was not attached
+        assertRegex("child module 'SmvParentExt' .* its initialization failed", lines.child ?? out);
+        assertNRegex("prior attempt|SMV-HOST-ERR|text of the host", lines.child);
+        assertRegex("module 'SmvInitFail' cannot be loaded because its initialization failed on a prior attempt",
+            lines.host);
+    }
+
+    #! sandboxed code loads a module into a Program that no sandbox governs
+    lentProgramTest() {
+        string path = get_script_dir() + "/SmvInitFail.qm";
+        # the host's own load fails first
+        getLoadError(sub () { load_module(path); });
+        Program tenant = getProgram(True);
+        Program lent = getProgram(False);
+        string err = getLoadError(sub () { tenant.callFunction("load_into", lent, path); });
+        assertRegex("^LOAD-MODULE-ERROR: .*module 'SmvInitFail' cannot be loaded because its initialization failed",
+            err);
+        assertNRegex("prior attempt|SMV-HOST-ERR|text of the host", err);
+        assertRegex("failed on a prior attempt", getLoadError(sub () { lent.loadModule(path); }), "the host");
+    }
+
+    #! the error of a child module that failed when other code loaded its parent
+    childModuleTest() {
+        string path = get_script_dir() + "/SmvBase.qm";
+        load_module(path);
+        hash<auto> child = get_module_hash().SmvBase."child-modules".SmvBaseExt;
+        assertEq("failed", child.status);
+        assertEq("SMV-CHILD-ERR", child.err);
+        assertRegex("text of the child module", child.desc);
+        Program tenant = getProgram(True);
+        tenant.callFunction("load", path);
+        assertEq(child - ("err", "desc"), tenant.callFunction("info", "SmvBase")."child-modules".SmvBaseExt);
+        # the information of the host is not changed by the listing
+        assertEq(child, get_module_hash().SmvBase."child-modules".SmvBaseExt);
+        Program restricted = getProgram(False, PO_NO_PROCESS_CONTROL);
+        assertEq(child, restricted.callFunction("info", "SmvBase")."child-modules".SmvBaseExt);
+    }
+
+    #! the parse option mask of a loaded module
+    maskTest() {
+        Program tenant = getProgram(True);
+        assertEq("MODULE-PARSE-OPTION-MASK-ERROR: module 'SmvGate' is not loaded",
+            getLoadError(sub () { tenant.callFunction("mask", "SmvGate"); }), "a module of the host");
+        tenant.callFunction("load", "Util");
+        assertEq(get_module_parse_option_mask("Util"), tenant.callFunction("mask", "Util"), "its own module");
+        Program restricted = getProgram(False, PO_NO_PROCESS_CONTROL);
+        assertEq(get_module_parse_option_mask("SmvGate"), restricted.callFunction("mask", "SmvGate"),
+            "parse options only");
+    }
+
+    otherThreadTest() {
+        # the test waits for the threads with a debug hook of debug builds
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not a debug build (dbg_module_load_waiters())");
+        }
+        # a sandboxed Program loads a module whose initialization fails, while another sandboxed Program and the host
+        # wait for the load of the same module
+        string path = get_script_dir() + "/SmvLoadFail.qm";
+        Program tenant = getProgram(True);
+        Program other = getProgram(True);
+        hash<string, string> errs;
+        Mutex m();
+        Counter done(4);
+        code run = sub (string label, code c) {
+            on_exit done.dec();
+            string err = getLoadError(c);
+            AutoLock al(m);
+            errs{label} = err;
+        };
+        background run("tenant", sub () { tenant.callFunction("load", path); });
+        # the initialization of the module starts in the thread above, or its load failed before it
+        assertEq(0, SmvGate::Gate::started.waitForZero(Timeout));
+        background run("other", sub () { other.callFunction("load", path); });
+        background run("host", sub () { load_module(path); });
+        # the code of the first sandboxed Program waits for its own load, too, in a Program that the host lends it
+        Program lent = getProgram(False);
+        background run("again", sub () { tenant.callFunction("load_into", lent, path); });
+        {
+            # the load ends if the check below fails
+            on_exit {
+                SmvGate::Gate::go.dec();
+                done.waitForZero();
+            }
+            # debug-builtin-guard: called by name: the case skips above when the hook does not exist
+            assertTrue(call_function("dbg_module_load_waiters", "SmvLoadFail", 3, Timeout));
+        }
+        assertRegex("^SMV-TENANT-ERR: text of the other tenant", errs.tenant);
+        assertEq("LOAD-MODULE-ERROR: module 'SmvLoadFail' failed to load", errs.other);
+        assertRegex("^SMV-TENANT-ERR: module 'SmvLoadFail' failed to load in another thread: text of the other tenant",
+            errs.host);
+        # the error is that of the Program's own code
+        assertRegex("^SMV-TENANT-ERR: module 'SmvLoadFail' failed to load in another thread: text of the other tenant",
+            errs.again);
+    }
+
+    #! the host loads a module into a sandboxed Program, whose code waits for the load
+    hostThreadTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not a debug build (dbg_module_load_waiters())");
+        }
+        checkHostLoad("SmvLoadFail2", False);
+        # the load of a module that the module requires is not that of the Program's own code, either
+        checkHostLoad("SmvLoadFail3", True);
+    }
+
+    #! checks what the code of a sandboxed Program is told about a load of the host into this Program
+    /** @param name the name of the module, whose initialization fails
+        @param required if another module that the host loads requires the module
+    */
+    private checkHostLoad(string name, bool required) {
+        # the same module with another name
+        string path = writeFile(name, replace(File::readTextFile(get_script_dir() + "/SmvLoadFail.qm"), "SmvLoadFail",
+            name));
+        string host_path = !required ? path : writeFile(name + "User", "%modern\n%requires " + path + "\nmodule " + name
+            + "User {\n    version = \"1.0\";\n    desc = \"requires a module that cannot be loaded\";\n    author = "
+            "\"test\";\n    url = \"http://qore.org\";\n}\n");
+        SmvGate::Gate::reset();
+        Program tenant = getProgram(True);
+        Program lent = getProgram(False);
+        hash<string, string> errs;
+        Mutex m();
+        Counter done(2);
+        code run = sub (string label, code c) {
+            on_exit done.dec();
+            string err = getLoadError(c);
+            AutoLock al(m);
+            errs{label} = err;
+        };
+        background run("host", sub () { tenant.loadModule(host_path); });
+        {
+            # the load ends if a check below fails
+            on_exit {
+                SmvGate::Gate::go.dec();
+                done.waitForZero();
+            }
+            # both threads are started before the first check
+            int rc = SmvGate::Gate::started.waitForZero(Timeout);
+            background run("tenant", sub () { tenant.callFunction("load_into", lent, path); });
+            assertEq(0, rc, name);
+            # debug-builtin-guard: called by name: the case skips above when the hook does not exist
+            assertTrue(call_function("dbg_module_load_waiters", name, 1, Timeout), name);
+        }
+        assertRegex("text of the other tenant", errs.host, name);
+        assertEq("LOAD-MODULE-ERROR: module '" + name + "' failed to load", errs.tenant);
+    }
+
+    #! writes a module file in the directory of the test and returns its path
+    private string writeFile(string name, string text) {
+        string path = dir.path + "/" + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        f.write(text);
+        f.close();
+        return path;
+    }
+}

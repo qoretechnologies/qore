@@ -1,0 +1,12 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%try-child-module SmvBaseExt
+
+module SmvBase {
+    version = "1.0";
+    desc = "a module with a child module that cannot be loaded";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+}

@@ -241,6 +241,16 @@ DLLLOCAL extern std::atomic<bool> qore_owner_rules_present;
 //! system, the network or external information; qore#8007)
 DLLLOCAL bool qore_program_restricts_lent_domain(const QoreProgram* pgm);
 
+//! Returns true if the Program is that of a user module (see Function.h; declared here for
+//! qore_class_private::deleteClassData(), qore#9252)
+DLLLOCAL bool qore_program_is_module(const QoreProgram* pgm);
+
+//! Copies the IDs of the Programs that created the Program (qore_program_private::creator_ids; qore#9252)
+/** @param pgm the Program
+    @param ids the IDs; empty if no Program created it, or if there is no memory for the copy
+*/
+DLLLOCAL void qore_program_get_creators(const QoreProgram* pgm, std::vector<qore_program_id_t>& ids) noexcept;
+
 //! Returns the lent-domain gate of the classes of the Program (qore_class_private::lent_gate), or nullptr for no
 //! Program (qore#8007)
 /** The gate is shared by the options of the Program (SyncParseOptions::lent_gate), which set it before they publish
@@ -5365,6 +5375,20 @@ public:
     */
     std::atomic<bool> released_lent_restricted{false};
 
+    //! true if the source Program was that of a user module when it released the class: the export boundary of the
+    //! module applies to the class for sandboxed code from then on, too (qore#9252; see
+    //! QoreReflectionCaller::canSeeClass())
+    /** Set with released_spgm_id, under dataLock()
+    */
+    std::atomic<bool> released_in_module{false};
+
+    //! the IDs of the Programs that created the source Program, if released_in_module is set: the export boundary does
+    //! not apply to them (qore#9252)
+    /** Set with released_spgm_id and read under dataLock(); empty for the Program of a module that was not loaded into
+        a Program container
+    */
+    std::vector<qore_program_id_t> released_creators;
+
     //! the lent-domain gate of the class (qore#8007): true once the parse options of its source Program restricted a
     //! domain that a host grant lends; never cleared
     /** Shared with the options of the source Program (qore_program_lent_gate()), which set it before they publish
@@ -7611,6 +7635,17 @@ public:
         }
     }
 
+    //! Records whether the source Program that releases the class is that of a user module (qore#9252)
+    /** @param pgm the Program; the caller holds dataLock()
+    */
+    DLLLOCAL void setReleasedInModuleLocked(const QoreProgram* pgm) {
+        const bool in_module = qore_program_is_module(pgm);
+        released_in_module.store(in_module);
+        if (in_module) {
+            qore_program_get_creators(pgm, released_creators);
+        }
+    }
+
     //! Releases the class data that a Program sharing the class holds, when the Program is deleted
     /** @param deref_vars whether the Program releases its reference to the values of the static variables
         (var_refs), i.e. its data has not been cleared with clear()
@@ -7660,6 +7695,7 @@ public:
                 released_sandboxed.store(sandboxed);
                 // the options that the Program has when it releases the class, under the same lock (qore#8007)
                 released_lent_restricted.store(qore_program_restricts_lent_domain(pgm));
+                setReleasedInModuleLocked(pgm);
                 taken = spgm.compare_exchange_strong(expected, nullptr);
             }
             if (taken) {
@@ -7693,6 +7729,7 @@ public:
                         // the options of the Program that releases the class, decided with the sandboxed state
                         // under the same lock (qore#8007)
                         released_lent_restricted.store(qore_program_restricts_lent_domain(cur));
+                        setReleasedInModuleLocked(cur);
                         p = spgm.exchange(nullptr);
                         break;
                     }

@@ -166,6 +166,12 @@ module imported keeps its `public` flag: it is that other module's export, which
 checked against its declaring Program and namespace (`QoreClass::getSourceProgram()`, shared by imported copies), so a
 handle of a non-exported class bound to any Program is refused (`canSeeClass()`).
 
+A class can outlive its declaring Program, which releases it (`qore_class_private::deleteClassData()`): the class then
+records that this Program was that of a user module, and the Programs that created it (`released_in_module`,
+`released_creators`). For sandboxed code the boundary applies to such a class as it did before the release, with the
+same exemptions (the Program itself and its creators); for code that has only restrictive parse options the target
+Program of the lookup decides (qore#9252).
+
 |!Operation|!Non-exported declaration
 |Lookup by name in a namespace (`Namespace::get*()`), by path (`*::forName()`, constructors) or by pattern (`*::findAllRegex()`)|Not found: the exception of a declaration that does not exist (`UNKNOWN-FUNCTION`, `UNKNOWN-CONSTANT`, ...)
 |Listing (`Namespace::get*s()`, `getVariants()`)|Left out

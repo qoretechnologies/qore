@@ -1,0 +1,34 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module SmvGate {
+    version = "1.0";
+    desc = "holds the load of a module of the module visibility test in its initialization";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+}
+
+public namespace SmvGate {
+    #! the gate of the initialization of SmvLoadFail
+    public class Gate {
+        public {
+            #! the initialization has started
+            static Counter started(1);
+            #! the initialization can end
+            static Counter go(1);
+        }
+
+        static wait() {
+            started.dec();
+            go.waitForZero();
+        }
+
+        #! makes a new gate for another load
+        static reset() {
+            started = new Counter(1);
+            go = new Counter(1);
+        }
+    }
+}

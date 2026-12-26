@@ -1020,8 +1020,21 @@ public:
     DLLLOCAL int registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreProgram* tpgm,
             qore_binary_module_desc_t desc_fn, const char* path, const QoreAOTModuleFileInfo& aot_info);
 
-    DLLLOCAL QoreHashNode* getModuleHash();
-    DLLLOCAL QoreListNode* getModuleList();
+    //! Returns the information about the modules that are not private, by name
+    /** @param pgm the Program of the code that the information is for: if it is sandboxed, only the modules that are
+        features of this Program are included (qore#9004); nullptr for every module
+    */
+    DLLLOCAL QoreHashNode* getModuleHash(QoreProgram* pgm = nullptr);
+
+    //! As getModuleHash(), as a list
+    DLLLOCAL QoreListNode* getModuleList(QoreProgram* pgm = nullptr);
+
+    //! Returns true if the code that \a pgm is the call Program of is told about the module (qore#9004)
+    /** Sandboxed code is told only about the modules that its Program has, as in getModuleHash()
+        @param pgm the call Program of the code
+        @param name the name of the module
+    */
+    DLLLOCAL static bool isListed(const QoreProgram* pgm, const char* name);
 
     //! Returns true if a module file or directory is in a directory of library code
     /** The directories of library code are the directories of the process-wide module path when the library was
@@ -1564,6 +1577,9 @@ private:
         bool err_sandboxed = false;
         qore_program_id_t err_pgm_id = 0;       // the ID of the sandboxed Program of the failure, or 0
         bool err_host_origin = false;           // trusted code raised the failure (qore#9181)
+        // the ID of the sandboxed Program whose code made the load, or 0; its error is told to other threads of that
+        // Program (qore#9004)
+        qore_program_id_t loader_pgm_id = 0;
         unsigned waiters = 0;                   // cross-thread waiters currently parked on this entry
 
         DLLLOCAL ModuleLoadEntry(int tid) : owner_tid(tid) {}
