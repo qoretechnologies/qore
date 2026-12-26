@@ -41,6 +41,8 @@
 #include "qore/intern/ssl_constants.h"
 #include "qore/intern/QoreHttpClientObjectIntern.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreSandboxProvenance.h"
@@ -4715,6 +4717,34 @@ static bool HTTPClient::isCredentialHeader(string name) [flags=CONSTANT] {
 */
 static bool HTTPClient::isOriginBoundHeader(string name) [flags=CONSTANT] {
     return qore_http_is_origin_bound_header(name->c_str(), name->size());
+}
+
+//! Returns the CA certificates that the given client verifies its servers against, as a trust store
+/** For a module that makes connections for a client which its caller may have borrowed: the certificates are those that
+    the client itself has, also if the calling code could not read the files that they are in.  CA locations that the
+    client reads by name (\c ssl_ca_file and \c ssl_ca_path) are read for each call.  No method of the client is called,
+    so a class that inherits this class cannot give other locations.
+
+    Only the code of library modules can call this method.
+
+    @param client the client
+
+    @return the trust store, or @ref nothing if the client has no CA certificates of its own
+
+    @throw PERMISSION-DENIED the calling code is not the code of a library module
+    @throw SSLTRUSTSTORE-ERROR the CA certificates of the client cannot be read; the exception does not tell where they
+    are
+
+    @since %Qore 3.0
+*/
+static *SSLTrustStore HTTPClient::getCaTrustStore(HTTPClient[QoreHttpClientObject] client) {
+    if (!qore_builtin_caller_is_library_code()) {
+        xsink->raiseException("PERMISSION-DENIED", "HTTPClient::getCaTrustStore() can be called only by the code of "
+            "library modules");
+        return QoreValue();
+    }
+    QoreSSLTrustStore* ts = qore_http_client_object_ops(**client).getCaTrustStore(xsink);
+    return ts ? new QoreObject(QC_SSLTRUSTSTORE, getProgram(), ts) : QoreValue();
 }
 
 //! Sets the default path used by the object if no path is set in the URL

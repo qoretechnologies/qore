@@ -95,9 +95,13 @@ public:
         its name when a connection is verified (qore#7518); the CA path gives the certificates of its files with
         OpenSSL hashed names; the caller owns the reference returned
 
+        @param caller_policy false to read the locations without the policy of the calling code: only for the
+        locations that a client holds, which the policy of the code that gave them allowed
+
         @return the trust store, or nullptr if an exception has been raised
     */
-    DLLLOCAL static QoreSSLTrustStore* fromCaLocations(const char* ca_file, const char* ca_path, ExceptionSink* xsink);
+    DLLLOCAL static QoreSSLTrustStore* fromCaLocations(const char* ca_file, const char* ca_path, ExceptionSink* xsink,
+        bool caller_policy = true);
 
     //! Returns the number of distinct stores in the process cache (for tests)
     DLLLOCAL static size_t getCacheSize();
