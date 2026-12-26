@@ -54332,6 +54332,16 @@ static QoreValue f_dbg_get_regex_jit_compile_count(const QoreListNode* params, R
     return q_get_regex_jit_compile_count();
 }
 
+//! returns true if PCRE2 JIT is enabled in this process (qore#9996)
+static QoreValue f_dbg_pcre2_jit_enabled(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return qore_pcre2_jit_enabled();
+}
+
+//! returns the runtime PCRE2 version string reported by pcre2_config(PCRE2_CONFIG_VERSION) (qore#9996)
+static QoreValue f_dbg_pcre2_version(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return new QoreStringNode(q_get_pcre2_version());
+}
+
 //! returns the number of regions whose dependencies scans in the current thread have walked
 /** A scan that reaches an object of a closed region decides whether the region is current, which can mean walking
     the regions it depends on; tests use this to verify that a region found current is not walked again while
@@ -68289,6 +68299,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_regex_jit_compile_count", f_dbg_get_regex_jit_compile_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_pcre2_jit_enabled", f_dbg_pcre2_jit_enabled, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, boolTypeInfo);
+    qns.addBuiltinVariant("dbg_pcre2_version", f_dbg_pcre2_version, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, stringTypeInfo);
     qns.addBuiltinVariant("dbg_get_region_walk_count", f_dbg_get_region_walk_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_get_live_bigint_count", f_dbg_get_live_bigint_count, QCF_NO_FLAGS,

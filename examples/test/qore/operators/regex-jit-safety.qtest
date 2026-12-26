@@ -1,0 +1,243 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - PCRE2 JIT version gating, variable-length lookbehind interpreter fallback, and match-limit / sandbox-cancel checks
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class RegexJitSafetyTest
+
+class RegexJitSafetyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("RegexJitSafetyTest", "1.0", \ARGV) {
+        addTestCase("pre-10.43 simple patterns, possessive quantifiers, and atomic groups match interpreter",
+            \testPre1043MatchParity());
+        addTestCase("variable-length lookbehinds match interpreter on all PCRE2 versions",
+            \testVarLookbehindMatchParity());
+        addTestCase("JIT compile gating by runtime PCRE2 version and lookbehind kind",
+            \testJitGating());
+        addTestCase("match limits and sandbox stop are enforced without JIT",
+            \testLimitsAndSandboxWithoutJit());
+
+        set_return_value(main());
+    }
+
+    testPre1043MatchParity() {
+        # Simple patterns whose JIT miscompiles on PCRE2 10.42 (and earlier), plus possessive quantifiers
+        # and atomic groups from qore#9996.  Every match runs on short benign strings.
+        list<hash<auto>> rows = (
+            # Simple patterns failing in PCRE2 10.42 JIT
+            {"pat": "(a|)\\w*.+", "subj": "a", "match": True, "span": "a", "groups": ("",)},
+            {"pat": "(ab|)\\w*.+", "subj": "ab", "match": True, "span": "ab", "groups": ("",)},
+            {"pat": "(x|)\\d*.+", "subj": "x", "match": True, "span": "x", "groups": ("",)},
+            {"pat": "(a|)b*.", "subj": "a", "match": True, "span": "a", "groups": ("",)},
+            # Issue #9996 possessive capturing groups and repeated atomic groups
+            {"pat": "(a)*+b", "subj": "aab", "match": True, "span": "aab", "groups": ("a",)},
+            {"pat": "(a)*+a", "subj": "aa", "match": False},
+            {"pat": "^(a|ab)*+c", "subj": "abc", "match": False},
+            {"pat": "((a)*+b|a)", "subj": "a", "match": True, "span": "a", "groups": ("a",)},
+            {"pat": "(?>a|ab)c", "subj": "abc", "match": False},
+            {"pat": "(?>a)*b", "subj": "aaab", "match": True, "span": "aaab"},
+            {"pat": "(*atomic:a|ab)c", "subj": "abc", "match": False},
+            {"pat": "((a)*+){2}b", "subj": "aab", "match": True, "span": "aab"},
+            {"pat": "(?:(a)*+b|a)c", "subj": "ac", "match": True, "span": "ac", "groups": NOTHING},
+            {"pat": "(a++)a", "subj": "aaa", "match": False},
+            {"pat": "(?:(?>ab|a))+b", "subj": "ab", "match": False},
+            {"pat": "(?:(?>ab|a))+b", "subj": "abb", "match": True, "span": "abb"},
+        );
+
+        foreach hash<auto> row in (rows) {
+            Regex re(row.pat);
+            assertEq(row.match, re.match(row.subj), sprintf("Regex match %y on %y", row.pat, row.subj));
+            *list<*string> groups = re.extractGroups(row.subj);
+            if (!row.match) {
+                assertNothing(groups, sprintf("Regex extractGroups no-match %y on %y", row.pat, row.subj));
+            } else if (row.hasKey("groups")) {
+                assertEq(row.groups, groups, sprintf("Regex extractGroups %y on %y", row.pat, row.subj));
+            }
+            if (row.match && row.hasKey("span")) {
+                *list<hash<RegexMatchInfo>> detail = re.extractDetailed(row.subj);
+                assertTrue(detail.size() >= 1, sprintf("extractDetailed present %y on %y", row.pat, row.subj));
+                assertEq(row.span, detail[0].match, sprintf("extractDetailed span %y on %y", row.pat, row.subj));
+                assertEq("X", regex_subst(row.subj, row.pat, "X"), sprintf("regex_subst %y on %y", row.pat, row.subj));
+            }
+        }
+    }
+
+    private bool supportsVarLookbehind() {
+        try {
+            new Regex("(?<=a?)");
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "REGEX-COMPILATION-ERROR") {
+                return False;
+            }
+            rethrow;
+        }
+    }
+
+    testVarLookbehindMatchParity() {
+        # Fixed-length lookbehinds and named capturing groups work identically on all PCRE2 versions.
+        list<hash<auto>> fixed_rows = (
+            {"pat": "(?<=ab)c", "subj": "abc", "match": True, "span": "c"},
+            {"pat": "(?<!ab)c", "subj": "xbc", "match": True, "span": "c"},
+            {"pat": "(*plb:ab)c", "subj": "abc", "match": True, "span": "c"},
+            {"pat": "(?<word>[a-z]+)", "subj": "abc", "match": True, "span": "abc"},
+        );
+        foreach hash<auto> row in (fixed_rows) {
+            Regex re(row.pat);
+            assertEq(row.match, re.match(row.subj), sprintf("fixed-lb match %y on %y", row.pat, row.subj));
+            *list<hash<RegexMatchInfo>> detail = re.extractDetailed(row.subj);
+            assertTrue(detail.size() >= 1);
+            assertEq(row.span, detail[0].match, sprintf("fixed-lb span %y on %y", row.pat, row.subj));
+        }
+
+        if (!supportsVarLookbehind()) {
+            # PCRE2 < 10.43 rejects variable-length lookbehinds at compile time (and disables JIT globally).
+            assertThrows("REGEX-COMPILATION-ERROR", sub () {
+                new Regex("1(?<=1a?$)");
+            });
+            return;
+        }
+
+        # Variable-length lookbehinds whose JIT differs from the interpreter in PCRE2 10.43..10.49 (qore#9996).
+        list<hash<auto>> rows = (
+            {"pat": "1(?<=1a?$)", "subj": "1a", "match": False},
+            {"pat": "1(?<=1a?$)", "subj": "1", "match": True, "span": "1"},
+            {"pat": "x(?<=x(?:yz)?$)", "subj": "xyz", "match": False},
+            {"pat": "x(?<=x(?:yz)?$)", "subj": "x", "match": True, "span": "x"},
+            {"pat": "a(?<=a|ab$)", "subj": "ab", "match": True, "span": "a"},
+            {"pat": "(?<=ab|a$)c", "subj": "abc", "match": True, "span": "c"},
+            {"pat": "^a(?<=\\ba{1,3}$)", "subj": "aa", "match": False},
+            {"pat": "^a(?<=\\ba{1,3}$)", "subj": "a", "match": True, "span": "a"},
+            {"pat": "1(?<=1a{0,2}$)", "subj": "1a", "match": False},
+            {"pat": "1(?<=1a{0,2}$)", "subj": "1", "match": True, "span": "1"},
+            {"pat": "1(*plb:1a?$)", "subj": "1a", "match": False},
+            {"pat": "1(*positive_lookbehind:1a?$)", "subj": "1a", "match": False},
+            {"pat": "1(?<!1a?$)", "subj": "1a", "match": True, "span": "1"},
+            {"pat": "1(*nlb:1a?$)", "subj": "1a", "match": True, "span": "1"},
+            {"pat": "1(?<*1a?$)", "subj": "1a", "match": False},
+            {"pat": "1(?<*1a?$)", "subj": "1", "match": True, "span": "1"},
+            {"pat": "1(*naplb:1a?$)", "subj": "1a", "match": False},
+            {"pat": "1(*naplb:1a?$)", "subj": "1", "match": True, "span": "1"},
+        );
+
+        foreach hash<auto> row in (rows) {
+            Regex re(row.pat);
+            assertEq(row.match, re.match(row.subj), sprintf("var-lb match %y on %y", row.pat, row.subj));
+            if (row.match && row.hasKey("span")) {
+                *list<hash<RegexMatchInfo>> detail = re.extractDetailed(row.subj);
+                assertTrue(detail.size() >= 1);
+                assertEq(row.span, detail[0].match, sprintf("var-lb span %y on %y", row.pat, row.subj));
+            }
+        }
+        # Extended mode variable-length lookbehind and splitRegex() parity
+        Regex re_ext("1 (?<= 1 a? $)", RE_Extended);
+        assertFalse(re_ext.match("1a"), "RE_Extended variable-length lookbehind does not match '1a'");
+        assertTrue(re_ext.match("1"), "RE_Extended variable-length lookbehind matches '1'");
+        assertEq(("1a",), "1a".splitRegex("1(?<=1a?$)"), "splitRegex variable-length lookbehind parity");
+    }
+
+    testJitGating() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug builtins unavailable in release build");
+            return;
+        }
+        string ver = call_function("dbg_pcre2_version");
+        assertTrue(ver.val(), "runtime PCRE2 version reported: " + ver);
+        *list<*string> parts = (ver =~ x/^([0-9]+)\.([0-9]+)/);
+        assertEq(2, parts.size(), "parsed major.minor from PCRE2 version: " + ver);
+        int major = parts[0].toInt();
+        int minor = parts[1].toInt();
+        bool runtime_ge_1043 = major > 10 || (major == 10 && minor >= 43);
+        bool jit_enabled = call_function("dbg_pcre2_jit_enabled");
+
+        if (!runtime_ge_1043) {
+            assertFalse(jit_enabled, "PCRE2 < 10.43 must disable PCRE2 JIT completely");
+        }
+
+        code jit_delta = int sub (code fn) {
+            int before = call_function("dbg_get_regex_jit_compile_count");
+            fn();
+            return call_function("dbg_get_regex_jit_compile_count") - before;
+        };
+
+        if (supportsVarLookbehind()) {
+            # Variable-length lookbehinds must NEVER JIT-compile on any PCRE2 version that supports them
+            foreach string vlb in ((
+                "1(?<=1a?$)",
+                "x(?<=x(?:yz)?$)",
+                "1(*plb:1a?$)",
+                "1(*nlb:1a?$)",
+                "1(*positive_lookbehind:1a?$)",
+                "1(*negative_lookbehind:1a?$)",
+                "1(?<*1a?$)",
+                "1(*naplb:1a?$)",
+            )) {
+                assertEq(0, jit_delta(sub () { new Regex(vlb); }), "Regex skips JIT for var-lb " + vlb);
+                assertEq(0, jit_delta(sub () { new RegexSubst(vlb, "x"); }), "RegexSubst skips JIT for var-lb " + vlb);
+            }
+        }
+
+        # On PCRE2 < 10.43, ordinary patterns and fixed-length lookbehinds also skip JIT (delta == 0).
+        # On PCRE2 >= 10.43 with JIT enabled (not under Valgrind / QORE_PCRE2_NO_JIT=1), ordinary patterns
+        # and named captures keep JIT enabled (delta == 1).
+        int expect_ordinary = jit_enabled ? 1 : 0;
+        assertEq(expect_ordinary, jit_delta(sub () { new Regex("[a-z]+"); }), "ordinary Regex JIT gating");
+        assertEq(expect_ordinary, jit_delta(sub () { new RegexSubst("[a-z]+", "x"); }), "ordinary RegexSubst JIT gating");
+        assertEq(expect_ordinary, jit_delta(sub () { new Regex("(?<word>[a-z]+)"); }), "named capture keeps JIT gating");
+        assertEq(expect_ordinary, jit_delta(sub () { new Regex("(a|)\\w*.+"); }), "simple pattern JIT gating");
+        assertEq(expect_ordinary, jit_delta(sub () { new Regex("(a)*+b"); }), "possessive pattern JIT gating");
+    }
+
+    testLimitsAndSandboxWithoutJit() {
+        bool has_vlb = supportsVarLookbehind();
+        string match_limit_pat = has_vlb ? "(*LIMIT_MATCH=50)1(?<=^1a?)((a+)+)$" : "(*LIMIT_MATCH=50)1((a+)+)$";
+        string depth_limit_pat = has_vlb ? "(*LIMIT_DEPTH=2)(?<=a?)(((a)))" : "(*LIMIT_DEPTH=2)(((a)))";
+        string sandbox_pat = has_vlb ? "a(?<=a?)" : "a";
+
+        # 1. Interpreter match/depth limits are enforced on patterns that skip JIT (variable-length lookbehind
+        #    on PCRE2 >= 10.43, and all patterns on PCRE2 < 10.43).
+        assertThrows("REGEX-ERROR", "backtracking", sub () {
+            (new Regex(match_limit_pat)).match("1" + strmul("a", 25) + "c");
+        });
+        assertThrows("REGEX-ERROR", "backtracking", sub () {
+            (new Regex(depth_limit_pat)).match("a");
+        });
+
+        # 2. Sandbox interruption stops a global regex match running on the interpreter.
+        Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        p.parse(sprintf("%modern
+sub run_match(Counter started) {
+    Regex re(%y, RE_Global);
+    string subj = strmul(\"a\", 200000);
+    started.dec();
+    while (True) {
+        re.count(subj);
+    }
+}
+", sandbox_pat), "sandbox-regex-stop");
+
+        Counter started(1);
+        Counter done(1);
+        *string err_code;
+        background sub () {
+            on_exit done.dec();
+            try {
+                p.callFunction("run_match", started);
+            } catch (hash<ExceptionInfo> ex) {
+                err_code = ex.err;
+            }
+        }();
+        assertEq(0, started.waitForZero(10s), "sandbox match thread started");
+        sm.requestInterrupt();
+        assertEq(0, done.waitForZero(10s), "sandbox interrupt stopped interpreter regex match");
+        assertEq("PROGRAM-INTERRUPTED", err_code, "sandbox interrupt raised PROGRAM-INTERRUPTED");
+    }
+}

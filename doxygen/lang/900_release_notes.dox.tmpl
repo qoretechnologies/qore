@@ -2698,9 +2698,10 @@
     <a href="https://github.com/qoretechnologies/qore/issues/8539">issue 8539</a>).
 
     @par JIT Compilation for Regular Expressions
-    %Qore uses PCRE2 JIT when available and disables it under Valgrind when detected (on Linux and on other
-    platforms built with <tt>valgrind/valgrind.h</tt>). The @ref environment_variables "QORE_PCRE2_NO_JIT" setting
-    overrides the default (1 disables JIT, 0 enables it when available).
+    %Qore uses PCRE2 JIT on runtime PCRE2 10.43 and later (disabling it before 10.43, for variable-length lookbehinds
+    and backtracking control verbs, and under Valgrind when detected). On PCRE2 10.43 and later,
+    @ref environment_variables "QORE_PCRE2_NO_JIT" overrides the default (\c 1 disables JIT, \c 0 enables it when
+    available).
 
     @par Checked Method Overrides (\@override)
     Instance methods can be marked with \c \@override to require at parse time that an accessible inherited variant
