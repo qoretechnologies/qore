@@ -27,7 +27,7 @@
 %modern
 
 module ValueMask {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for reading and writing dates, times and numbers as text with masks";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -186,6 +186,10 @@ currency := a currency symbol (such as € $ £ ¥) or a 3-letter upper-case cod
       take one for the other)
 
     @section valuemask_relnotes Release Notes
+
+    @subsection valuemask_v1_3 ValueMask v1.3
+    - a time zone is made for each call and no longer kept, so that it no longer belongs to the sandbox of the code
+      that used the region first (<a href="https://github.com/qoretechnologies/qore/issues/10220">issue 10220</a>)
 
     @subsection valuemask_v1_2 ValueMask v1.2
     - fixed @ref ValueMask::ValueMask::formatNumber() "formatNumber()" writing wrong digits when it rounded up a
@@ -395,12 +399,6 @@ public class ValueMask {
     }
 
     private:internal {
-        #! The time zones read, by region; access protected with zone_lock
-        static hash<string, TimeZone> zones = {};
-
-        #! Protects zones
-        static Mutex zone_lock();
-
         #! The masks read, by kind and mask; access protected with mask_lock
         static hash<string, hash<auto>> masks = {};
 
@@ -580,20 +578,14 @@ public class ValueMask {
         }
     }
 
-    #! The time zone of a region; zones are read once and kept
-    /** @throw the error of an unknown region */
+    #! The time zone of a region
+    /** Each call returns a new object, as an object belongs to the sandbox of the code that it is made for; the data of
+        a region is read only once for the process
+
+        @throw the error of an unknown region
+    */
     static TimeZone timeZone(string region) {
-        zone_lock.lock();
-        on_exit zone_lock.unlock();
-        if (*TimeZone tz = zones{region}) {
-            return tz;
-        }
-        TimeZone tz(region);
-        # a bounded cache: the zones in use are few
-        if (zones.size() >= 100) {
-            zones = {};
-        }
-        return zones{region} = tz;
+        return new TimeZone(region);
     }
 
     #! Reads a date or time written as text with a mask
