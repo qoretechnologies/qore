@@ -352,6 +352,12 @@ if (laq.isFull()) {
       a token such as \c authcode, \c auth_ticket, \c auth_basic, \c auth_digest, \c auth_blob and \c tokenid, a
       sensitive word with a number after it, such as \c token_1, and \c token followed by any word that is not known
       to describe a token, such as \c tokenOld
+    - @ref Logger::log_mask_data() "log_mask_data()" no longer masks ordinary prose after \c pass or \c password;
+      white-space-separated password arguments are still masked for uppercase \c PASS commands, case-insensitive
+      \c pass commands after a wire prefix or a \c USER line, option/setting names (such as \c --password,
+      \c db_password, \c PGPASSWORD, \c requirepass), and quoted, backtick-quoted, or credential-shaped values
+      after \c pass / \c password; forms with \c =, \c :, or \c > remain masked as before
+      (<a href="https://github.com/qoretechnologies/qore/issues/9755">issue 9755</a>)
 
     @section logger_v1_10 v1.10
     - the values of the query parameters \c code_challenge (PKCE), \c ticket, \c pgt and \c pgtId (CAS) are masked by
@@ -7300,12 +7306,24 @@ binary sub log_mask_path_params(string path, int semi, string enc, bool mask_all
     - the password of a Qore datasource string (\c driver:user/password@db) up to its last \c "@"
     - the user information of every URL (\c "user:password@" or \c "token@"), and every query, fragment and path
       parameter value of a URL with a scheme, as with @ref log_mask_url()
+    - the argument of an FTP/POP3 \c PASS command (uppercase \c PASS followed by horizontal white space anywhere,
+      including after a written \c \\r or \c \\n, or case-insensitive \c pass after a wire-trace/log prefix, prompt or
+      \c USER line), and the value of a white-space-separated CLI option starting with \c - or \c / that ends in
+      \c pass or \c password (such as \c --password, \c -pass, \c /password, \c /pass), a single-word or
+      underscore-separated setting name ending in \c pass or \c password (such as \c db_password, \c DB_PASS,
+      \c PGPASSWORD, \c requirepass), or a dot- or dash-separated setting name ending in \c password (such as
+      \c db.password, \c db-password); a closing quote or bracket
+      ends the value only when its matching opening character stands unclosed before the command on the same line, a
+      value beginning with an opening quote or bracket runs to its matching closer (when followed by a boundary) or to
+      the end of the line, and a written \c \\r or \c \\n ends the value only when an enclosing quote or an earlier
+      written \c \\r / \c \\n stands before the command on the same line
     - the value after a credential phrase in text, without regard to case: \c "client secret", \c secret,
       a key with a qualifier (\c "api key", \c "secret key", \c "access key", \c "private key",
-      \c "client key"), \c key followed by \c is or \c was, \c token, \c password or \c passphrase, optionally
+      \c "client key"), \c key followed by \c is or \c was, \c token, \c password, \c passphrase or \c pass, optionally
       followed by \c provided, \c is, \c was, \c given, \c value or \c used, a state (\c wrong, \c invalid,
       \c incorrect, \c expired, \c revoked, \c rejected or \c unknown) and a colon, then white space and a value
-      in quotes, or a word of at least 8 characters with a letter and a digit (\c <tt>invalid client secret X</tt>,
+      in quotes (or backticks for \c pass / \c password), or a word of at least 8 characters with a letter and a digit
+      (or at least 4 characters with a digit for \c pass / \c password; \c <tt>invalid client secret X</tt>,
       \c <tt>token expired: X</tt>, where only \c X is masked); a key without a qualifier is an identifier
       (\c <tt>lookup key id1234567</tt>)
     - credentials of a known shape anywhere in the text, after their prefix: JSON Web Tokens (\c eyJ...) and
@@ -7646,24 +7664,48 @@ string sub log_mask_data_intern(string msg, bool decoded = False) {
         log_mask_data_names(\msg, names, "((?<![\\w.?&;-])(?<!<\\/)(?:",
             ")[ \\t]*+\\\\*[\"']?\\s*+[=:>]++\\s*+)" + LogMaskDataValuePattern, "$1<masked>...", "[\\w.-]++");
     }
-    # a value after "pass" or "password" and white space, as in the PASS command of FTP
-    # (a name followed by a separator was masked above)
-    msg = regex_subst(msg, "(pass(?:word)?\\s\\s*+)(?![=:>])" + LogMaskDataValuePattern, "$1<masked>...",
-        RE_Global | RE_Caseless);
+    # 1-3. Uppercase FTP/POP3 PASS commands, case-insensitive pass commands after a wire-trace/log prefix, prompt or
+    # USER line, and CLI/setting pass/password options (qore#9755; native O(n) byte scanner in logger_bin): a closing
+    # quote or bracket ends the value only if its opening one stands before the command on the same line, and a value
+    # beginning with a quote or bracket runs to its matching closer (if present on a boundary) or to the end of the
+    # line; written \r/\n ends the value only when an enclosing quote or an earlier written \r/\n stands before the
+    # command on the same line
+    if ((msg.find(" ") >= 0 || msg.find("\t") >= 0) && msg =~ /pass(?:word)?[ \t]/i) {
+        msg = log_mask_pass_commands(msg);
+    }
 
     # a credential in an error message that names it, and authorization schemes; all require a space or tab
     if (msg.find(" ") >= 0 || msg.find("\t") >= 0) {
         # a credential in an error message that names it, as in "invalid client secret X", "Incorrect API key
         # provided: X" or "token expired: X": a value of at least 8 characters with a letter and a digit, or one in
-        # quotes, after the name, an optional verb, an optional state and an optional colon; a key is a credential only
-        # with a qualifier (an API, secret, access, private or client key) or as "key is" or "key was", so that the
-        # identifiers of other keys ("lookup key id1234567") are kept
-        msg =~ s/\b((?:client[ \t]++secret|secret|(?:api|secret|access|private|client)[ \t]++key
-            |key(?=[ \t]++(?:is|was)\b)|token|password|passphrase)
-            (?:[ \t]++(?:provided|is|was|given|value|used))?+
-            (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
-            (?:"(?!<masked>)[^"\r\n]++"|'(?!<masked>)[^'\r\n]++'
-            |(?=[^\s"',;]*?[0-9])(?=[^\s"',;]*?[A-Za-z])(?!<masked>)[^\s"',;]{8,}+)/$1<masked>/gix;
+        # quotes (handling backslash escapes, doubled quotes, and quoted values ending in a backslash), after the name,
+        # an optional verb, an optional state and an optional colon; a key is a credential only with a qualifier (an
+        # API, secret, access, private or client key) or as "key is" or "key was", so that the identifiers of other
+        # keys ("lookup key id1234567") are kept
+        if (msg =~ /[0-9"']/) {
+            msg =~ s/\b((?:client[ \t]++secret|secret|(?:api|secret|access|private|client)[ \t]++key
+                |key(?=[ \t]++(?:is|was)\b)|token|password|passphrase|pass)
+                (?:[ \t]++(?:provided|is|was|given|value|used))?+
+                (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
+                (?:"(?!<masked>(?:\.\.\.)?")(?:[^"\\\r\n]++|""|\\.)*+"
+                |"(?!<masked>(?:\.\.\.)?")[^"\r\n]++"
+                |'(?!<masked>(?:\.\.\.)?')(?:[^'\\\r\n]++|''|\\.)*+'
+                |'(?!<masked>(?:\.\.\.)?')[^'\r\n]++'
+                |(?=[^\s"',;]*?[0-9])(?=[^\s"',;]*?[A-Za-z])(?!<masked>(?:\.\.\.)?(?:[\s"',;]|$))[^\s"',;]{8,}+)/$1<masked>/gix;
+        }
+
+        # 4. For pass and password only: also mask a value in backticks (including one ending in a backslash), a value
+        # beginning with <masked> followed by further characters, or a token of at least 4 characters containing a digit
+        # (e.g. "password hunter2", "password is hunter2", "pass 1234", "password `secret`") (qore#9755)
+        if (msg =~ /[0-9`<]/ && msg =~ /pass/i) {
+            msg =~ s/\b((?:password|pass)
+                (?:[ \t]++(?:provided|is|was|given|value|used))?+
+                (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
+                (?:`(?!<masked>(?:\.\.\.)?`)(?:[^`\\\r\n]++|\\.)*+`
+                |`(?!<masked>(?:\.\.\.)?`)[^`\r\n]++`
+                |<masked>(?:\.\.\.)?+[^\s"'`,;)\]}\\]+
+                |(?=[^\s"'`,;]*?[0-9])(?!<masked>(?:\.\.\.)?(?:[\s"'`,;)\]}\\]|$))[^\s"'`,;]{4,}+)/$1<masked>/gix;
+        }
 
         # the credentials of authorization schemes; a scheme with parameters is masked up to the end of the line
         # without regard to case, as HTTP compares scheme names (RFC 9110 11.1); a state word whose value the phrase
