@@ -1,0 +1,287 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The YAML documents of a data stream that arrives in parts: each part is searched once, wherever it is cut, and the
+    limit for a record is the same however it arrives
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataStreamUtil
+%requires yaml
+
+%exec-class DataStreamYamlDocumentsTest
+
+#! Takes the encoding that the receive callback sets
+class EncodingSocket {
+    setEncoding(string enc) {
+    }
+}
+
+class DataStreamYamlDocumentsTest inherits QUnit::Test {
+    private {
+        const Separator = "\n%YAML ";
+        const Limit = 1000;
+        const TooLarge = "DATASTREAM-RECORD-SIZE-ERROR";
+
+        #! the state of the generator of the random corpus
+        int seed = 4711;
+        #! the messages delivered by the last receive()
+        list<auto> delivered;
+        #! has the module's buffer for documents, which counts the bytes that it searches
+        Program buffers(PO_NEW_STYLE);
+    }
+
+    constructor() : QUnit::Test("DataStreamYamlDocuments", "1.0", \ARGV) {
+        parseBuffer();
+        addTestCase("each byte is searched once", \countTest());
+        addTestCase("random parts of random texts", \corpusTest());
+        addTestCase("a directive cut at each position", \cutTest());
+        addTestCase("the documents of one text", \textTest());
+        addTestCase("a document that is not valid UTF-8", \invalidTest());
+        addTestCase("the start of a message after an error", \errorTest());
+        foreach *string encoding in (NOTHING, "gzip", "deflate") {
+            addTestCase(sprintf("the limit for a record: %s", encoding ?? "not compressed"), \limitTest(), encoding);
+        }
+        set_return_value(main());
+    }
+
+    #! parses the class of the module, which is private to it, with a counter
+    private parseBuffer() {
+        string source = File::readTextFile(get_script_dir() + "/../../../../qlib/DataStreamUtil.qm");
+        int start = source.find("    class YamlDocumentBuffer {");
+        int end = source.find("\n    }\n", start);
+        string search = "return buf.find(Separator, from);";
+        string text = source.substr(start, end - start);
+        if (start < 0 || end < 0 || text.find(search) < 0) {
+            throw "TEST-ERROR", "the module has no YamlDocumentBuffer with this search";
+        }
+        text = replace(text, search, "Count::searched += buf.size() - from; " + search);
+        buffers.parse("class Count { public { static int searched = 0; } }\n" + text + "\n}\n"
+            "object sub get_buffer() { return new YamlDocumentBuffer(); }\n"
+            "int sub get_searched() { return Count::searched; }\n", "buffer");
+    }
+
+    #! returns a number from 0 up to and without the maximum; the same in each run
+    private int random(int max) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return (seed >> 8) % max;
+    }
+
+    #! the reference: the documents of the whole text
+    private static list<string> split(string text) {
+        list<string> rv = ();
+        while ((int pos = text.find(Separator)) >= 0) {
+            rv += text.substr(0, pos + 1);
+            text = text.substr(pos + 1);
+        }
+        if (text.val()) {
+            rv += text;
+        }
+        return rv;
+    }
+
+    countTest() {
+        object buffer = buffers.callFunction("get_buffer");
+        string text = "%YAML 1.1\n--- " + strmul("x", 10000) + "\n";
+        binary data = binary(text + text + text);
+        int parts = 0;
+        list<string> got = ();
+        for (int i = 0; i < data.size(); i += 10) {
+            got += buffer.add(data.substr(i, 10), False);
+            ++parts;
+        }
+        got += buffer.add(binary(), True);
+        assertEq((text, text, text), got);
+        # at most 6 bytes before each part are searched again, and the rest of a part after each separator
+        assertLe(data.size() + 6 * (parts + 1) + 3 * 10, buffers.callFunction("get_searched"),
+            "bytes searched for a text of " + data.size() + " bytes");
+    }
+
+    corpusTest() {
+        const list<string> Pieces = ("\n", "%", "YAML ", "%YAML ", "\n%YAML ", "\n%YAML", "\u20ac", "a", "- text", "");
+        int documents = 0;
+        for (int i = 0; i < 500; ++i) {
+            string text = "";
+            int pieces = random(20);
+            for (int j = 0; j < pieces; ++j) {
+                text += Pieces[random(Pieces.size())];
+            }
+            list<string> expected = split(text);
+            documents += expected.size();
+            object buffer = buffers.callFunction("get_buffer");
+            binary data = binary(text);
+            list<string> got = ();
+            int max = 1 + random(12);
+            list<int> sizes = ();
+            for (int p = 0; p < data.size();) {
+                # a part can be empty
+                int size = random(max + 1);
+                sizes += size;
+                got += buffer.add(data.substr(p, size), False);
+                p += size;
+            }
+            got += buffer.add(binary(), True);
+            if (got != expected || buffer.size()) {
+                assertEq(expected, got, sprintf("%y in parts of %y", text, sizes));
+            }
+            # the function for one text
+            assertEq(expected, ds_split_yaml_documents(text), sprintf("%y", text));
+        }
+        assertGe(500, documents, "documents in the corpus");
+    }
+
+    cutTest() {
+        string text = "%YAML 1.1\n--- a\n";
+        for (int cut = 0; cut <= 7; ++cut) {
+            object buffer = buffers.callFunction("get_buffer");
+            # the newline before the directive is the last character of the first document
+            int first = text.size() - 1 + cut;
+            binary data = binary(text + text);
+            list<string> got = buffer.add(data.substr(0, first), False);
+            assertEq(cut == 7 ? (text,) : (), got, sprintf("%d bytes of the separator", cut));
+            assertEq(cut == 7 ? cut - 1 : first, buffer.size(), sprintf("%d bytes of the separator: rest", cut));
+            got += buffer.add(binary(), False);
+            got += buffer.add(data.substr(first), False);
+            assertEq((text,), got, sprintf("%d bytes of the separator: the first document", cut));
+            assertEq((text, text), got + buffer.add(binary(), True), sprintf("%d bytes of the separator: both", cut));
+            assertEq(0, buffer.size());
+        }
+    }
+
+    textTest() {
+        # the documents keep the encoding of the text
+        string text = convert_encoding("%YAML 1.1\n--- \u00e9\n%YAML 1.1\n--- \u00e8\n", "ISO-8859-1");
+        foreach string doc in (ds_split_yaml_documents(text)) {
+            assertEq("ISO-8859-1", doc.encoding());
+            assertEq(16, doc.size(), "size in bytes");
+        }
+        string data = text;
+        assertEq(1, ds_extract_yaml_documents(\data).size());
+        assertEq("ISO-8859-1", data.encoding());
+        assertEq("%YAML 1.1\n--- \u00e8\n", convert_encoding(data, "UTF-8"));
+        # the module's buffer takes a text in another encoding as well
+        object buffer = buffers.callFunction("get_buffer");
+        assertEq(("%YAML 1.1\n--- \u00e9\n", "%YAML 1.1\n--- \u00e8\n"), buffer.add(text, True));
+        # and a text in UTF-8 that is cut within a character
+        binary cut = binary("%YAML 1\n\u20ac");
+        list<string> docs = buffer.add(cut.substr(0, 9).toString("UTF-8"), False);
+        docs += buffer.add(cut.substr(9).toString("UTF-8"), True);
+        assertEq(("%YAML 1\n\u20ac",), docs);
+        # a text that ends within a character
+        data = "%YAML 1\n%YAML 2\n" + binary("\u20ac").substr(0, 1).toString("UTF-8");
+        assertEq(("%YAML 1\n",), ds_extract_yaml_documents(\data));
+        assertEq(9, data.size());
+    }
+
+    invalidTest() {
+        const string Good = "%YAML 1.1\n--- a\n";
+        const string Last = "%YAML 1.1\n--- c\n";
+        string bad = (binary("%YAML 1.1\n--- b") + <ff0a>).toString("UTF-8");
+
+        # an error if another document follows
+        string text = Good + bad + Last;
+        string data = text;
+        assertThrows("INVALID-ENCODING", \ds_split_yaml_documents(), text);
+        assertThrows("INVALID-ENCODING", sub () { ds_extract_yaml_documents(\data); });
+        assertEq(binary(text), binary(data), "the text is not changed");
+        # the last one is left to the parser
+        assertEq((binary(Good), binary(bad)), (map binary($1), ds_split_yaml_documents(Good + bad)));
+
+        foreach *string encoding in (NOTHING, "gzip", "deflate") {
+            string label = encoding ?? "not compressed";
+            assertEq("INVALID-ENCODING", receive((binary(text),), encoding), label + ": in one part");
+            assertEq((), delivered, label + ": in one part: delivered");
+            assertEq("INVALID-ENCODING", receive((binary(Good), binary(bad), binary(Last)), encoding),
+                label + ": a part for each document");
+            assertEq(("a",), delivered, label + ": a part for each document: delivered");
+            assertEq("YAML-PARSER-ERROR", receive((binary(Good + bad),), encoding), label + ": the last document");
+            assertEq(("a",), delivered, label + ": the last document: delivered");
+        }
+    }
+
+    errorTest() {
+        # the rest of the buffer would be a message at the end of the data
+        const string Data = "%YAML 1.1\n--- a\n%YAML 1.1\n--- b\n";
+        foreach *string encoding in (NOTHING, "gzip", "deflate") {
+            foreach bool fail in (False, True) {
+                list<auto> got = ();
+                int ends = 0;
+                code recv = ds_get_recv(sub (auto v) {
+                    got += v;
+                    if (fail) {
+                        throw "CALLBACK-ERROR";
+                    }
+                }, sub (*string err) { ++ends; }, NOTHING, NOTHING, NOTHING, 0, 0);
+                recv({"hdr": {DataStreamContentType.lwr(): DataStreamMimeTypeYaml} + (encoding
+                    ? {DataStreamContentEncoding.lwr(): encoding} : NOTHING), "obj": new EncodingSocket()});
+                hash<auto> part = {"data": !encoding ? binary(Data) : encoding == "gzip" ? gzip(Data) : compress(Data),
+                    "chunked": False, "final": False};
+                if (fail) {
+                    assertThrows("CALLBACK-ERROR", recv, part);
+                } else {
+                    recv(part);
+                }
+                recv({"hdr": NOTHING});
+                string label = sprintf("%s, %s", encoding ?? "not compressed", fail ? "error" : "no error");
+                assertEq(fail ? ("a",) : ("a", "b"), got, label);
+                assertEq(1, ends, label + ": the end of the data");
+            }
+        }
+    }
+
+    #! returns the messages received, or the error
+    private auto receive(list<binary> parts, *string encoding, int decoded_limit = 0, int limit = 0) {
+        delivered = ();
+        code recv = ds_get_recv(sub (auto v) { delivered += v; }, sub (*string err) {}, NOTHING, NOTHING, NOTHING,
+            decoded_limit, limit);
+        hash<auto> hdr = {
+            "content-type": "application/octet-stream",
+            DataStreamContentType.lwr(): DataStreamMimeTypeYaml,
+        };
+        if (encoding) {
+            hdr{DataStreamContentEncoding.lwr()} = encoding;
+        }
+        recv({"hdr": hdr, "obj": new EncodingSocket()});
+        try {
+            foreach binary part in (parts) {
+                recv({"data": !encoding ? part : encoding == "gzip" ? gzip(part) : compress(part), "chunked": False,
+                    "final": False});
+            }
+            recv({"hdr": NOTHING});
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return delivered;
+    }
+
+    limitTest(*string encoding) {
+        string next = "%YAML 1.1\n--- b\n";
+        for (int more = 0; more <= 7; ++more) {
+            string value = strmul("x", Limit + more - 15);
+            string text = "%YAML 1.1\n--- " + value + "\n";
+            assertEq(Limit + more, text.size());
+            binary data = binary(text + next);
+            # the first part ends in the middle of the record, or in the directive of the next one, at each position
+            foreach int cut in ((Limit / 2, text.size() - 1) + (map text.size() + $1, xrange(7))) {
+                string label = sprintf("%d bytes above, cut at %d", more, cut - text.size());
+                list<binary> parts = (data.substr(0, cut), data.substr(cut));
+                auto expected = more ? TooLarge : (value, "b");
+                if (encoding && !more && cut > text.size()) {
+                    # a compressed part counts as a whole, here with the start of the next message
+                    continue;
+                }
+                assertEq(expected, receive(parts, encoding, 0, Limit), label);
+                if (encoding) {
+                    # the limit for decompressed data
+                    assertEq(more ? "DECOMPRESSION-LIMIT-EXCEEDED" : expected, receive(parts, encoding, Limit, 0),
+                        label + ": decompressed");
+                }
+            }
+        }
+    }
+}
