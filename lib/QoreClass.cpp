@@ -5154,6 +5154,8 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
                         scl->execConstructors(self, *bceal, rc, xsink);
                     }
                 }
+                // with the constructors of its base classes the construction of the object is complete
+                constructor_completed = !qore_constructor_has_event(xsink);
             } else {
                 if (!constructor) {
                     hm_method_t::const_iterator i = hm.find("constructor");
@@ -5167,10 +5169,21 @@ QORE_INTERN_ALWAYS_INLINE QoreObject* qore_class_private::execConstructorImpl(Le
                 printd(5, "qore_class_private::execConstructor() class: %p %s done\n", cls, name.c_str());
             }
         }
+        // the rules for member writes that a constructor set are in force from here on (qore#9701)
+        if (constructor_completed) {
+            // also after an exception in the release of the arguments: the constructor can have given the object to
+            // other code, and the object is not invalidated then (see qore_release_failed_construction())
+            qore_object_private::get(*self)->finishMemberRules(xsink);
+        } else if (!qore_constructor_has_event(xsink)) {
+            qore_object_private::get(*self)->activateMemberRules(xsink);
+        }
     } catch (...) {
-        // constructor_completed is false here: a failure in the call of the constructor, also one in the release of
-        // its arguments after its code ran, leaves the object as a partial construction is left (obliterated, with no
-        // destructor run)
+        // a failure in the call of the constructor, also one in the release of its arguments after its code ran, leaves
+        // the object as a partial construction is left (obliterated, with no destructor run).  constructor_completed is
+        // true only if the preparation of the members failed after the constructor
+        if (constructor_completed) {
+            qore_object_private::get(*self)->finishMemberRulesAfterFailure(xsink);
+        }
         qore_release_failed_construction(self, constructor_completed, xsink);
         throw;
     }
@@ -8525,6 +8538,42 @@ void QoreClass::setVariantCallableObjectCheck(q_external_variant_callable_object
     priv->variant_callable_object_check.store(f, std::memory_order_release);
 }
 
+namespace {
+//! The value that the code that stores a member in external storage gets (qore#9701)
+/** For an object with the rule of lent objects, the value is prepared as one that the object itself holds
+    (qore_lent_value_prepare()), whoever writes and by whatever way.  From the call that gives the object the rule on:
+    the values in external storage cannot be prepared when the construction ends, as those in the object are.  Used with
+    no lock of the object held, as the storing code runs then
+*/
+class QoreExternalMemberValue {
+public:
+    QoreExternalMemberValue(const QoreObject* obj, QoreValue v, ExceptionSink* xsink) : value(v),
+            weak_targets(xsink), prepared(xsink) {
+        if (v.hasNode() && qore_object_private::get(*obj)->isMarkedLent()) [[unlikely]] {
+            prepared = v.refSelf();
+            ok = !qore_lent_value_prepare(*prepared, weak_targets, xsink);
+            value = *prepared;
+        }
+    }
+
+    //! false if an exception was raised
+    explicit operator bool() const {
+        return ok;
+    }
+
+    //! the value to store, borrowed
+    QoreValue operator*() const {
+        return value;
+    }
+
+private:
+    QoreValue value;
+    QoreWeakTargetHolder weak_targets;
+    ValueHolder prepared;
+    bool ok = true;
+};
+}
+
 QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* member, QoreValue value,
         QoreMemberWriteOp operation, ExceptionSink* xsink) const {
     assert(member_write_gate);
@@ -8544,7 +8593,11 @@ QoreValue qore_class_private::evalMemberWriteGate(QoreObject* self, const char* 
     if (*xsink) {
         return QoreValue();
     }
-    ValueHolder result(member_write_gate(self, *data, member, value, operation, xsink), xsink);
+    QoreExternalMemberValue stored(self, value, xsink);
+    if (!stored) {
+        return QoreValue();
+    }
+    ValueHolder result(member_write_gate(self, *data, member, *stored, operation, xsink), xsink);
     return *xsink ? QoreValue() : result.release();
 }
 
@@ -8661,7 +8714,11 @@ int qore_class_private::evalMemberAccessorSet(QoreObject* self, const char* mem,
     if (*xsink) {
         return -1;
     }
-    accessors->set(self, *data, mem, accessors->ptr, value, xsink);
+    QoreExternalMemberValue stored(self, value, xsink);
+    if (!stored) {
+        return -1;
+    }
+    accessors->set(self, *data, mem, accessors->ptr, *stored, xsink);
     return *xsink ? -1 : 0;
 }
 
@@ -15595,6 +15652,8 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         // sandboxed code an object of its own with the state of an object that its sandbox did not create
         // (qore#7033); the copy is not shared with any other code yet
         self_priv->setCopyProvenance(*old_priv, &provenance);
+        // and the source's rules for member writes, which are in force once the copy is made (qore#9701)
+        self_priv->copyMemberRules(*old_priv);
 #ifdef DEBUG
         // a test deletes the source here, as another thread can after the check above (qore#8772)
         if (qore_dbg_copy_source_deleted_now()) {
@@ -15617,12 +15676,21 @@ QoreObject* qore_class_private::execCopyImpl(LexicalSemanticPolicy policy, QoreO
         return nullptr;
     }
 
-    if (copyMethod) {
-        if constexpr (Lexical) copyMethod->priv->evalCopy(policy, *self, old, rc, xsink);
-        else copyMethod->priv->evalCopy(*self, old, rc, xsink);
-    } else if (scl) { // execute superclass copy methods
-        if constexpr (Lexical) scl->sml.execCopyMethods(policy, *self, old, rc, xsink);
-        else scl->sml.execCopyMethods(*self, old, rc, xsink);
+    try {
+        if (copyMethod) {
+            if constexpr (Lexical) copyMethod->priv->evalCopy(policy, *self, old, rc, xsink);
+            else copyMethod->priv->evalCopy(*self, old, rc, xsink);
+        } else if (scl) { // execute superclass copy methods
+            if constexpr (Lexical) scl->sml.execCopyMethods(policy, *self, old, rc, xsink);
+            else scl->sml.execCopyMethods(*self, old, rc, xsink);
+        }
+        // also after an exception: the copy method can have given the copy to other code before
+        self_priv->finishMemberRules(xsink);
+    } catch (...) {
+        // a copy method can have given the copy to other code before a C++ exception (std::bad_alloc) left it: the
+        // rules are in force for it then too
+        self_priv->finishMemberRulesAfterFailure(xsink);
+        throw;
     }
 
     return *xsink ? nullptr : self.release();

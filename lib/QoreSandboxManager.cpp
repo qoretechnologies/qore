@@ -6205,30 +6205,6 @@ static bool qore_publication_object_is_frozen(const QoreObject& o) {
     return opriv->process_constant || opriv->isShared();
 }
 
-//! returns the list or hash that a weak reference designates, referenced, or nullptr if it was freed: lock() gives a
-//! new empty one that cannot be changed then, and the reference designates nothing that a later change could reach
-//! (qore#6948)
-static AbstractQoreNode* qore_weak_container_target(const QoreValue v) {
-    AbstractQoreNode* n;
-    const AbstractQoreNode* target;
-    if (v.getType() == NT_WEAKREF_HASH) {
-        const WeakHashReferenceNode* w = v.get<const WeakHashReferenceNode>();
-        n = w->lock();
-        target = w->borrow();
-    } else {
-        const WeakListReferenceNode* w = v.get<const WeakListReferenceNode>();
-        n = w->lock();
-        target = w->borrow();
-    }
-    if (n != target) {
-        ExceptionSink xs;
-        n->deref(&xs);
-        xs.clear();
-        return nullptr;
-    }
-    return n;
-}
-
 //! Returns true if the private data of the builtin class \a cid, which declares no rule for the walks, holds no
 //! values: no Qore value, object or code that the check of a restricted origin would have to read (qore#8245)
 /** The check of a restricted origin (QoreDetachedValueCheck::setRestrictedOrigin()) accepts such private data, and
@@ -9841,11 +9817,23 @@ private:
 */
 class QoreRegisteredHeldCollector {
 public:
+    //! the copies of the lists and hashes that weak references designate, by the original (see getReadable())
+    typedef std::unordered_map<const AbstractQoreNode*, const AbstractQoreNode*> copy_map_t;
+
     //! \a xsink: for the exception of a limit or a cancellation that stops the collection, if not nullptr;
     //! \a shared_count: the count of values that the collections of one change share (the bound applies to all of
     //! them), or nullptr
+    //! \a held: for the rule of lent objects (qore#9701), or nullptr: weak references are collected too, as the objects
+    //! that they designate, and a list or a hash that a weak reference designates, which another thread can change, is
+    //! read in a copy (qore_weak_designated_snapshot()) that \a held gets: the caller keeps it until the nodes have
+    //! been compared, and releases it with no lock held
+    //! \a copies: the copies in \a held, given if \a held is: the collections of one change share them, so that a list
+    //! or a hash that both the current and the new value hold is read in one state
     QoreRegisteredHeldCollector(std::unordered_set<const void*>& nodes, ExceptionSink* xsink = nullptr,
-            size_t* shared_count = nullptr) : nodes(nodes), xsink(xsink), count(shared_count ? *shared_count : own_count) {
+            size_t* shared_count = nullptr, QoreWeakTargetHolder* held = nullptr, copy_map_t* copies = nullptr)
+            : nodes(nodes), xsink(xsink), count(shared_count ? *shared_count : own_count), held(held),
+            copies(copies) {
+        assert(!held == !copies);
     }
 
     //! true if a limit or a cancellation stopped the collection (its exception was raised if there was a sink)
@@ -9898,7 +9886,11 @@ public:
                 if (!visited.insert(v.getInternalNode()).second) {
                     break;
                 }
-                ConstListIterator i(v.get<const QoreListNode>());
+                const AbstractQoreNode* n = getReadable(v.getInternalNode());
+                if (!n) {
+                    break;
+                }
+                ConstListIterator i(static_cast<const QoreListNode*>(n));
                 while (!stopped && i.next()) {
                     collect(i.getValue(), depth + 1);
                 }
@@ -9908,7 +9900,11 @@ public:
                 if (!visited.insert(v.getInternalNode()).second) {
                     break;
                 }
-                ConstHashIterator i(v.get<const QoreHashNode>());
+                const AbstractQoreNode* n = getReadable(v.getInternalNode());
+                if (!n) {
+                    break;
+                }
+                ConstHashIterator i(static_cast<const QoreHashNode*>(n));
                 while (!stopped && i.next()) {
                     collect(i.get(), depth + 1);
                 }
@@ -9925,6 +9921,12 @@ public:
             // detaches nothing) nor by a new value (a change that replaces a strong reference with a weak one drops
             // the object)
             case NT_WEAKREF:
+                if (held) {
+                    const QoreObject* obj = v.get<const WeakReferenceNode>()->get();
+                    if (!qore_object_private::get(*obj)->process_constant) {
+                        nodes.insert(obj);
+                    }
+                }
                 break;
             case NT_REFERENCE:
             case NT_WEAKREF_HASH:
@@ -9944,12 +9946,40 @@ private:
     std::unordered_set<const void*> visited;
     size_t own_count = 0;
     size_t& count;
+    QoreWeakTargetHolder* held;
+    copy_map_t* copies;
     bool stopped = false;
     bool stopped_by_limit = false;
     //! see exceeded()
     bool exceeded_limit = false;
     //! see limit()
     QoreValueLimit exceeded_kind = QoreValueLimit::Depth;
+
+    //! Returns the list or hash to read for \a n: \a n itself, or a copy of one that a weak reference designates (see
+    //! the constructor), or nullptr if it cannot be copied now, which stops the collection as a limit does
+    const AbstractQoreNode* getReadable(const AbstractQoreNode* n) {
+        if (!held || !qore_weak_designated_container(n)) [[likely]] {
+            return n;
+        }
+        // the entries first, so that a failed allocation leaves no reference behind
+        const AbstractQoreNode*& copy = (*copies)[n];
+        if (copy) {
+            return copy;
+        }
+        QoreValue& entry = held->add();
+        ExceptionSink own_xsink;
+        entry = qore_weak_designated_snapshot(n, false, xsink ? xsink : &own_xsink);
+        if (!entry.hasNode()) {
+            // with no sink, the caller raised an exception already
+            own_xsink.clear();
+            nodes.insert(nullptr);
+            stopped = true;
+            stopped_by_limit = true;
+            return nullptr;
+        }
+        copy = entry.getInternalNode();
+        return copy;
+    }
 
     //! the value exceeds a limit of the comparison: it is taken as one that drops what it held (fails closed)
     void exceed(QoreValueLimit kind) {
@@ -10185,6 +10215,64 @@ int qore_registered_changes_check(const QoreValue* old_values, const QoreValue* 
                 }
                 if (desc) {
                     *desc = "a value that drops an object or code that the member held";
+                }
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
+int qore_lent_changes_check(const QoreValue* old_values, const QoreValue* new_values, size_t count,
+        QoreWeakTargetHolder& held, std::string* desc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreDbgChangeCheckStopReset stop_reset;
+#endif
+    // the lists and hashes that weak references designate are read in one copy each: another thread can change them
+    // between the two collections
+    QoreRegisteredHeldCollector::copy_map_t copies;
+    // the collections of the new values share one count of values, and those of the old values another
+    size_t old_count = 0;
+    size_t new_count = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const QoreValue& nv = new_values[i];
+        const QoreValue& ov = old_values[i];
+        // plain data without elements (nearly every write), or the value that the member holds already
+        if (!nv.hasNode() || nv.getInternalNode() == ov.getInternalNode()) {
+            continue;
+        }
+        std::unordered_set<const void*> new_nodes;
+        {
+            QoreRegisteredHeldCollector c(new_nodes, xsink, &new_count, &held, &copies);
+            c.collect(nv, 0);
+            if (c.stoppedByLimit()) {
+                return -2;
+            }
+            if (c.exceeded()) {
+                if (desc) {
+                    *desc = qore_value_limit_desc(c.limit(), QoreRegisteredValueCheck::MaxDepth,
+                        QoreRegisteredValueCheck::MaxValues, "checked for code and objects");
+                }
+                return -1;
+            }
+        }
+        if (new_nodes.empty()) {
+            continue;
+        }
+        // what the member holds already may be stored in it again.  A current value that exceeds a limit gives what was
+        // collected before it: code or an object that was not reached refuses the change (fails closed)
+        std::unordered_set<const void*> old_nodes;
+        {
+            QoreRegisteredHeldCollector c(old_nodes, xsink, &old_count, &held, &copies);
+            c.collect(ov, 0);
+            if (c.stoppedByLimit()) {
+                return -2;
+            }
+        }
+        for (const void* n : new_nodes) {
+            if (old_nodes.find(n) == old_nodes.end()) {
+                if (desc) {
+                    *desc = "code, a reference or an object that the member did not hold";
                 }
                 return -1;
             }

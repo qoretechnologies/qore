@@ -2116,6 +2116,27 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
 
     @since %Qore 3.0
 
+    @subsubsection sandbox_lent_members Public Members of Lent Objects
+
+    Any code can change the public members of an object that it was given.  A class whose objects trusted code lends to
+    sandboxed code calls
+    @ref Qore::SandboxManager::restrictBorrowedMemberChanges() "SandboxManager::restrictBorrowedMemberChanges()" in its
+    constructor (and in \c deserializeMembers(), if it has one) so that no borrower stores code there that the
+    object's other users then run: once the object is constructed, code that is sandboxed or acts for sandboxed code
+    and does not own the object changes its public members only with data.  A change that would store code, a reference
+    or an object that the member did not hold before, also inside a list or a hash or as a weak reference, raises
+    \c SANDBOX-OBJECT-ACCESS-ERROR and leaves the member as it was (objects that every %Program has already, such as
+    @ref Qore::stdout "stdout", are accepted); so does a value that is nested too deeply or is too
+    large to be checked, and the merge of another object into the object.  Data can be stored and members can be
+    removed as before.  Data that any code stores in the object is stored without lists and hashes that other code
+    can change through a weak reference (they are copied, as are the ones that weak references in the data
+    designate).  A copy
+    keeps the rule, also one that a borrower makes: the borrower stores data in its copy, but
+    no code and no objects, as the copy has the state of the object that was lent.  All connections
+    (@ref ConnectionProvider::AbstractConnection "AbstractConnection") have this rule; code and objects for a lent
+    connection are set by the code that owns it, best before it lends the connection.  The rule does not cover what the
+    objects in the members hold, which need an owner check or this rule of their own.
+
     @subsection sandbox_host_code_application Host Code That Sandboxed Code Calls Acts for the Caller's Application
 
     The trusted code of the host (the code of a %Program that is not sandboxed and is not a module) that runs for
@@ -3755,8 +3776,10 @@ SandboxManager::checkPublishedObjects({"entry": h});
     @subsection sandbox_lent_connections Connections That the Host Lends
 
     A connection object that the host creates and gives to restricted code is the host's: the code that it was lent
-    to uses the target that the host gave, not one of its own.  A connection object takes a proof of the code that
-    creates it (@ref HttpClientIo::HttpClientCreatorProof "HttpClientCreatorProof"), bound to its HTTP target (TLS or
+    to uses the target that the host gave, not one of its own, and sandboxed code that does not own the connection
+    stores only data in its public members (see @ref sandbox_lent_members).
+    A connection object takes a proof of the code that creates it
+    (@ref HttpClientIo::HttpClientCreatorProof "HttpClientCreatorProof"), bound to its HTTP target (TLS or
     not, host, port), its proxy and its CA certificate locations; the HTTP clients that it creates for code restricted
     from the \c NETWORK domain (its async client from
     @ref ConnectionProvider::AbstractConnection::getAsync() "getAsync()", the clients of the WebSocket, JSON-RPC,

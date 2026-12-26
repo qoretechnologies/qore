@@ -3502,6 +3502,11 @@
     with @ref Qore::SandboxManager::transferObjectToCaller(); see @ref sandbox_object_ownership
     (<a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>).
 
+    @par Sandboxed Code Stores No Code in Connections That It Was Lent
+    Sandboxed code changes the public members of a connection that its sandbox did not create only with data, and
+    classes get the same rule with @ref Qore::SandboxManager::restrictBorrowedMemberChanges(); see
+    @ref sandbox_lent_members (<a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>).
+
     @par The Host Hands Objects to a Sandboxed Program
     @ref Qore::SandboxManager::transferObjectToProgram() hands an object that the host created to the code of a
     sandboxed %Program, such as a datasource provisioned for a tenant, which then owns it (see
