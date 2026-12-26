@@ -10989,7 +10989,7 @@ QoreHashNode* QoreModuleManager::getModuleHash() {
     // the paths of the modules are external information, also for the code of a host Program called for a borrower
     // restricted from it (qore#7693)
     bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
-    ReferenceHolder<QoreHashNode> h(new QoreHashNode(hashTypeInfo), nullptr);
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoHashTypeInfo), nullptr);
     qore_hash_private* ph = qore_hash_private::get(**h);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {
@@ -11007,7 +11007,7 @@ QoreListNode* QoreModuleManager::getModuleList() {
     // the paths of the modules are external information, also for the code of a host Program called for a borrower
     // restricted from it (qore#7693)
     bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
-    ReferenceHolder<QoreListNode> l(new QoreListNode(hashTypeInfo), nullptr);
+    ReferenceHolder<QoreListNode> l(new QoreListNode(autoHashTypeInfo), nullptr);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {
         if (!i->second->isPrivate())
