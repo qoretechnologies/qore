@@ -1251,6 +1251,8 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
     const QoreTypeInfo* new_type = nullptr;
     int err = 0;
     bool defer_runtime_init = false;
+    // how often this thread had not enough stack for a type before the initializer runs
+    const unsigned type_stack_refusals = qore_get_type_stack_refusals();
 
     // evaluate expression
     // counted, as two threads can run initializers
@@ -1323,8 +1325,9 @@ int ConstantEntry::parseCommitRuntimeInit(ExceptionSink* runtime_xsink) {
         // the failure of a thread that was ended is not the failure of the constant: the constant keeps its expression,
         // the run ends with this function, and the next read runs the initializer again; neither is a failure after the
         // read of a constant that could not be initialized now, nor that of an initializer that reads this constant; and
-        // neither is a failure that restrictions other than those of the declaring Program itself can have caused
-        const bool not_now = run_helper.run.not_now;
+        // neither is a failure that restrictions other than those of the declaring Program itself can have caused; and
+        // neither is any after the thread had not enough stack for a type, as a later read can have enough
+        const bool not_now = run_helper.run.not_now || type_stack_refusals != qore_get_type_stack_refusals();
         if (not_now && run_helper.run.prev) {
             run_helper.run.prev->not_now = true;
         }

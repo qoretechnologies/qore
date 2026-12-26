@@ -1,0 +1,81 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+%requires ../../../TestInterpreter.qm
+
+%exec-class ConstantInitTypeStackTest
+
+#! Tests that a constant is initialized by a later read if there was not enough stack for a type at the first one
+/** The scripts print what the first three reads of a constant give, and how often its initializer ran.
+*/
+class ConstantInitTypeStackTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string script;
+
+        TmpDir tmp("qore-constant-init-type-stack-");
+
+        const ExpectedOutput = "refused: [\"TYPE-LIMIT-ERROR\", 5, 5], 2
+refused in another constant: [\"TYPE-LIMIT-ERROR\", 6, 6], 2
+handled: [3, 3, 3], 1
+handled, fails: [\"FIRST\", 5, 5], 2
+fails: [\"FIRST\", \"FIRST\", \"FIRST\"], 2
+";
+        const ExpectedCompiledOutput = "compiled constant: [\"TYPE-LIMIT-ERROR\", 5, 5], 2\n";
+    }
+
+    constructor() : QUnit::Test("constant initializers without stack for a type", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        script = get_script_dir() + "/constant-init-type-stack.q";
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string execution_mode = mode;
+            addTestCase(mode, sub () {
+                check(execution_mode, sprintf("QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 QORE_JIT_SYNC_COMPILE=1 "
+                    "%s -b --exec-mode=%s %s", qore_bin, execution_mode, script), ExpectedOutput);
+            });
+        }
+        addTestCase("compiled", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    private check(string label, string command, string expected) {
+        if (!HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debug functions");
+        }
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        assertEq(0, r.rc, sprintf("%s: exit code: %s", label, r.stderr));
+        assertEq(expected, r.stdout, label);
+    }
+
+    testCompiled() {
+        if (!qcc_bin) {
+            testSkip("qcc is not available");
+        }
+        string bin = tmp.path + "/compiled";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            script));
+        assertEq(0, r.rc, sprintf("compiled: %s", r.out));
+        check("compiled", bin + " -b", ExpectedOutput);
+
+        # the initializer is compiled as well, and runs at the first read
+        bin = tmp.path + "/compiled-constant";
+        r = ExecModeHarness::run_command(sprintf("%s -o %s %s", qcc_bin, bin,
+            get_script_dir() + "/constant-init-type-stack-compiled.q"));
+        assertEq(0, r.rc, sprintf("compiled constant: %s", r.out));
+        check("compiled constant", "CONSTANT_INIT_REFUSE=1 QORE_AOT_TEST_DEFER_CONSTANT_INIT=1 " + bin + " -b",
+            ExpectedCompiledOutput);
+    }
+}

@@ -82,6 +82,7 @@ const *string LABEL = NOTHING;
     of a constant of a later parse can run more than once if several threads read the constant for the first time at
     the same moment; all of them get the value that is complete first. If the thread that runs the initializer is
     cancelled or interrupted, or reaches a limit of its stack or its sandbox, the next read runs the initializer again.
+    The same holds for any error of an initializer in which there was not enough stack left for a type.
 
     @note The \c const keyword also declares @ref readonly_local_variables "read-only local variables" and @ref readonly_function_parameters "read-only function parameters" in statement and parameter contexts, and marks @ref const_methods "const methods" after a method parameter list. Read-only bindings are runtime local variables, not parse-time constants, and are not affected by @ref no-constant-defs "%no-constant-defs".
 
