@@ -244,8 +244,8 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
     }
 
     private checkResults(string mode, hash<string, hash<auto>> results) {
-        # 135 cases, each by the host and in two ways by governed code with three policies
-        assertEq(135 * 7, results.size(), mode + ": result count");
+        # 136 cases, each by the host and in two ways by governed code with three policies
+        assertEq(136 * 7, results.size(), mode + ": result count");
         foreach hash<auto> r in (results.iterator()) {
             string label = sprintf("%s: %s, files %s: %s", mode, r.caller, r.files, r.name);
             if (r.name =~ /^host, /) {
@@ -381,7 +381,13 @@ public class ReplacedPathErrorsTest inherits QUnit::Test {
             assertEq("RESULT: file:///etc/hosts file:///etc/hosts",
                 results{caller + "|allowed|resource that is read, no variable"}.error, mode);
             assertRegex("^[A-Z-]+: the path of the \"ssl_ca_path\" option: \"\\$TEST_REAL\": ",
-                results{caller + "|refused|copy of a client with CA certificates"}.error, mode);
+                results{caller + "|refused|copy of a client with CA certificates"}.error, mode + ": CA certificates");
+            # the file is gone if the policy allows it
+            foreach string files in (("allowed", "refused")) {
+                assertRegex("^[A-Z-]+: the path of the \"ssl_ca_file\" option: \"\\$TEST_REAL/copy-ca.pem\": ",
+                    results{caller + "|" + files + "|copy of a client with TLS credentials"}.error,
+                    mode + ": TLS credentials, " + files);
+            }
             foreach string name in (("given, name in memory", "given, name in memory, text not valid")) {
                 assertRegex("^TEXT-ERROR: the path of the \"negotiate_credential_cache\" option: \"\\$TEST_ERROR\"",
                     results{caller + "|allowed|" + name}.error, mode + ": " + name);
