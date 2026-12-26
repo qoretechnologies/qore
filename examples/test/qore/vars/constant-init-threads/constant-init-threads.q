@@ -199,7 +199,7 @@ sub main() {
     printf("first read: %s\n", check(sprintf(Reader, "B") + "const A = start(); const B = note(); "
         "auto sub get() { return (A, B); }"));
     printf("first read, converted: %s\n", check(sprintf(Reader, "B") + "hashdecl H { int x = note(); int y = 1; } "
-        "const A = start(); const list<hash<H>> B = cast<list<hash<H>>>(({\"y\": 2},)); "
+        "const A = start(); const list<hash<H>> B = ({\"y\": 2},); "
         "auto sub get() { return (A[0].x, B[0].x, B.fullType()); }"));
     # an initializer has the private access of the class that declares the constant, also if code outside the class
     # reads the constant first
@@ -320,9 +320,9 @@ sub main() {
     }
     # a child Program that inherited the constant reads it first: names are looked up in the declaring Program
     {
-        Program p = later_program("public const A = call_function(\"where\") + next_call(); "
-            "string sub where() { return \"declaring\"; } auto sub get() { return A; } "
-            "Program sub child() { Program c(PO_NEW_STYLE); c.parse(\"string sub where() { return \\\"reader\\\"; } "
+        Program p = later_program("public const A = call_function(\"origin\") + next_call(); "
+            "string sub origin() { return \"declaring\"; } auto sub get() { return A; } "
+            "Program sub child() { Program c(PO_NEW_STYLE); c.parse(\"string sub origin() { return \\\"reader\\\"; } "
             "auto sub go() { return A; }\", \"child\"); return c; }");
         Program c = p.callFunction("child");
         printf("child reads first: %y, %d\n", (call(c, "go"), read(p)), Calls);

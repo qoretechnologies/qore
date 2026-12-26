@@ -7,15 +7,15 @@
 
 %modern
 
-public const Declared = call_function("where");
+public const Declared = call_function("origin");
 
-string sub where() {
+string sub origin() {
     return "declaring";
 }
 
 sub main() {
     Program c(PO_NEW_STYLE);
-    c.parse("string sub where() { return \"reader\"; } auto sub go() { return Declared; }", "child");
+    c.parse("string sub origin() { return \"reader\"; } auto sub go() { return Declared; }", "child");
     printf("child: %y\n", (c.callFunction("go"), Declared));
     delete c;
 }
