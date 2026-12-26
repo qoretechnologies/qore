@@ -1,0 +1,428 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires Logger
+%requires HttpServer
+%requires RestClientIo
+%requires DataProvider
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+
+%exec-class SalesforceRestDateSerializationTest
+
+const TaskDescribe = {
+    "name": "Task__c",
+    "label": "Task",
+    "queryable": True,
+    "createable": True,
+    "mergeable": True,
+    "updateable": True,
+    "deletable": True,
+    "fields": (
+        {"name": "Id", "label": "Id", "type": "id", "length": 18, "createable": False, "updateable": False,
+            "nillable": False, "defaultedOnCreate": True, "filterable": True, "idLookup": True,
+            "externalId": False, "custom": False},
+        {"name": "ExtId__c", "label": "External Id", "type": "string", "length": 80, "createable": True,
+            "updateable": True, "nillable": True, "defaultedOnCreate": False, "filterable": True,
+            "idLookup": True, "externalId": True, "custom": True},
+        {"name": "Name", "label": "Name", "type": "string", "length": 80, "createable": True, "updateable": True,
+            "nillable": True, "defaultedOnCreate": False, "filterable": True, "idLookup": False,
+            "externalId": False, "custom": False},
+        {"name": "Day__c", "label": "Day", "type": "date", "createable": True, "updateable": True,
+            "nillable": True, "defaultedOnCreate": False, "filterable": True, "idLookup": False,
+            "externalId": False, "custom": True},
+        {"name": "Due__c", "label": "Due", "type": "datetime", "createable": True, "updateable": True,
+            "nillable": True, "defaultedOnCreate": False, "filterable": True, "idLookup": False,
+            "externalId": False, "custom": True},
+        {"name": "StartTime__c", "label": "Start Time", "type": "time", "createable": True, "updateable": True,
+            "nillable": True, "defaultedOnCreate": False, "filterable": True, "idLookup": False,
+            "externalId": False, "custom": True},
+        {"name": "Count__c", "label": "Count", "type": "int", "createable": True, "updateable": True,
+            "nillable": True, "defaultedOnCreate": False, "filterable": True, "idLookup": False,
+            "externalId": False, "custom": True},
+        {"name": "Raw__c", "label": "Raw", "type": "base64", "createable": True, "updateable": True,
+            "nillable": True, "defaultedOnCreate": False, "filterable": False, "idLookup": False,
+            "externalId": False, "custom": True},
+        {"name": "ReadOnlyDate__c", "label": "Read Only Date", "type": "date", "createable": False,
+            "updateable": False, "nillable": True, "defaultedOnCreate": True, "filterable": True,
+            "idLookup": False, "externalId": False, "custom": True},
+    ),
+};
+
+class SalesforceStandInHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<hash<auto>> requests = ();
+        int next_id = 1;
+    }
+
+    clearRequests() {
+        AutoLock al(m);
+        requests = ();
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = hdr.path;
+        string method = hdr.method;
+        if (method == "GET" && path =~ /^\/?services\/data$/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json(({"version": "59.0", "url": "/services/data/v59.0"},)),
+            };
+        }
+        if (method == "GET" && path =~ /\/sobjects\/Task__c\/describe$/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json(TaskDescribe),
+            };
+        }
+        if (method == "GET" && path =~ /\/query(\?|$)/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json({"totalSize": 1, "done": True, "records": ({"Id": "a001"},)}),
+            };
+        }
+        auto parsed_body = body.val() ? parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body) : NOTHING;
+        {
+            AutoLock al(m);
+            push requests, {
+                "method": method,
+                "path": path,
+                "body": parsed_body,
+            };
+        }
+        if (method == "POST") {
+            int id_num;
+            {
+                AutoLock al(m);
+                id_num = next_id++;
+            }
+            return <HttpResponseInfo>{
+                "code": 201,
+                "hdr": {"Content-Type": "application/json"},
+                "body": make_json({"id": sprintf("a00%d", id_num), "success": True, "errors": ()}),
+            };
+        }
+        if (method == "PATCH") {
+            # Upsert path has ExtId__c segment; update path has record Id
+            if (path =~ /\/ExtId__c\//) {
+                return <HttpResponseInfo>{
+                    "code": 201,
+                    "hdr": {"Content-Type": "application/json"},
+                    "body": make_json({"id": "a00u1", "success": True, "errors": ()}),
+                };
+            }
+            return <HttpResponseInfo>{
+                "code": 204,
+            };
+        }
+        return <HttpResponseInfo>{
+            "code": 404,
+            "hdr": {"Content-Type": "application/json"},
+            "body": make_json(({"errorCode": "NOT_FOUND", "message": path},)),
+        };
+    }
+}
+
+class SalesforceRestDateSerializationTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        SalesforceStandInHandler handler;
+        int port;
+        RestClientIo::RestClientIo rest;
+        SalesforceRestObjectDataProvider obj;
+    }
+
+    constructor() : Test("SalesforceRestDateSerializationTest", "1.0", \ARGV) {
+        addTestCase("createRecord date/datetime/time/timezone/NOTHING serialization", \testCreate());
+        addTestCase("upsertRecord date/datetime/time/timezone/NOTHING serialization", \testUpsert());
+        addTestCase("updateRecords date/datetime/time/timezone/NOTHING serialization", \testUpdate());
+        addTestCase("bulk inserter and upserter serialization", \testBulk());
+        addTestCase("relative dates rejected with field name", \testRelativeDates());
+        addTestCase("date values for non-date fields rejected with field name", \testNonDateFields());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("sf-date-test", LoggerLevel::getLevelError());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        handler = new SalesforceStandInHandler();
+        server.setDefaultHandler("sf", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        rest = new SalesforceRestClient::SalesforceRestClientIo({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "token": "test-token",
+            "api": "59.0",
+        });
+        obj = new SalesforceRestObjectDataProvider(rest, "Task__c", TaskDescribe);
+    }
+
+    globalTearDown() {
+        delete obj;
+        delete rest;
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    testCreate() {
+        # UTC, positive offset, negative offset, half-hour offset, fractional ms, string time, and NOTHING
+        list<hash<auto>> cases = (
+            {
+                "label": "date-only + UTC datetime + UTC time",
+                "in": {
+                    "Name": "utc-row",
+                    "Day__c": 2026-01-02Z,
+                    "Due__c": 2026-01-02T10:20:30.123456Z,
+                    "StartTime__c": 2026-01-02T10:20:30.123456Z,
+                },
+                "exp": {
+                    "Name": "utc-row",
+                    "Day__c": "2026-01-02",
+                    "Due__c": "2026-01-02T10:20:30.123+00:00",
+                    "StartTime__c": "10:20:30.123+00:00",
+                },
+            },
+            {
+                "label": "positive timezone offset (+02:00)",
+                "in": {
+                    "Name": "plus2",
+                    "Day__c": 2026-06-15T23:30:00+02:00,
+                    "Due__c": 2026-06-15T23:30:00.456789+02:00,
+                    "StartTime__c": 2026-06-15T23:30:00.456789+02:00,
+                },
+                "exp": {
+                    "Name": "plus2",
+                    "Day__c": "2026-06-15",
+                    "Due__c": "2026-06-15T23:30:00.456+02:00",
+                    "StartTime__c": "23:30:00.456+02:00",
+                },
+            },
+            {
+                "label": "negative timezone offset (-05:00)",
+                "in": {
+                    "Name": "minus5",
+                    "Day__c": 2026-01-02T01:02:03-05:00,
+                    "Due__c": 2026-01-02T01:02:03.789012-05:00,
+                    "StartTime__c": 2026-01-02T01:02:03.789012-05:00,
+                },
+                "exp": {
+                    "Name": "minus5",
+                    "Day__c": "2026-01-02",
+                    "Due__c": "2026-01-02T01:02:03.789-05:00",
+                    "StartTime__c": "01:02:03.789-05:00",
+                },
+            },
+            {
+                "label": "half-hour offset (+05:30) and string time",
+                "in": {
+                    "Name": "ist",
+                    "Due__c": 2026-03-10T14:05:06+05:30,
+                    "StartTime__c": "14:05:06.000Z",
+                },
+                "exp": {
+                    "Name": "ist",
+                    "Due__c": "2026-03-10T14:05:06.000+05:30",
+                    "StartTime__c": "14:05:06.000Z",
+                },
+            },
+            {
+                "label": "NOTHING values preserved as null",
+                "in": {
+                    "Name": "nulls",
+                    "Day__c": NOTHING,
+                    "Due__c": NOTHING,
+                    "StartTime__c": NOTHING,
+                },
+                "exp": {
+                    "Name": "nulls",
+                    "Day__c": NOTHING,
+                    "Due__c": NOTHING,
+                    "StartTime__c": NOTHING,
+                },
+            },
+        );
+
+        foreach hash<auto> c in (cases) {
+            handler.clearRequests();
+            *hash<auto> res = obj.createRecord(c."in");
+            assertTrue(exists res.id, c.label + " returned id");
+            list<hash<auto>> reqs = handler.getRequests();
+            assertEq(1, reqs.size(), c.label + " request count");
+            assertEq("POST", reqs[0].method, c.label + " method");
+            assertEq(c.exp, reqs[0].body, c.label + " serialized JSON body");
+        }
+    }
+
+    testUpsert() {
+        handler.clearRequests();
+        string res = obj.upsertRecord({
+            "ExtId__c": "ext-1",
+            "Name": "upserted",
+            "Day__c": 2026-01-02Z,
+            "Due__c": 2026-01-02T10:20:30.456+02:00,
+            "StartTime__c": 2026-01-02T10:20:30.456+02:00,
+        }, {"extidfield": "ExtId__c"});
+        assertEq(DataProvider::UpsertResultInserted, res);
+        list<hash<auto>> reqs = handler.getRequests();
+        assertEq(1, reqs.size());
+        assertEq("PATCH", reqs[0].method);
+        assertEq({
+            "Name": "upserted",
+            "Day__c": "2026-01-02",
+            "Due__c": "2026-01-02T10:20:30.456+02:00",
+            "StartTime__c": "10:20:30.456+02:00",
+        }, reqs[0].body, "upsert serializes date/datetime/time identically to create");
+
+        # NOTHING on upsert
+        handler.clearRequests();
+        obj.upsertRecord({
+            "ExtId__c": "ext-2",
+            "Day__c": NOTHING,
+            "Due__c": NOTHING,
+            "StartTime__c": NOTHING,
+        }, {"extidfield": "ExtId__c"});
+        assertEq({
+            "Day__c": NOTHING,
+            "Due__c": NOTHING,
+            "StartTime__c": NOTHING,
+        }, handler.getRequests()[0].body, "upsert NOTHING values");
+    }
+
+    testUpdate() {
+        handler.clearRequests();
+        int n = obj.updateRecords({
+            "Name": "updated",
+            "Day__c": 2026-01-02Z,
+            "Due__c": 2026-01-02T10:20:30.456+02:00,
+            "StartTime__c": 2026-01-02T10:20:30.456+02:00,
+        }, {"Id": "a001"});
+        assertEq(1, n);
+        list<hash<auto>> reqs = handler.getRequests();
+        assertEq(1, reqs.size());
+        assertEq("PATCH", reqs[0].method);
+        assertEq({
+            "Name": "updated",
+            "Day__c": "2026-01-02",
+            "Due__c": "2026-01-02T10:20:30.456+02:00",
+            "StartTime__c": "10:20:30.456+02:00",
+        }, reqs[0].body, "update serializes date/datetime/time identically to create and upsert");
+
+        # Negative offset and NOTHING on update
+        handler.clearRequests();
+        assertEq(1, obj.updateRecords({
+            "Day__c": NOTHING,
+            "Due__c": 2026-07-04T08:15:30.789-05:00,
+            "StartTime__c": NOTHING,
+        }, {"Id": "a001"}));
+        assertEq({
+            "Day__c": NOTHING,
+            "Due__c": "2026-07-04T08:15:30.789-05:00",
+            "StartTime__c": NOTHING,
+        }, handler.getRequests()[0].body, "update negative offset and NOTHING");
+    }
+
+    testBulk() {
+        # Bulk inserter
+        handler.clearRequests();
+        AbstractDataProviderBulkOperation ins = obj.getBulkInserter();
+        ins.queueData({
+            "Name": ("b1", "b2"),
+            "Day__c": (2026-01-02Z, NOTHING),
+            "Due__c": (2026-01-02T10:00:00.500-05:00, 2026-02-03T11:22:33+02:00),
+            "StartTime__c": (2026-01-02T10:00:00.500-05:00, NOTHING),
+        });
+        ins.flush();
+        list<hash<auto>> reqs = handler.getRequests();
+        assertEq(2, reqs.size(), "bulk insert sent 2 POSTs");
+        assertEq({
+            "Name": "b1",
+            "Day__c": "2026-01-02",
+            "Due__c": "2026-01-02T10:00:00.500-05:00",
+            "StartTime__c": "10:00:00.500-05:00",
+        }, reqs[0].body, "bulk insert row 1");
+        assertEq({
+            "Name": "b2",
+            "Day__c": NOTHING,
+            "Due__c": "2026-02-03T11:22:33.000+02:00",
+            "StartTime__c": NOTHING,
+        }, reqs[1].body, "bulk insert row 2");
+
+        # Bulk upsert
+        handler.clearRequests();
+        *list<string> ups_res = obj.upsertRecordsBulk({
+            "ExtId__c": ("bu1", "bu2"),
+            "Day__c": (2026-05-01Z, NOTHING),
+            "Due__c": (2026-05-01T12:00:00+02:00, NOTHING),
+            "StartTime__c": (2026-05-01T12:00:00+02:00, NOTHING),
+        }, {"extidfield": "ExtId__c"});
+        assertEq((DataProvider::UpsertResultInserted, DataProvider::UpsertResultInserted), ups_res);
+        reqs = handler.getRequests();
+        assertEq(2, reqs.size(), "bulk upsert sent 2 PATCHes");
+        assertEq({
+            "Day__c": "2026-05-01",
+            "Due__c": "2026-05-01T12:00:00.000+02:00",
+            "StartTime__c": "12:00:00.000+02:00",
+        }, reqs[0].body, "bulk upsert row 1");
+        assertEq({
+            "Day__c": NOTHING,
+            "Due__c": NOTHING,
+            "StartTime__c": NOTHING,
+        }, reqs[1].body, "bulk upsert row 2");
+    }
+
+    testRelativeDates() {
+        foreach string field in (("Day__c", "Due__c", "StartTime__c")) {
+            foreach date rel in ((1D, 2h + 30m, P1Y)) {
+                handler.clearRequests();
+                assertThrows("CREATE-RECORD-ERROR", field, \obj.createRecord(), ({field: rel},),
+                    sprintf("create rejects relative date %y for %s", rel, field));
+                assertThrows("SALESFORCE-FIELD-ERROR", field, \obj.upsertRecord(),
+                    ({"ExtId__c": "r1", field: rel}, {"extidfield": "ExtId__c"}),
+                    sprintf("upsert rejects relative date %y for %s", rel, field));
+                assertThrows("UPDATE-RECORDS-ERROR", field, \obj.updateRecords(), ({field: rel}, {"Id": "a001"}),
+                    sprintf("update rejects relative date %y for %s", rel, field));
+                assertEq((), handler.getRequests(),
+                    sprintf("no HTTP requests sent for relative date on %s", field));
+            }
+        }
+    }
+
+    testNonDateFields() {
+        date d = 2026-01-02T10:20:30Z;
+        # createRecord and upsertRecord reject date values on non-date fields (string, int, base64/any, unknown)
+        foreach string field in (("Name", "Count__c", "Raw__c", "NoSuch__c")) {
+            handler.clearRequests();
+            assertThrows("CREATE-RECORD-ERROR", field, \obj.createRecord(), ({field: d},),
+                sprintf("create rejects date for non-date field %s", field));
+            assertThrows("SALESFORCE-FIELD-ERROR", field, \obj.upsertRecord(),
+                ({"ExtId__c": "nd1", field: d}, {"extidfield": "ExtId__c"}),
+                sprintf("upsert rejects date for non-date field %s", field));
+            assertEq((), handler.getRequests(),
+                sprintf("no HTTP requests sent for non-date field %s", field));
+        }
+
+        # updateRecords on an any-typed non-date field (base64 -> Raw__c) also rejects date naming the field
+        handler.clearRequests();
+        assertThrows("UPDATE-RECORDS-ERROR", "Raw__c", \obj.updateRecords(), ({"Raw__c": d}, {"Id": "a001"}),
+            "update rejects date for non-date any field Raw__c");
+        assertEq((), handler.getRequests(), "no HTTP requests sent for update Raw__c with date");
+    }
+}

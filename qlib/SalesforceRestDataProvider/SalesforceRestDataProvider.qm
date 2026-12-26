@@ -46,7 +46,7 @@
 module SalesforceRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "user module providing a data provider API for Salesforce instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -260,6 +260,14 @@ module SalesforceRestDataProvider {
     because dynamic children are exposed only when this provider was constructed from a connection.
 
     @section salesforcerestdataprovider_relnotes Release Notes
+
+    @subsection salesforcerestdataprovider_v2_7 SalesforceRestDataProvider v2.7
+    - fixed serializing Qore \c date values for Salesforce \c datetime, \c date, and \c time fields across create,
+      upsert, update, and bulk operations: \c datetime values are now formatted in ISO 8601 with offset
+      (\c YYYY-MM-DDTHH:mm:SS.msZ) instead of being silently dropped on create/upsert, \c updateRecords() now
+      serializes date/time fields the same way as create and upsert, and relative dates or date values for non-date
+      fields raise \c SALESFORCE-FIELD-ERROR naming the field
+      (<a href="https://github.com/qoretechnologies/qore/issues/10102">issue 10102</a>)
 
     @subsection salesforcerestdataprovider_v2_6 SalesforceRestDataProvider v2.6
     - added @ref SalesforceRestDataProvider::SalesforceRestDataProvider::deregisterChild() "SalesforceRestDataProvider::deregisterChild()"
