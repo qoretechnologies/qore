@@ -1169,7 +1169,7 @@ hash<auto> headers = {};
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # the end of the check says nothing about the message
-                if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
                 }
                 lastEx = ex;
@@ -1468,7 +1468,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     schema.check(serialize, request, channel, operation, pname, \testVal);
                     ++matches;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isEnded(ex.err)) {
+                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                        # it is not known if this schema accepts the value
                         rethrow;
                     }
                     # the value does not match this schema
@@ -1498,7 +1499,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     matched = True;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isEnded(ex.err)) {
+                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                        # it is not known if this schema accepts the value
                         rethrow;
                     }
                     # the value does not match this schema
@@ -1519,7 +1521,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 notSchema.check(serialize, request, channel, operation, pname, \testVal);
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must not match the 'not' schema", pname);
             } catch (hash<ExceptionInfo> ex) {
-                if (budget.isEnded(ex.err)) {
+                if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    # it is not known if this schema accepts the value
                     rethrow;
                 }
                 # Expected to fail
@@ -1905,7 +1908,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     return;  # Success - message validated
                 } catch (hash<ExceptionInfo> ex) {
                     # the end of the check says nothing about the message
-                    if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                    if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                         rethrow;
                     }
                     lastEx = ex;  # Store the error and try next operation
@@ -1934,7 +1937,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     return;  # Success - message validated
                 } catch (hash<ExceptionInfo> ex) {
                     # the end of the check says nothing about the message
-                    if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                    if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                         rethrow;
                     }
                     lastEx = ex;  # Store the error and try next operation

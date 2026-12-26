@@ -4381,7 +4381,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     branch.acceptsValue(wire);
                     return wire;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isEnded(ex.err)) {
+                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                         rethrow;
                     }
                     # The full union validation reports a mismatch if no alternative accepts the value.
@@ -6359,7 +6359,7 @@ public class ResponseObject inherits ObjectBase, RestSchemaValidator::AbstractRe
                 }
                 matches{content} = True;
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     # it is not known if this representation accepts the value
                     rethrow;
                 }
@@ -9458,7 +9458,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     ++matches;
                     matched_schemas += schema.name;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isEnded(ex.err)) {
+                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                        # it is not known if this schema accepts the value
                         rethrow;
                     }
                     # schema didn't match, continue
@@ -9496,7 +9497,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     matched = True;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isEnded(ex.err)) {
+                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                        # it is not known if this schema accepts the value
                         rethrow;
                     }
                     # schema didn't match, continue

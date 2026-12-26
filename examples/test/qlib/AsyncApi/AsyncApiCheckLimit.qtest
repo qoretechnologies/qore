@@ -383,7 +383,8 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
             assertEq("THREAD-CANCELLED", result.get(), keyword);
         }
         # nor is the error taken as a refusal if nothing is checked after the alternative
-        foreach string err in (("STACK-LIMIT-EXCEEDED", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED")) {
+        foreach string err in (("STACK-LIMIT-EXCEEDED", "THREAD-CANCELLED", "PROGRAM-INTERRUPTED",
+            "SCHEMA-DOCUMENT-DESTROYED", "RUNTIME-OVERLOAD-ERROR")) {
             hash<string, string> result = {};
             foreach string keyword in ("anyOf", "oneOf", "not") {
                 hash<auto> desc = {};
@@ -392,7 +393,8 @@ class AsyncApiCheckLimitTest inherits QUnit::Test {
                 if (keyword == "not") {
                     schema.notSchema = new EndedSchema(api, err);
                 } else {
-                    schema{keyword} = (new EndedSchema(api, err),);
+                    # another alternative accepts the value
+                    schema{keyword} = (new EndedSchema(api, err), new SchemaObject("b", {"type": "integer"}, api));
                 }
                 auto value = 1;
                 try {

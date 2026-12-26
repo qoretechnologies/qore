@@ -63,6 +63,8 @@ class SchemaDocumentLifetimeTest inherits QUnit::Test {
         addTestCase("an OpenAPI schema object knows that its document was destroyed", \openApiDestroyedTest());
         addTestCase("a Swagger schema object knows that its document was destroyed", \swaggerDestroyedTest());
         addTestCase("a shared schema object whose document was destroyed writes no cache", \orphanCacheWriteTest());
+        addTestCase("an alternative whose document was destroyed is not taken as one that refuses the value",
+            \openApiAlternativeTest());
         set_return_value(main());
     }
 
@@ -161,6 +163,36 @@ class SchemaDocumentLifetimeTest inherits QUnit::Test {
         assertThrows("SCHEMA-DOCUMENT-DESTROYED", "can no longer build types or resolve references, because its "
             "document has been destroyed", \orphan.writeField());
         assertNothing(orphan.readField());
+    }
+
+    # a mapping that the document could not resolve is resolved again when a value is checked, which needs the document
+    openApiAlternativeTest() {
+        foreach string keyword in ("oneOf", "anyOf") {
+            foreach bool other in (False, True) {
+                string label = keyword + (other ? ", another alternative accepts the value" : ", only alternative");
+                SchemaObject schema = getMappedSchema(keyword, other);
+                assertNothing(schema.tryGetDocument(), label);
+                auto value = {"kind": "a"};
+                assertThrows("SCHEMA-DOCUMENT-DESTROYED", "schema \"Mapped\" can no longer",
+                    sub () { schema.check(True, True, "/", "post", "value", \value); });
+                assertEq({"kind": "a"}, value, label);
+            }
+        }
+    }
+
+    #! Returns a schema object with an alternative that needs the document, which is destroyed when the function returns
+    private static SchemaObject getMappedSchema(string keyword, bool other) {
+        list<auto> alternatives = ({"$ref": "#/components/schemas/Mapped"},)
+            + (other ? ({"type": "object", "additionalProperties": True},) : ());
+        OpenApi3Schema doc = OpenApi3Loader::fromString(make_json({
+            "openapi": "3.0.3", "info": {"title": "Mapped", "version": "1"}, "paths": {},
+            "components": {"schemas": {
+                "Mapped": {"type": "object", "required": ("kind",), "properties": {"kind": {"type": "string"}},
+                    "discriminator": {"propertyName": "kind", "mapping": {"a": "#/components/schemas/Missing"}}},
+                "Value": {"type": "object", keyword: alternatives},
+            }},
+        }), True);
+        return doc.components.schemas.Value;
     }
 
     #! Returns a schema object that writes its cache directly, whose document is destroyed when the function returns
