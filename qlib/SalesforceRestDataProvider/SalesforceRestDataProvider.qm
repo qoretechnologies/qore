@@ -277,6 +277,11 @@ module SalesforceRestDataProvider {
       @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" that are given directly to
       @ref SalesforceRestDataProvider::SalesforceRestRecordIterator "SalesforceRestRecordIterator", which failed for
       most arguments; one without a condition is refused with \c WHERE-ERROR
+    - conditions with @ref SalesforceRestDataProvider::soql_op_not() "soql_op_not()" and
+      @ref SalesforceRestDataProvider::soql_wop_or() "soql_wop_or()" in searches, updates and deletes, which refused
+      them, and expressions with the logical "not" operator
+    - an update or a delete without a condition, or with a condition that has an empty part, such as an empty list of
+      values, is refused with \c WHERE-ERROR; to change all records, give a condition that all of them match
 
     @subsection salesforcerestdataprovider_v2_5 SalesforceRestDataProvider v2.5
     - the objects that the module gives its logger to get it with the object that gives it (the \c holder argument of

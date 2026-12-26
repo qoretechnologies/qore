@@ -191,6 +191,100 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         return rv;
     }
 
+    #! Returns a search expression for a standard search hash
+    /** Conditions that are combined with @ref soql_wop_or() have a key of their own that names no field; they are
+        converted here, and all others as with any other data provider.
+
+        @param where_cond the search criteria
+        @param search_options the search options
+
+        @return a search expression corresponding to \a where_cond
+    */
+    *hash<auto> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        if (where_cond instanceof hash<DataProviderExpression>) {
+            return SalesforceRestDataProviderBase::getSearchExpression(where_cond, search_options);
+        }
+        list<string> or_keys = map $1.key, where_cond.pairIterator(),
+            AbstractDataProvider::isOperatorHash($1.value) && $1.value.op == SOQL_OP_OR;
+        if (!or_keys) {
+            return SalesforceRestDataProviderBase::getSearchExpression(where_cond, search_options);
+        }
+        list<auto> args = ();
+        if (*hash<auto> other = where_cond - or_keys) {
+            push args, SalesforceRestDataProviderBase::getSearchExpression(other, search_options);
+        }
+        map (push args, getOrExpression(where_cond{$1}.arg)), or_keys;
+        return args.size() == 1 ? args[0] : <DataProviderExpression>{
+            "exp": DP_OP_AND,
+            "args": args,
+        };
+    }
+
+    #! Returns the expression for an operator hash applied to a field in a where hash
+    private hash<DataProviderExpression> getOperatorExpressionIntern(int role, hash<DataProviderInfo> info,
+            string key, hash<auto> value) {
+        return value.op == SOQL_OP_OR
+            ? getOrExpression(value.arg)
+            : SalesforceRestDataProviderBase::getOperatorExpressionIntern(role, info, key, value);
+    }
+
+    #! Returns the expression for conditions that are combined with "or"
+    /** @throw WHERE-ERROR there is no condition, or one of them is empty or is not a hash; an empty condition would
+        match every record
+    */
+    private hash<DataProviderExpression> getOrExpression(auto conds) {
+        if (conds.typeCode() != NT_LIST || !conds) {
+            throw "WHERE-ERROR", "\"or\" has no conditions";
+        }
+        list<auto> args = ();
+        foreach auto cond in (conds) {
+            if (cond.typeCode() != NT_HASH || !cond) {
+                throw "WHERE-ERROR", sprintf("condition %d of %d of \"or\" is empty or is not a hash (type %y)",
+                    $# + 1, conds.size(), cond.type());
+            }
+            push args, getSearchExpression(cond);
+        }
+        return <DataProviderExpression>{
+            "exp": DP_OP_OR,
+            "args": args,
+        };
+    }
+
+    #! Checks that the condition of an update or a delete is not empty
+    /** @throw WHERE-ERROR there is no condition, or a part of it is empty, such as "in" without a value or "and"
+        without a condition; it must not stand for all records
+    */
+    private checkConditionNotEmpty(*hash<auto> cond) {
+        if (!cond) {
+            throw "WHERE-ERROR", "the records to change must be given with a condition";
+        }
+        if (!cond.hasKey("exp")) {
+            return;
+        }
+        switch (cond.exp) {
+            case DP_OP_AND:
+            case DP_OP_OR:
+            case DP_SEARCH_OP_NOT:
+                if (!cond.args) {
+                    throw "WHERE-ERROR", sprintf("expression %y has no conditions", cond.exp);
+                }
+                map checkConditionNotEmpty($1), cond.args, $1.typeCode() == NT_HASH;
+                break;
+
+            case DP_SEARCH_OP_IN:
+            case SOQL_OP_NOT_IN:
+            case SOQL_OP_INCLUDES:
+            case SOQL_OP_EXCLUDES: {
+                list<auto> values = ();
+                map values += $1, cond.args, $#;
+                if (!values) {
+                    throw "WHERE-ERROR", sprintf("expression %y has no values", cond.exp);
+                }
+                break;
+            }
+        }
+    }
+
     #! Returns an iterator for zero or more records matching the search options
     /** @param where_cond the search criteria
         @param search_options the search options after processing by validateSearchOptions()
@@ -314,7 +408,8 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
 
         @return the number of records updated
     */
-    private int updateRecordsImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+    private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        checkConditionNotEmpty(where_cond);
         # ignore fields that are not updateable
         set -= keys record_info.no_update;
         # a record is addressed directly only if its ID is the whole condition; the service evaluates any other one
@@ -339,6 +434,7 @@ public class SalesforceRestObjectDataProvider inherits SalesforceRestDataProvide
         @return the number of records deleted
     */
     private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options) {
+        checkConditionNotEmpty(where_cond);
         # a record is addressed directly only if its ID is the whole condition; the service evaluates any other one
         if (where_cond.size() == 1 && where_cond.Id.typeCode() == NT_STRING && where_cond.Id.val()) {
             deleteSingleRecord(where_cond.Id);

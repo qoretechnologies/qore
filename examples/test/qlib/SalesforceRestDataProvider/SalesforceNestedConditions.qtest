@@ -110,6 +110,8 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
         addTestCase("soql_wop_or()", \orTest());
         addTestCase("values in the conditions are checked", \refusedTest());
         addTestCase("operators without a condition", \emptyTest());
+        addTestCase("the calls for records take them as well", \callTest());
+        addTestCase("an update or a delete needs a condition in every part", \mutationTest());
 
         server = new HttpServer(<HttpServerOptionInfo>{});
         server.setHandler("api", "/", MimeTypeJson, handler);
@@ -177,18 +179,18 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
     }
 
     notTest() {
-        assertEq("not (Name = 'a')", getText(getIteratorQuery({"Name": soql_op_not(soql_op_eq("a"))})));
-        assertEq("not (Name like 'a%')", getText(getIteratorQuery({"Name": soql_op_not(soql_op_like("a%"))})));
-        assertEq("not (Count in (200,300))", getText(getIteratorQuery({"Count": soql_op_not(soql_op_in(200, 300))})));
-        assertEq("not (Count = 5)", getText(getIteratorQuery({"Count": soql_make_op(SOQL_OP_NOT, 5)})), "a value");
-        assertEq("not (not (Active = true))",
+        assertEq("(not Name = 'a')", getText(getIteratorQuery({"Name": soql_op_not(soql_op_eq("a"))})));
+        assertEq("(not Name like 'a%')", getText(getIteratorQuery({"Name": soql_op_not(soql_op_like("a%"))})));
+        assertEq("(not Count in (200,300))", getText(getIteratorQuery({"Count": soql_op_not(soql_op_in(200, 300))})));
+        assertEq("(not Count = 5)", getText(getIteratorQuery({"Count": soql_make_op(SOQL_OP_NOT, 5)})), "a value");
+        assertEq("(not (not Active = true))",
             getText(getIteratorQuery({"Active": soql_op_not(soql_op_not(soql_op_eq(True)))})));
     }
 
     orTest() {
         # soql_wop_or() makes a key with a random number
         assertEq("(Name = 'a' or Count = 5)", getText(getIteratorQuery(soql_wop_or({"Name": "a"}, {"Count": 5}))));
-        assertEq("ExtId = 'x' and (Name = 'a' or not (Count = 5))",
+        assertEq("ExtId = 'x' and (Name = 'a' or (not Count = 5))",
             getText(getIteratorQuery({"ExtId": "x"}
                 + soql_wop_or({"Name": "a"}, {"Count": soql_op_not(soql_op_eq(5))}))));
         assertEq("(Name = 'a' or Name = 'b' or Name = 'c')",
@@ -236,5 +238,118 @@ class SalesforceNestedConditionsTest inherits QUnit::Test {
             assertIteratorRefused("WHERE-ERROR", i.value, NOTHING, i.key);
             assertIteratorRefused("WHERE-ERROR", {"ExtId": "x"} + i.value, NOTHING, i.key + ", with another condition");
         }
+    }
+
+    #! Makes the call with the condition and returns the condition of its query
+    private string getCallText(string how, *hash<auto> where_cond) {
+        list<string> l = getRequests(sub () {
+            switch (how) {
+                case "search":
+                    map $1, contact.searchRecords(where_cond, {"columns": ("Id",)});
+                    break;
+                case "update":
+                    contact.updateRecords({"Name": "new"}, where_cond);
+                    break;
+                case "delete":
+                    contact.deleteRecords(where_cond);
+                    break;
+            }
+        });
+        return (checkQuery(l) =~ x/ from Contact where (.*)$/)[0];
+    }
+
+    callTest() {
+        hash<DataProviderExpression> no_name = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_NOT,
+            "args": (<DataProviderExpression>{
+                "exp": DP_SEARCH_OP_EQ,
+                "args": (<DataProviderFieldReference>{"field": "Name"}, "a"),
+            },),
+        };
+        # soql_wop_or() makes a key with a random number
+        list<list<auto>> rows = (
+            ({"Count": soql_op_not(soql_op_eq(5))}, "(not Count = 5)"),
+            ({"Name": soql_op_not(soql_op_in("a", "b"))}, "(not Name in ('a','b'))"),
+            ({"Active": soql_op_not(soql_op_not(soql_op_eq(True)))}, "(not (not Active = true))"),
+            ({"ExtId": "x", "Count": soql_op_not(soql_op_gt(5))}, "(ExtId = 'x' and (not Count > 5))"),
+            (soql_wop_or({"Name": "a"}, {"Count": 5}), "(Name = 'a' or Count = 5)"),
+            (soql_wop_or({"Name": "a"}, {"Name": "b"}, {"Name": "c"}), "(Name = 'a' or Name = 'b' or Name = 'c')"),
+            # the values have the type of the field, as in any other condition
+            (soql_wop_or({"Name": "a"}, {"Count": "5"}), "(Name = 'a' or Count = 5)"),
+            ({"ExtId": "x"} + soql_wop_or({"Name": "a", "Count": soql_op_ne(5)}, {"Active": False}),
+                "(ExtId = 'x' and ((Name = 'a' and Count != 5) or Active = false))"),
+            ({"ExtId": "x", "Count": 5} + soql_wop_or({"Name": "a"}, {"Name": "b"}),
+                "((ExtId = 'x' and Count = 5) and (Name = 'a' or Name = 'b'))"),
+            ({"1:_OR_": soql_make_op(SOQL_OP_OR, ({"Name": "a"}, {"Name": "b"})),
+                "2:_OR_": soql_make_op(SOQL_OP_OR, ({"Count": 1}, {"Count": 2}))},
+                "((Name = 'a' or Name = 'b') and (Count = 1 or Count = 2))"),
+            (soql_wop_or(soql_wop_or({"Name": "a"}, {"Name": "b"}), {"Count": soql_op_not(soql_op_eq(5))}),
+                "((Name = 'a' or Name = 'b') or (not Count = 5))"),
+            ({"Name": soql_op_not(soql_make_op(SOQL_OP_OR, ({"Name": "a"}, {"Count": 5})))},
+                "(not (Name = 'a' or Count = 5))"),
+            (no_name, "(not Name = 'a')"),
+        );
+        foreach list<auto> row in (rows) {
+            foreach string how in ("search", "update", "delete") {
+                assertEq(row[1], getCallText(how, row[0]), how);
+            }
+        }
+
+        foreach string how in ("search", "update", "delete") {
+            code run = sub (hash<auto> cond, string err) {
+                assertRefused(err, sub () { getCallText(how, cond); }, sprintf("%s %y", how, cond));
+            };
+            # a key that names no field is only taken with "or"
+            run({"1:_OR_": "a"}, "INVALID-FIELD");
+            run({"1:_OR_": soql_op_ne("a")}, "INVALID-FIELD");
+            run(soql_wop_or({"Name": "a"}, {"None": "b"}), "INVALID-FIELD");
+            run({"Name": soql_op_not({"Name": "a"})}, "DATA-PROVIDER-EXPRESSION-ERROR");
+            run({"1:_OR_": soql_make_op(SOQL_OP_OR, ())}, "WHERE-ERROR");
+            run({"1:_OR_": soql_make_op(SOQL_OP_OR, NOTHING)}, "WHERE-ERROR");
+            run({"1:_OR_": soql_make_op(SOQL_OP_OR, {"Name": "a"})}, "WHERE-ERROR");
+            run(soql_wop_or({"Name": "a"}, {}), "WHERE-ERROR");
+            run({"ExtId": "x"} + soql_wop_or({}, {"Name": "a"}), "WHERE-ERROR");
+        }
+    }
+
+    #! Returns an expression with the given arguments
+    private hash<DataProviderExpression> getExp(string op, *softlist<auto> args) {
+        return <DataProviderExpression>{"exp": op, "args": args ?? ()};
+    }
+
+    mutationTest() {
+        hash<DataProviderFieldReference> kinds = <DataProviderFieldReference>{"field": "Kinds"};
+        hash<DataProviderExpression> by_name = getExp(DP_SEARCH_OP_EQ,
+            (<DataProviderFieldReference>{"field": "Name"}, "a"));
+        list<auto> conds = (NOTHING, {}, getExp(DP_OP_AND), getExp(DP_OP_OR));
+        foreach string op in (DP_SEARCH_OP_IN, SOQL_OP_NOT_IN, SOQL_OP_INCLUDES, SOQL_OP_EXCLUDES) {
+            push conds, getExp(op, (kinds, ()));
+            push conds, {"Kinds": soql_make_op(op, ())};
+        }
+        # an empty part inside another condition
+        foreach auto cond in (conds[2..]) {
+            if (cond instanceof hash<DataProviderExpression>) {
+                push conds, getExp(DP_OP_OR, (by_name, cond));
+                push conds, getExp(DP_OP_AND, (by_name, getExp(DP_SEARCH_OP_NOT, (cond,))));
+            } else {
+                push conds, soql_wop_or({"Name": "a"}, cond);
+            }
+        }
+        foreach auto cond in (conds) {
+            foreach string how in ("update", "delete") {
+                assertRefused("WHERE-ERROR", sub () { getCallText(how, cond); }, sprintf("%s %d: %y", how, $#, cond));
+            }
+        }
+        # an iterator that is made without the checks of the calls refuses a part that is no condition
+        assertIteratorRefused("WHERE-ERROR", getExp(DP_SEARCH_OP_NOT, (by_name, by_name)), NOTHING, "not of two");
+        assertIteratorRefused("WHERE-ERROR", getExp(DP_SEARCH_OP_NOT), NOTHING, "not of nothing");
+        assertIteratorRefused("argument 2 of expression", getExp(DP_OP_OR, (by_name, True)), NOTHING, "or of a value");
+        assertIteratorRefused("argument 1 of expression", getExp(DP_SEARCH_OP_NOT, (kinds,)), NOTHING, "of a field");
+        foreach string how in ("update", "delete") {
+            assertRefused("argument 1 of expression", sub () { getCallText(how, getExp(DP_SEARCH_OP_NOT, (kinds,))); },
+                how + ": not of a field");
+        }
+        # a search without a condition gives all records
+        assertEq(1, getRequests(sub () { map $1, contact.searchRecords(); }).size());
     }
 }

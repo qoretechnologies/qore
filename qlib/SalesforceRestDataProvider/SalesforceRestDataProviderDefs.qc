@@ -1165,7 +1165,8 @@ public const DefaultSoqlOpMap = {
         "recursive": True,
         "no_process_arg": True,
         "code": string sub (object i, string cn, auto arg) {
-            return sprintf("not (%s)", cn);
+            # SOQL needs parentheses around a "not" that is combined with other conditions
+            return sprintf("(not %s)", cn);
         },
     ),
     SOQL_OP_OR: (
@@ -1233,6 +1234,13 @@ public const SoqlExpressions = {
             # Recursively process arguments and join with " or "
             list<string> clauses = map iter.processExpressionArg($1), args;
             return "(" + (foldl $1 + " or " + $2, clauses) + ")";
+        },
+    },
+    DP_SEARCH_OP_NOT: {
+        "exp": AbstractDataProvider::GenericExpressions{DP_SEARCH_OP_NOT},
+        "impl": string sub (object iter, list<auto> args) {
+            # SOQL needs parentheses around a "not" that is combined with other conditions
+            return sprintf("(not %s)", iter.processExpressionArg(args[0]));
         },
     },
 
@@ -1304,11 +1312,6 @@ public const SoqlExpressions = {
             return sprintf("%s not in (%s)", field, ins);
         },
     },
-    # NOTE: Standard SOQL does not support a standalone logical NOT operator in WHERE clauses.
-    #       NOT is only allowed in certain constructs (e.g., NOT IN), so a generic
-    #       DP_SEARCH_OP_NOT is intentionally not mapped here.
-    #       For simple negation of equality, use != (NE) instead.
-
     SOQL_OP_LIKE: {
         "exp": <DataProviderExpressionInfo>{
             "type": DET_Operator,
