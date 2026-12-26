@@ -488,6 +488,10 @@ Content-Length: 16
 */
 /** @page resthandler_relnotes RestHandler Release Notes
 
+    @section rh_1_16 RestHandler v1.16
+    - the context of a handler of a streamed request has the maximum size of a decompressed message in
+      \c max-decoded-body-size
+
     @section rh_1_15 RestHandler v1.15
     - errors that name the target of a request do not give the user information of a target in the form of a URL
     - @ref RestHandler::RestHandler::make500() "make500()" with header fields returns them with the answer; they were

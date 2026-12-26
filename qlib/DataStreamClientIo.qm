@@ -158,6 +158,12 @@ ds.recvDataStream(
 
     @section datastreamclientiorelnotes Release Notes
 
+    @subsection datastreamclientiov1_10 DataStreamClientIo v1.10
+    - the size of a decompressed message of a response is limited while it is decompressed (see
+      @ref datastreamclientio_message_size)
+    - a streamed request whose source has been called already is not made again with the DataStream protocol if the server
+      rejects the Connect protocol: the caller gets the error of the server
+
     @subsection datastreamclientiov1_9 DataStreamClientIo v1.9
     - errors of all stream methods are masked in the same way, also those that the callbacks given to them raise
     - harmless fields of an error that the server returned, such as \c auth_state, keep their types and values in the

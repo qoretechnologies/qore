@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.5";
+    version = "1.6";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -212,6 +212,10 @@ module HttpServerAsyncIo {
     background from a listener where every handshake fails.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_6 Version 1.6
+    - \c Http2PollOperation::watchResponseSend() raises \c PERMISSION-DENIED for a callback created by code that may not
+      control threads, as the HTTP/3 method does
 
     @subsection httpserverasyncio_v1_5 Version 1.5
     - the bodies of requests that the I/O thread reads must arrive within the limits of the listener (see

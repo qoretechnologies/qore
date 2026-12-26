@@ -202,6 +202,12 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
 
     @section datastreamclientrelnotes Release Notes
 
+    @subsection datastreamclient_v1_14 DataStreamClient v1.14
+    - the size of a decompressed message of a response is limited while it is decompressed; a larger message raises
+      \c DECOMPRESSION-LIMIT-EXCEEDED, or \c CONNECT-MESSAGE-SIZE-ERROR with the Connect protocol
+    - a request with a send callback that has been called already is not made again with the DataStream v1 protocol if the
+      server rejects the Connect protocol: the caller gets the error of the server
+
     @subsection datastreamclient_v1_13 DataStreamClient v1.13
     - errors of all stream methods are masked in the same way, also those that the callbacks given to them raise
     - harmless fields of an error that the server returned, such as \c auth_state, keep their types and values in the
