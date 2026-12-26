@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.30";
+    version = "1.29";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,13 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_29 Version 1.29
+    - added @ref HttpClientIo::AbstractOwnedObjects::getForOwner() "AbstractOwnedObjects::getForOwner()": an object
+      that is lent to sandboxed code can get a value that only its owner may get, such as an access token, and
+      @ref HttpClientIo::AbstractOwnedObjects::dropOwnedValues() "AbstractOwnedObjects::dropOwnedValues()", with
+      which the owner drops the values that are kept for such code
+      (<a href="https://github.com/qoretechnologies/qore/issues/10148">issue 10148</a>)
 
     @subsection httpclientio_v1_30 Version 1.30
     - @ref HttpClientIo::http_client_basic_auth_header() "http_client_basic_auth_header()" sends the \c username and

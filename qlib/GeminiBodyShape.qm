@@ -27,11 +27,12 @@
 
 %requires(reexport) QoreLlmTypes >= 1.2
 %requires(reexport) RestClientIo >= 1.17
+%requires HttpClientIo >= 1.30
 
 %requires json
 
 module GeminiBodyShape {
-    version = "1.3";
+    version = "1.4";
     desc = "Shared Gemini generateContent wire format: request/response shapers "
         "plus the common AbstractGeminiModelProvider base — shared between the "
         "native GeminiRestClient provider and the Vertex AI Gemini-on-Vertex "
@@ -248,6 +249,10 @@ try {
     See @subpage geminibodyshaperelnotes "Release Notes" for the changes in each version.
 */
 /** @page geminibodyshaperelnotes Release Notes
+
+    @section geminibodyshape_1_4 GeminiBodyShape v1.4
+    - a provider can get the headers of its own requests with the rights of the code that created it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10148">issue 10148</a>)
 
     @section geminibodyshape_1_3 GeminiBodyShape v1.3
     - what \c AbstractGeminiModelProvider makes for the first request belongs to the code that created the object, so
@@ -2740,6 +2745,15 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
         return NOTHING;
     }
 
+    #! Returns the headers for a request that this object makes itself; the default is getRequestHeaders()
+    /** The headers are given only to the REST client.  A provider whose credentials the caller of a lent object may
+        not get itself overrides this method (see @ref HttpClientIo::AbstractOwnedObjects); it must call
+        @ref getRequestHeaders(), so that an override of that method in a subclass still applies
+    */
+    private *hash<auto> getTransportHeaders(*hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        return getRequestHeaders(opts);
+    }
+
     #! Human-readable provider label used in error messages (default: the mode)
     string getProviderLabel() {
         return getMode();
@@ -2824,7 +2838,7 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
         ensureRestClient();
         hash<GeminiChatRequest> request = buildModelRequest(messages, tools, opts.output_schema, opts);
         string path = getStreamRequestPath(opts);
-        hash<auto> hdr = (getRequestHeaders(opts) ?? {}) + {
+        hash<auto> hdr = (getTransportHeaders(opts) ?? {}) + {
             "Content-Type": "application/json",
         };
         string json_body = make_json(request.body);
@@ -3191,7 +3205,7 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
             *hash<QoreLlmUtils::LlmRequestOptions> opts) {
         ensureRestClient();
         string path = getRequestPath(opts);
-        *hash<auto> hdr = getRequestHeaders(opts);
+        *hash<auto> hdr = getTransportHeaders(opts);
         hash<auto> retry_info;
         try {
             hash<auto> resp = withRetry(hash<auto> sub () {

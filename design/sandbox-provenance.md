@@ -223,6 +223,23 @@ which does both: `makeOwned()` runs in a build for the creator of the object, wi
 it, the object belongs to the first caller and ends with that caller's sandbox, for everybody.  A capability is not
 created per object: one that is created in a build with a kept policy would keep the policy of the first caller.
 
+A value that the owner alone may get and that a request of a lent object needs (an access token) comes from
+`getForOwner()`, which runs the private method `getOwned()` in a system-policy call.  It is not a trusted build, as the
+caller's interrupt and limits must end a token request that waits; it is not run at all for an object without an owner
+(made or copied by sandboxed code) or of a class that sandboxed code declared.  Two rules keep
+sandboxed code from calling either method of a lent object: a class that only inherits `AbstractOwnedObjects` has no
+private access to it (`METHOD-IS-PRIVATE`), and a class that inherits the object's own class has, but the object
+belongs to other code (`SANDBOX-OBJECT-ACCESS-ERROR`).  Errors are replaced with `OWNED-VALUE-ERROR`, without `next`
+and `arg`; those that end the caller or that its own limits cause keep their name, with a fixed text.
+The value is kept in a private member of the object until shortly before it expires, a failure for a second, and the
+callers wait for one request under a lock whose wait their own end also ends.  An attempt that the end of its caller
+ended is no failure for the others, but the next one is made only a second later, or code that ends its own calls
+would make a request with each of them.  `dropOwnedValues()` drops the values, for the host only.
+Code of the caller, such as an `LlmCancellation` that a sandboxed class overrides, must not run where a method that
+the caller can call itself gets the value with the owner's rights: `VertexAiLlmProvider::getRequestHeaders()` does so
+only while `getOwnHeaders()` calls it.
+`VertexAiLlmProvider`, `VertexAiEmbedder` and `AzureOpenAiLlmProvider` use it.
+
 The memory that the build's own code allocates is shared state, charged to no caller (`QoreTrustedBuildChargeHelper`,
 `QoreSandboxBudgetStack::suspendCharge()`): storage keeps the charge it was created with, so a charged build would bill
 the first caller for as long as the state lives, and for its later growth by any caller. It is charged to the sandbox of

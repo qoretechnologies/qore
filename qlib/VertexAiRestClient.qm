@@ -22,22 +22,24 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-%requires qore >= 2.0
+%requires qore >= 3.0
 %modern
+%allow-weak-references
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.7
 %requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
-%requires GcpAuth
-%requires GeminiBodyShape
+%requires HttpClientIo >= 1.30
+%requires GcpAuth >= 1.3
+%requires GeminiBodyShape >= 1.4
 %requires QoreLlmTypes
 %requires QoreRagTypes
 
 %requires json
 
 module VertexAiRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "REST client and LLM provider for Google Vertex AI — Gemini-on-Vertex "
         "via regional, multi-region, or global endpoints with service-account/ADC auth";
     author = "Qore Technologies, s.r.o.";
@@ -210,6 +212,11 @@ provider.deleteCachedContent(cache.name);
     opt-out, a pinned certificate or a client certificate (see @ref gcpauthintro "GcpAuth").
 
     @section vertexairestclientrelnotes Release Notes
+
+    @subsection vertexairestclient_v1_3 VertexAiRestClient v1.3
+    - \c VertexAiLlmProvider and \c VertexAiEmbedder get the access token with the rights of the code that created
+      the object, so that an object that is lent to sandboxed code works for it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10148">issue 10148</a>)
 
     @subsection vertexairestclient_v1_2 VertexAiRestClient v1.2
     - what \c VertexAiEmbedder makes for the first request belongs to the code that created the object, so that an
@@ -486,6 +493,85 @@ string sub ensureVertexUrl(string url, *hash<auto> options) {
     return vertexApiUrl(region);
 }
 
+#! The request headers that a provider gets for its own request in this thread
+/** A weak reference: it ends with the object, whatever ends the call that made it (qore#10148)
+*/
+thread_local *VertexTransport vertex_transport;
+
+#! Exists while a provider gets the headers of its own request
+final class VertexTransport {
+    private:internal {
+        #! The provider
+        string id;
+    }
+
+    constructor(object provider) {
+        id = provider.uniqueHash();
+    }
+
+    #! Returns @ref True if the headers are for this provider
+    bool isFor(object provider) {
+        return id == provider.uniqueHash();
+    }
+}
+
+#! Returns @ref True if the thread gets the headers of a request that the provider itself makes
+bool sub isVertexTransport(object provider) {
+    return vertex_transport ? vertex_transport.isFor(provider) : False;
+}
+
+#! The credential of a Vertex AI object, as the code that creates the object chose it
+final class VertexCredential {
+    private:internal {
+        #! The explicit credential location, if any
+        *string location;
+
+        #! The OAuth2 scopes
+        list<string> scopes;
+
+        #! The application default credentials when the object was created
+        *string default_location;
+
+        #! @ref True if the metadata server gives the token when there is no credential location
+        bool metadata = False;
+    }
+
+    constructor(*string location, list<string> scopes) {
+        self.location = location;
+        self.scopes = scopes;
+        if (!location.val() && mayChooseEnvironment()) {
+            default_location = GcpAuth::resolveCredentialLocation();
+            metadata = !GcpAuth::adcDisabled();
+        }
+    }
+
+    #! Returns @ref True if the credentials of the environment are the caller's to choose
+    /** Code that may not lend the host's credentials has none to choose
+    */
+    private:internal static bool mayChooseEnvironment() {
+        return SandboxManager::isProcessWideRegistrationAllowed();
+    }
+
+    #! Returns an access token and its expiry
+    /** @param lent @ref True to use only what the owner chose when the object was created: the environment can have
+        been changed by the caller since then
+        @param trust the TLS options of the token request
+    */
+    hash<HttpClientIo::OwnedValueInfo> getToken(bool lent, *hash<auto> trust) {
+        hash<GcpAuth::GcpAccessTokenInfo> info;
+        *string path = location.val() || !lent ? location : default_location;
+        if (!lent || path.val()) {
+            info = GcpAuth::getAccessTokenInfo(path, scopes, NOTHING, trust);
+        } else {
+            if (!metadata) {
+                throw "GCP-AUTH-ERROR", "the owner of the object had no credentials when it created the object";
+            }
+            info = GcpAuth::getAccessTokenInfoFromMetadataServer(scopes, NOTHING, trust);
+        }
+        return <HttpClientIo::OwnedValueInfo>{"value": info.access_token, "expires_at": info.expires_at};
+    }
+}
+
 #! Vertex AI LLM provider — Gemini-on-Vertex via :generateContent and :streamGenerateContent
 /** Reuses @ref GeminiBodyShape for body shaping so the wire body is
     bit-for-bit identical to the native Gemini REST API.  Only the URL
@@ -496,6 +582,11 @@ string sub ensureVertexUrl(string url, *hash<auto> options) {
     <tt>:streamGenerateContent</tt> with SSE framing (\c alt=sse) and deliver each
     response chunk as it arrives.  Claude and Llama models on Vertex AI, which
     use <tt>:rawPredict</tt>, are not supported.
+
+    @note Sandboxed code that an object is lent to can give the full resource name of a cached content (see
+    @ref resolveCachedContentName()), and so read, change or delete the cached contents of each project that the
+    credential of the object's owner reaches.  An owner that does not want this lends an object with a credential
+    that reaches less.
 */
 public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelProvider {
     public {
@@ -510,6 +601,11 @@ public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelPr
         list<string> scopes;
         #! Model name to required location (gcp_model_locations)
         hash<string, string> model_locations;
+    }
+
+    private:internal {
+        #! The credential that the owner of this object chose
+        VertexCredential credential;
     }
 
     constructor(hash<QoreLlmUtils::LlmBackendConfig> config)
@@ -530,6 +626,7 @@ public class VertexAiLlmProvider inherits GeminiBodyShape::AbstractGeminiModelPr
         foreach auto s in (raw_scopes) {
             push scopes, s;
         }
+        credential = new VertexCredential(sa_json_path, scopes);
     }
 
     string getMode() {
@@ -718,7 +815,7 @@ hash<ChatResponse> r = provider.chat(
     private hash<auto> doCacheRequest(string method, string path, auto body,
             *hash<QoreLlmUtils::LlmRequestOptions> opts, bool retry) {
         ensureRestClient();
-        *hash<auto> hdr = getRequestHeaders(opts);
+        *hash<auto> hdr = getTransportHeaders(opts);
         code call = hash<auto> sub () {
             return getRestClient().restDoRequestWithTimeout(method, path, body, hdr, getRequestTimeoutMs(opts));
         };
@@ -735,14 +832,47 @@ hash<ChatResponse> r = provider.chat(
     }
 
     #! Returns the bearer token (ADC/service-account) plus optional quota-project header
+    /** Called directly, this method gets the token with the rights of the calling code; the requests of this object
+        get it with those of the code that created the object (see @ref HttpClientIo::AbstractOwnedObjects)
+    */
     *hash<auto> getRequestHeaders(*hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        return vertexAuthHeaders(isVertexTransport(self) ? getForOwner("access_token")
+            : getOwned("access_token", False).value, quota_project_id);
+    }
+
+    #! Returns the headers for a request that this object makes itself
+    /** The cancellation object of the call is code of the caller, so it runs only outside of getOwnHeaders()
+    */
+    private *hash<auto> getTransportHeaders(*hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        return callCancellable(*hash<auto> sub () { return getOwnHeaders(opts); }, opts);
+    }
+
+    #! Returns the headers for a request that this object makes itself, with the token of the owner of this object
+    /** @ref getRequestHeaders() gets the token with the rights of the owner of this object while this method calls it
+        (qore#10148).  Nothing that the caller gave may run here
+    */
+    private:internal *hash<auto> getOwnHeaders(*hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        # released at the end of this call in every case, which ends the state of the thread
+        VertexTransport transport(self);
+        # a subclass can use another provider in getRequestHeaders()
+        *VertexTransport outer = vertex_transport;
+        on_exit if (outer) {
+            vertex_transport := outer;
+        }
+        vertex_transport := transport;
+        return getRequestHeaders(opts);
+    }
+
+    #! Returns the access token; see @ref HttpClientIo::AbstractOwnedObjects
+    private hash<HttpClientIo::OwnedValueInfo> getOwned(string what, bool lent) {
+        if (what != "access_token") {
+            return AbstractOwnedObjects::getOwned(what, lent);
+        }
         # the token endpoint, another server, takes only the trust options of LlmBackendConfig::tls_options or else
         # of provider_options and ssl_verify_cert True; the pinned certificate, the client certificate and a
         # verification opt-out are those of the Vertex AI endpoint (qore#8723)
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
-            RestClient::rest_credential_tls_options(
-                getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions})));
-        return vertexAuthHeaders(token, quota_project_id);
+        return credential.getToken(lent, RestClient::rest_credential_tls_options(
+            getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions})));
     }
 
     #! Builds the regional Vertex RestClientIo (auth is applied per request via headers)
@@ -850,6 +980,11 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClien
         *int cached_dimension;
     }
 
+    private:internal {
+        #! The credential that the owner of this object chose
+        VertexCredential credential;
+    }
+
     constructor(hash<QoreRagUtils::EmbedderConfig> config) {
         if (!config.model.val()) {
             throw "EMBEDDER-CONFIG-ERROR",
@@ -872,6 +1007,7 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClien
         foreach auto s in (raw_scopes) {
             push scopes, s;
         }
+        credential = new VertexCredential(sa_json_path, scopes);
         if (exists config.options.dimension) {
             cached_dimension = config.options.dimension;
         }
@@ -893,10 +1029,8 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClien
             push instances, {"content": t};
         }
         hash<auto> body = {"instances": instances};
-        # the token endpoint, another server, takes the trust options of the embedder's options and a setting that
-        # turns verification on, never an opt-out or the pinned certificate (qore#8723, qore#8724)
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING,
-            RestClient::rest_credential_tls_options(config.options));
+        # got with the rights of the owner of this object (qore#10148)
+        string token = getForOwner("access_token");
         string path = sprintf(
             "/v1/projects/%s/locations/%s/publishers/google/models/%s:predict",
             encode_url(project_id, True),
@@ -955,6 +1089,16 @@ public class VertexAiEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClien
                 makeForOwner("rest_client");
             }
         }
+    }
+
+    #! Returns the access token; see @ref HttpClientIo::AbstractOwnedObjects
+    private hash<HttpClientIo::OwnedValueInfo> getOwned(string what, bool lent) {
+        if (what != "access_token") {
+            return AbstractOwnedObjects::getOwned(what, lent);
+        }
+        # the token endpoint, another server, takes the trust options of the embedder's options and a setting that
+        # turns verification on, never an opt-out or the pinned certificate (qore#8723, qore#8724)
+        return credential.getToken(lent, RestClient::rest_credential_tls_options(config.options));
     }
 
     #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects

@@ -32,7 +32,7 @@
 %requires json
 
 module GcpAuth {
-    version = "1.2";
+    version = "1.3";
     desc = "GCP service-account JWT-bearer and Application Default Credentials "
         "token broker for Vertex AI, GCP Vision, GCP Document AI, etc.; "
         "credential files are read as FileLocationHandler locations";
@@ -147,6 +147,13 @@ string token = GcpAuth::getAccessTokenFromServiceAccountFile(
 
     @section gcpauthrelnotes Release Notes
 
+    @subsection gcpauth_v1_3 GcpAuth v1.3
+    - added @ref GcpAuth::getAccessTokenInfo() "getAccessTokenInfo()" and
+      @ref GcpAuth::getAccessTokenInfoFromMetadataServer() "getAccessTokenInfoFromMetadataServer()", which also return
+      when the token expires (<a href="https://github.com/qoretechnologies/qore/issues/10148">issue 10148</a>)
+    - a limit of a sandbox that ends a token request is raised as it is
+      (<a href="https://github.com/qoretechnologies/qore/issues/10148">issue 10148</a>)
+
     @subsection gcpauth_v1_2 GcpAuth v1.2
     - for code that may not read external information, the implicit credentials are off and
       \c QORE_GCP_ADC_DISABLED is not read (see @ref GcpAuth::adcDisabled() "adcDisabled()") (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
@@ -173,8 +180,10 @@ public const TokenSafetyWindowMs = 5 * 60 * 1000;
 #! JWT-bearer grant type per RFC 7523
 public const JwtBearerGrantType = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
-#! Cached token entry
-hashdecl GcpTokenCacheEntry {
+#! An access token and its expiry
+/** @since GcpAuth 1.3
+*/
+public hashdecl GcpAccessTokenInfo {
     #! The bearer token value
     string access_token;
     #! Absolute date/time when the token expires
@@ -184,14 +193,14 @@ hashdecl GcpTokenCacheEntry {
 #! Cache of issued tokens keyed by request parameters
 class TokenCache {
     public {
-        static hash<string, hash<GcpTokenCacheEntry>> cache = {};
+        static hash<string, hash<GcpAccessTokenInfo>> cache = {};
         static Mutex cache_lock();
     }
 
-    static *string getCached(string key) {
+    static *hash<GcpAccessTokenInfo> getCached(string key) {
         cache_lock.lock();
         on_exit cache_lock.unlock();
-        *hash<GcpTokenCacheEntry> entry = cache{key};
+        *hash<GcpAccessTokenInfo> entry = cache{key};
         if (!entry) {
             return NOTHING;
         }
@@ -200,7 +209,7 @@ class TokenCache {
         if (entry.expires_at <= threshold) {
             return NOTHING;
         }
-        return entry.access_token;
+        return entry;
     }
 
     #! Stores a token in the cache, and drops the entries that can no longer be served
@@ -210,7 +219,7 @@ class TokenCache {
         without limit; an entry that expires between two stores stays until the next store (qore#8846).
         A lookup compares the time of one entry, as before.
     */
-    static put(string key, string access_token, int expires_in_seconds) {
+    static hash<GcpAccessTokenInfo> put(string key, string access_token, int expires_in_seconds) {
         cache_lock.lock();
         on_exit cache_lock.unlock();
         date now = now_us();
@@ -220,10 +229,11 @@ class TokenCache {
                 remove cache{k};
             }
         }
-        cache{key} = <GcpTokenCacheEntry>{
+        cache{key} = <GcpAccessTokenInfo>{
             "access_token": access_token,
             "expires_at": now + seconds(expires_in_seconds),
         };
+        return cache{key};
     }
 
     #! Clears the entire cache (for tests) and returns the number of entries that it held
@@ -304,6 +314,12 @@ hash<RestClient::RestCredentialRequestTls> sub credentialRequestTls(string endpo
 */
 public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
         list<string> scopes, *hash<auto> opts, *hash<auto> trust) {
+    return serviceAccountToken(sa_json_path, scopes, opts, trust).access_token;
+}
+
+#! Gets a token for a service account; see getAccessTokenFromServiceAccountFile()
+hash<GcpAccessTokenInfo> sub serviceAccountToken(string sa_json_path, list<string> scopes, *hash<auto> opts,
+        *hash<auto> trust) {
     string scope_str = (foldl $1 + " " + $2, scopes) ?? "";
     # the credential is read with the caller's policy before the cache is consulted (qore#6745)
     string text = readCredentialText(sa_json_path);
@@ -314,7 +330,7 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
     string key = tokenCacheKey(("sa", text, scope_str) + req_tls.key);
     if (!opts.force_refresh) {
         checkEndpointAccess(endpoint);
-        *string cached = TokenCache::getCached(key);
+        *hash<GcpAccessTokenInfo> cached = TokenCache::getCached(key);
         if (cached) {
             return cached;
         }
@@ -373,8 +389,7 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
     string token;
     int expires_in;
     (token, expires_in) = parseTokenResponse(resp.body);
-    TokenCache::put(key, token, expires_in);
-    return token;
+    return TokenCache::put(key, token, expires_in);
 }
 
 #! Fetches a GCP access token from the compute metadata server
@@ -406,6 +421,25 @@ public string sub getAccessTokenFromServiceAccountFile(string sa_json_path,
 */
 public string sub getAccessTokenFromMetadataServer(list<string> scopes,
         *hash<auto> opts, *hash<auto> trust) {
+    return getAccessTokenInfoFromMetadataServer(scopes, opts, trust).access_token;
+}
+
+#! Fetches a GCP access token from the compute metadata server and returns it with its expiry
+/** The same as @ref GcpAuth::getAccessTokenFromMetadataServer() "getAccessTokenFromMetadataServer()", for code that
+    keeps the token itself
+
+    @param scopes OAuth2 scopes
+    @param opts see @ref GcpAuth::getAccessTokenFromMetadataServer() "getAccessTokenFromMetadataServer()"
+    @param trust see @ref GcpAuth::getAccessTokenFromMetadataServer() "getAccessTokenFromMetadataServer()"
+
+    @return the access token and its expiry
+
+    @throw GCP-AUTH-ERROR see @ref GcpAuth::getAccessTokenFromMetadataServer() "getAccessTokenFromMetadataServer()"
+
+    @since GcpAuth 1.3
+*/
+public hash<GcpAccessTokenInfo> sub getAccessTokenInfoFromMetadataServer(list<string> scopes,
+        *hash<auto> opts, *hash<auto> trust) {
     # the host's instance identity only for a caller that may receive it (qore#6844)
     if (!hostCredentialsAllowed()) {
         throw "GCP-AUTH-ERROR", "the metadata server's credentials of the host are not available to the calling "
@@ -421,7 +455,7 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
     string key = tokenCacheKey(("mds", endpoint, scope_str) + req_tls.key);
     checkEndpointAccess(endpoint);
     if (!opts.force_refresh) {
-        *string cached = TokenCache::getCached(key);
+        *hash<GcpAccessTokenInfo> cached = TokenCache::getCached(key);
         if (cached) {
             return cached;
         }
@@ -444,8 +478,7 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
     string token;
     int expires_in;
     (token, expires_in) = parseTokenResponse(resp.body);
-    TokenCache::put(key, token, expires_in);
-    return token;
+    return TokenCache::put(key, token, expires_in);
 }
 
 #! Fetches a GCP access token via the standard ADC resolution chain
@@ -488,18 +521,37 @@ public string sub getAccessTokenFromMetadataServer(list<string> scopes,
 */
 public string sub getAccessToken(*string sa_json_path, list<string> scopes,
         *hash<auto> opts, *hash<auto> trust) {
+    return getAccessTokenInfo(sa_json_path, scopes, opts, trust).access_token;
+}
+
+#! Fetches a GCP access token via the standard ADC resolution chain and returns it with its expiry
+/** The same as @ref GcpAuth::getAccessToken() "getAccessToken()", for code that keeps the token itself
+
+    @param sa_json_path optional explicit credential location
+    @param scopes OAuth2 scopes
+    @param opts see @ref GcpAuth::getAccessToken() "getAccessToken()"
+    @param trust see @ref GcpAuth::getAccessToken() "getAccessToken()"
+
+    @return the access token and its expiry
+
+    @throw GCP-AUTH-ERROR see @ref GcpAuth::getAccessToken() "getAccessToken()"
+
+    @since GcpAuth 1.3
+*/
+public hash<GcpAccessTokenInfo> sub getAccessTokenInfo(*string sa_json_path, list<string> scopes,
+        *hash<auto> opts, *hash<auto> trust) {
     *string candidate = resolveCredentialLocation(sa_json_path);
     if (candidate.val()) {
         string type = credentialFileType(candidate);
         if (type == "authorized_user") {
-            return getAccessTokenFromAuthorizedUserFile(candidate, opts, trust);
+            return authorizedUserToken(candidate, opts, trust);
         }
         if (type == "service_account") {
-            return getAccessTokenFromServiceAccountFile(candidate, scopes, opts, trust);
+            return serviceAccountToken(candidate, scopes, opts, trust);
         }
         throw "GCP-AUTH-ERROR", "unsupported ADC credential type; use service_account or authorized_user";
     }
-    return getAccessTokenFromMetadataServer(scopes, opts, trust);
+    return getAccessTokenInfoFromMetadataServer(scopes, opts, trust);
 }
 
 #! Returns @ref True "True" if the calling code may receive the host's GCP credentials (qore#6844)
@@ -621,6 +673,11 @@ public *string sub getQuotaProject(*string location, *string project) {
         missing, or the token refresh failed
 */
 public string sub getAccessTokenFromAuthorizedUserFile(string path, *hash<auto> opts, *hash<auto> trust) {
+    return authorizedUserToken(path, opts, trust).access_token;
+}
+
+#! Gets a token for a user credential; see getAccessTokenFromAuthorizedUserFile()
+hash<GcpAccessTokenInfo> sub authorizedUserToken(string path, *hash<auto> opts, *hash<auto> trust) {
     # the credential is read with the caller's policy before the cache is consulted (qore#6745)
     string text = readCredentialText(path);
     hash<auto> cred = parseCredentialText(text);
@@ -630,7 +687,7 @@ public string sub getAccessTokenFromAuthorizedUserFile(string path, *hash<auto> 
     string key = tokenCacheKey(("au", text) + req_tls.key);
     if (!opts.force_refresh) {
         checkEndpointAccess(endpoint);
-        *string cached = TokenCache::getCached(key);
+        *hash<GcpAccessTokenInfo> cached = TokenCache::getCached(key);
         if (cached) {
             return cached;
         }
@@ -660,8 +717,7 @@ public string sub getAccessTokenFromAuthorizedUserFile(string path, *hash<auto> 
     string token;
     int expires_in;
     (token, expires_in) = parseTokenResponse(resp.body);
-    TokenCache::put(key, token, expires_in);
-    return token;
+    return TokenCache::put(key, token, expires_in);
 }
 
 #! Reads and parses a GCP credential JSON file, throwing a clear error on failure
@@ -750,9 +806,18 @@ string sub credentialFileType(string path) {
     return cred.type ?? "service_account";
 }
 
-#! Preserves cooperative cancellation while sanitizing authentication diagnostics
+#! The errors that end the calling code or that its own limits cause: they are no failure of the token request
+const CallerEndErrors = {
+    "THREAD-CANCELLED": True,
+    "PROGRAM-INTERRUPTED": True,
+    "SANDBOX-TIMEOUT": True,
+    "SANDBOX-MEMORY-LIMIT": True,
+    "STACK-LIMIT-EXCEEDED": True,
+};
+
+#! Preserves cooperative cancellation and the limits of the caller while sanitizing authentication diagnostics
 sub rethrowCancellation(hash<ExceptionInfo> ex) {
-    if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+    if (CallerEndErrors{ex.err}) {
         throw ex.err, ex.desc, ex.arg;
     }
 }
