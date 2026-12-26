@@ -173,8 +173,7 @@ enum Bad {
       or a hash, which gives the value access to user code (a constant of a module that was committed before)
     - a reference to a constant whose initialization expression uses user code and whose value is not computed yet: a
       constant of the same parse (once a parse that declares the constant is committed, its value is a value that a
-      member value can use); also a constant with a declared type whose value is converted to a hashdecl with such an
-      initialization expression (see @ref constants "constants")
+      member value can use)
 
     @par Example: Member Values That Use User Code
     @code{.py}

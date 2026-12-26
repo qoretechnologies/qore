@@ -4661,14 +4661,14 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             }
 
             // merge pending namespace additions and run namespace-level runtime init
-            ++parse_commit_in_progress;
+            parse_commit_in_progress = true;
             try {
                 qore_root_ns_private::parseCommit(*RootNS);
             } catch (...) {
-                --parse_commit_in_progress;
+                parse_commit_in_progress = false;
                 throw;
             }
-            --parse_commit_in_progress;
+            parse_commit_in_progress = false;
 
             // the top-level local variables that are committed can be instantiated by threads now (issue #6462)
             sb.setLocalVarsCommitted();

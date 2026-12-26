@@ -229,7 +229,7 @@ sub pendingCode() {
 }
 
 #! constants that a rollback removes after the initialization are not counted as initialized any more: the initializer of
-#! a constant that is added later runs once, when it is first read; the commit of a child Program does not run it
+#! a constant that is added later runs once, at the latest when the Program makes another one
 sub count() {
     Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE | PO_NO_CHILD_PO_RESTRICTIONS);
     Reparse::p = p;
@@ -239,13 +239,9 @@ sub count() {
         "public namespace Own { public const C = more(); } sub child() { Program c(PO_NEW_STYLE); "
         "c.parse('const K = 1;', 'child'); }", "src");
     p.parseRollback();
-    p.parse("public namespace Own { public const Z = mk('Z'); } auto sub getZ() { return Own::Z; }", "later");
+    p.parse("public namespace Own { public const Z = mk('Z'); }", "later");
     p.callFunction("child");
-    list<string> log = Log::take();
-    printf("count, before the read: %y\n", log);
-    printf("read: %y, %y\n", p.callFunction("getZ"), p.callFunction("getZ"));
-    log += Log::take();
-    printf("count: %y\n", log);
+    printf("count: %y\n", Log::take());
 }
 
 #! an initializer that fails after the module was loaded, and one that fails after it

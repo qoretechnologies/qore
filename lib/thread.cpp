@@ -13549,86 +13549,6 @@ bool qore_switch_target_is_untrusted_module_loader() {
     return qore_caller_program_creation_restrictions_intern(restrictions, lock, false) || restrictions;
 }
 
-static QoreParseOptions qore_thread_governed_restrictions(ThreadData* td);
-
-//! Returns true if \a ctx records no sandbox and no restricted code
-/** The Program of a sandbox that a context records is not known for certain: a Program that is only marked as sandboxed
-    leaves no ID
-*/
-static bool qore_sandbox_context_is_clear(const QoreSandboxContext* ctx) {
-    return !ctx || (!ctx->manager && !ctx->policy_manager && !ctx->provenance_manager
-        && !ctx->provenance_policy_manager && !ctx->restricted && !ctx->origin_sandboxed && !ctx->capturer_sandboxed);
-}
-
-bool ConstantInitProgramHelper::restrictionsAreOwn() {
-    ThreadData* td = thread_data.get();
-    if (!td || !td->current_pgm) {
-        return false;
-    }
-    const QoreProgram* own = td->current_pgm;
-    // the parse restrictions of all code, also those that other uses of the walk leave out: one that the Program has as
-    // well is its own
-    {
-        QoreParseOptions restrictions, all;
-        bool lock;
-        if (qore_caller_program_creation_restrictions_intern(restrictions, lock, false, false, nullptr, false, &all)
-                || !!((all | qore_thread_governed_restrictions(td)) & ~qore_program_private::getParseOptions(*own))) {
-            return false;
-        }
-    }
-    // the walk ends where the initialization of a library module starts
-    for (const ThreadData::ModuleInitBarrier& mib : td->module_init_barriers) {
-        if (mib.loader_untrusted) {
-            return false;
-        }
-    }
-    for (const QoreCallerSandboxHelper* h = td->restricted_caller; h; h = h->getPreviousRestricted()) {
-        if (!!(h->getCallerRestrictions() & ~qore_program_private::getParseOptions(*own))) {
-            return false;
-        }
-    }
-    if (td->sandboxed_caller && td->sandboxed_caller->getSandboxedProgramId() != own->getProgramId()) {
-        return false;
-    }
-    // the sandboxed Programs
-    auto other = [own] (const QoreProgram* pgm) -> bool {
-        return pgm && pgm != own && qore_program_is_sandboxed(pgm);
-    };
-    if (other(td->runtime_po_state.code_pgm) || other(td->call_program_context)) {
-        return false;
-    }
-    for (const QoreProgram* pgm : td->foreign_code_entries) {
-        if (other(pgm)) {
-            return false;
-        }
-    }
-    for (const ProgramThreadCountContextHelper* ctx = td->current_pgm_ctx; ctx; ctx = ctx->getOldContext()) {
-        if (other(ctx->getOldProgram())) {
-            return false;
-        }
-    }
-    // the class of the code that runs, if restricted code declared it (see qore_calling_class_is_restricted())
-    if (const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
-            : runtime_get_class()) {
-        if (!cls->sys && (cls->sandbox_ctx || cls->isRestrictedCode()) && !cls->declaredBy(own)) {
-            return false;
-        }
-    }
-    // the code that started the thread, the operation that it continues, and the closures, call references and objects:
-    // those of the Program itself also count as those of other code
-    if (!qore_sandbox_context_is_clear(td->sandbox_context)
-            || !qore_sandbox_context_is_clear(td->inherited_sandbox_context)) {
-        return false;
-    }
-    for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
-        if (!qore_sandbox_context_is_clear(frame->getContext())) {
-            return false;
-        }
-    }
-    // a restriction that remains is from a place that is not known, unless the Program is restricted itself
-    return qore_program_code_is_untrusted(own) || !readerIsRestricted();
-}
-
 bool qore_caller_or_switch_target_is_untrusted_module_loader() {
     return qore_caller_is_untrusted_module_loader() || qore_switch_target_is_untrusted_module_loader();
 }
@@ -31751,19 +31671,6 @@ bool qore_cancel_scope_exception_is_own(const qore_cancel_scope* scope, const Qo
     }
     // the argument of the scope's own exceptions, not a hash that names the scope
     return scope->isOwnArg(arg.get<const QoreHashNode>());
-}
-
-QoreHashNode* qore_cancel_scope_redacted_arg(const QoreValue err, const QoreValue arg) {
-    ThreadData* td = thread_data.get();
-    if (!td) {
-        return nullptr;
-    }
-    for (const qore_cancel_scope* s = td->cancel_scope_head; s; s = s->next) {
-        if (qore_cancel_scope_exception_is_own(s, err, arg)) {
-            return s->getArg(false, td->tid);
-        }
-    }
-    return nullptr;
 }
 
 bool qore_cancel_scope_owns_exception(const qore_cancel_scope* scope, const ExceptionSink& xsink) {

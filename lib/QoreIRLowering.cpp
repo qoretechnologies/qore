@@ -9832,12 +9832,12 @@ QoreIRValue QoreIRLowering::lowerExpressionImpl(const QoreValue& expr, std::stri
         // at qcc time and make AOT-compiled readers disagree with interpreted
         // ones, which read the initialized ConstantEntry.
         ConstantEntry* ce = rt_const->getConstantEntry();
-        // a runtime-dependent builtin is read in the process the code runs in, so it is never folded
-        // (see ConstantEntry::setRuntimeDependent()); the value is read only if it can be folded, as reading that of a
-        // constant with an initializer could run it, and the error would be lost
-        if (ce && !ce->aot_shell_pending && !ce->hasInitExpr() && ce->hasValue() && !ce->getRuntimeDependentPath()) {
+        if (ce) {
             QoreValue resolved = ce->getReferencedValue();
-            if (!resolved.needsEval()) {
+            // a runtime-dependent builtin is read in the process the code runs in, so it is never folded
+            // (see ConstantEntry::setRuntimeDependent())
+            if (!ce->aot_shell_pending && !ce->hasInitExpr() && ce->hasValue() && !ce->getRuntimeDependentPath()
+                    && !resolved.needsEval()) {
                 qore_type_t resolved_type = resolved.getType();
                 if (resolved.isEnum() || resolved_type == NT_INT || resolved_type == NT_FLOAT
                         || resolved_type == NT_BOOLEAN || resolved_type == NT_STRING

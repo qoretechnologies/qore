@@ -1547,10 +1547,8 @@ public:
     //! true while the commit of a parse runs initialization code; read by other threads (QoreAOT.cpp)
     std::atomic<bool> parse_commit_runtime_init{false};
 
-    //! not 0 while the commit of a parse initializes constants; read by other threads (findHashDecl(), findEnum())
-    /** Counted: the commit, and each initializer that runs, as a thread that an initializer started can run another one
-    */
-    std::atomic<unsigned> parse_commit_in_progress{0};
+    //! true while the commit of a parse initializes constants; read by other threads (findHashDecl(), findEnum())
+    std::atomic<bool> parse_commit_in_progress{false};
 
     //! the threads that code run by a parse or its commit started while it was in progress; protected by plock
     /** They can enter the Program while it is committed (refusedByCommit()); cleared when a parse starts

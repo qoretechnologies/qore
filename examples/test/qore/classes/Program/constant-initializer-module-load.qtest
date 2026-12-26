@@ -43,8 +43,6 @@ reparse [\"pending\"]: 0 wrong, 0 twice
 reparse [\"pending\", \"new\"]: 0 wrong, 0 twice
 reparse [\"pending\", \"same names\"]: 0 wrong, 0 twice
 reparse [\"pending\", \"pending\"]: 0 wrong, 0 twice
-count, before the read: [\"C\"]
-read: [\"Z\", 1], [\"Z\", 1]
 count: [\"C\", \"Z\"]
 dropped: ++++++++++++------------
 deleted: ++++++++++++------------

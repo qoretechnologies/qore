@@ -142,11 +142,9 @@ record may hold rather than whether it exists:
   may be given a Program the host later destroys, while a record lives for the
   process (it is reachable from every copy of the entry, and nothing can say
   when the last copy is gone). **A script record therefore names no Program at
-  all.** The entry has the ID of the Program that owns it, which is the only
-  Program its initializer may touch, and the first read enters that Program
-  (`ConstantInitProgramHelper`), also when a child Program that inherited the
-  constant reads it; path 1 has no module entry to adopt from and is simply
-  skipped.
+  all.** The first read already runs in the Program that owns the entry, which
+  is the only Program its initializer may touch, so it needs none; path 1 has
+  no module entry to adopt from and is simply skipped.
 - A retained execution context is bound to the Program whose objects and locals
   its slots name. A script load hands its contexts to that Program
   (`AotScriptPendingConstantState`, attached as Program external data), so
@@ -173,12 +171,6 @@ instance of this defect and identifies none of them: the actual cause is the
 exception the initializer raised at load, which the loop had already
 discarded — a module whose constants were unusable reported an
 `AOT-PENDING-CONSTANT` per read, forever, with the real error nowhere.
-
-A constant whose initializer fails when a parse is committed, or at its first
-read, keeps the error as text (code, description and location, without the
-argument), and every later read raises it again
-(`ConstantEntry::init_failure`). A failure that belongs to the thread
-(cancellation, a limit) or that another restricted Program caused is not kept.
 
 The recovery record keeps the load-time failure. When recovery is impossible,
 the read reports that failure; when the initializer is run from the read and
