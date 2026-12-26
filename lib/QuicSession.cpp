@@ -5083,6 +5083,11 @@ int QuicSession::waitForStreamDrain(int64_t stream_id, int timeout_ms) {
             : sbd.data.size() <= QUIC_MAX_STREAM_BODY) {
             return 0;
         }
+        // the connection of a WebSocket stream ends: nothing waits for its client to take more data
+        auto rit = ws_close_records_.find(stream_id);
+        if (rit != ws_close_records_.end() && rit->second->areDrainWaitsEnded()) {
+            return -1;
+        }
     }
 
     // a connection that the peer closed, or that is closing, sends nothing more: the stream will not drain
@@ -5733,15 +5738,18 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
 
     // the record of the stream's close frame exists before the stream can carry one, so that the connection's stream
     // context gets it also if it is created after the frame state's close frame and the end of the stream (#6077)
+    WebSocketCloseRecord::PeerEndedFlag peer_ended;
     {
-        if (ws_close_records_.find(stream_id) == ws_close_records_.end()) {
+        auto rit = ws_close_records_.find(stream_id);
+        if (rit == ws_close_records_.end()) {
             WebSocketCloseRecordRef rec = WebSocketCloseRecordRef::create();
             auto it = streaming_body_data_.find(stream_id);
             if (it != streaming_body_data_.end() && it->second.close_frame_staged) {
                 rec->setCloseSent();
             }
-            ws_close_records_.emplace(stream_id, std::move(rec));
+            rit = ws_close_records_.emplace(stream_id, std::move(rec)).first;
         }
+        peer_ended = rit->second->getPeerEndedFlag();
     }
 
     // Capture a weak self-reference via 'this' — safe because the QuicSession
@@ -5770,6 +5778,13 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
 
     auto frame_state = std::make_shared<WebSocketStreamFrameState>(
         msg_queue, std::move(send_cb), /* is_server */ is_server_);
+    // once the client has ended the connection, a send that waits for room in the stream's buffer ends
+    // (waitForStreamDrain()); called with connect_data_mutex_ held for the end of the stream, so it takes no lock of
+    // the session but that of the drain waiters
+    frame_state->setPeerEndCallback([this, peer_ended]() {
+        peer_ended->store(true, std::memory_order_release);
+        notifyStreamDrain();
+    });
 
     // Stage the registration under connect_data_mutex_; flush any buffered
     // data through the new state machine immediately so we don't lose

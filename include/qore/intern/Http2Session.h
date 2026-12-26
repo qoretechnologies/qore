@@ -666,6 +666,13 @@ public:
     */
     DLLLOCAL WebSocketCloseRecordRef getWebSocketCloseRecord(int32_t stream_id, bool create = false);
 
+    //! Returns true if no send waits for room in the send buffer of a WebSocket stream any more
+    //! (WebSocketCloseRecord::areDrainWaitsEnded())
+    DLLLOCAL bool areWebSocketDrainWaitsEnded(int32_t stream_id) const {
+        WebSocketCloseRecordRef rec = ws_close_records->get(stream_id);
+        return rec && rec->areDrainWaitsEnded();
+    }
+
     //! Returns the records of the close frames of the session's WebSocket streams
     /** The socket keeps them when the session leaves it (H2SessionHolder); the object is the same for the session's
         life, so this takes no lock and cannot fail.

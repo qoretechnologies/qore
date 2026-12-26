@@ -75,6 +75,13 @@ public class AbstractStreamContext {
     private:internal {
         #! True once @ref refuseWebSocketData() was called; never cleared
         bool ws_data_refused = False;
+
+        #! protects @ref send_waits and @ref send_waits_ended; never held while a send waits
+        Mutex send_wait_lock();
+        #! the number of sends that wait for room in the stream's send buffer
+        int send_waits = 0;
+        #! True once @ref endSendWaits() was called; never cleared
+        bool send_waits_ended = False;
     }
 
     public {
@@ -275,6 +282,8 @@ public class AbstractStreamContext {
 
         @throw STREAM-SEND-TIMEOUT the peer took none of the data for this time, or the stream ended with its send
         buffer full; the data was not sent
+        @throw STREAM-SEND-ENDED the send buffer is full, and the connection is ending (see @ref endSendWaits()); the
+        data was not sent (since AsyncSocketIo 3.5)
 
         @since AsyncSocketIo 1.0
     */
@@ -295,6 +304,7 @@ public class AbstractStreamContext {
         @param end_stream if @ref True, signals end of stream after this data
 
         @throw STREAM-SEND-TIMEOUT the send buffer had no room before this time; the data was not sent
+        @throw STREAM-SEND-ENDED as for @ref sendDataWithTimeout() (since AsyncSocketIo 3.5)
 
         @since AsyncSocketIo 3.3
     */
@@ -386,6 +396,32 @@ public class AbstractStreamContext {
         return ws_close_record ? ws_close_record.isCloseSent() : ws_close_sent;
     }
 
+    #! Returns @ref True if the peer has ended the WebSocket connection of the stream
+    /** With its close frame, with an error in its frames, or by ending the stream (see
+        @ref Qore::WebSocketCloseRecord::isPeerEnded() "WebSocketCloseRecord::isPeerEnded()"); always @ref False on a
+        transport whose streams have no WebSocket frame state
+
+        @since AsyncSocketIo 3.5
+    */
+    final bool isWebSocketPeerEnded() {
+        return ws_close_record ? ws_close_record.isPeerEnded() : False;
+    }
+
+    #! Returns the number of bytes of the stream's data that the peer has taken so far
+    /** On HTTP/2, the data that the connection has sent for the stream, which needs the peer's flow-control credit; on
+        HTTP/3, the data that the peer has acknowledged.  While the send buffer is full, a count that grows shows that
+        the peer still reads.
+
+        @return the number of bytes; -1 if the stream has ended, and on a transport that does not count them
+
+        @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+        @since AsyncSocketIo 3.5
+    */
+    int getPeerTakenBytes() {
+        return -1;
+    }
+
     #! Refuses every further WebSocket data frame on the stream with \c WEBSOCKET-CLOSING-ERROR
     /** Control frames, such as a close frame, are still sent.  The call cannot be undone.
 
@@ -393,6 +429,15 @@ public class AbstractStreamContext {
     */
     final refuseWebSocketData() {
         ws_data_refused = True;
+    }
+
+    #! Returns @ref True if every further WebSocket data frame on the stream is refused
+    /** After @ref refuseWebSocketData(), and after a send that raised \c STREAM-SEND-ENDED, whose message was lost
+
+        @since AsyncSocketIo 3.5
+    */
+    final bool isWebSocketDataRefused() {
+        return ws_data_refused;
     }
 
     #! Raises @c WEBSOCKET-CLOSING-ERROR if \a data is a WebSocket data frame and a close frame was sent on the stream
@@ -412,6 +457,137 @@ public class AbstractStreamContext {
                 "a close frame; no data frame may follow a close frame (RFC 6455 section 5.5.1)", getProtocol(),
                 getStreamId());
         }
+    }
+
+    #! Ends the waits of the sends for room in the stream's send buffer: from now on no send waits for the peer
+    /** For the end of a connection, which must not wait for a peer that does not read: a send that waits, or whose
+        data finds the send buffer full, raises \c STREAM-SEND-ENDED instead.  The stream stays open, and the data
+        that it has buffered is still sent; no other WebSocket message is sent after one that was not sent (see
+        @ref refuseWebSocketData()).  The call does not wait for the send to end and cannot be undone.
+
+        @par Example:
+        @code{.py}
+if (ctx.endSendWaits() && drop) {
+    # another thread waited for the client in a send: the client is not reading
+    ctx.abort();
+}
+        @endcode
+
+        @return @ref True if a send waited for the peer
+
+        @since AsyncSocketIo 3.5
+    */
+    final bool endSendWaits() {
+        {
+            AutoLock al(send_wait_lock);
+            send_waits_ended = True;
+            if (!send_waits) {
+                return False;
+            }
+            # the message of the send that ends is lost: none follows it
+            ws_data_refused = True;
+        }
+        wakeSendWaits();
+        return True;
+    }
+
+    #! Ends the waits of the transport in progress (see @ref waitForDrain()), for @ref endSendWaits()
+    /** @since AsyncSocketIo 3.5
+    */
+    private wakeSendWaits() {
+    }
+
+    #! Counts a send as one that waits for the peer, from the first time that the send buffer refused its data
+    /** The send counts until it calls @ref endSendWait(), also between two waits, so that @ref endSendWaits() finds it
+        whatever it does at that time.
+
+        @throw STREAM-SEND-ENDED see @ref waitForRoom(); the send is not counted then
+
+        @since AsyncSocketIo 3.5
+    */
+    final private beginSendWait() {
+        AutoLock al(send_wait_lock);
+        checkSendWaitEndedLocked();
+        ++send_waits;
+    }
+
+    #! Ends the count of @ref beginSendWait(); called when the send returns or raises an exception
+    /** @since AsyncSocketIo 3.5
+    */
+    final private endSendWait() {
+        # a cancelled thread gets no lock, so without the deferral the send would be counted for good
+        defer_thread_cancel(sub () {
+            AutoLock al(send_wait_lock);
+            --send_waits;
+        });
+    }
+
+    #! Waits for room in the stream's send buffer, unless no send waits for the peer any more
+    /** @param wait_ms the time to wait in milliseconds; a negative value waits without a limit
+
+        @return the return value of @ref waitForDrain()
+
+        @throw STREAM-SEND-ENDED @ref endSendWaits() was called, or the client of the stream's WebSocket
+        connection has ended it, before the wait or during it
+
+        @note called between @ref beginSendWait() and @ref endSendWait()
+    */
+    final private int waitForRoom(int wait_ms) {
+        {
+            AutoLock al(send_wait_lock);
+            checkSendWaitEndedLocked();
+        }
+        int rc = waitForDrain(wait_ms);
+        # if the client has ended the connection meanwhile, the send is made again: a stream that the client reset
+        # gives its own error then, whether or not the end was already recorded when the wait ended
+        checkSendWaitsEnded();
+        return rc;
+    }
+
+    #! Raises an exception if @ref endSendWaits() was called; for a send that waited
+    /** A send that fails after that call gets the error of the end that the call belongs to, and not the one of the
+        stream that was reset then
+
+        @param err the code of the error of the send, if it failed: \c WEBSOCKET-CLOSING-ERROR means that a close
+        frame was sent on the stream while the send waited, for example for an error in the peer's frames
+
+        @throw STREAM-SEND-ENDED @ref endSendWaits() was called, or a close frame was sent during the wait
+
+        @since AsyncSocketIo 3.5
+    */
+    final private checkSendWaitsEnded(*string err) {
+        AutoLock al(send_wait_lock);
+        if (send_waits_ended || err == "WEBSOCKET-CLOSING-ERROR") {
+            throwSendWaitEnded();
+        }
+    }
+
+    #! Raises an exception if no send waits for the peer any more; @ref send_wait_lock must be held
+    private:internal checkSendWaitEndedLocked() {
+        if (send_waits_ended || (ws_close_record && ws_close_record.isPeerEnded())) {
+            throwSendWaitEnded();
+        }
+    }
+
+    #! Raises the exception of a send that waited for the peer when the connection ended; @ref send_wait_lock must be
+    #! held
+    private:internal throwSendWaitEnded() {
+        # the message is lost: none follows it
+        ws_data_refused = True;
+        throw "STREAM-SEND-ENDED", sprintf("cannot send data on %s stream %d: its send buffer is full, and "
+            "the connection is ending", getProtocol(), getStreamId());
+    }
+
+    #! Waits until the stream's send buffer has room; the transports with a bounded send buffer override it
+    /** @param wait_ms the time to wait in milliseconds; a negative value waits without a limit
+
+        @return 0 if the buffer has room, 1 if the wait timed out, -1 if the stream has no data buffered any more or
+        has ended; the default implementation returns 0
+
+        @since AsyncSocketIo 3.5
+    */
+    private int waitForDrain(int wait_ms) {
+        return 0;
     }
 
     #! Flushes pending transport data if the protocol has an explicit flush path

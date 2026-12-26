@@ -749,6 +749,10 @@ void Http2PollOperationPriv::endStream(int32_t stream_id, StreamQueueInfo& info,
     }
     pushStreamEnd(stream_id, info, complete, reason, &end_xsink);
     end_xsink.clear();
+    if (info.frame_state) {
+        // a send that waits for the client ends, also if the client ended the stream without a close frame
+        info.frame_state->notifyPeerEnd();
+    }
 }
 
 void Http2PollOperationPriv::setClosed(ReleasedRegistrations& released, const char* reason) {
@@ -859,8 +863,9 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
     // context gets it also if it is created after the frame state's close frame and the end of the stream (#6077);
     // this and the answers below use the operation's own session: the socket can have another connection by now, whose
     // streams have the same numbers
+    WebSocketCloseRecordRef close_rec;
     if (session) {
-        session->getWebSocketCloseRecord(stream_id, true);
+        close_rec = session->getWebSocketCloseRecord(stream_id, true);
     }
 
     // The send callback only queues the DATA frame in the session.  Called from drainStreamQueues(), the surrounding
@@ -888,6 +893,17 @@ void Http2PollOperationPriv::registerStreamFrameState(int32_t stream_id, Queue* 
     // anchor for the Qore wrapper and is derefed separately by cleanup.
     auto frame_state = std::make_shared<WebSocketStreamFrameState>(
         queue, std::move(send_cb), /* is_server */ true);
+    // once the client has ended the connection, a send that waits for room in the stream's buffer ends
+    // (Http2Session::waitForStreamDrain()); the session's mutex is not taken here
+    if (close_rec) {
+        std::weak_ptr<Http2Session> weak_session = session->weak_from_this();
+        frame_state->setPeerEndCallback([peer_ended = close_rec->getPeerEndedFlag(), weak_session]() {
+            peer_ended->store(true, std::memory_order_release);
+            if (std::shared_ptr<Http2Session> s = weak_session.lock()) {
+                s->notifyStreamDrain();
+            }
+        });
+    }
 
     // the frame state owns the Queue reference from here
     reg.info.frame_state = frame_state;
