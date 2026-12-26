@@ -766,6 +766,11 @@ public:
 
     DLLLOCAL bool hasTypeInfo() const;
 
+    //! returns true if the declared type is still to be resolved, so that getTypeInfo() cannot be called
+    DLLLOCAL bool isTypeUnresolved() const {
+        return parseTypeInfo;
+    }
+
     DLLLOCAL bool isRef() const;
 
     // only called with a new object declaration expression (ie our <class> $x())

@@ -125,11 +125,12 @@ public:
     DLLLOCAL virtual int getAsString(QoreString& str, int foff, ExceptionSink* xsink) const;
     DLLLOCAL virtual QoreString* getAsString(bool& del, int foff, ExceptionSink* xsink) const;
 
+    //! Returns the type of the variable, or no type for a declaration that was not parsed, as in code that is refused
     DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
         if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS)
-            return ref.id->getTypeInfo();
+            return ref.id ? ref.id->getTypeInfo() : nullptr;
         if (type == VT_GLOBAL || type == VT_THREAD_LOCAL)
-            return ref.var->getTypeInfo();
+            return ref.var->isTypeUnresolved() ? nullptr : ref.var->getTypeInfo();
         return 0;
     }
 
@@ -499,8 +500,8 @@ public:
     DLLLOCAL QoreParseTypeInfo* getParseTypeInfo() {
         return parseTypeInfo;
     }
+    //! Returns the declared type, or no type if it is not resolved, as in a declaration that was not parsed
     DLLLOCAL virtual const QoreTypeInfo* getTypeInfo() const {
-        assert(!parseTypeInfo);
         return typeInfo;
     }
     DLLLOCAL virtual void makeGlobal(qore_var_t type);
