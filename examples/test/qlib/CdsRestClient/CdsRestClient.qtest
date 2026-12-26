@@ -397,6 +397,10 @@ class CdsTest inherits QUnit::Test {
         }
         assertEq("https://org.example.test/a@b/user_impersonation", CdsRestClientBase::resolveProfileScope(
             DynamicsProfile.oauth2_scopes, "{url}user_impersonation", "https://org.example.test/a@b/"));
+        # an at sign that is not encoded after a colon cannot be told from a password
+        assertThrows("CDS-RESTCLIENT-ERROR", "an \"@\" in its path or query must be written as \"%40\"",
+            \CdsRestClientBase::resolveProfileScope(), (DynamicsProfile.oauth2_scopes, "{url}user_impersonation",
+            "https://org.example.test/a:b/c@d/"));
     }
 
     connectionTest() {

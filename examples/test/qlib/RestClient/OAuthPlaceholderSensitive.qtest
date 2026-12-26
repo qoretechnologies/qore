@@ -172,6 +172,11 @@ public class OAuthPlaceholderSensitiveTest inherits QUnit::Test {
             # an at sign in the password and in the path
             ("https://user:p@fixture-pw@auth.example.test/x", Url, "https://auth.example.test/x?"),
             ("https://auth.example.test/@app/x", Url, "https://auth.example.test/@app/x?"),
+            # more than two slashes after the scheme
+            ("https:///user:fixture-pw@auth.example.test/x", Url, "https:///auth.example.test/x?"),
+            # an encoded at sign in a query with a colon
+            ("https://auth.example.test/x?resource=urn:x:y&login_hint=ann%40corp.example.test", Url,
+                "https://auth.example.test/x?resource=urn:x:y&login_hint=ann%40corp.example.test&"),
         );
         foreach list<string> row in (cases) {
             AbstractRestConnection conn = makeConnection("x", {"oauth2_auth_url": row[0]}, row[1]);
@@ -181,12 +186,16 @@ public class OAuthPlaceholderSensitiveTest inherits QUnit::Test {
         }
 
         # the end of the user name and password is not known: the request is refused, and the error shows no value
+        # an at sign that is not encoded in a query with a colon cannot be told from such a password
         foreach string bad in (("https://user:x/fixture-pw@auth.example.test/authorize",
-                "https://user:x?fixture-pw@auth.example.test/authorize")) {
+                "https://user:x?fixture-pw@auth.example.test/authorize",
+                "https://auth.example.test/x?resource=urn:x:y&login_hint=ann@corp.example.test")) {
             AbstractRestConnection conn = makeConnection("x", {"oauth2_auth_url": bad});
             hash<ExceptionInfo> ex = getError(conn);
             assertEq("OAUTH2-ERROR", ex.err, ex.desc);
+            assertRegex("an \"@\" in its path or query must be written as \"%40\"", ex.desc, "what to do");
             assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find("fixture-pw"));
+            assertEq(-1, sprintf("%s %y", ex.desc, ex.arg).find("ann@"));
             assertNothing(ex.next);
         }
     }

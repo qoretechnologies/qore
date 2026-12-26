@@ -821,17 +821,17 @@ public class CdsRestClientBase {
 
     #! Returns the URL to use in a scope: the connection URL without its user name and password
     private:internal static string getScopeUrl(string url) {
-        url =~ s/^(\w+:\/\/)[^\/?#]*@/$1/;
-        hash<auto> h;
+        url =~ s/^(\w+:\/\/+)[^\/?#]*@/$1/;
+        *hash<auto> h;
         try {
             h = parse_url(url);
         } catch () {
             # the error is not chained, as it could show the URL
-            throw "CDS-RESTCLIENT-ERROR", "the connection URL cannot be used in an OAuth2 scope, as it is not valid";
         }
-        if (exists h.username || exists h.password) {
-            throw "CDS-RESTCLIENT-ERROR", "the connection URL cannot be used in an OAuth2 scope, as its user name and "
-                "password cannot be told from the rest of the URL";
+        if (!h || exists h.username || exists h.password) {
+            throw "CDS-RESTCLIENT-ERROR", "the connection URL cannot be used in an OAuth2 scope, as it is not valid, "
+                "or a user name and password in it cannot be told from the rest of the URL; an \"@\" in its path or "
+                "query must be written as \"%40\"";
         }
         return url;
     }
