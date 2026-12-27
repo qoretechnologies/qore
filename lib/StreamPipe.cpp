@@ -37,26 +37,33 @@
 
 #include <chrono>
 
-StreamPipe::StreamPipe(bool syncClose, int64 timeout, int64 bufferSize, ExceptionSink *xsink)
+StreamPipe::StreamPipe(bool syncClose, int64 timeout, int64 bufferSize)
         : buffer(bufferSize > 0 ? bufferSize : 4096), broken(false), outputClosed(false), closeFinished(!syncClose),
-            size(bufferSize), count(0), readPtr(0), timeout(timeout), exception(xsink) {
+            size(bufferSize), count(0), readPtr(0), timeout(timeout) {
 }
 
 void StreamPipe::reportError(const QoreHashNode* ex) {
+    SimpleRefHolder<QoreStringNode> err;
+    SimpleRefHolder<QoreStringNode> desc;
+    QoreValue err_val = ex->getKeyValue("err");
+    QoreValue desc_val = ex->getKeyValue("desc");
+    if (err_val.getType() == NT_STRING && desc_val.getType() == NT_STRING) {
+        err = QoreStringNodeValueHelper(err_val).getReferencedValue();
+        desc = QoreStringNodeValueHelper(desc_val).getReferencedValue();
+    }
+
     AutoLocker lock(mutex);
-    exception = static_cast<QoreHashNode *>(ex->refSelf());
+    error = true;
+    error_err = err.release();
+    error_desc = desc.release();
     readCondVar.broadcast();
     writeCondVar.broadcast();
 }
 
 void StreamPipe::rethrow(ExceptionSink *xsink) {
-    assert(exception);
-    QoreValue errNode = exception->getKeyValue("err");
-    QoreValue descNode = exception->getKeyValue("desc");
-    if (errNode.getType() == NT_STRING && descNode.getType() == NT_STRING) {
-        QoreStringValueHelper err(errNode);
-        QoreStringNodeValueHelper desc(descNode);
-        xsink->raiseException(err->c_str(), desc.getReferencedValue());
+    assert(error);
+    if (error_err) {
+        xsink->raiseException(error_err->c_str(), error_desc->stringRefSelf());
     } else {
         xsink->raiseException("PIPE-ERROR", "an unexpected error occurred during the background operation");
     }
@@ -87,7 +94,7 @@ int64 PipeInputStream::read(void *ptr, int64 limit, ExceptionSink *xsink) {
             return 0;
         }
 
-        if (pipe->exception) {
+        if (pipe->error) {
             pipe->rethrow(xsink);
             return 0;
         }
@@ -171,7 +178,7 @@ int64 PipeInputStream::readWithTimeout(void *ptr, int64 limit, int64 timeout_ms,
             return -1;
         }
 
-        if (pipe->exception) {
+        if (pipe->error) {
             pipe->rethrow(xsink);
             return -1;
         }
@@ -220,7 +227,7 @@ int64 PipeInputStream::peek(ExceptionSink *xsink) {
             return -2;
         }
 
-        if (pipe->exception) {
+        if (pipe->error) {
             pipe->rethrow(xsink);
             return -2;
         }
@@ -279,7 +286,7 @@ void PipeOutputStream::close(ExceptionSink* xsink) {
             return;
         }
 
-        if (pipe->exception) {
+        if (pipe->error) {
             pipe->rethrow(xsink);
             return;
         }
@@ -307,7 +314,7 @@ void PipeOutputStream::write(const void *ptr, int64 toWrite, ExceptionSink *xsin
             return;
         }
 
-        if (pipe->exception) {
+        if (pipe->error) {
             pipe->rethrow(xsink);
             return;
         }
