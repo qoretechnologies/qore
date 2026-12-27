@@ -452,6 +452,18 @@ public class SharePointDataProviderTest inherits QUnit::Test {
             assertTrue(action.short_desc.val(), sprintf("%y has a short_desc", action.action));
             assertTrue(action.desc.val(), sprintf("%y has a desc", action.action));
         }
+
+        # every option for a password, a secret or a token is declared as sensitive (qore#10317)
+        list<string> secrets = ();
+        foreach hash<auto> act in (DataProviderActionCatalog::getActionsNoInit(SharePointDataProvider::AppName)) {
+            foreach hash<auto> opt in ((act.options ?? {}).pairIterator()) {
+                if (opt.key =~ /password|passcode|secret|token|credential|api_?key/i) {
+                    push secrets, act.action + "." + opt.key;
+                    assertEq(True, opt.value.sensitive, act.action + "." + opt.key);
+                }
+            }
+        }
+        assertEq(("create-sharing-link.password",), secrets);
     }
 
     fileApiTest() {

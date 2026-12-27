@@ -797,6 +797,8 @@ module SharePointDataProvider {
       not give
     - an item that Microsoft Graph reports more than once in a poll is judged by its last entry only, and raises at most
       one event
+    - the \c password of the \c create-sharing-link action is declared as sensitive
+      (<a href="https://github.com/qoretechnologies/qore/issues/10317">issue 10317</a>)
 
     @subsection sharepointdataproviderv1_4 SharePointDataProvider v1.4
     - pagination next-link URLs in error messages are masked with @ref Util::mask_diagnostic_url()
