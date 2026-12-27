@@ -384,6 +384,7 @@ entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProvi
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDiscoveryInventoryProvider discovery-inventory-providers
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDynamicApp
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::discardQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::dropFailed
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActionHash
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActionHashEx
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getActions

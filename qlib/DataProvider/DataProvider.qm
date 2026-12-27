@@ -2412,6 +2412,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - the rollback of a failed module load removes what the module registered for an application and its actions, and
       keeps the application and the actions that another module registered as well; see
       @ref DataProvider::DataProviderActionCatalog::registerApp() "DataProviderActionCatalog::registerApp()"
+    - the applications and actions that a module registered for later are dropped if its initialization fails; see
+      @ref DataProvider::DataProviderActionCatalog::registerPendingApp() "registerPendingApp()" and
+      @ref DataProvider::DataProviderActionCatalog::registerPendingAppAction() "registerPendingAppAction()"
 
     @section dataprovider_v3_54 DataProvider v3.54
     - the check of a value against a string type takes fewer steps when the value is a string

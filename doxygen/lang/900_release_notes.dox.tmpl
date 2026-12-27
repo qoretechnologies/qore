@@ -4090,6 +4090,9 @@
         <a href="https://github.com/qoretechnologies/qore/issues/10144">issue 10144</a>)
       - a failed module load no longer removes an application or an action that another module registered as well (see
         @ref DataProvider::DataProviderActionCatalog::registerApp() "DataProviderActionCatalog::registerApp()")
+      - the applications and actions that a module registered for later are dropped if its initialization fails (see
+        @ref DataProvider::DataProviderActionCatalog::registerPendingApp()
+        "DataProviderActionCatalog::registerPendingApp()")
       - @ref DataProvider::HashDataType "HashDataType" refuses an unsupported option whose value is a field or a field
         description, as given by a hash of fields that matched its constructor for options (see
         @ref dataprovider_v3_45; <a href="https://github.com/qoretechnologies/qore/issues/10125">issue 10125</a>)
