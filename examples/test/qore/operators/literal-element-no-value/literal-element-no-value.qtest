@@ -1,0 +1,283 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../../ExecModeHarness.qm
+
+%exec-class LiteralElementNoValueTest
+
+#! Tests hash and list literals with an element whose operator gives no value
+/** select over a single value that its condition does not accept, and foldl and foldr over an empty list, give no value,
+    while their type is that of the operand.  The value type of a hash literal with such an element is the type of the
+    operator or no value, also if the value has a more specific type; a list literal has the type of its elements as
+    they are.  Both are the same in each execution mode and in compiled executables, and an element of a wrong type is
+    still found when the code is parsed.
+*/
+class LiteralElementNoValueTest inherits QUnit::Test {
+    public {
+        #! the lines that the program prints
+        const Expected = (
+            "hash_first_int: hash<string, *int> {a: null, b: 3}",
+            "hash_first_int: hash<string, *int> {a: 7, b: 3}",
+            "hash_last_int: hash<string, *int> {a: 3, b: null}",
+            "hash_last_int: hash<string, *int> {a: 3, b: 7}",
+            "hash_one_int: hash<string, *int> {a: null}",
+            "hash_one_int: hash<string, *int> {a: 7}",
+            "hash_auto_int: hash<string, *int> {a: null, b: 3}",
+            "hash_auto_int: hash<string, int> {a: 7, b: 3}",
+            "hash_optional_int: hash<string, *int> {a: null, b: 3}",
+            "hash_optional_int: hash<string, *int> {a: 7, b: 3}",
+            "hash_arg_int: hash<string, *int> {a: null, b: 3}",
+            "hash_arg_int: hash<string, *int> {a: 7, b: 3}",
+            "hash_nested_int: hash<string, hash<string, *int>> {h: {a: null, b: 3}}",
+            "hash_nested_int: hash<string, hash<string, *int>> {h: {a: 7, b: 3}}",
+            "list_first_int: list<*int> [null, 3]",
+            "list_first_int: list<int> [7, 3]",
+            "list_last_int: list<*int> [3, null]",
+            "list_last_int: list<int> [3, 7]",
+            "list_optional_int: list<*int> [null, 3]",
+            "list_optional_int: list<*int> [7, 3]",
+            "hash_first_float: hash<string, *float> {a: null, b: 2.5}",
+            "hash_first_float: hash<string, *float> {a: 7.5, b: 2.5}",
+            "hash_last_float: hash<string, *float> {a: 2.5, b: null}",
+            "hash_last_float: hash<string, *float> {a: 2.5, b: 7.5}",
+            "hash_one_float: hash<string, *float> {a: null}",
+            "hash_one_float: hash<string, *float> {a: 7.5}",
+            "hash_auto_float: hash<string, *float> {a: null, b: 2.5}",
+            "hash_auto_float: hash<string, float> {a: 7.5, b: 2.5}",
+            "hash_optional_float: hash<string, *float> {a: null, b: 2.5}",
+            "hash_optional_float: hash<string, *float> {a: 7.5, b: 2.5}",
+            "hash_arg_float: hash<string, *float> {a: null, b: 2.5}",
+            "hash_arg_float: hash<string, *float> {a: 7.5, b: 2.5}",
+            "hash_nested_float: hash<string, hash<string, *float>> {h: {a: null, b: 2.5}}",
+            "hash_nested_float: hash<string, hash<string, *float>> {h: {a: 7.5, b: 2.5}}",
+            "list_first_float: list<*float> [null, 2.5]",
+            "list_first_float: list<float> [7.5, 2.5]",
+            "list_last_float: list<*float> [2.5, null]",
+            "list_last_float: list<float> [2.5, 7.5]",
+            "list_optional_float: list<*float> [null, 2.5]",
+            "list_optional_float: list<*float> [7.5, 2.5]",
+            "hash_first_bool: hash<string, *bool> {a: null, b: True}",
+            "hash_first_bool: hash<string, *bool> {a: True, b: True}",
+            "hash_last_bool: hash<string, *bool> {a: True, b: null}",
+            "hash_last_bool: hash<string, *bool> {a: True, b: True}",
+            "hash_one_bool: hash<string, *bool> {a: null}",
+            "hash_one_bool: hash<string, *bool> {a: True}",
+            "hash_auto_bool: hash<string, *bool> {a: null, b: True}",
+            "hash_auto_bool: hash<string, bool> {a: True, b: True}",
+            "hash_optional_bool: hash<string, *bool> {a: null, b: True}",
+            "hash_optional_bool: hash<string, *bool> {a: True, b: True}",
+            "hash_arg_bool: hash<string, *bool> {a: null, b: True}",
+            "hash_arg_bool: hash<string, *bool> {a: True, b: True}",
+            "hash_nested_bool: hash<string, hash<string, *bool>> {h: {a: null, b: True}}",
+            "hash_nested_bool: hash<string, hash<string, *bool>> {h: {a: True, b: True}}",
+            "list_first_bool: list<*bool> [null, True]",
+            "list_first_bool: list<bool> [True, True]",
+            "list_last_bool: list<*bool> [True, null]",
+            "list_last_bool: list<bool> [True, True]",
+            "list_optional_bool: list<*bool> [null, True]",
+            "list_optional_bool: list<*bool> [True, True]",
+            "hash_first_number: hash<string, *number> {a: null, b: 3}",
+            "hash_first_number: hash<string, *number> {a: 7, b: 3}",
+            "hash_last_number: hash<string, *number> {a: 3, b: null}",
+            "hash_last_number: hash<string, *number> {a: 3, b: 7}",
+            "hash_one_number: hash<string, *number> {a: null}",
+            "hash_one_number: hash<string, *number> {a: 7}",
+            "hash_auto_number: hash<string, *number> {a: null, b: 3}",
+            "hash_auto_number: hash<string, number> {a: 7, b: 3}",
+            "hash_optional_number: hash<string, *number> {a: null, b: 3}",
+            "hash_optional_number: hash<string, *number> {a: 7, b: 3}",
+            "hash_arg_number: hash<string, *number> {a: null, b: 3}",
+            "hash_arg_number: hash<string, *number> {a: 7, b: 3}",
+            "hash_nested_number: hash<string, hash<string, *number>> {h: {a: null, b: 3}}",
+            "hash_nested_number: hash<string, hash<string, *number>> {h: {a: 7, b: 3}}",
+            "list_first_number: list<*number> [null, 3]",
+            "list_first_number: list<number> [7, 3]",
+            "list_last_number: list<*number> [3, null]",
+            "list_last_number: list<number> [3, 7]",
+            "list_optional_number: list<*number> [null, 3]",
+            "list_optional_number: list<*number> [7, 3]",
+            "hash_first_string: hash<string, *string> {a: null, b: \"w\"}",
+            "hash_first_string: hash<string, *string> {a: \"v\", b: \"w\"}",
+            "hash_last_string: hash<string, *string> {a: \"w\", b: null}",
+            "hash_last_string: hash<string, *string> {a: \"w\", b: \"v\"}",
+            "hash_one_string: hash<string, *string> {a: null}",
+            "hash_one_string: hash<string, *string> {a: \"v\"}",
+            "hash_auto_string: hash<string, *string> {a: null, b: \"w\"}",
+            "hash_auto_string: hash<string, string> {a: \"v\", b: \"w\"}",
+            "hash_optional_string: hash<string, *string> {a: null, b: \"w\"}",
+            "hash_optional_string: hash<string, *string> {a: \"v\", b: \"w\"}",
+            "hash_arg_string: hash<string, *string> {a: null, b: \"w\"}",
+            "hash_arg_string: hash<string, *string> {a: \"v\", b: \"w\"}",
+            "hash_nested_string: hash<string, hash<string, *string>> {h: {a: null, b: \"w\"}}",
+            "hash_nested_string: hash<string, hash<string, *string>> {h: {a: \"v\", b: \"w\"}}",
+            "list_first_string: list<*string> [null, \"w\"]",
+            "list_first_string: list<string> [\"v\", \"w\"]",
+            "list_last_string: list<*string> [\"w\", null]",
+            "list_last_string: list<string> [\"w\", \"v\"]",
+            "list_optional_string: list<*string> [null, \"w\"]",
+            "list_optional_string: list<*string> [\"v\", \"w\"]",
+            "hash_first_binary: hash<string, *binary> {a: null, b: !!binary Aw==}",
+            "hash_first_binary: hash<string, *binary> {a: !!binary Bw==, b: !!binary Aw==}",
+            "hash_last_binary: hash<string, *binary> {a: !!binary Aw==, b: null}",
+            "hash_last_binary: hash<string, *binary> {a: !!binary Aw==, b: !!binary Bw==}",
+            "hash_one_binary: hash<string, *binary> {a: null}",
+            "hash_one_binary: hash<string, *binary> {a: !!binary Bw==}",
+            "hash_auto_binary: hash<string, *binary> {a: null, b: !!binary Aw==}",
+            "hash_auto_binary: hash<string, binary> {a: !!binary Bw==, b: !!binary Aw==}",
+            "hash_optional_binary: hash<string, *binary> {a: null, b: !!binary Aw==}",
+            "hash_optional_binary: hash<string, *binary> {a: !!binary Bw==, b: !!binary Aw==}",
+            "hash_arg_binary: hash<string, *binary> {a: null, b: !!binary Aw==}",
+            "hash_arg_binary: hash<string, *binary> {a: !!binary Bw==, b: !!binary Aw==}",
+            "hash_nested_binary: hash<string, hash<string, *binary>> {h: {a: null, b: !!binary Aw==}}",
+            "hash_nested_binary: hash<string, hash<string, *binary>> {h: {a: !!binary Bw==, b: !!binary Aw==}}",
+            "list_first_binary: list<*binary> [null, !!binary Aw==]",
+            "list_first_binary: list<binary> [!!binary Bw==, !!binary Aw==]",
+            "list_last_binary: list<*binary> [!!binary Aw==, null]",
+            "list_last_binary: list<binary> [!!binary Aw==, !!binary Bw==]",
+            "list_optional_binary: list<*binary> [null, !!binary Aw==]",
+            "list_optional_binary: list<*binary> [!!binary Bw==, !!binary Aw==]",
+            "hash_first_date: hash<string, *date> {a: null, b: <time: 3 days>}",
+            "hash_first_date: hash<string, *date> {a: <time: 2 days>, b: <time: 3 days>}",
+            "hash_last_date: hash<string, *date> {a: <time: 3 days>, b: null}",
+            "hash_last_date: hash<string, *date> {a: <time: 3 days>, b: <time: 2 days>}",
+            "hash_one_date: hash<string, *date> {a: null}",
+            "hash_one_date: hash<string, *date> {a: <time: 2 days>}",
+            "hash_auto_date: hash<string, *date> {a: null, b: <time: 3 days>}",
+            "hash_auto_date: hash<string, date> {a: <time: 2 days>, b: <time: 3 days>}",
+            "hash_optional_date: hash<string, *date> {a: null, b: <time: 3 days>}",
+            "hash_optional_date: hash<string, *date> {a: <time: 2 days>, b: <time: 3 days>}",
+            "hash_arg_date: hash<string, *date> {a: null, b: <time: 3 days>}",
+            "hash_arg_date: hash<string, *date> {a: <time: 2 days>, b: <time: 3 days>}",
+            "hash_nested_date: hash<string, hash<string, *date>> {h: {a: null, b: <time: 3 days>}}",
+            "hash_nested_date: hash<string, hash<string, *date>> {h: {a: <time: 2 days>, b: <time: 3 days>}}",
+            "list_first_date: list<*date> [null, <time: 3 days>]",
+            "list_first_date: list<date> [<time: 2 days>, <time: 3 days>]",
+            "list_last_date: list<*date> [<time: 3 days>, null]",
+            "list_last_date: list<date> [<time: 3 days>, <time: 2 days>]",
+            "list_optional_date: list<*date> [null, <time: 3 days>]",
+            "list_optional_date: list<*date> [<time: 2 days>, <time: 3 days>]",
+            "foldl_hash_int: hash<string, *int> {a: null, b: 3}",
+            "foldl_hash_int: hash<string, *int> {a: 3, b: 3}",
+            "foldl_list_int: list<*int> [null, 3]",
+            "foldl_list_int: list<int> [3, 3]",
+            "foldl_hash_float: hash<string, *float> {a: null, b: 2.5}",
+            "foldl_hash_float: hash<string, *float> {a: 3.5, b: 2.5}",
+            "foldl_list_float: list<*float> [null, 2.5]",
+            "foldl_list_float: list<float> [3.5, 2.5]",
+            "foldl_hash_string: hash<string, *string> {a: null, b: \"w\"}",
+            "foldl_hash_string: hash<string, *string> {a: \"ab\", b: \"w\"}",
+            "foldl_list_string: list<*string> [null, \"w\"]",
+            "foldl_list_string: list<string> [\"ab\", \"w\"]",
+            "foldr_hash_int: hash<string, *int> {a: null, b: 3}",
+            "foldr_hash_int: hash<string, *int> {a: 3, b: 3}",
+            "foldr_list_int: list<*int> [null, 3]",
+            "foldr_list_int: list<int> [3, 3]",
+            "foldr_hash_float: hash<string, *float> {a: null, b: 2.5}",
+            "foldr_hash_float: hash<string, *float> {a: 3.5, b: 2.5}",
+            "foldr_list_float: list<*float> [null, 2.5]",
+            "foldr_list_float: list<float> [3.5, 2.5]",
+            "foldr_hash_string: hash<string, *string> {a: null, b: \"w\"}",
+            "foldr_hash_string: hash<string, *string> {a: \"ba\", b: \"w\"}",
+            "foldr_list_string: list<*string> [null, \"w\"]",
+            "foldr_list_string: list<string> [\"ba\", \"w\"]",
+            "conditional_int: list<*int> [null, 3]",
+            "conditional_int: list<int> [7, 3]",
+            "wider_foldl_call: hash<auto> {type: \"hash<string, *object<Base>>\", sum: 11}",
+            "wider_foldr_call: hash<auto> {type: \"hash<string, *object<Base>>\", sum: 14}",
+            "wider_foldl_conditional: hash<auto> {type: \"hash<string, *object<Base>>\", sum: 11}",
+            "wider_foldl_hash: hash<auto> {type: \"hash<string, *hash<auto>>\", hash: {a: {x: 1, y: 2}, b: {q: \"r\"}}}",
+            "wider_foldl_union: hash<auto> {type: \"hash<string, *union<int, string>>\", hash: {a: 2, b: \"text\"}}",
+            "overload_foldl: string \"*int\"",
+            "overload_foldl: string \"*int\"",
+            "overload_foldr: string \"*int\"",
+            "overload_foldr: string \"*int\"",
+            "overload_plain: string \"int\"",
+            "overload_int_only: integer 3",
+            "always_foldl_single: hash<string, int> {a: 5}",
+            "always_foldr_single: hash<string, int> {a: 5}",
+            "always_select_list: hash<string, list<int>> {a: [2]}",
+            "always_select_list: hash<string, list<int>> {a: []}",
+            "always_select_iterator: hash<string, list<auto>> {a: [2]}",
+            "parse foldl int, wrong type, assigned: PARSE-TYPE-ERROR",
+            "parse foldl int, wrong type, returned: PARSE-TYPE-ERROR",
+            "parse foldl int, right type, assigned: accepted",
+            "parse foldl int, right type, returned: accepted",
+            "parse foldr int, wrong type, assigned: PARSE-TYPE-ERROR",
+            "parse foldr int, wrong type, returned: PARSE-TYPE-ERROR",
+            "parse foldr int, right type, assigned: accepted",
+            "parse foldr int, right type, returned: accepted",
+            "parse foldl list, wrong type, assigned: PARSE-TYPE-ERROR",
+            "parse foldl list, wrong type, returned: PARSE-TYPE-ERROR",
+            "parse foldl list, right type, assigned: accepted",
+            "parse foldl list, right type, returned: accepted",
+            "parse foldr list, wrong type, assigned: PARSE-TYPE-ERROR",
+            "parse foldr list, wrong type, returned: PARSE-TYPE-ERROR",
+            "parse foldr list, right type, assigned: accepted",
+            "parse foldr list, right type, returned: accepted",
+            "parse select list, wrong type, assigned: PARSE-TYPE-ERROR",
+            "parse select list, wrong type, returned: PARSE-TYPE-ERROR",
+            "parse select list, right type, assigned: accepted",
+            "parse select list, right type, returned: accepted",
+            "parse select softlist, wrong type, assigned: PARSE-TYPE-ERROR",
+            "parse select softlist, wrong type, returned: PARSE-TYPE-ERROR",
+            "parse select softlist, right type, assigned: accepted",
+            "parse select softlist, right type, returned: accepted",
+            "parse select int, wrong type, assigned: PARSE-TYPE-ERROR",
+            "parse select int, wrong type, returned: PARSE-TYPE-ERROR",
+            "parse select int, right type, assigned: accepted",
+            "parse select int, right type, returned: accepted",
+        );
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+        string worker;
+    }
+
+    constructor() : QUnit::Test("LiteralElementNoValue", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        worker = get_script_dir() + DirSep + "literal-element-no-value-worker.q";
+
+        addTestCase("each execution mode", \testExecModes());
+        addTestCase("compiled executables", \testCompiled());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            checkOutput(mode, ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, worker)));
+        }
+    }
+
+    testCompiled() {
+        TmpDir tmp("qore-literal-element-no-value-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string level in ("-O0", "-O3") {
+            string exe = tmp.path + DirSep + "worker" + level;
+            string out = backquote(sprintf("QORE_LIBDIR=%s %s %s -o %s %s 2>&1", libqore_dir, qcc_bin, level, exe,
+                worker));
+            assertTrue(is_file(exe), level + ": compiled the executable: " + out);
+            if (is_file(exe)) {
+                checkOutput("executable " + level, ExecModeHarness::run_any(sprintf("LD_LIBRARY_PATH=%s %s",
+                    libqore_dir, exe)));
+            }
+        }
+    }
+
+    private checkOutput(string label, string out) {
+        assertEq(Expected, (select out.split("\n"), $1), label);
+    }
+}

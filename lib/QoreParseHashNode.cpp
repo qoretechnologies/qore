@@ -137,6 +137,15 @@ static bool qore_parse_hash_literal_value_may_be_nothing(const QoreValue& v) {
     return false;
 }
 
+//! returns true if a foldl or foldr operator can give no value although the type found by the parser shows one
+/** foldl or foldr over an empty list has no value.  Only the parse initialization of the operator finds out if this can
+    be, so this must not be called before it
+*/
+static bool qore_parse_hash_literal_fold_may_give_nothing(const QoreValue& v) {
+    const auto* fold = v.hasNode() ? dynamic_cast<const QoreFoldlOperatorNode*>(v.getInternalNode()) : nullptr;
+    return fold && fold->mayGiveNothing();
+}
+
 void QoreParseHashNode::finalizeBlock(int sline, int eline) {
     QoreProgramLocation tl(sline, eline);
     if (tl.getFile() == loc->getFile()
@@ -246,6 +255,11 @@ int QoreParseHashNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_con
         vtypes[i] = parse_context.typeInfo;
         typed_varref_may_be_nothing = typed_varref_may_be_nothing
             || qore_parse_hash_literal_value_may_be_nothing(values[i]);
+        // a fold that may give no value has the type of a call that returns the value or nothing: the type found by the
+        // parser stays the type of the value, whatever type the value has when the code runs
+        if (vtypes[i] && !typed_varref_may_be_nothing && qore_parse_hash_literal_fold_may_give_nothing(values[i])) {
+            vtypes[i] = get_or_nothing_type_check(vtypes[i]);
+        }
 
         // a date of the other subtype than the value type of the hash that the literal is stored in is a parse
         // error, as for an assignment (issue #5782)

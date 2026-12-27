@@ -61,6 +61,8 @@ protected:
     const QoreTypeInfo* returnTypeInfo;
     FunctionalOperator* iterator_func;
     bool string_join = false;
+    //! true if the type of the iterator expression shows a single value, not a list or an iterator
+    bool single_source = false;
 
     DLLLOCAL static QoreString& foldl_str;
 
@@ -103,12 +105,21 @@ public:
         // use lazy evaluation if the iterator expression supports it
         rv->iterator_func = dynamic_cast<FunctionalOperator*>(rv->right.getInternalNode());
         rv->string_join = string_join;
+        rv->single_source = single_source;
         return rv;
     }
 
     //! Returns the fold expression for IR lowering.
     DLLLOCAL const QoreValue& getFoldExpression() const {
         return left;
+    }
+
+    //! Returns true if the operator can give no value although the type found by the parser does not accept NOTHING
+    /** That type is the type of the fold expression.  A list or an iterator can be empty, and the operator then has no
+        value; a single value is given back
+    */
+    DLLLOCAL bool mayGiveNothing() const {
+        return !single_source;
     }
 
     //! Returns the iterator expression for IR lowering.
@@ -144,6 +155,7 @@ public:
         // use lazy evaluation if the iterator expression supports it
         rv->iterator_func = dynamic_cast<FunctionalOperator*>(rv->right.getInternalNode());
         rv->string_join = string_join;
+        rv->single_source = single_source;
         return rv;
     }
 };
