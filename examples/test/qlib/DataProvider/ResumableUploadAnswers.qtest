@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The resumable uploads of the Google Drive and Google Cloud Storage data providers with their real REST clients and a
+# local server that keeps what it says that it keeps: a chunk is answered with "308 Resume Incomplete" and a Range
+# header with the octets that the server has (qore#10281)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires GoogleDriveDataProvider
+%requires GoogleRestClient
+%requires GoogleCloudStorageDataProvider
+%requires GoogleCloudStorageRestClient
+%requires json
+
+%exec-class ResumableUploadAnswersTest
+
+#! both modules send chunks of this size
+const Chunk = GoogleDriveDataProvider::ResumableChunkSize;
+
+#! a limit for the requests of one upload, so that an upload that never ends fails
+const MaxRequests = 12;
+
+#! the server of the uploads
+class UploadHandler inherits AbstractHttpRequestHandler {
+    public {
+        string url;
+        #! how the next requests with content are answered; without an entry, all octets are kept
+        /** - \c keep: the number of octets of the request that are kept
+            - \c range: the Range header of the answer, instead of the real one; an empty string for no header
+            - \c status: the status of the answer; nothing is kept
+            - \c incomplete: the last octets are kept but the answer is a 308
+        */
+        list<hash<auto>> answers = ();
+        #! the octets kept
+        binary stored = binary();
+        #! the Content-Range headers received
+        list<string> ranges = ();
+        #! the paths of all requests with content
+        list<string> paths = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        string path = hdr.path[0] == "/" ? hdr.path : "/" + hdr.path;
+        if (hdr.method == "POST") {
+            return makeResponse(200, "{}", {
+                "Content-Type": MimeTypeJson,
+                "Location": url + "/session?upload_id=made-up",
+            });
+        }
+        ranges += hdr."content-range";
+        paths += path;
+        if (ranges.size() > MaxRequests) {
+            return makeResponse(500, "too many requests");
+        }
+        hash<auto> answer = (shift answers) ?? {};
+        if (answer.status) {
+            return makeResponse(answer.status, "{}", {"Content-Type": MimeTypeJson, "Location": url + "/moved"});
+        }
+        *list<*string> m = (hdr."content-range" =~ x/^bytes (\d+)-(\d+)\/(\d+|\*)$/);
+        if (m) {
+            if (m[0].toInt() != stored.size() || m[1].toInt() - m[0].toInt() + 1 != body.size()) {
+                return makeResponse(400, "the content does not follow the kept octets");
+            }
+            stored += exists answer.keep ? binary(body).substr(0, answer.keep) : binary(body);
+        }
+        if ((!m || m[2] == stored.size().toString()) && !answer.incomplete) {
+            return makeResponse(200, make_json({"id": "f1", "name": "o", "bucket": "b", "size": stored.size()}),
+                {"Content-Type": MimeTypeJson});
+        }
+        string range = answer.range ?? (stored.size() ? sprintf("bytes=0-%d", stored.size() - 1) : "");
+        return makeResponse(308, NOTHING, range ? {"Range": range} : NOTHING);
+    }
+
+    reset(*list<hash<auto>> answers) {
+        self.answers = answers ?? ();
+        stored = binary();
+        ranges = ();
+        paths = ();
+    }
+}
+
+#! gives out the resumable upload of the Google Drive data providers
+class DriveProvider inherits GoogleDriveDataProvider::GoogleDriveDataProviderBase {
+    constructor(GoogleRestClient::GoogleRestClientIo rest) : GoogleDriveDataProviderBase(rest) {
+    }
+
+    auto upload(binary content) {
+        return uploadResumable("POST", "/upload/drive/v3/files", {"name": "o"}, new BinaryInputStream(content),
+            MimeTypeOctetStream);
+    }
+
+    string getName() {
+        return "drive";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{"name": "drive", "type": "DriveProvider"};
+    }
+}
+
+class ResumableUploadAnswersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        UploadHandler handler();
+        #! two full chunks and a short one: each byte value but the backslash, and hex digits; the client searches the
+        #! body in the error that it makes of each 308 answer, which takes much longer with backslashes
+        binary content = parse_hex_string((map sprintf("%02x", $1), xrange(256), $1 != 0x5c).join(""))
+            + binary(make_hex_string(get_random_bytes(Chunk + 500)));
+        hash<string, code> uploads;
+    }
+
+    constructor() : Test("ResumableUploadAnswers", "1.0", \ARGV) {
+        addTestCase("drive: all octets kept", \completeTest(), "drive");
+        addTestCase("drive: a part of a chunk kept", \partTest(), "drive");
+        addTestCase("drive: nothing of a chunk kept", \nothingKeptTest(), "drive");
+        addTestCase("drive: an upload that does not advance", \stalledTest(), "drive");
+        addTestCase("drive: a range that cannot be right", \wrongRangeTest(), "drive");
+        addTestCase("drive: an answer that does not fit the chunk", \wrongStatusTest(), "drive");
+        addTestCase("gcs: all octets kept", \completeTest(), "gcs");
+        addTestCase("gcs: a part of a chunk kept", \partTest(), "gcs");
+        addTestCase("gcs: nothing of a chunk kept", \nothingKeptTest(), "gcs");
+        addTestCase("gcs: an upload that does not advance", \stalledTest(), "gcs");
+        addTestCase("gcs: a range that cannot be right", \wrongRangeTest(), "gcs");
+        addTestCase("gcs: an answer that does not fit the chunk", \wrongStatusTest(), "gcs");
+        addTestCase("gcs: an empty object", \emptyObjectTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelOff())});
+        server.setDefaultHandler("upload", handler);
+        handler.url = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+
+        addUploads("");
+        addUploads("-passthru", {"error_passthru": True});
+    }
+
+    #! adds the uploads of both services with clients that have the given options
+    private addUploads(string suffix, *hash<auto> opts) {
+        DriveProvider drive(new GoogleRestClient::GoogleRestClientIo({
+            "url": handler.url,
+            "oauth2_client_id": "i",
+            "oauth2_client_secret": "s",
+            "token": "t",
+        } + opts));
+        uploads{"drive" + suffix} = auto sub (binary b) { return drive.upload(b); };
+        AbstractDataProvider gcs = new GoogleCloudStorageDataProvider::GoogleCloudStorageDataProvider(
+            new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo({"url": handler.url} + opts),
+            <GoogleCloudStorageDataProvider::GcsAuthContext>{"project_id": "p", "access_token": "t"})
+            .getChildProviderEx("upload-object");
+        uploads{"gcs" + suffix} = auto sub (binary b) {
+            # the metadata of the object make it a resumable upload
+            return gcs.doRequest({"bucket": "b", "object": "o", "metadata": {"a": "b"}, "file": {
+                "name": "o", "content": make_base64_string(b), "mime_type": MimeTypeOctetStream,
+            }});
+        };
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! the start of each request with content
+    private list<int> requestStarts() {
+        return map ($1 =~ x/^bytes (\d+)-/)[0].toInt(), handler.ranges;
+    }
+
+    #! an upload with the given answers succeeds, with requests that start at the given octets
+    private checkUpload(string kind, string label, *list<hash<auto>> answers, list<int> starts, *binary data) {
+        binary b = data ?? content;
+        handler.reset(answers);
+        uploads{kind}(b);
+        assertEq(starts, requestStarts(), label + ": the start of each request");
+        assertTrue(handler.stored == b, label + ": the server has the content");
+        # Drive gets the total with the requests that end with the last octet, Cloud Storage with each request
+        foreach string range in (handler.ranges) {
+            bool to_end = (range =~ x/-(\d+)\//)[0].toInt() == b.size() - 1;
+            assertEq(kind =~ /^drive/ && !to_end ? "*" : b.size().toString(), (range =~ x/\/(.+)$/)[0],
+                label + ": the total in " + range);
+        }
+    }
+
+    #! an upload with the given answers fails after the given number of requests with content
+    private checkError(string kind, string label, list<hash<auto>> answers, string text, int requests) {
+        handler.reset(answers);
+        try {
+            uploads{kind}(content);
+            fail(label + ": no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(kind =~ /^drive/ ? "GOOGLE-DRIVE-ERROR" : "GCS-UPLOAD-ERROR", ex.err, label + ": " + ex.desc);
+            assertRegex(text, ex.desc, label);
+        }
+        assertEq(requests, handler.ranges.size(), label + ": the number of requests");
+    }
+
+    completeTest(string kind) {
+        checkUpload(kind, "three chunks", NOTHING, (0, Chunk, Chunk * 2));
+        checkUpload(kind, "two full chunks", NOTHING, (0, Chunk), content.substr(0, Chunk * 2));
+        checkUpload(kind, "one full chunk", NOTHING, (0,), content.substr(0, Chunk));
+    }
+
+    #! Drive sends the rest of the chunk; Cloud Storage sends a whole chunk from the first byte that is not kept
+    partTest(string kind) {
+        checkUpload(kind, "the first chunk", ({"keep": 262144},),
+            kind == "drive" ? (0, 262144, Chunk, Chunk * 2) : (0, 262144, 262144 + Chunk));
+        checkUpload(kind, "a middle chunk, in three parts", ({}, {"keep": 262144}, {"keep": 262144}),
+            (0, Chunk, Chunk + 262144, Chunk + 524288) + (kind == "drive" ? (Chunk * 2,) : ()));
+        checkUpload(kind, "the last chunk", ({}, {}, {"keep": 10}), (0, Chunk, Chunk * 2, Chunk * 2 + 10));
+        checkUpload(kind, "one octet missing", ({"keep": Chunk - 1},),
+            kind == "drive" ? (0, Chunk - 1, Chunk, Chunk * 2) : (0, Chunk - 1, Chunk * 2 - 1));
+    }
+
+    nothingKeptTest(string kind) {
+        # no Range header, as the server has nothing at all
+        checkUpload(kind, "the first chunk", ({"keep": 0},), (0, 0, Chunk, Chunk * 2));
+        # the Range header has the octets of the chunks before
+        checkUpload(kind, "a middle chunk", ({}, {"keep": 0}), (0, Chunk, Chunk, Chunk * 2));
+        checkUpload(kind, "the last chunk", ({}, {}, {"keep": 0}), (0, Chunk, Chunk * 2, Chunk * 2));
+        # an advance in between starts the count again
+        checkUpload(kind, "twice, not in a row", ({"keep": 0}, {"keep": 262144}, {"keep": 0}),
+            (0, 0, 262144, 262144) + (kind == "drive" ? (Chunk, Chunk * 2) : (262144 + Chunk,)));
+        checkUpload(kind, "twice, in two chunks", ({"keep": 0}, {}, {"keep": 0}),
+            (0, 0, Chunk, Chunk, Chunk * 2));
+    }
+
+    stalledTest(string kind) {
+        checkError(kind, "the first chunk", ({"keep": 0}, {"keep": 0}), "stalled", 2);
+        checkError(kind, "a middle chunk", ({}, {"keep": 0}, {"keep": 0}), "stalled", 3);
+        checkError(kind, "a middle chunk, no header", ({}, {"keep": 0, "range": ""}, {"keep": 0, "range": ""}),
+            "stalled", 3);
+        checkError(kind, "after a part", ({"keep": 262144}, {"keep": 0}, {"keep": 0}), "stalled", 3);
+        checkError(kind, "the last chunk", ({}, {}, {"keep": 0}, {"keep": 0}), "stalled", 4);
+    }
+
+    wrongRangeTest(string kind) {
+        checkError(kind, "more than was sent", ({"range": sprintf("bytes=0-%d", Chunk)},), "holds", 1);
+        checkError(kind, "less than before", ({}, {"range": "bytes=0-9"}), "holds", 2);
+        checkError(kind, "a gap at the start", ({"range": sprintf("bytes=5-%d", Chunk - 1)},), "Range header", 1);
+        checkError(kind, "not a range", ({"range": "made up"},), "Range header", 1);
+        checkError(kind, "a number that is too large", ({"range": "bytes=0-99999999999999999999999"},),
+            "Range header", 1);
+    }
+
+    wrongStatusTest(string kind) {
+        checkError(kind, "complete before the last chunk", ({"status": 200},), "200", 1);
+        checkError(kind, "incomplete after the last octet", ({}, {}, {"incomplete": True}), "308", 3);
+
+        # a client that returns error answers: only a 2xx answer to the last chunk completes the upload
+        foreach int code in ((403, 503)) {
+            checkError(kind + "-passthru", sprintf("%d after the last chunk", code), ({}, {}, {"status": code}),
+                code.toString(), 3);
+        }
+        checkError(kind + "-passthru", "403 after the first chunk", ({"status": 403},), "403", 1);
+        checkUpload(kind + "-passthru", "a client that returns error answers", NOTHING, (0, Chunk, Chunk * 2));
+
+        # a chunk is not sent to another address
+        foreach int code in ((307, 403)) {
+            handler.reset(({"status": code},));
+            try {
+                uploads{kind}(content);
+                fail(sprintf("%d: no error", code));
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex(code.toString(), ex.desc, "the status of the answer");
+            }
+            assertEq(("/session?upload_id=made-up",), handler.paths, sprintf("%d: one request", code));
+        }
+    }
+
+    emptyObjectTest() {
+        handler.reset();
+        uploads.gcs(binary());
+        assertEq(("bytes */0",), handler.ranges);
+        handler.reset(({"incomplete": True},));
+        assertThrows("GCS-UPLOAD-ERROR", "308", uploads.gcs, binary());
+        assertEq(1, handler.ranges.size(), "one request");
+    }
+}

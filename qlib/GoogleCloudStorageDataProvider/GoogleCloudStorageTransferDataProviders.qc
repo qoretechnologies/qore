@@ -276,53 +276,117 @@ public class GoogleCloudStorageUploadObjectDataProvider inherits GoogleCloudStor
     }
 
     #! Sends the content of a resumable upload in chunks and returns the stored object
+    /** After each chunk, the service reports the bytes that it holds, and the next request starts with the
+        byte after them: a chunk can have been stored in part, also the last one.
+
+        @param session the path of the session
+        @param content the content of the object
+        @param content_type the content type of the object
+        @param object the object name, for error messages
+        @param bucket the bucket name, for error messages
+
+        @return the stored object
+
+        @throw GCS-UPLOAD-ERROR the service completes the upload before the last byte, does not complete it after
+        the last byte, stores nothing of the same bytes twice, or reports a range that cannot be right; also an error
+        answer to a chunk if the client has the \c error_passthru option
+    */
     private hash<auto> uploadResumableChunks(string session, binary content, string content_type,
             string object, string bucket) {
         int total = content.size();
-        # a zero-length object still needs one request to commit the (empty) content
-        if (!total) {
-            hash<auto> resp = putResumableChunk(session, binary(), content_type,
-                sprintf("bytes */%d", total), object, bucket);
-            return GoogleCloudStorageObjectUtil::normalizeObject(resp.body);
-        }
-
         int offset = 0;
-        while (offset < total) {
-            int len = total - offset;
-            if (len > ResumableChunkSize) {
-                len = ResumableChunkSize;
-            }
-            binary chunk = content.substr(offset, len);
-            string range = sprintf("bytes %d-%d/%d", offset, offset + len - 1, total);
-            hash<auto> resp = putResumableChunk(session, chunk, content_type, range, object, bucket);
-            offset += len;
-            if (offset >= total) {
+        bool advanced = True;
+        do {
+            int len = min(total - offset, ResumableChunkSize);
+            int end = offset + len;
+            # a zero-length object still needs one request to commit the (empty) content
+            hash<auto> resp = putResumableChunk(session, content.substr(offset, len), content_type,
+                total ? sprintf("bytes %d-%d/%d", offset, end - 1, total) : "bytes */0");
+            if (resp.status_code != ResumeIncompleteStatusCode) {
+                if (end < total) {
+                    throw "GCS-UPLOAD-ERROR", sprintf("the resumable upload of object %y in bucket %y was answered "
+                        "with HTTP %d rather than %d after %d of %d bytes; the remaining content cannot be sent",
+                        object, bucket, resp.status_code, ResumeIncompleteStatusCode, end, total);
+                }
+                # a client with the error_passthru option returns error answers too
+                if (resp.status_code < 200 || resp.status_code >= 300) {
+                    throw "GCS-UPLOAD-ERROR", sprintf("the last chunk of the resumable upload of object %y in bucket "
+                        "%y was answered with HTTP %d; the upload is not complete", object, bucket, resp.status_code);
+                }
                 return GoogleCloudStorageObjectUtil::normalizeObject(resp.body);
             }
-        }
-        # unreachable: the loop returns on the final chunk
-        throw "GCS-UPLOAD-ERROR", sprintf("the resumable upload of object %y in bucket %y sent all %d "
-            "byte(s) without receiving a final response", object, bucket, total);
+
+            int ack = getAcknowledgedEnd(resp, offset, end, object, bucket);
+            # a chunk of which nothing was stored is sent once more
+            if (ack == offset && ack < total && !advanced) {
+                throw "GCS-UPLOAD-ERROR", sprintf("the resumable upload of object %y in bucket %y stalled: the "
+                    "service holds %d of %d bytes after the same chunk was sent twice", object, bucket, ack, total);
+            }
+            advanced = ack > offset;
+            offset = ack;
+        } while (offset < total);
+        throw "GCS-UPLOAD-ERROR", sprintf("the last chunk of the resumable upload of object %y in bucket %y was "
+            "answered with HTTP %d, although the service holds all %d bytes; the upload is not complete", object,
+            bucket, ResumeIncompleteStatusCode, total);
     }
 
-    #! Sends one chunk of a resumable upload, treating HTTP 308 as the expected "keep going" answer
-    /** Google Cloud Storage answers a chunk that does not complete the upload with HTTP 308
-        (Resume Incomplete).  That is a success for this protocol, but it is an error status as far as
-        the REST client is concerned, so it arrives as an exception and is recognized here.
+    #! Sends one chunk of a resumable upload
+    /** Google Cloud Storage answers with HTTP 308 (Resume Incomplete) until it holds the whole object.  For HTTP,
+        308 is a permanent redirect: with the \c redirect_passthru option, the REST client raises it as an error
+        with the response instead of following it.  The option applies to this request only.
+
+        @param session the path of the session
+        @param chunk the bytes to send
+        @param content_type the content type of the object
+        @param range the \c Content-Range header value describing this chunk
+
+        @return the response, also if its status is 308
     */
-    private hash<auto> putResumableChunk(string session, binary chunk, string content_type,
-            string range, string object, string bucket) {
+    private hash<auto> putResumableChunk(string session, binary chunk, string content_type, string range) {
         try {
             return doGcsRawRequest("PUT", session, NOTHING, chunk, content_type, {
                 "Content-Range": range,
-            });
+            }, {"redirect_passthru": True});
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 308) {
-                debug("GCS resumable chunk %y accepted (HTTP 308 Resume Incomplete)", range);
+            if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == ResumeIncompleteStatusCode) {
+                debug("GCS resumable chunk %y answered with HTTP 308 Resume Incomplete", range);
                 return ex.arg;
             }
             rethrow;
         }
+    }
+
+    #! Returns the number of bytes that the service holds after a chunk
+    /** The \c Range header of a 308 answer has the form \c "bytes=0-<end>", where \c end is inclusive; it is absent
+        when the service holds nothing.
+
+        @param resp the 308 response to a chunk
+        @param offset the offset that the chunk started at
+        @param end the offset just past the chunk
+        @param object the object name, for error messages
+        @param bucket the bucket name, for error messages
+
+        @return the number of bytes, from \a offset to \a end
+
+        @throw GCS-UPLOAD-ERROR the header is not a range that starts with the first byte, or it has fewer bytes than
+        the service had before the chunk or more than were sent
+    */
+    private int getAcknowledgedEnd(hash<auto> resp, int offset, int end, string object, string bucket) {
+        *string range = resp.headers.range ?? resp.headers.Range;
+        if (!range.val()) {
+            return offset;
+        }
+        *string last_byte = (range =~ x/^(?:bytes=)?0-(\d{1,18})$/)[0];
+        if (!exists last_byte) {
+            throw "GCS-UPLOAD-ERROR", sprintf("a chunk of the resumable upload of object %y in bucket %y was answered "
+                "with a Range header that is not a range of bytes from the start of the object", object, bucket);
+        }
+        int ack = last_byte.toInt() + 1;
+        if (ack < offset || ack > end) {
+            throw "GCS-UPLOAD-ERROR", sprintf("the service reports that it holds %d bytes of the resumable upload of "
+                "object %y in bucket %y; it had %d and %d were sent", ack, object, bucket, offset, end);
+        }
+        return ack;
     }
 
     #! Returns the binary content of a FileDataType value
