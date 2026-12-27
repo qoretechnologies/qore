@@ -80,7 +80,7 @@ public class QoreBoolDataTypeBase inherits QoreDataType {
         if (soft_type) {
             return self;
         }
-        return new QoreBoolDataTypeBase(base_type_hash{NT_NOTHING} ? SoftBoolOrNothingType : SoftBoolType,
+        return new QoreBoolDataTypeBase(or_nothing_type ? SoftBoolOrNothingType : SoftBoolType,
             getOptions()).copyWithConstraints(constraints);
     }
 }

@@ -63,7 +63,7 @@ public class QoreBinaryDataTypeBase inherits QoreDataType {
         if (soft_type) {
             return self;
         }
-        return new QoreBinaryDataTypeBase(base_type_hash{NT_NOTHING}
+        return new QoreBinaryDataTypeBase(or_nothing_type
             ? SoftBinaryOrNothingType
             : SoftBinaryType, getOptions()).copyWithConstraints(constraints);
     }

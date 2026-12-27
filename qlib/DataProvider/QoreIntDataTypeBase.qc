@@ -116,7 +116,7 @@ public class QoreIntDataTypeBase inherits QoreDataType {
         if (soft_type) {
             return self;
         }
-        return new QoreIntDataTypeBase(base_type_hash{NT_NOTHING} ? SoftIntOrNothingType : SoftIntType,
+        return new QoreIntDataTypeBase(or_nothing_type ? SoftIntOrNothingType : SoftIntType,
             getOptions()).copyWithConstraints(constraints);
     }
 }

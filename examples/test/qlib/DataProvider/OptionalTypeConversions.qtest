@@ -1,0 +1,137 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The soft type of a type that accepts no value accepts no value as well, however the type was made optional
+# (qore#10331).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires reflection
+%requires DataProvider
+%requires Mapper
+
+%exec-class OptionalTypeConversionsTest
+
+
+class OptionalTypeConversionsTest inherits QUnit::Test {
+    private {
+        #! A value that each type accepts and the value that its soft type makes of the text
+        hash<string, hash<auto>> types = {
+            "string": {"make": AbstractDataProviderType sub () { return new QoreStringDataType(); },
+                "in": 1, "out": "1"},
+            "binary": {"make": AbstractDataProviderType sub () { return new QoreBinaryDataType(); },
+                "in": "a", "out": <61>},
+            "base64binary": {"make": AbstractDataProviderType sub () { return new QoreBase64BinaryDataType(); },
+                "in": "a", "out": <61>},
+            "hexbinary": {"make": AbstractDataProviderType sub () { return new QoreHexBinaryDataType(); },
+                "in": "a", "out": <61>},
+            "date": {"make": AbstractDataProviderType sub () { return new QoreDateDataType(); },
+                "in": "2026-01-02", "out": 2026-01-02},
+            "int": {"make": AbstractDataProviderType sub () { return new QoreIntDataType(); },
+                "in": "1", "out": 1},
+            "float": {"make": AbstractDataProviderType sub () { return new QoreFloatDataType(); },
+                "in": "1.5", "out": 1.5},
+            "number": {"make": AbstractDataProviderType sub () { return new QoreNumberDataType(); },
+                "in": "1.5", "out": 1.5n},
+            "bool": {"make": AbstractDataProviderType sub () { return new QoreBoolDataType(); },
+                "in": "1", "out": True},
+            "byte": {"make": AbstractDataProviderType sub () { return new QoreSignedByteDataType(); },
+                "in": "1", "out": 1},
+            "ubyte": {"make": AbstractDataProviderType sub () { return new QoreUnsignedByteDataType(); },
+                "in": "1", "out": 1},
+        };
+    }
+
+    constructor() : Test("OptionalTypeConversionsTest", "1.0") {
+        addTestCase("the soft type of an optional type", \softTest());
+        addTestCase("the soft type of a mandatory type", \mandatoryTest());
+        addTestCase("the soft type of a record with optional fields", \recordTest());
+        addTestCase("an optional output field of a mapper", \mapperTest());
+        set_return_value(main());
+    }
+
+    softTest() {
+        foreach hash<auto> i in (types.pairIterator()) {
+            AbstractDataProviderType soft = cast<AbstractDataProviderType>(i.value.make()).getOrNothingType()
+                .getSoftType();
+            assertTrue(soft.isOrNothingType(), i.key);
+            assertEq(NOTHING, soft.acceptsValue(NOTHING), i.key);
+            assertEq(i.value.out, soft.acceptsValue(i.value."in"), i.key);
+            # the order of the two conversions is irrelevant
+            AbstractDataProviderType other = cast<AbstractDataProviderType>(i.value.make()).getSoftType()
+                .getOrNothingType();
+            assertTrue(other.isOrNothingType(), i.key);
+            assertEq(NOTHING, other.acceptsValue(NOTHING), i.key);
+            assertEq(i.value.out, other.acceptsValue(i.value."in"), i.key);
+        }
+    }
+
+    mandatoryTest() {
+        foreach hash<auto> i in (types.pairIterator()) {
+            AbstractDataProviderType t = cast<AbstractDataProviderType>(i.value.make());
+            foreach AbstractDataProviderType soft in ((t.getSoftType(),
+                t.getOrNothingType().getMandatoryType().getSoftType())) {
+                assertFalse(soft.isOrNothingType(), i.key);
+                assertThrows("TYPE-VALUE-ERROR", sub () { soft.acceptsValue(NOTHING); }, NOTHING, i.key);
+                assertEq(i.value.out, soft.acceptsValue(i.value."in"), i.key);
+            }
+        }
+    }
+
+    recordTest() {
+        HashDataType r("Rec");
+        r.addField(new QoreDataField("id", "id", new QoreIntDataType()));
+        foreach hash<auto> i in (types.pairIterator()) {
+            r.addField(new QoreDataField(i.key, i.key,
+                cast<AbstractDataProviderType>(i.value.make()).getOrNothingType()));
+        }
+        AbstractDataProviderType soft = r.getSoftType();
+        assertEq({"id": 1}, soft.acceptsValue({"id": "1"}));
+        assertThrows("MISSING-VALUE-ERROR", sub () { soft.acceptsValue({"string": "x"}); });
+        foreach hash<auto> i in (types.pairIterator()) {
+            assertFalse(soft.getFields(){i.key}.isMandatory(), i.key);
+        }
+        assertTrue(soft.getFields().id.isMandatory());
+    }
+
+    mapperTest() {
+        OptionalFieldProvider output();
+        code map_with = auto sub (*hash<auto> note) {
+            Mapper m({"id": "id", "note": {"name": "note"} + note}, {"output_provider": output});
+            return m.mapData({"id": 1});
+        };
+        assertEq(1, map_with().id);
+        assertEq(1, map_with({"mand": False}).id);
+        assertThrows("MAP-ERROR", "mandatory flag: False", sub () { map_with({"mand": True}); });
+    }
+}
+
+class OptionalFieldProvider inherits AbstractDataProvider {
+    string getName() {
+        return "optional-field";
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "OptionalFieldProvider",
+            "supports_create": True,
+            "has_record": True,
+        };
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> search_options) {
+        return {
+            "id": new QoreDataField("id", "id", new QoreIntDataType()),
+            "note": new QoreDataField("note", "note", (new QoreStringDataType()).getOrNothingType()),
+        };
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> create_options) {
+        return rec;
+    }
+}

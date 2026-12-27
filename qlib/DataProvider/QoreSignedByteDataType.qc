@@ -50,7 +50,9 @@ public class QoreSignedByteDataType inherits QoreIntDataTypeBase {
         @return a "soft" type equivalent to the current type, with the same validation constraints
     */
     AbstractDataProviderType getSoftType() {
-        return new QoreSoftSignedByteDataType().copyWithConstraints(constraints);
+        return (or_nothing_type
+            ? new QoreSoftSignedByteOrNothingDataType()
+            : new QoreSoftSignedByteDataType()).copyWithConstraints(constraints);
     }
 }
 }
