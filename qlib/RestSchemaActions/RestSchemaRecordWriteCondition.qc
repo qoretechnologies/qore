@@ -335,7 +335,7 @@ class RestSchemaRecordWriteCondition {
     }
 
     # returns True for the code of a sandbox or security policy denial
-    private:internal static bool isDenial(auto err) {
+    static bool isDenial(auto err) {
         return err.typeCode() == NT_STRING
             && (DpqlSandboxDenialErrorCodes{err} || err =~ /-(ACCESS|REGISTRATION)-DENIED$/ || err =~ /-SANDBOX-ERROR$/)
             ? True

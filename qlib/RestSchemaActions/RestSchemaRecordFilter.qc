@@ -111,7 +111,8 @@ public hashdecl RestSchemaRecordFilterSplit {
 
     Before anything is written, each record that was found is compared once more with the whole condition, also with the
     part that the API evaluated, by the rules in @ref DataProvider::DataProviderCondition "DataProviderCondition".
-    Nothing is changed if one of the records or a value of the condition cannot be compared.
+    Nothing is changed if one of the records or a value of the condition cannot be compared.  If a request fails later,
+    while the records are being changed, there is no rollback; see @ref restschematable_write.
     - A record without a value in a field does not fit a comparison of the field with a value, except \c != with a
       value.  It also fits the negation of a comparison with \c not, except the negation of \c in.  On which side of
       the comparison the field is makes no difference

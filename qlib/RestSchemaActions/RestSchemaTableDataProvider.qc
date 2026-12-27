@@ -82,6 +82,12 @@ public namespace RestSchemaActions {
     If the record is read before such a direct write, it must have the identity that was asked for, or nothing is
     written; see @ref restschemaactions_records_identity.
 
+    The requests are sent one after the other, and the first error ends the operation.  <b>There is no rollback</b>: the
+    records changed before it stay changed.  If more than one request was to be sent, the description of the error says
+    which one failed and how many records were confirmed as changed before it; whether the failed request had an effect
+    is not known.  A sandbox or security policy denial is raised unchanged, so it does not say how many records were
+    changed before it.
+
     An update or delete changes every record that matches: the \c limit and \c offset options are for searches only,
     and a write that has one of them is refused; use \c max_records to refuse a write to too many records.
 */
@@ -786,13 +792,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
         checkMutationOptions("an update", search_options);
         list<hash<auto>> ids = getTargetIds(where_cond, search_options, "update");
-        int rv = 0;
-        foreach hash<auto> id in (ids) {
-            if (updateOne(id, set, search_options)) {
-                ++rv;
-            }
-        }
-        return rv;
+        return updateTargets(ids, set, search_options);
     }
 
     #! Updates the one record matching the search criteria
@@ -806,7 +806,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         if (!ids) {
             return False;
         }
-        return updateOne(ids[0], set, search_options);
+        return updateTargets(ids, set, search_options) == 1;
     }
 
     #! Deletes the records matching the search criteria and returns how many were deleted
@@ -817,18 +817,41 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         }
         checkMutationOptions("a delete", search_options);
         list<hash<auto>> ids = getTargetIds(where_cond, search_options, "delete");
-        int rv = 0;
+        list<hash<auto>> requests = ();
         foreach hash<auto> id in (ids) {
-            # a predicate naming an identity is written straight through without reading first, so a
-            # record that is not there is discovered here; it matched nothing and is not counted
+            hash<auto> request = getScope(search_options, "delete", table.delete_action)
+                + getActionId(table.delete_action, id);
+            push requests, request;
+        }
+        return sendWrites(table.delete_action, requests, "deleted");
+    }
+
+    #! Sends the requests of an update or a delete one after the other, and returns how many records were changed
+    /** The first error ends the operation.  With more than one request, the description of the error also says how far
+        the operation came; the code and the argument are not changed, and neither is a sandbox or security policy
+        denial
+
+        @param action the update or delete action
+        @param requests the options for each request
+        @param done what is done to a record, for the error message
+    */
+    private:internal int sendWrites(string action, list<hash<auto>> requests, string done) {
+        int rv = 0;
+        foreach hash<auto> request in (requests) {
+            # a predicate naming an identity is written straight through without reading first, so a record
+            # that is not there is discovered here; it matched nothing and is not counted
             try {
-                getLister(table.delete_action).doRequest(getScope(search_options, "delete", table.delete_action)
-                    + getActionId(table.delete_action, id));
+                getLister(action).doRequest(request);
             } catch (hash<ExceptionInfo> ex) {
                 if (get_exception_arg_hash(ex.arg).status_code == 404) {
                     continue;
                 }
-                rethrow;
+                if (requests.size() == 1 || RestSchemaRecordWriteCondition::isDenial(ex.err)) {
+                    rethrow;
+                }
+                rethrow ex.err, sprintf("%s (request %d of %d failed; confirmed before it: %d %s %s; it is not known "
+                    "if the failed request had an effect, and nothing is rolled back)", ex.desc, $# + 1,
+                    requests.size(), rv, rv == 1 ? "record" : "records", done), ex.arg;
             }
             ++rv;
         }
@@ -931,36 +954,35 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             : NOTHING;
     }
 
-    #! Updates one record by its identity
-    /** @param id the options addressing the record
+    #! Updates records by their identities and returns how many were updated
+    /** @param ids the options addressing each record
         @param set the values to change
         @param search_options the search options, which carry the collection's scope
     */
-    private bool updateOne(hash<auto> id, hash<auto> set, *hash<auto> search_options) {
+    private:internal int updateTargets(list<hash<auto>> ids, hash<auto> set, *hash<auto> search_options) {
+        if (!ids) {
+            return 0;
+        }
         if (!table.update_action.val()) {
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y cannot update records; the application "
                 "exports no update action for it", table.name);
         }
-        # a predicate naming an identity is written straight through without reading first, so a record
-        # that is not there is discovered here; it matched nothing, and saying so is the honest answer
-        try {
+        # all of them are made before the first one is sent, so that an error in making them changes nothing
+        list<hash<auto>> requests = ();
+        foreach hash<auto> id in (ids) {
+            *hash<auto> request;
             if (getWriteListOption(table.update_action).val()) {
                 # a service whose writes take a list of whole documents identifies the one being changed
                 # inside the document, not beside it: there is no path variable to put it in, and the write
                 # is the same operation as a create with the identity present
-                getLister(table.update_action).doRequest(getScope(search_options, "update", table.update_action)
-                    + getWriteBody(table.update_action, set + {table.id_field: id.firstValue()}));
+                request = getWriteBody(table.update_action, set + {table.id_field: id.firstValue()});
             } else {
-                getLister(table.update_action).doRequest(getScope(search_options, "update", table.update_action)
-                    + getWriteBody(table.update_action, set) + getActionId(table.update_action, id));
+                request = getWriteBody(table.update_action, set) + getActionId(table.update_action, id);
             }
-        } catch (hash<ExceptionInfo> ex) {
-            if (get_exception_arg_hash(ex.arg).status_code == 404) {
-                return False;
-            }
-            rethrow;
+            request = getScope(search_options, "update", table.update_action) + request;
+            push requests, request;
         }
-        return True;
+        return sendWrites(table.update_action, requests, "updated");
     }
 
     #! Reads one record by its identity

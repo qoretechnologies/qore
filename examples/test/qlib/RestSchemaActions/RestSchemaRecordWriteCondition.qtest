@@ -54,6 +54,30 @@ class StoreClient inherits RestClientIo::RestClientIo {
     }
 }
 
+#! A service that fails for some of the records
+class FailingClient inherits StoreClient {
+    public {
+        #! the status codes of the writes that fail, or the code of an error, by the ID of the record
+        hash<auto> failures;
+    }
+
+    constructor(list<hash<auto>> records, hash<auto> failures) : StoreClient(records) {
+        self.failures = failures;
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        hash<RestClient::RestResponseInfo> rv = StoreClient::restDoRawRequest(method, path, body, hdr);
+        auto failure = method == "GET" ? NOTHING : failures{path.substr(-1)};
+        if (failure.typeCode() == NT_STRING) {
+            throw failure, "refused", {"host": "record.example.com"};
+        }
+        if (failure) {
+            throw "REST-RESPONSE-ERROR", sprintf("HTTP %d response received", failure), {"status_code": failure};
+        }
+        return rv;
+    }
+}
+
 public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
     private {
         const Manifest = (
@@ -136,6 +160,7 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         addTestCase("one record by its identity", \identityTest());
         addTestCase("values in another form", \comparisonTest());
         addTestCase("text operators", \textTest());
+        addTestCase("requests that fail", \failingTest());
         set_return_value(main());
     }
 
@@ -600,5 +625,73 @@ public class RestSchemaRecordWriteConditionTest inherits QUnit::Test {
         check("d", parse('!(@name =~ /^abc$/) && @name =~ /abc/'), "regular expressions", NOTHING, NOTHING, records);
         # record tables do not offer "like"
         checkRefused("There is no operation \"like\"", parse('@name like "abc"'), "like", 0, NOTHING, NOTHING, records);
+    }
+
+    failingTest() {
+        # each condition finds the records "a", "b" and "c", or one of them
+        hash<DataProviderExpression> all = parse('@count > 0');
+        foreach list<auto> row in ((
+            ("the second", all, {"b": 500}, "ab", 500, " (request 2 of 3 failed; confirmed before it: 1 record %s; it "
+                "is not known if the failed request had an effect, and nothing is rolled back)"),
+            ("the third", all, {"c": 503}, "abc", 503, " (request 3 of 3 failed; confirmed before it: 2 records %s; it "
+                "is not known if the failed request had an effect, and nothing is rolled back)"),
+            ("the first", all, {"a": 500}, "a", 500, " (request 1 of 3 failed; confirmed before it: 0 records %s; it "
+                "is not known if the failed request had an effect, and nothing is rolled back)"),
+            # a record that is gone is a request, but not a record that was changed
+            ("the first is gone", all, {"a": 404, "b": 500}, "ab", 500, " (request 2 of 3 failed; confirmed before it: "
+                "0 records %s; it is not known if the failed request had an effect, and nothing is rolled back)"),
+            # one request: the error says it all
+            ("one record", parse('@count == 20'), {"b": 500}, "b", 500, ""),
+            ("one record by its identity", parse('@id == "b"'), {"b": 500}, "b", 500, ""),
+        )) {
+            foreach bool update in (True, False) {
+                string label = row[0] + (update ? ": update" : ": delete");
+                FailingClient client(Records, row[2]);
+                *hash<ExceptionInfo> error = getError(client, row[1], update);
+                assertEq(update ? "UPDATE-RECORDS-ERROR" : "DELETE-RECORDS-ERROR", error.err, label);
+                string end = row[5] ? sprintf(row[5], update ? "updated" : "deleted") : "";
+                assertEq(sprintf("REST-RESPONSE-ERROR: HTTP %d response received%s", row[4], end), error.desc, label);
+                assertEq(row[4], error.arg.status_code, label);
+                assertEq("REST-RESPONSE-ERROR", error.arg.ex.err, label);
+                assertEq(row[3], (map $1.substr(-1), client.get(update ? "PATCH" : "DELETE")).join(""),
+                    label + ": no request after the one that failed");
+            }
+        }
+        foreach bool update in (True, False) {
+            string label = update ? "update" : "delete";
+            # a denial is not changed
+            FailingClient client(Records, {"b": "NETWORK-ACCESS-DENIED"});
+            *hash<ExceptionInfo> error = getError(client, all, update);
+            assertEq("NETWORK-ACCESS-DENIED", error.err, label);
+            assertEq("refused", error.desc, label);
+            assertEq({"host": "record.example.com"}, error.arg, label);
+            assertEq(2, client.get(update ? "PATCH" : "DELETE").size(), label);
+            # records that are gone are not counted
+            client = new FailingClient(Records, {"a": 404, "c": 404});
+            assertNothing(getError(client, all, update, 1), label);
+            assertEq(3, client.get(update ? "PATCH" : "DELETE").size(), label);
+        }
+
+        # errors that are raised before the first request
+        FailingClient client(Records, {});
+        assertThrows("INVALID-OPERATION", "does not support record updating$", sub () {
+            table(client, {"update_action": NOTHING}).updateRecords({"name": "new"}, all);
+        });
+        assertThrows("UPDATE-RECORDS-ERROR", "are spelled differently from them$", sub () {
+            table(client).updateRecords({"ready": True}, all);
+        });
+        assertEq((), client.get("PATCH"));
+    }
+
+    #! returns the error of an update or a delete, or checks the number of records if there is none
+    private *hash<ExceptionInfo> getError(FailingClient client, hash<DataProviderExpression> cond, bool update,
+            *int count) {
+        RestSchemaTableDataProvider t = table(client);
+        try {
+            assertEq(count, update ? t.updateRecords({"name": "new"}, cond) : t.deleteRecords(cond));
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        return;
     }
 }
