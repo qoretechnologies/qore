@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.54";
+    version = "3.58";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2407,6 +2407,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_58 DataProvider v3.58
+    - sandboxed code sets the debug collector
+      (@ref DataProvider::AbstractDataProvider::setDebugCollector() "AbstractDataProvider::setDebugCollector()") and the
+      checkpoint persistence
+      (@ref DataProvider::AbstractWatchDataProviderBase::setCheckpointPersistence()
+      "AbstractWatchDataProviderBase::setCheckpointPersistence()") only of a provider that its sandbox created, as they
+      run for every user of the provider
 
     @section dataprovider_v3_54 DataProvider v3.54
     - the check of a value against a string type takes fewer steps when the value is a string

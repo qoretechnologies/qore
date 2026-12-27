@@ -687,6 +687,14 @@ class Catalog {
     @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()" of a provider that its sandbox does not own only
     the fields that the class names as harmless, so a field that is added later stays hidden until it is named.
 
+    Nor may a borrower choose the code that a lent object runs for all of its users, such as a callback, a log code or
+    a token counter. A method that sets such code calls
+    @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller(self, ...)", as
+    @ref DataProvider::AbstractDataProvider::setDebugCollector() "AbstractDataProvider::setDebugCollector()" does, and
+    library code that would set it only as a side effect leaves an object alone for which
+    @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()" returns
+    @ref False. A method that sets plain data needs no such check.
+
     A trusted build is for objects, not for threads that serve others later: a thread that it starts has no
     restrictions of the caller, but belongs to the caller's isolation domain for as long as it runs, so code of
     another domain cannot run in it (\c SANDBOX-ISOLATION-ERROR; see @ref sandbox_isolation_domains). This includes

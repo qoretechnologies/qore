@@ -10818,9 +10818,16 @@ auto response = provider.doRequest(request);
 list<hash<DataProviderDebugInfo>> info = collector.getAll();
         @endcode
 
+        The collector gets the information about the operations of every user of the provider, so code that is
+        sandboxed, or that acts for sandboxed code, sets it only for a provider that its sandbox created.
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the provider; a
+        provider that a factory makes for sandboxed code is created by library code
+
         @since DataProvider 3.3
     */
     setDebugCollector(*AbstractDebugInfoCollector collector) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the debug collector of");
         debug_collector = collector;
     }
 

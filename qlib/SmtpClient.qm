@@ -44,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.8";
+    version = "2.9";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -186,6 +186,10 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_9 SmtpClient 2.9
+    - sandboxed code sets the log code of a client only if its sandbox created the client; the SMTP data provider leaves
+      the log code of a client that was lent to sandboxed code as it is
 
     @subsection smtpclient_v2_8 SmtpClient 2.8
     - the SMTP data provider takes the TLS options \c ssl_verify_cert, \c ssl_ca_file and \c ssl_ca_cert_data
@@ -911,13 +915,29 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         }
     }
 
-    #! Set info log closure
+    #! Sets the code that gets the client's log messages
+    /** The code gets the messages of every user of the client, so code that is sandboxed, or that acts for sandboxed
+        code, sets it only for a client that its sandbox created.
+
+        @param log the code to call with each message, or @ref nothing to remove it
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+    */
     setInfoLogClosure(*code log) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the log code of");
         self.log_info = log;
     }
 
-    #! Set debug  log closure
+    #! Sets the code that gets the client's debugging messages
+    /** The code gets the messages of every user of the client, so code that is sandboxed, or that acts for sandboxed
+        code, sets it only for a client that its sandbox created.
+
+        @param log the code to call with each message, or @ref nothing to remove it
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the caller is sandboxed and its sandbox did not create the client
+    */
     setDebugLogClosure(*code log) {
+        SandboxManager::checkObjectOwnedByCaller(self, "change the debug log code of");
         self.log_debug = log;
     }
 
@@ -1304,6 +1324,9 @@ smtp.clearStats();
         @code{.py}
 smtp.setEventQueue(queue);
         @endcode
+
+        @note the queue receives the data that the client sends and receives, logins included: lend the client only to
+        code that may see them
 
         @param queue the @ref Qore::Thread::Queue "Queue" object to receive @ref socket_events "socket events"; note that
         the Queue passed cannot have any maximum size set or a QUEUE-ERROR will be thrown
@@ -2759,7 +2782,8 @@ public class SmtpClientDataProvider inherits DataProvider::AbstractDataProvider 
         if (!cls) {
             return;
         }
-        return cls.newObject(smtp);
+        # the log code of a client that this object made is this object's
+        return cls.newObject(smtp, self);
     }
 
     #! Returns data provider static info
@@ -2795,6 +2819,11 @@ public class SmtpClientSendEmailDataProvider inherits AbstractDataProvider {
         const ResponseType = SmtpSendEmailResponseDataType;
     }
 
+    private:internal {
+        #! the parent provider, whose log code the client can have
+        *SmtpClientDataProvider parent;
+    }
+
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
         hash<auto> copts = checkOptions("CONSTRUCTOR-ERROR", SmtpClientDataProvider::ConstructorOptions, options);
@@ -2813,8 +2842,20 @@ public class SmtpClientSendEmailDataProvider inherits AbstractDataProvider {
     }
 
     #! Creates the object from an SMTP connection
-    constructor(SmtpClient smtp) {
+    /** The client's log messages then go to the logger of this object, except if the calling code is sandboxed, or
+        acts for sandboxed code, and its sandbox did not create the client: a client that was lent keeps its log code
+
+        @param smtp the client to send messages with
+        @param parent the provider that this object is a child of, if any; it exists as long as this object, as the
+        client can have its log code (since %SmtpClient 2.9)
+    */
+    constructor(SmtpClient smtp, *SmtpClientDataProvider parent) {
         self.smtp = smtp;
+        self.parent = parent;
+        # the log code runs for every user of the client
+        if (!SandboxManager::isObjectOwnedByCaller(smtp)) {
+            return;
+        }
         smtp.setInfoLogClosure(sub (string msg) {
             if (logger) {
                 logger.info("%s", msg);

@@ -1,0 +1,383 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires QoreRagTypes
+%requires QoreRagUtils
+
+%exec-class LentObjectCodeSettersTest
+
+# the host and the borrowers parse the same code
+const CommonCode = '
+%modern
+%requires DataProvider
+%requires QoreRagTypes
+%requires QoreRagUtils
+
+our list<string> calls;
+
+class RecordingCollector inherits DataProvider::AbstractDebugInfoCollector {
+    collect(hash<DataProvider::DataProviderDebugInfo> info) {
+        push calls, "collector";
+    }
+}
+
+class RecordingCounter {
+    int countTokens(string text) {
+        push calls, "counter";
+        return 7;
+    }
+}
+
+class TestProvider inherits DataProvider::AbstractDataProvider {
+    use() {
+        collectDebugInfo(<DataProvider::DataProviderDebugInfo>{});
+    }
+
+    string getName() {
+        return "test";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "test", "type": "TestProvider"};
+    }
+}
+
+# a watch provider that is not started
+class TestWatch inherits DataProvider::AbstractWatchDataProviderBase {
+    constructor() : AbstractWatchDataProviderBase(60) {
+    }
+
+    use() {
+        persistCheckpoint({"version": 1});
+    }
+
+    private pollOnce() {
+    }
+
+    string getName() {
+        return "watch";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "watch", "type": "TestWatch"};
+    }
+}
+
+class TestEmbedder inherits QoreRagUtils::AbstractEmbedder {
+    use() {
+        if (*object tc = getTokenCounter()) {
+            tc.countTokens("text");
+        }
+    }
+
+    list<float> encode(string text, *hash<auto> opts) {
+        return (1.0, 2.0, 3.0);
+    }
+
+    list<list<float>> encodeBatch(list<string> texts, *hash<auto> opts) {
+        return map encode($1, opts), texts;
+    }
+
+    int getDimension() {
+        return 3;
+    }
+}
+
+class TestChunker inherits QoreRagUtils::AbstractChunker {
+    use() {
+        approximateTokens("text");
+    }
+
+    list<hash<QoreRagUtils::ChunkInfo>> chunk(string content, *hash<auto> metadata) {
+        return (<QoreRagUtils::ChunkInfo>{"index": 0, "content": content,
+            "token_count": approximateTokens(content), "metadata": metadata},);
+    }
+
+    string getStrategy() {
+        return "test";
+    }
+}
+
+class TestStore inherits QoreRagUtils::AbstractVectorStore {
+    upsert(list<hash<QoreRagUtils::VectorRecord>> records) {
+    }
+
+    deleteByIds(list<string> ids) {
+    }
+
+    int countByFilter(*hash<auto> filter) {
+        return 0;
+    }
+
+    int deleteByFilter(hash<auto> filter) {
+        return 0;
+    }
+
+    list<hash<QoreRagUtils::VectorFieldSummary>> summarizeBy(string field, *hash<auto> filter,
+            *string timestamp_field) {
+        return ();
+    }
+
+    list<hash<QoreRagUtils::VectorSearchResult>> search(list<float> query_vector, int k, *hash<auto> filter) {
+        return ();
+    }
+
+    string getCollection() {
+        return "test";
+    }
+
+    int getDimension() {
+        return 3;
+    }
+}
+
+object sub make(string kind) {
+    switch (kind) {
+        case "provider": return new TestProvider();
+        case "watch": return new TestWatch();
+        case "embedder": return new TestEmbedder();
+    }
+    return new TestChunker();
+}
+
+string sub set_code(object o, string kind) {
+    try {
+        switch (kind) {
+            case "provider": o.setDebugCollector(new RecordingCollector()); break;
+            case "watch": o.setCheckpointPersistence(NOTHING, sub (hash<auto> cp) { push calls, "saver"; }); break;
+            default: o.setTokenCounter(new RecordingCounter()); break;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "set";
+}
+
+string sub clear_code(object o, string kind) {
+    try {
+        call_object_method(o, kind == "provider" ? "setDebugCollector" : "setTokenCounter", NOTHING);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "set";
+}
+
+list<auto> sub take_calls() {
+    list<auto> rv = calls ?? ();
+    remove calls;
+    return rv;
+}
+
+# the factory of the module creates the embedder, so no sandbox owns it
+object sub make_local(hash<auto> tokenizer) {
+    return QoreRagUtils::RagProviderRegistry::createEmbedder(<QoreRagUtils::EmbedderConfig>{
+        "backend": "local-onnx",
+        "model_path": "/none/model.onnx",
+        "options": {"tokenizer_config": tokenizer},
+    });
+}
+
+object sub make_builtin_chunker(string strategy) {
+    return QoreRagUtils::RagProviderRegistry::createChunker(<QoreRagUtils::ChunkerConfig>{"strategy": strategy});
+}
+
+# the code of the host that makes a chunker for all of its users when the first one asks for it
+object sub get_shared_chunker(string strategy) {
+    our hash<auto> shared;
+    return shared{strategy} ?? (shared{strategy} = make_builtin_chunker(strategy));
+}
+
+object sub call_host(code get, string strategy) {
+    return get(strategy);
+}
+
+code sub get_shared_getter() {
+    return \get_shared_chunker();
+}
+
+# makes a pipeline with an embedder of the calling code that has a token counter
+object sub make_pipeline(object chunker) {
+    TestEmbedder embedder();
+    embedder.setTokenCounter(new RecordingCounter());
+    return new QoreRagUtils::RagPipeline(embedder, new TestStore(), NOTHING,
+        cast<QoreRagUtils::AbstractChunker>(chunker));
+}
+';
+
+#! Only the owner of an object sets the code that the object runs for all of its users
+class LentObjectCodeSettersTest inherits QUnit::Test {
+    public {
+        #! What each object calls
+        const Kinds = {
+            "provider": "collector",
+            "watch": "saver",
+            "embedder": "counter",
+            "chunker": "counter",
+        };
+
+        #! A minimal tokenizer
+        const TokenizerConfig = {
+            "pre_tokenizer": {"type": "Whitespace"},
+            "model": {
+                "type": "WordPiece",
+                "vocab": {"[UNK]": 0, "hello": 1, "world": 2},
+                "unk_token": "[UNK]",
+                "continuing_subword_prefix": "##",
+            },
+        };
+    }
+
+    constructor() : QUnit::Test("LentObjectCodeSetters", "1.0", \ARGV) {
+        addTestCase("borrowers", \borrowerTest());
+        addTestCase("owners", \ownerTest());
+        addTestCase("pipeline with a chunker that was lent", \lentChunkerTest());
+        addTestCase("pipeline with an own chunker", \ownChunkerTest());
+        addTestCase("a chunker that a factory makes", \factoryChunkerTest());
+        addTestCase("a chunker that the host makes for its first user", \sharedChunkerTest());
+        addTestCase("a local embedder of sandboxed code", \localEmbedderTest());
+        set_return_value(main());
+    }
+
+    private Program program(*bool uncontrolled, string domain = "tenant-a") {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(CommonCode, "code");
+        if (exists uncontrolled) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(uncontrolled);
+            sm.setIsolationDomain(domain);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! Sandboxed code neither sets nor removes the code of an object that it was lent
+    borrowerTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            foreach hash<auto> i in (Kinds.pairIterator()) {
+                string label = sprintf("%s uncontrolled: %y", i.key, uncontrolled);
+                # without code of the owner
+                object o = host.callFunction("make", i.key);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_code", o, i.key), label);
+                o.use();
+                assertEq((), tenant.callFunction("take_calls"), label);
+                # with code of the owner
+                assertEq("set", host.callFunction("set_code", o, i.key), label);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_code", o, i.key), label);
+                if (i.key != "watch") {
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("clear_code", o, i.key), label);
+                }
+                o.use();
+                assertEq((i.value,), host.callFunction("take_calls"), label);
+                assertEq((), tenant.callFunction("take_calls"), label);
+            }
+        }
+    }
+
+    #! The host, and sandboxed code for an object of its own, set the code
+    ownerTest() {
+        hash<string, Program> pgms = {
+            "host": program(),
+            "tenant": program(True),
+        };
+        foreach hash<auto> p in (pgms.pairIterator()) {
+            foreach hash<auto> i in (Kinds.pairIterator()) {
+                string label = p.key + " " + i.key;
+                object o = p.value.callFunction("make", i.key);
+                assertEq("set", p.value.callFunction("set_code", o, i.key), label);
+                o.use();
+                assertEq((i.value,), p.value.callFunction("take_calls"), label);
+                if (i.key != "watch") {
+                    assertEq("set", p.value.callFunction("clear_code", o, i.key), label);
+                    o.use();
+                    assertEq((), p.value.callFunction("take_calls"), label);
+                }
+            }
+        }
+    }
+
+    #! Sandboxed code makes a pipeline with a chunker that it was lent; the chunker does not get its token counter
+    lentChunkerTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            string label = sprintf("uncontrolled: %y", uncontrolled);
+            Program tenant = program(uncontrolled);
+            object chunker = host.callFunction("make", "chunker");
+            object pipeline = tenant.callFunction("make_pipeline", chunker);
+            assertEq("RagPipeline", pipeline.className(), label);
+            assertNothing(chunker.getTokenCounter(), label);
+            chunker.use();
+            assertEq((), tenant.callFunction("take_calls"), label);
+        }
+    }
+
+    #! A pipeline gives the token counter of its embedder to a chunker of its creator
+    ownChunkerTest() {
+        foreach Program p in ((program(), program(True))) {
+            object chunker = p.callFunction("make", "chunker");
+            object pipeline = p.callFunction("make_pipeline", chunker);
+            assertEq("RagPipeline", pipeline.className());
+            chunker.use();
+            assertEq(("counter",), p.callFunction("take_calls"));
+        }
+    }
+
+    #! A chunker that the registry makes belongs to the sandboxed code that asked for it
+    factoryChunkerTest() {
+        foreach hash<auto> i in ({
+            "host": program(),
+            "tenant": program(False),
+            "tenant with uncontrolled APIs": program(True),
+        }.pairIterator()) {
+            foreach string strategy in (("fixed", "structured")) {
+                string label = i.key + " " + strategy;
+                object chunker = i.value.callFunction("make_builtin_chunker", strategy);
+                i.value.callFunction("make_pipeline", chunker);
+                assertEq("RecordingCounter", chunker.getTokenCounter().className(), label);
+            }
+        }
+    }
+
+    #! A chunker that the code of the host makes in the call of sandboxed code, and keeps for others, is not that code's
+    sharedChunkerTest() {
+        foreach bool uncontrolled in ((False, True)) {
+            # the host's own code can be sandboxed, too
+            foreach *string domain in ((NOTHING, "host")) {
+                string label = sprintf("uncontrolled: %y host: %y", uncontrolled, domain);
+                Program host = domain ? program(True, domain) : program();
+                Program tenant = program(uncontrolled);
+                object chunker = tenant.callFunction("call_host", host.callFunction("get_shared_getter"), "fixed");
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_code", chunker, "chunker"), label);
+                tenant.callFunction("make_pipeline", chunker);
+                assertNothing(chunker.getTokenCounter(), label);
+            }
+        }
+    }
+
+    #! The embedder of a local model has the counter of its tokenizer, also if the factory creates it for sandboxed code
+    localEmbedderTest() {
+        if (!exists getTokenCounter(program())) {
+            testSkip("the tokenizer module is not available");
+        }
+        foreach hash<auto> i in ({
+            "host": program(),
+            "tenant": program(False),
+            "tenant with uncontrolled APIs": program(True),
+        }.pairIterator()) {
+            assertEq(2, getTokenCounter(i.value).countTokens("hello world"), i.key);
+        }
+    }
+
+    private *object getTokenCounter(Program p) {
+        return p.callFunction("make_local", TokenizerConfig).getTokenCounter();
+    }
+}
