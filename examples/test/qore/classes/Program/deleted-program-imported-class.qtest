@@ -1,0 +1,151 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DeletedProgramImportedClassTest
+
+#! a class of this Program that other Programs import; each default value that runs sets the environment variable
+/** The methods return the name of the script of the Program that their default value and that their body run in
+*/
+public class ImportedClass {
+    string method(*string name = setenv("DELETED_PROGRAM_IMPORTED", "1") == 0
+            ? get_script_name() : "none") {
+        return sprintf("method %s %s", name, get_script_name());
+    }
+
+    static string staticMethod(*string name = setenv("DELETED_PROGRAM_IMPORTED", "1") == 0
+            ? get_script_name() : "none") {
+        return sprintf("static %s %s", name, get_script_name());
+    }
+}
+
+#! Calls of the methods of a class of this Program that a Program imported, after the importing Program is deleted
+/** The importing Program releases its copy of the class when it is deleted, while this Program, which compiled the
+    code of the class, exists.  A call of a reference that names the deleted Program is refused before a default value
+    is evaluated, and so is a call by name through an object whose own Program has been deleted.  A call whose method
+    is already chosen, or a call of a reference that names a Program that exists, runs.
+*/
+class DeletedProgramImportedClassTest inherits QUnit::Test {
+    private {
+        const Source = "
+%modern
+
+#! inherited by a class of another Program
+public class Base inherits ImportedClass {
+}
+
+#! returns the object with the references, as a method reference does not keep its object alive
+hash<auto> sub get_references() {
+    ImportedClass o();
+    return {
+        \"obj\": o,
+        \"method\": \\o.method(),
+        \"static\": \\ImportedClass::staticMethod(),
+    };
+}
+
+#! returns a Program that inherits the public class Base from this one
+Program sub get_derived_program(string source) {
+    Program p(PO_NEW_STYLE);
+    p.setScriptPath(\"/derived.q\");
+    p.parse(source, \"derived-program\");
+    return p;
+}
+";
+
+        const DerivedSource = "
+%modern
+
+class Derived inherits Base {
+}
+
+hash<auto> sub get_reference() {
+    Derived d();
+    return {
+        \"obj\": d,
+        \"method\": \\d.method(),
+    };
+}
+";
+    }
+
+    constructor() : QUnit::Test("DeletedProgramImportedClass", "1.0") {
+        addTestCase("the deleted Program is named", \deletedNamedTest());
+        addTestCase("a call by name through an object of the deleted Program", \byNameTest());
+        addTestCase("a call whose method is chosen when the code is parsed", \chosenMethodTest());
+        addTestCase("a Program that exists is named", \existingNamedTest());
+        set_return_value(main());
+    }
+
+    private Program getProgram() {
+        # without this Program's public classes, which it would inherit, so that the class is imported
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_INHERIT_USER_CLASSES);
+        p.setScriptPath("/importing.q");
+        p.importClass("ImportedClass");
+        p.parse(Source, "importing-program");
+        return p;
+    }
+
+    #! the call of the method \a name runs in this Program, which compiled the class, with its default value
+    private checkRuns(string name, code c, string label) {
+        assertEq(sprintf("%s %s %s", name, get_script_name(), get_script_name()), c(), label);
+        assertEq("1", getenv("DELETED_PROGRAM_IMPORTED"), label + ": the default value has run");
+        unsetenv("DELETED_PROGRAM_IMPORTED");
+    }
+
+    #! the call is refused before its default value is evaluated
+    private checkRefused(code c, string label) {
+        assertThrows("PROGRAM-ERROR", "already been deleted", auto sub () { return c(); }, NOTHING, label);
+        assertEq(NOTHING, getenv("DELETED_PROGRAM_IMPORTED"), label + ": no default value has run");
+        unsetenv("DELETED_PROGRAM_IMPORTED");
+    }
+
+    deletedNamedTest() {
+        Program p = getProgram();
+        hash<auto> h = p.callFunction("get_references");
+        code m = h.method;
+        code s = h.static;
+        checkRuns("method", m, "method: the Program exists");
+        checkRuns("static", s, "static method: the Program exists");
+        delete p;
+        checkRefused(m, "method: the Program has been deleted");
+        checkRefused(s, "static method: the Program has been deleted");
+    }
+
+    #! the class of the object is not known when the code is parsed: the call looks the method up by name
+    byNameTest() {
+        Program p = getProgram();
+        object o = p.callFunction("get_references").obj;
+        code c = string sub () { return o.method(); };
+        checkRuns("method", c, "the Program exists");
+        delete p;
+        checkRefused(c, "the Program of the object has been deleted");
+    }
+
+    #! the variable is declared with the class: the method is chosen when the code is parsed, not looked up by the call
+    chosenMethodTest() {
+        Program p = getProgram();
+        ImportedClass o = p.callFunction("get_references").obj;
+        code c = string sub () { return o.method(); };
+        checkRuns("method", c, "the Program exists");
+        delete p;
+        checkRuns("method", c, "the Program of the object has been deleted");
+    }
+
+    existingNamedTest() {
+        Program p = getProgram();
+        Program p2 = p.callFunction("get_derived_program", DerivedSource);
+        hash<auto> h = p2.callFunction("get_reference");
+        code c = h.method;
+        checkRuns("method", c, "both Programs exist");
+        delete p;
+        checkRuns("method", c, "the importing Program has been deleted");
+    }
+}
