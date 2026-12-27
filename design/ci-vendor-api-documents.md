@@ -78,6 +78,24 @@ test/docker_test/check-vendor-api-documents.py --only Paddle --owner "qore#10251
 An entry whose differences are no longer there is mentioned in the output and can be removed.  When the new document is
 imported into the module, its entries are removed in the same commit.
 
+A document can have several entries, one for each reason.  Each difference of an entry has been compared with the old and
+the new document, and the reason says why the module can stay as it is.  What the module sends and reads decides that, not
+the schema alone: an action passes a value on that its recorded document does not have, so a new value in an answer
+changes nothing for the caller, while an option that the module still sends and the vendor no longer has does.
+
+**A difference that needs a change of the module does not get an entry.**  It stays `breaking` until the module is
+changed.  These are open:
+
+| Document | Action | What the module sends |
+|---|---|---|
+| AssemblyAI `sync-api.yaml` | `transcribe-live-upload` | `config.language_code`; the vendor has only `config.language_codes` now |
+| Fireworks `gateway.openapi.yaml` | `create-dataset` | `dataset.transformed.filter`; the vendor removed it |
+| Fireworks `gateway.openapi.yaml` | `update-dataset` | `transformed.filter`; the vendor removed it |
+
+The entry of GitLab dates from the introduction of the check, and most breaking differences of its document have none, so
+the check reports them.  The document is imported again with part 4 of qore#10251.  That commit removes the entry, which
+no longer counts then, and adds entries for what is still different.
+
 An entry of a document that the importer refuses (`(import): ...`) hides whatever else changes in that document, so it is
 for a short time only: until the import spec is adapted.
 
