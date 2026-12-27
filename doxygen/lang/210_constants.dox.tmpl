@@ -76,13 +76,11 @@ const *string LABEL = NOTHING;
     While a parse is committed, the initializer of a constant runs in one thread: if another thread that was started by
     an initializer of the same parse reads the constant before its value is complete, the read raises
     \c CONSTANT-INITIALIZATION-IN-PROGRESS, and a read by the initializer itself raises
-    \c RECURSIVE-CONSTANT-REFERENCE. If an initializer itself commits other code in the same Program, the limit to one
-    thread does not hold for the rest of the outer commit: an initializer can run in more than one thread then, and all
-    of them get the value that is complete first. With @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE", the initializer
-    of a constant of a later parse can run more than once if several threads read the constant for the first time at
-    the same moment; all of them get the value that is complete first. If the thread that runs the initializer is
-    cancelled or interrupted, or reaches a limit of its stack or its sandbox, the next read runs the initializer again.
-    The same holds for any error of an initializer in which there was not enough stack left for a type.
+    \c RECURSIVE-CONSTANT-REFERENCE. With @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE", the initializer of a constant
+    of a later parse can run more than once if several threads read the constant for the first time at the same moment;
+    all of them get the value that is complete first. If the thread that runs the initializer is cancelled or
+    interrupted, or reaches a limit of its stack or its sandbox, the next read runs the initializer again. The same
+    holds for any error of an initializer in which there was not enough stack left for a type.
 
     @note The \c const keyword also declares @ref readonly_local_variables "read-only local variables" and @ref readonly_function_parameters "read-only function parameters" in statement and parameter contexts, and marks @ref const_methods "const methods" after a method parameter list. Read-only bindings are runtime local variables, not parse-time constants, and are not affected by @ref no-constant-defs "%no-constant-defs".
 

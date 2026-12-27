@@ -9,6 +9,46 @@
 
 %exec-class ReparseCommitEntryTest
 
+#! what the initializers of parseInCommit() work with
+class CommitEntryState {
+    public {
+        #! the Program whose commit runs them
+        static *Program target;
+        #! the code that commit_entry_parse() parses
+        static string source = "";
+        #! tells the other thread to try to enter the Program
+        static *Queue ready;
+        #! what the other thread got
+        static *Queue result;
+    }
+}
+
+#! parses code in the Program whose commit runs this initializer
+string sub commit_entry_parse() {
+    try {
+        CommitEntryState::target.parse(CommitEntryState::source, "inner");
+        return "parsed";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! lets the other thread try to enter the Program, and returns what it got
+auto sub commit_entry_wait() {
+    CommitEntryState::ready.push(True);
+    return CommitEntryState::result.get(60s);
+}
+
+#! returns the error of a call of a function in the Program, or "OK" if it ran
+string sub commit_entry_call() {
+    try {
+        CommitEntryState::target.callFunction("f");
+        return "OK";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 #! Entering a Program while a parse of it is committed (issue #6243)
 /** Only the committing thread, which runs the code of the commit, and the threads that such code starts can enter
     the Program until the commit has finished.  The commit is stopped where it has started with a gate of the debug
@@ -21,6 +61,8 @@ public class ReparseCommitEntryTest inherits QUnit::Test {
         addTestCase("first commit refuses entry", \firstCommitRefusesEntry());
         addTestCase("deferred closure initialization", \deferredClosureInit());
         addTestCase("fork() during a commit", \forkDuringCommit());
+        addTestCase("a parse in a commit leaves the entry refused", \parseInCommit(), "const X = 1;");
+        addTestCase("a failed parse in a commit leaves the entry refused", \parseInCommit(), "const X = ;");
         set_return_value(main());
     }
 
@@ -137,5 +179,57 @@ public class ReparseCommitEntryTest inherits QUnit::Test {
             assertEq("PROGRAM-ERROR", tryCall(p));
         });
         assertEq(2, p.callFunction("g"));
+    }
+
+    #! an initializer parses other code in the Program; no other thread can enter it while a later initializer runs
+    /** The later initializer waits until the other thread has tried to enter the Program.  A thread that an initializer
+        starts can enter it.
+    */
+    parseInCommit(string source) {
+        Program p(PO_ALLOW_REPARSE | PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        CommitEntryState::target = p;
+        CommitEntryState::source = source;
+        CommitEntryState::ready = new Queue();
+        CommitEntryState::result = new Queue();
+        on_exit {
+            remove CommitEntryState::target;
+            remove CommitEntryState::ready;
+            remove CommitEntryState::result;
+        }
+        p.importFunction("commit_entry_parse");
+        p.importFunction("commit_entry_wait");
+        p.importFunction("commit_entry_call");
+
+        Counter c(1);
+        background sub () {
+            on_exit c.dec();
+            try {
+                CommitEntryState::ready.get(60s);
+                CommitEntryState::result.push((tryCall(p), tryCall(p, "get_b")));
+            } catch (hash<ExceptionInfo> ex) {
+                CommitEntryState::result.push(ex.err);
+            }
+        }();
+        {
+            on_exit c.waitForZero();
+            # the commit of the first parse runs the initializers in this order
+            p.parse("int sub f() { return 1; }
+auto sub call_in_thread() {
+    Queue q();
+    background sub () { q.push(commit_entry_call()); }();
+    return q.get(60s);
+}
+const A = commit_entry_parse();
+const B = commit_entry_wait();
+const C = call_in_thread();
+auto sub get_a() { return A; }
+auto sub get_b() { return B; }
+auto sub get_c() { return C; }", "outer");
+        }
+        assertEq(source =~ /1/ ? "parsed" : "PARSE-EXCEPTION", p.callFunction("get_a"));
+        assertEq(("PROGRAM-ERROR", "PROGRAM-ERROR"), p.callFunction("get_b"));
+        assertEq("OK", p.callFunction("get_c"));
+        # the end of the outer commit lifts the refusal
+        assertEq("OK", tryCall(p));
     }
 }
