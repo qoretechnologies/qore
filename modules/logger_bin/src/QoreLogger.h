@@ -283,8 +283,8 @@ protected:
     //! change of the list stores them again (qore#7882)
     DLLLOCAL int markAppenders(QoreLoggerStoreMark& sm, ExceptionSink* xsink);
 
-    //! The lock to protect object manipulation
-    QoreRWLock lock;
+    //! The lock to protect object manipulation; also taken by the const getAdditivity()
+    mutable QoreRWLock lock;
 
     //! The lock of the fields that the visitor of the registration walks reads: \c appenders and \c parent (qore#8061)
     /** Innermost: a setter, which holds \c lock, takes it only to change those fields, after it wrote the internal

@@ -290,6 +290,7 @@ void QoreLogger::setAdditivity(bool enable) {
 
 //! Returns the additivity flag.
 bool QoreLogger::getAdditivity() const {
+    QoreAutoRWReadLocker al(lock);
     return additivity;
 }
 
@@ -527,16 +528,19 @@ void QoreLogger::logEvent(ExceptionSink* xsink, const QoreObject* event, QoreLog
             return;
         }
 
-        if (!l->additivity) {
-            return;
-        }
+        // the flag is read under the lock, as setAdditivity() writes it
         QoreLogger* p = nullptr;
+        bool additive;
         {
             QoreAutoRWReadLocker al(l->lock);
-            if (l->parent) {
+            additive = l->additivity;
+            if (additive && l->parent) {
                 p = l->parent;
                 p->ref();
             }
+        }
+        if (!additive) {
+            return;
         }
         // Forward the event upstream if additivity is turned on
         if (p) {
