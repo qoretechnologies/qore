@@ -45,7 +45,7 @@
 %requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.10";
+    version = "1.11";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -143,6 +143,10 @@ stream.close();
     client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
+
+    @subsection OpenAiRestClientv1_11 OpenAiRestClient v1.11
+    - @ref OpenAiRestClient::OpenAiLlmProvider forwards \c prompt_cache_key to Azure OpenAI v1 chat completions
+      (<a href="https://github.com/qoretechnologies/qore/issues/10325">issue 10325</a>)
 
     @subsection OpenAiRestClientv1_10 OpenAiRestClient v1.10
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -1375,8 +1379,23 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         return path + endpoint;
     }
 
+    #! Returns True for an Azure resource host that serves the OpenAI API
+    private bool isAzureOpenAiResource() {
+        return config_h.url =~ /^https:\/\/[a-z0-9-]+\.(openai|cognitiveservices|services\.ai)\.azure\.com(:443)?\//i;
+    }
+
+    #! Whether the endpoint accepts a cache-routing hint, independently of native Responses API selection
+    private bool supportsPromptCacheKey() {
+        return isNativeOpenAiEndpoint() || (getMode() == "http" && isAzureOpenAiResource()
+            && getChatCompletionsPath() == "/openai/v1/chat/completions");
+    }
+
     #! Preserves supported OpenAI wire controls at the generic facade boundary
-    /** @param body_options provider-specific body options to update
+    /** Both ordinary and streaming requests pass a nonempty string \c prompt_cache_key to OpenAI and to
+        Azure resource hosts under \c openai.azure.com, \c cognitiveservices.azure.com or \c services.ai.azure.com
+        at the HTTPS path \c /openai/v1/chat/completions. Other compatible servers may reject this field.
+
+        @param body_options provider-specific body options to update
         @param request the incoming OpenAI-compatible request
     */
     applyOpenAiRequestControls(reference<hash<auto!>> body_options,
@@ -1387,10 +1406,8 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
                 body_options{key} = request{key};
             }
         }
-        # a cache-routing hint only OpenAI itself defines; another
-        # OpenAI-compatible server may reject the unknown field
         if (request.prompt_cache_key.typeCode() == NT_STRING && request.prompt_cache_key.val()
-                && isNativeOpenAiEndpoint()) {
+                && supportsPromptCacheKey()) {
             body_options.prompt_cache_key = request.prompt_cache_key;
         }
     }
