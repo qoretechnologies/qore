@@ -493,6 +493,9 @@ public class HttpClientStreamHandle {
     }
 
     #! Returns True if the stream is complete or closed
+    /** The last data and the end of a complete response can be unread then: a caller of @ref readData() reads until it
+        gets the item with \c end_stream or \c error
+    */
     bool isDone() {
         AutoLock al(lock);
         return state == HttpClientStreamState::Complete
@@ -515,9 +518,10 @@ public class HttpClientStreamHandle {
     #! Returns the accumulated response hash (status_code, headers, trailers, protocol)
     /** Populated by concrete stream implementations as headers and completion
         events arrive. Intended for streaming callers that need header
-        metadata when the transport coalesces headers into the same event as
-        body bytes (HTTP/2 and HTTP/3), in which case the body-bytes
-        @ref readData() return value does not carry header fields.
+        metadata after the item that brought it was read: @ref readData()
+        returns the status and headers before any body data with HTTP/2 and
+        HTTP/3, also when they arrive in the same event as the data; with
+        HTTP/1.1, an item with body data does not carry header fields.
 
         @return response metadata hash, or NOTHING if no response info has
         been captured yet
@@ -537,16 +541,15 @@ public class HttpClientStreamHandle {
         return value — notably the WebSocket extended-CONNECT handshake, which
         checks the status code on the returned hash — must receive the response
         metadata as a standalone hash, not a raw body value.  When this method
-        returns a value, the caller delivers the response hash (minus body)
-        first and defers the returned body to the next @ref readData() call.
+        returns a value, the caller delivers the response hash (minus body and
+        \c end_stream) first and defers the returned body to the next
+        @ref readData() call, and the end of the stream, if the event carries
+        it, to the call after that: the end is never returned before the body.
 
-        Only the first response-bearing event without \c end_stream qualifies:
-        - \c status_code is cloned into every streaming event, so the
-          \a first_response flag (not the mere presence of \c status_code)
-          distinguishes the response headers event from a mid-stream body
-          chunk;
-        - an event that also carries \c end_stream is left on the normal path
-          so the original body-then-\c end_stream delivery order is preserved.
+        Only the first response-bearing event qualifies: \c status_code is
+        cloned into every streaming event, so the \a first_response flag (not
+        the mere presence of \c status_code) distinguishes the response headers
+        event from a mid-stream body chunk.
 
         @param rv the raw channel event hash pushed by the I/O thread
         @param first_response @ref True if no response metadata has been
@@ -557,8 +560,7 @@ public class HttpClientStreamHandle {
         through the normal path
     */
     static *data getCoalescedDeferredBody(hash<auto> rv, bool first_response) {
-        if (first_response && (rv.status_code || rv.headers) && rv.body
-                && !rv.end_stream) {
+        if (first_response && (rv.status_code || rv.headers) && rv.body) {
             return rv.body;
         }
         return NOTHING;
@@ -2544,8 +2546,9 @@ data text = HttpClientStreamHandle::decodeResponseText(resp).body;
         - \c binary or \c string: actual body data
         - \c hash with \c "status_code" and \c "headers": the response headers; with HTTP/2 and HTTP/3 they are
           delivered when they arrive, before any body data, also while the server sends no data and keeps the stream
-          open (ex: a server that answers an interactive stream with its status and waits for the client); see also
-          @ref getResponse()
+          open (ex: a server that answers an interactive stream with its status and waits for the client), and also
+          when the headers, the data and the end of the stream arrive together: the hash has no \c "body" key then,
+          and the data and the end are returned by the following calls; see also @ref getResponse()
         - \c hash with \c "end_stream": \c True: signals that the stream is complete
         - \c hash with \c "error": stream error information: a hash with \c err (the error code) and \c desc (the
           description)

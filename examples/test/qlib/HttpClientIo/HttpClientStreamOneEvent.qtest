@@ -1,0 +1,345 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# HttpClientStreamHandle::readData() returns the status and the headers of a streamed HTTP/2 or HTTP/3 response before
+# any body data, then the data, then the end, also when the headers, the data and the end of the stream arrive
+# together.  The order is forced: a debug build of the library keeps what the client receives until the whole response
+# has arrived, and the raw HTTP/2 server sends the whole response with one write.
+# test-platform: macos - HTTP/2 and HTTP/3 (QUIC) client streams over TLS and the read passes of the I/O thread
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestServer.qm
+
+%exec-class HttpClientStreamOneEventTest
+
+#! a WebSocket text message "one" of a server
+const WsTextFrame = <8103> + binary("one");
+
+#! sends the headers, the data and the end of a streamed response when the test opens the gates
+class GateHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! lets the handler go on, for each entry
+        Queue gate();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        string what = (hdr.path =~ x/([^\/]+)$/)[0];
+        bool h3 = cx."header-info".http3 ?? False;
+        int sid = cx."header-info".stream_id;
+        int session_id = cx."header-info".session_id ?? 0;
+        hash<auto> h = {"content-type": what == "sse" ? MimeTypeSse : "application/octet-stream", "x-test": "y"};
+        binary b = {"empty": binary(), "sse": binary("data: one\n\n"), "ws": WsTextFrame}{what} ?? binary("hello");
+        # bounded, so that the server ends if the test fails before it opens the gate
+        gate.get(20s);
+        h3 ? s.submitQuicResponseStreaming(session_id, sid, 200, h)
+            : s.submitHttp2StreamingResponseHeaders(sid, 200, h);
+        # the headers and the rest are sent apart: see receiveTogether()
+        gate.get(20s);
+        h3 ? s.submitQuicStreamData(session_id, sid, b, True) : s.sendHttp2StreamData(sid, b, True);
+        return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+    }
+}
+
+class PingHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+class HttpClientStreamOneEventTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        GateHandler handler();
+        string url;
+
+        #! a bound that only guards against a hang
+        const HangGuard = 30s;
+    }
+
+    constructor() : QUnit::Test("HttpClientStreamOneEvent", "1.0") {
+        foreach string protocol in ("h2", "h3") {
+            foreach string method in ("GET", "POST", "CONNECT") {
+                addTestCase(sprintf("%s %s: status, data and end arrive together", protocol, method), \oneEventTest(),
+                    (protocol, method));
+            }
+            addTestCase(protocol + ": status and end without data arrive together", \emptyBodyTest(), protocol);
+            addTestCase(protocol + ": data and end arrive together after the status", \laterEventTest(), protocol);
+            addTestCase(protocol + ": an SSE parser gets the data and the end that were not read", \sseTest(),
+                protocol);
+        }
+        foreach string method in ("GET", "CONNECT") {
+            addTestCase(sprintf("h3 %s: reads that do not wait", method), \noWaitTest(), (method, False));
+            addTestCase(sprintf("h3 %s: a cancel after the status", method), \noWaitTest(), (method, True));
+        }
+        addTestCase("h3: a refused WebSocket decoder leaves the data and the end that were not read", \frameTest());
+        addTestCase("h2: the whole response in one write", \h2OneWriteTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelInfo())});
+        server.setHandler("gate", "/gate", NOTHING, handler);
+        server.setDefaultHandler("ping", new PingHandler());
+        server.waitForAsyncIo();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(CertPem), "key": new SSLPrivateKey(KeyPem), "enable_h3": True}).port;
+        server.waitForAsyncIo();
+        url = "https://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private static HttpClientConnectionManager manager(string protocol) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+    }
+
+    #! starts a streamed request; its handler waits at the gate
+    private HttpClientIo::HttpClientStreamHandle start(HttpClientConnectionManager mgr, string method, string what,
+            bool sse = False) {
+        assertEq(200, mgr.request(url, "GET", "/").status_code, "the connection is up");
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+        stream.startStreaming(method, "/gate/" + what, method == "CONNECT" ? {":protocol": "test"} : {"x": "y"},
+            method != "GET", NOTHING, NOTHING, sse);
+        if (method == "POST") {
+            stream.sendData("x", True);
+        }
+        return stream;
+    }
+
+    #! opens the gates and lets the client find everything that the server sends then in one read pass
+    /** The client keeps the headers, the data and the end apart if they arrive apart, but as fewer entries if they
+        arrive together (all of an HTTP/2 response, or the headers and the end of an HTTP/3 one without data), so the
+        server sends the rest when the client has the headers.  Then the rest is one entry over HTTP/2, and one each for
+        the data and the end over HTTP/3.  h2OneWriteTest() has a response that is sent with one write.
+
+        With HTTP/2, the response to another request shows first that the client's read passes hold the responses: a
+        pass takes its decision when it starts.
+
+        @param headers True if the server sends the headers now, False if the client has read them already
+        @param entries the entries for the data and the end over HTTP/3
+    */
+    private receiveTogether(HttpClientConnectionManager mgr, string protocol, bool headers, int entries) {
+        call_function("dbg_http_client_hold_outputs", True);
+        on_exit call_function("dbg_http_client_hold_outputs", False);
+        int count = 0;
+        if (protocol == "h2") {
+            mgr.requestAsync(url, "GET", "/");
+            waitHeld(++count, "the response to the other request");
+        }
+        if (headers) {
+            handler.gate.push(True);
+            waitHeld(++count, "the headers");
+        }
+        handler.gate.push(True);
+        waitHeld(count + (protocol == "h2" ? 1 : entries), "the rest of the response");
+        call_function("dbg_http_client_hold_outputs", False);
+        # the response to this request starts the read pass that finds the held one
+        assertEq(200, mgr.request(url, "GET", "/").status_code, "the connection goes on");
+    }
+
+    private waitHeld(int count, string what) {
+        assertTrue(call_function("dbg_http_client_wait_held_outputs", count, HangGuard),
+            "held: " + what);
+    }
+
+    private skipWithoutHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_http_client_hold_outputs()");
+        }
+    }
+
+    #! reads the stream until its end and returns all items
+    private static list<auto> readItems(HttpClientIo::HttpClientStreamHandle stream) {
+        list<auto> items = ();
+        while (True) {
+            auto d = stream.readData(HangGuard);
+            if (!exists d) {
+                throw "TEST-ERROR", sprintf("the stream did not end within the hang guard; items: %y", items);
+            }
+            push items, d;
+            if (d.typeCode() == NT_HASH && (d.end_stream || d.error)) {
+                return items;
+            }
+        }
+    }
+
+    #! returns the body data of the items
+    private static binary getPayload(list<auto> items) {
+        binary rv = binary();
+        foreach auto d in (items) {
+            if (d.typeCode() != NT_HASH) {
+                rv += binary(d);
+            } else if (exists d.body) {
+                rv += binary(d.body);
+            }
+        }
+        return rv;
+    }
+
+    #! checks the item with the status: no data and no end are in it
+    private checkStatusItem(auto item) {
+        assertEq(NT_HASH, item.typeCode(), sprintf("the first item is the status: %y", item));
+        if (item.typeCode() != NT_HASH) {
+            return;
+        }
+        assertEq(200, item.status_code, "the status is in the first item");
+        assertEq("y", item.headers."x-test", "the headers are in the first item");
+        assertFalse(exists item.body, "the data is not in the first item");
+        assertFalse(item.end_stream.toBool(), "the end is not in the first item");
+    }
+
+    #! checks the items of a complete response; the data and the end are checked before the status
+    private checkItems(HttpClientIo::HttpClientStreamHandle stream, list<auto> items, binary payload) {
+        assertEq(payload, getPayload(items), sprintf("the data is complete: %y", items));
+        assertTrue(items.last().typeCode() == NT_HASH && items.last().end_stream, "the end follows the data");
+        assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), 0, "a read after the end");
+        assertEq(200, stream.getResponse().status_code, "getResponse() has the status");
+        assertEq("y", stream.getResponse().headers."x-test", "getResponse() has the headers");
+        checkStatusItem(items[0]);
+    }
+
+    oneEventTest(string protocol, string method) {
+        skipWithoutHooks();
+        HttpClientConnectionManager mgr = manager(protocol);
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = start(mgr, method, "hello");
+        on_exit stream.cancel();
+        receiveTogether(mgr, protocol, True, 2);
+        checkItems(stream, readItems(stream), binary("hello"));
+    }
+
+    emptyBodyTest(string protocol) {
+        skipWithoutHooks();
+        HttpClientConnectionManager mgr = manager(protocol);
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = start(mgr, "GET", "empty");
+        on_exit stream.cancel();
+        receiveTogether(mgr, protocol, True, 1);
+        list<auto> items = readItems(stream);
+        assertEq(binary(), getPayload(items), "no data");
+        # the end can be in the item with the status, as no data comes between them
+        assertEq(200, items[0].status_code, sprintf("the status is in the first item: %y", items));
+        assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), 0, "a read after the end");
+    }
+
+    #! the status was read already: the data is returned as it is, and no second item with a status
+    laterEventTest(string protocol) {
+        skipWithoutHooks();
+        HttpClientConnectionManager mgr = manager(protocol);
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = start(mgr, "GET", "later");
+        on_exit stream.cancel();
+        handler.gate.push(True);
+        checkStatusItem(stream.readData(HangGuard));
+        receiveTogether(mgr, protocol, False, 2);
+        list<auto> items = readItems(stream);
+        assertEq(2, items.size(), sprintf("the data and the end: %y", items));
+        assertEq(binary("hello"), items[0], "the data");
+    }
+
+    #! the data and the end are there as soon as the status was returned
+    noWaitTest(string method, bool cancel) {
+        skipWithoutHooks();
+        HttpClientConnectionManager mgr = manager("h3");
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = start(mgr, method, "hello");
+        on_exit stream.cancel();
+        receiveTogether(mgr, "h3", True, 2);
+        auto first = stream.readData(HangGuard);
+        if (cancel) {
+            # the response is complete: it stays readable
+            stream.cancel();
+        }
+        assertEq(binary("hello"), stream.readData(0), "the data");
+        auto end = stream.readData(0);
+        assertTrue(end.typeCode() == NT_HASH && end.end_stream, sprintf("the end: %y", end));
+        assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), 0, "a read after the end");
+        checkStatusItem(first);
+    }
+
+    #! the parser is installed when only the status was read
+    sseTest(string protocol) {
+        skipWithoutHooks();
+        HttpClientConnectionManager mgr = manager(protocol);
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = start(mgr, "GET", "sse", True);
+        on_exit stream.cancel();
+        receiveTogether(mgr, protocol, True, 2);
+        auto first = stream.readData(HangGuard);
+        checkStatusItem(first);
+        Queue q();
+        stream.installSseState(q, NOTHING, first.typeCode() == NT_HASH ? first.body : first);
+        assertEq("one", q.get(HangGuard).data, "the event");
+        assertNothing(q.get(HangGuard), "the end of the stream");
+    }
+
+    #! only the status was read, as after a WebSocket handshake: the stream has ended, so no decoder can be installed
+    frameTest() {
+        skipWithoutHooks();
+        HttpClientConnectionManager mgr = manager("h3");
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = start(mgr, "CONNECT", "ws");
+        on_exit stream.cancel();
+        receiveTogether(mgr, "h3", True, 2);
+        checkStatusItem(stream.readData(HangGuard));
+        Queue q();
+        assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.installFrameState(), q, "the stream has ended");
+        assertTrue(q.empty(), "the decoder got nothing");
+        assertEq(WsTextFrame, stream.readData(HangGuard), "the data");
+        auto end = stream.readData(HangGuard);
+        assertTrue(end.typeCode() == NT_HASH && end.end_stream, sprintf("the end: %y", end));
+    }
+
+    #! the server sends the headers, the data and the end of an HTTP/2 stream with one write
+    h2OneWriteTest() {
+        RawHttp2Listener srv();
+        on_exit srv.close();
+        HttpClientConnectionManager mgr = manager("h2");
+        on_exit delete mgr;
+        # the connection is accepted on this thread while another one waits for its stream
+        Queue handoff();
+        background sub () {
+            try {
+                handoff.push(mgr.acquireStream(srv.getUrl()));
+            } catch (hash<ExceptionInfo> ex) {
+                handoff.push(ex);
+            }
+        }();
+        RawHttp2Connection conn = srv.accept(HangGuard);
+        on_exit conn.close();
+        auto v = handoff.get(HangGuard);
+        if (v.fullType() == "hash<ExceptionInfo>") {
+            throw v.err, v.desc, v.arg;
+        }
+        HttpClientIo::HttpClientStreamHandle stream = v;
+        on_exit stream.cancel();
+        stream.startStreaming("GET", "/one-write");
+        int sid = conn.readRequest(HangGuard);
+        # ":status: 200" (static entry 8) and "x-test: y" (a literal with a new name)
+        conn.sendFrames((
+            RawHttp2Connection::makeFrame(FrameHeaders, FlagEndHeaders, sid,
+                parse_hex_string("880006") + binary("x-test") + parse_hex_string("01") + binary("y")),
+            RawHttp2Connection::makeFrame(FrameData, FlagEndStream, sid, binary("hello")),
+        ));
+        checkItems(stream, readItems(stream), binary("hello"));
+    }
+}
