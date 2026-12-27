@@ -1,0 +1,261 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  stream-registration.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%requires QUnit
+%requires Util
+%requires cppapiuser
+%requires ../../PendingHttp3Request.qm
+%requires ../../RawHttp2TestClient.qm
+%requires ../../TestCertificates.qm
+
+%exec-class StreamRegistrationTest
+
+#! the limit for each wait: a hang guard only
+const HangGuard = 60s;
+
+#! returns a closure that captures only the value; one made in a method also captures the test object
+code sub capture(auto v) {
+    return auto sub () { return v; };
+}
+
+#! The input streams that the HTTP/2 or HTTP/3 session of a socket sends, in the registration check (qore#9742)
+/** The library sends a stream on its I/O thread.  Its own streams of this kind hold no %Qore values; what a stream
+    class of a binary module holds is not known, so the socket is refused while its session has such a stream.
+*/
+class StreamRegistrationTest inherits QUnit::Test {
+    private {
+        int key_seq = 0;
+        const Body = 1000;
+        #! more than a client takes in a few steps of the server
+        const LongBody = 32 * 1024 * 1024;
+    }
+
+    constructor() : QUnit::Test("StreamRegistrationTest", "1.0", \ARGV) {
+        addTestCase("HTTP/2: the streams of the library", \h2Test(), \getLibraryStreams());
+        addTestCase("HTTP/2: a stream of a module", \h2Test(), \getModuleStreams());
+        addTestCase("HTTP/3: the streams of the library", \h3Test(), \getLibraryStreams());
+        addTestCase("HTTP/3: a stream of a module", \h3Test(), \getModuleStreams());
+        addTestCase("HTTP/2: a stream of a module ends while another stream is sent", \h2EndTest());
+        addTestCase("HTTP/3: a stream of a module ends while another stream is sent", \h3EndTest());
+        set_return_value(main());
+    }
+
+    #! streams that hold no values
+    private static hash<string, code> getLibraryStreams() {
+        return {
+            "string": InputStream sub () { return new StringInputStream(strmul("x", Body)); },
+            "binary": InputStream sub () { return new BinaryInputStream(binary(strmul("x", Body))); },
+            "transform": InputStream sub () {
+                return new TransformInputStream(new BinaryInputStream(binary(strmul("x", Body))),
+                    get_compressor(COMPRESSION_ALG_GZIP));
+            },
+        };
+    }
+
+    #! streams whose values the library does not know
+    private static hash<string, code> getModuleStreams() {
+        return {
+            "module": InputStream sub () { return new CppApiTest::StreamProbe({"a": 1}, Body); },
+            "transform over a stream of a module": InputStream sub () {
+                return new TransformInputStream(new CppApiTest::StreamProbe({"a": 1}, Body),
+                    get_compressor(COMPRESSION_ALG_GZIP));
+            },
+        };
+    }
+
+    h2Test(code get_streams) {
+        foreach hash<auto> i in (get_streams().pairIterator()) {
+            Socket ls();
+            ls.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            ls.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            ls.bind("127.0.0.1:0");
+            ls.listen();
+            on_exit ls.close();
+            Queue results();
+            background sub () {
+                try {
+                    *Socket conn = ls.accept(HangGuard);
+                    if (!conn) {
+                        throw "TEST-ERROR", "no connection";
+                    }
+                    Socket s = conn;
+                    on_exit s.close();
+                    s.setAlpnProtocols(("h2",));
+                    s.upgradeServerToSSL(HangGuard);
+                    auto op = s.startPollReadHttp2Request();
+                    exec(s, op);
+                    int id = op.getOutput().stream_id;
+                    results.push(check(s));
+                    int rc = s.submitHttp2StreamingResponseWithStream(id, 200, NOTHING, i.value());
+                    results.push(rc);
+                    results.push(check(s));
+                    # the operation that reads the next request sends the stream; the client makes that request when it
+                    # has the whole response
+                    exec(s, s.startPollReadHttp2Request());
+                    results.push(check(s));
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+            RawHttp2Client c(ls.getPort());
+            on_exit c.close();
+            int id = c.get("/");
+            hash<RawHttp2StreamResult> r = c.readStream(id, HangGuard);
+            c.get("/next");
+            assertTrue(r.ended, i.key + ": the client has the whole response");
+            checkResults(results, i.key);
+        }
+    }
+
+    h3Test(code get_streams) {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        foreach hash<auto> i in (get_streams().pairIterator()) {
+            PendingRequest req();
+            on_exit req.end();
+            Socket s = req.op.getSocket();
+            Queue results();
+            results.push(check(s));
+            results.push(s.submitQuicStreamingResponseWithStream(req.session_id, req.stream_id, 200, NOTHING,
+                i.value()));
+            results.push(check(s));
+            req.run(bool sub () { return req.requestsDone(); });
+            results.push(check(s));
+            checkResults(results, i.key);
+        }
+    }
+
+    #! the socket is accepted once the stream of the module has been sent, whatever else the session sends
+    h2EndTest() {
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        on_exit ls.close();
+        Queue results();
+        Counter read(1);
+        on_exit if (read.getCount()) read.dec();
+        background sub () {
+            try {
+                *Socket conn = ls.accept(HangGuard);
+                if (!conn) {
+                    throw "TEST-ERROR", "no connection";
+                }
+                Socket s = conn;
+                on_exit s.close();
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(HangGuard);
+                list<int> ids();
+                while (ids.size() < 2) {
+                    auto op = s.startPollReadHttp2Request();
+                    exec(s, op);
+                    ids += op.getOutput().stream_id;
+                }
+                s.submitHttp2StreamingResponseWithStream(ids[0], 200, NOTHING, new CppApiTest::StreamProbe(1, Body));
+                s.submitHttp2StreamingResponseWithStream(ids[1], 200, NOTHING,
+                    new StringInputStream(strmul("x", LongBody)));
+                results.push(check(s));
+                exec(s, s.startPollReadHttp2Request());
+                results.push(check(s));
+                read.waitForZero(HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        # the window of a stream has room for more than the first body, and no more is granted: the second body can't
+        # end
+        RawHttp2Client c(ls.getPort(), True, 2 * Body);
+        c.credit_data = False;
+        on_exit c.close();
+        int first = c.get("/");
+        c.get("/long");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", results.get(HangGuard), "both streams are sent");
+        assertTrue(c.readStream(first, HangGuard).ended, "the client has the first response");
+        c.get("/next");
+        assertEq("accepted", results.get(HangGuard), "the stream of the module has ended");
+        read.dec();
+    }
+
+    h3EndTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        PendingRequest req();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        int second = req.addRequest();
+        s.submitQuicStreamingResponseWithStream(req.session_id, req.stream_id, 200, NOTHING,
+            new CppApiTest::StreamProbe(1, Body));
+        s.submitQuicStreamingResponseWithStream(req.session_id, second, 200, NOTHING,
+            new StringInputStream(strmul("x", LongBody)));
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", check(s), "both streams are sent");
+        # this thread runs each step of the server, so the second body can't end meanwhile
+        req.run(bool sub () { return req.requestCount() < 2; });
+        assertEq("accepted", check(s), "the stream of the module has ended");
+        assertEq(1, req.requestCount(), "the other stream is still sent");
+    }
+
+    private static exec(Socket s, AbstractPollOperation op) {
+        hash<SocketPollResultInfo> r = AsyncIoController::exec(<SocketPollOperationInfo>{
+            "sock": s,
+            "spop": op,
+            "owner": "test",
+            "to": HangGuard,
+        });
+        if (r.ex) {
+            throw r.ex.err, r.ex.desc;
+        }
+    }
+
+    #! the results: the check before the stream is sent, the return value of the submission, the checks while it is sent
+    #! and after it
+    private checkResults(Queue results, string label) {
+        bool module_stream = label =~ /module/;
+        assertEq("accepted", results.get(HangGuard), label + ": no stream");
+        assertEq(0, results.get(HangGuard), label + ": the session sends the stream");
+        auto v = results.get(HangGuard);
+        if (module_stream) {
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: ", v, label + ": while it is sent");
+        } else {
+            assertEq("accepted", v, label + ": while it is sent");
+        }
+        assertEq("accepted", results.get(HangGuard), label + ": sent");
+    }
+
+    #! registers a closure that captures the socket and returns the error, or "accepted"
+    private string check(Socket s) {
+        string k = sprintf("q9742s-%d-%d", ++key_seq, getpid());
+        try {
+            set_app_registry(k, capture(s));
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("%s: %s", ex.err, ex.desc);
+        }
+        set_app_registry(k, NOTHING);
+        return "accepted";
+    }
+}

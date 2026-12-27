@@ -35,9 +35,12 @@
 #include "qore/AbstractPrivateData.h"
 #include "qore/QoreThreadLock.h"
 
+#include <atomic>
+#include <mutex>
 #include <vector>
 
 class AbstractAsyncAction;
+class InputStream;
 class QoreListNode;
 class QoreObject;
 class SocketPollOperationBase;
@@ -96,6 +99,58 @@ public:
 
 private:
     QoreThreadLock* lock = nullptr;
+};
+
+//! Holds a mutex while the values that it protects are read; as QorePollOperationValueLock, for a std::mutex
+class DLLLOCAL QoreMutexValueLock {
+public:
+    DLLLOCAL explicit QoreMutexValueLock(std::mutex& m);
+
+    //! true if the lock was taken; otherwise the values cannot be read now
+    DLLLOCAL explicit operator bool() const {
+        return lock.owns_lock();
+    }
+
+private:
+    std::unique_lock<std::mutex> lock;
+};
+
+//! Returns true if a stream that an I/O thread reads holds no Qore values (qore#9742)
+/** These are the streams of the library that such a thread can read: they hold strings, binary data and descriptors.
+    A stream of any other type, as one of a binary module, can hold values that are not known here.
+*/
+DLLLOCAL bool qore_input_stream_holds_no_values(const InputStream* is);
+
+//! Counts a stream that a session sends for as long as the session has it, if its values are not known (qore#9742)
+/** It is made before the stream is stored and is a member declared before the reference to the stream, so that the
+    count is raised before a check can miss the stream, and lowered only once the reference has been released
+*/
+class UnknownStreamValues {
+public:
+    DLLLOCAL UnknownStreamValues() = default;
+
+    DLLLOCAL UnknownStreamValues(const InputStream* is, std::atomic<int>& count)
+            : count(qore_input_stream_holds_no_values(is) ? nullptr : &count) {
+        if (this->count) {
+            this->count->fetch_add(1, std::memory_order_acq_rel);
+        }
+    }
+
+    DLLLOCAL UnknownStreamValues(UnknownStreamValues&& old) noexcept : count(old.count) {
+        old.count = nullptr;
+    }
+
+    DLLLOCAL ~UnknownStreamValues() {
+        if (count) {
+            count->fetch_sub(1, std::memory_order_acq_rel);
+        }
+    }
+
+    UnknownStreamValues(const UnknownStreamValues&) = delete;
+    UnknownStreamValues& operator=(const UnknownStreamValues&) = delete;
+
+private:
+    std::atomic<int>* count = nullptr;
 };
 
 //! The object of the stream that a poll operation reads or writes (qore#9732)

@@ -44,6 +44,7 @@
 #include "qore/intern/HttpFastRoutes.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/QC_SocketPollOperation.h"
+#include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QoreAsyncIoLogger.h"
 #include "qore/intern/QoreIoUring.h"
 #include "qore/intern/QuicCommon.h"
@@ -4743,7 +4744,7 @@ void Http2Session::setStreamInputStream(int32_t stream_id, InputStream* is, Exce
             "InputStream reports non-blocking I/O support but returned no pollable descriptor");
         return;
     }
-    auto [it, inserted] = stream_input_streams_.emplace(stream_id, StreamInputStreamInfo(is));
+    auto [it, inserted] = stream_input_streams_.emplace(stream_id, StreamInputStreamInfo(is, unknown_stream_values_));
     it->second.content_length = content_length;
     has_active_input_streams_.store(true, std::memory_order_release);
     // the body is charged to its client until the client has taken it (qore#7653)

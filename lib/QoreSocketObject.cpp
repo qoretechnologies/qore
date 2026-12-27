@@ -54,7 +54,9 @@
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QoreIoClassesOps.h"
+#include "qore/intern/QorePollOperationValues.h"
 #include "qore/intern/QoreQueueIntern.h"
+#include "qore/intern/SqlMutationContext.h"
 
 #include <atomic>
 #include <cstdio>
@@ -5126,6 +5128,8 @@ void QoreSocketObject::deref() {
 }
 
 void QoreSocketObject::closeIo(ExceptionSink* xsink) {
+    // releases what the registrations of the QUIC sessions held once the lock of the socket is free (qore#9742)
+    QuicReleaseScope release_scope;
     priv->socket->priv->prepareForClose();
     AutoLocker al(priv->m);
     // a socket with no descriptor gets none from a connection being made (ex: resolving its host) (qore#7003)
@@ -8466,49 +8470,66 @@ int64 qore_socket_object_private::getUnacknowledgedSendBytes() const {
     return qore_socket_private::getUnacknowledgedBytes(qore_socket_private::get(*priv->socket)->sock);
 }
 
+int qore_socket_private::getQuicValuesForCheck(QoreListNode& values) const {
+    // The lock is held while the sessions are read, without a reference to one: the last reference destroys the
+    // session, with the values in its queues, which this thread must not do, as it can hold other locks.  No code that
+    // waits for this lock runs under the locks of the sessions that are taken here, and no thread that holds this lock
+    // waits for the lock of a session, under which such code can run (see quic_sessions_lock)
+    QorePollOperationValueLock l(quic_sessions_lock);
+    if (!l) {
+        return -1;
+    }
+#ifdef DEBUG
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicSessionsCheckLock);
+#endif
+    // the marking walk leaves out what a queue holds, as for a queue that a value holds directly (qore#7882)
+    bool marks = qore_private_data_visit_marks();
+    for (const auto& [id, session] : quic_sessions) {
+        if (session->hasUnknownStreamValues() || (!marks && session->getValuesForCheck(values))) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
 QoreListNode* qore_socket_private::getValuesForCheck() const {
     ExceptionSink xs;
     ON_BLOCK_EXIT_OBJ(xs, &ExceptionSink::clear);
-    try {
-        ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), &xs);
-        {
-            // event_queue_m and warning_queue_m are leaf locks (only ordering into Queue::l), never held across user
-            // callbacks; wait on them so concurrent socket events do not cause spurious refusals.
-            AutoLocker al(event_queue_m);
-            if (event_arg) {
-                rv->push(event_arg.refSelf(), nullptr);
-            }
-            if (event_queue) {
-                ReferenceHolder<QoreListNode> qv(qore_queue_check_values(event_queue), &xs);
-                if (!qv) {
-                    return nullptr;
-                }
-                ConstListIterator i(*qv);
-                while (i.next()) {
-                    rv->push(i.getReferencedValue(), nullptr);
-                }
-            }
-        }
-        {
-            AutoLocker al(warning_queue_m);
-            if (warn_callback_arg) {
-                rv->push(warn_callback_arg.refSelf(), nullptr);
-            }
-            if (warn_queue) {
-                ReferenceHolder<QoreListNode> qv(qore_queue_check_values(warn_queue), &xs);
-                if (!qv) {
-                    return nullptr;
-                }
-                ConstListIterator i(*qv);
-                while (i.next()) {
-                    rv->push(i.getReferencedValue(), nullptr);
-                }
-            }
-        }
-        return rv.release();
-    } catch (std::bad_alloc&) {
+    // the streams that an HTTP/2 session sends: those of the library hold no values
+    if (h2_session.test([](const Http2Session& h2) { return h2.hasUnknownStreamValues(); })) {
         return nullptr;
     }
+    ReferenceHolder<QoreListNode> rv(&xs);
+    try {
+        rv = new QoreListNode(autoTypeInfo);
+        // event_queue_m and warning_queue_m are leaf locks (only ordering into Queue::l), never held across user
+        // callbacks; wait on them so concurrent socket events do not cause spurious refusals.
+        auto add = [&](QoreThreadLock& m, const QoreValue& arg, Queue* const& queue) -> bool {
+            AutoLocker al(m);
+            if (arg) {
+                rv->push(arg.refSelf(), nullptr);
+            }
+            if (queue) {
+                ReferenceHolder<QoreListNode> qv(qore_queue_check_values(queue), &xs);
+                if (!qv) {
+                    return false;
+                }
+                ConstListIterator i(*qv);
+                while (i.next()) {
+                    rv->push(i.getReferencedValue(), nullptr);
+                }
+            }
+            return true;
+        };
+        if (!getQuicValuesForCheck(**rv) && add(event_queue_m, event_arg, event_queue)
+                && add(warning_queue_m, warn_callback_arg, warn_queue)) {
+            return rv.release();
+        }
+    } catch (std::bad_alloc&) {
+    }
+    // the values that were read before a refusal are released with the walk, as its caller can hold a lock
+    QoreDeclarationValuesForCheck::releaseAfterWalk(rv.release());
+    return nullptr;
 }
 
 QoreListNode* qore_socket_check_values(AbstractPrivateData* pd) {
