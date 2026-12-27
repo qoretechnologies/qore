@@ -186,6 +186,7 @@ hash<RestResponseInfo> resp2 = f2.get(30s);
     @code{.py}
 %requires RestClientIo
 
+# The constructor acquires the token; with the option "skip_login": True, the first request does
 RestClientIo rest({
     "url": "https://api.example.com",
     "data": "json",
@@ -194,7 +195,6 @@ RestClientIo rest({
     "oauth2_client_secret": "my-client-secret",
     "oauth2_token_url": "https://auth.example.com/oauth/token",
 });
-# Token is acquired automatically on first request
 hash<RestResponseInfo> resp = rest.restGet("/v1/data");
     @endcode
 
