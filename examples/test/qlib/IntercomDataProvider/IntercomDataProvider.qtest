@@ -143,6 +143,16 @@ class FakeIntercomRestClient inherits IntercomRestClient::IntercomRestClientIo {
     }
 }
 
+#! Gives access to the paging of the new-contact feed
+class NewContactFetch inherits IntercomNewContactDataProvider {
+    constructor(IntercomRestClient::IntercomRestClientIo rest) : IntercomNewContactDataProvider(rest) {
+    }
+
+    list<hash<auto>> fetch(date since) {
+        return fetchRecords(since);
+    }
+}
+
 public class IntercomDataProviderTest inherits QUnit::Test {
     public {
         #! The action IDs the superseded TypeScript application registered
@@ -217,6 +227,7 @@ public class IntercomDataProviderTest inherits QUnit::Test {
         addTestCase("execution", \executionTest());
         addTestCase("replyConversation", \replyConversationTest());
         addTestCase("events", \eventsTest());
+        addTestCase("event feed paging", \eventPagingTest());
         addTestCase("recordTables", \recordTableTest());
         addTestCase("searchTreeRendering", \tableQueryTest());
         set_return_value(main());
@@ -701,6 +712,23 @@ public class IntercomDataProviderTest inherits QUnit::Test {
             "exp": operator,
             "args": (<DataProviderFieldReference>{"field": field}, value),
         };
+    }
+
+    #! The second page is requested with the page size, a number, and the cursor, a string (qore#10172)
+    private eventPagingTest() {
+        FakeIntercomRestClient rest();
+        rest.push_response({"body": {
+            "data": ({"id": "c1", "created_at": 1700000001},),
+            "pages": {"next": {"page": 2, "starting_after": "cursor-2"}},
+        }});
+        rest.push_response({"body": {"data": ({"id": "c2", "created_at": 1700000002},), "pages": {}}});
+
+        NewContactFetch feed(rest);
+        assertEq(("c1", "c2"), (map $1.id, feed.fetch(2023-11-14Z)));
+        assertEq(("/contacts/search", "/contacts/search"), (map $1.path, rest.requests));
+        assertEq(({"per_page": IntercomPollPageSize},
+            {"per_page": IntercomPollPageSize, "starting_after": "cursor-2"}),
+            (map $1.body.pagination, rest.requests));
     }
 
     private eventsTest() {

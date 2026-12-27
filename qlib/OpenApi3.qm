@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.15";
+    version = "1.15.1";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -411,6 +411,10 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi1_15_1 OpenApi3 v1.15.1
+    - fixed generating a schema with contact information
+      (<a href="https://github.com/qoretechnologies/qore/issues/10172">issue 10172</a>)
 
     @section openapi1_15 OpenApi3 v1.15
     - JSON message bodies are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
@@ -11238,20 +11242,20 @@ public class OpenApi3SchemaGenerator {
 
     #! Generate the complete OpenAPI3 specification as a hash
     hash<auto> generate() {
-        hash<auto> spec = {
-            "openapi": "3.0.3",
-            "info": {
-                "title": api_info.title ?? "API",
-                "version": api_info.version ?? "1.0.0",
-            },
+        hash<auto!> info = {
+            "title": api_info.title ?? "API",
+            "version": api_info.version ?? "1.0.0",
         };
-
         if (api_info.description) {
-            spec.info.description = api_info.description;
+            info.description = api_info.description;
         }
         if (api_info.contact) {
-            spec.info.contact = api_info.contact;
+            info.contact = api_info.contact;
         }
+        hash<auto> spec = {
+            "openapi": "3.0.3",
+            "info": info,
+        };
 
         if (api_info.servers) {
             spec.servers = api_info.servers;

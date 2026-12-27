@@ -187,6 +187,7 @@ hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
         addTestCase("Test OpenApi3TypeMapper::mapType - complex types", \testTypeMapperComplex());
         addTestCase("Test OpenApi3TypeMapper::mapType - nullable types", \testTypeMapperNullable());
         addTestCase("Test OpenApi3SchemaGenerator - simple API", \testGeneratorSimple());
+        addTestCase("Test OpenApi3SchemaGenerator - contact", \testGeneratorContact());
         addTestCase("Test OpenApi3SchemaGenerator - nested body params", \testGeneratorNestedBodyParams());
         addTestCase("Test OpenApi3SchemaGenerator - full API", \testGeneratorFull());
         addTestCase("Test OpenApi3SchemaGenerator - YAML output", \testGeneratorYaml());
@@ -498,6 +499,15 @@ hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
         assertTrue(spec.paths.hasKey("/users"));
         assertTrue(spec.paths{"/users"}.hasKey("get"));
         assertEq("List users", spec.paths{"/users"}.get.summary);
+    }
+
+    #! the information on the API has a contact, a hash, beside its strings (qore#10172)
+    testGeneratorContact() {
+        hash<auto> contact = {"name": "API team", "email": "api@example.com"};
+        assertEq({"title": "T", "version": "2.0", "contact": contact},
+            new OpenApi3SchemaGenerator({"title": "T", "version": "2.0", "contact": contact}).generate().info);
+        assertEq({"title": "T", "version": "1.0.0", "description": "D", "contact": contact},
+            new OpenApi3SchemaGenerator({"title": "T", "description": "D", "contact": contact}).generate().info);
     }
 
     testGeneratorNestedBodyParams() {

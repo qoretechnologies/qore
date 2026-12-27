@@ -55,7 +55,7 @@
 module ServerSentEventClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.15";
+    version = "1.15.1";
     desc = "User module for handling SSE events on the client side";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -177,6 +177,10 @@ sse.observersReady();
     its owner releases it.
 
     @section serversenteventclient_relnotes ServerSentEventClient Release History
+
+    @subsection serversenteventclient_v1_15_1 Version 1.15.1
+    - a request header can have a value that is not a string again
+      (<a href="https://github.com/qoretechnologies/qore/issues/10172">issue 10172</a>)
 
     @subsection serversenteventclient_v1_15 Version 1.15
     - JSON events are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module

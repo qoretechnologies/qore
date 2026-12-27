@@ -289,6 +289,8 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
             \registryModelOnnxSequenceClassificationPlanOutput());
         addTestCase("registry-model - ONNX causal LM task output",
             \registryModelOnnxCausalLmPlanOutput());
+        addTestCase("registry-model - ONNX causal LM input token limit",
+            \registryModelOnnxCausalLmInputLimit());
         addTestCase("registry-model - ONNX causal LM compact columns",
             \registryModelOnnxCausalLmColumnOutput());
         addTestCase("registry-model - DataFrameBlock tensor path",
@@ -519,7 +521,7 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
         return QoreOnnxExport::OnnxGraphBuilder::serialize(model_hash);
     }
 
-    static string createCausalLmRegistryPackage(string dir, string model_name) {
+    static string createCausalLmRegistryPackage(string dir, string model_name, *hash<auto> execution_plan) {
         string package_dir = dir + DirSep + model_name + "_pkg";
         mkdir_ex(package_dir, 0755, True);
         DataProviderMLProcessorsTest::writeBinaryFile(package_dir + DirSep + "model.onnx",
@@ -544,7 +546,7 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
                     "enabled": True,
                     "past_key_prefix": "past_key_values",
                 },
-            },
+            } + execution_plan,
             "execution_config": <ML::OnnxSessionConfig>{"providers": ()},
         });
     }
@@ -4580,6 +4582,37 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
         assertEq((1, 1, 8), results[0].prediction.last_outputs.logits.shape);
         assertEq((1, 1, 1, 2), results[0].prediction.last_outputs{"present.0"}.shape,
             "present cache outputs should be materialized for reuse on the next decode step");
+    }
+
+    #! The tokenizer options have a boolean, the limit, a number, and the truncation strategy, a string (qore#10172)
+    registryModelOnnxCausalLmInputLimit() {
+        if (skipOnnx()) {
+            return;
+        }
+
+        string dir = make_tmp_dir("reg_model_onnx_causal_lm_limit_");
+        on_exit {
+            DataProviderMLProcessorsTest::cleanupDir(dir);
+        }
+
+        # the tokenizer has no pre-tokenizer: the prompt is one token between two special tokens
+        foreach hash<auto> i in ({"unlimited": 3, "limited": 2}.pairIterator()) {
+            string name = "tiny-causal-lm-" + i.key;
+            string vid = DataProviderMLProcessorsTest::createCausalLmRegistryPackage(dir, name,
+                i.key == "limited" ? {"max_input_tokens": i.value} : NOTHING);
+            DataProviderML::QoreRegistryModelProcessor proc({
+                "registry_path": dir,
+                "model_name": name,
+                "version": vid,
+                "window_size": 1,
+            });
+
+            list<auto> results;
+            DataProviderMLProcessorsTest::collectResult(\results, proc.processRecord({"prompt": "hello world"}));
+            assertEq(1, results.size(), i.key);
+            assertEq(i.value, results[0].prediction.input_token_count, i.key);
+            assertEq((4, 4), results[0].prediction.generated_token_ids, i.key);
+        }
     }
 
     registryModelOnnxCausalLmColumnOutput() {

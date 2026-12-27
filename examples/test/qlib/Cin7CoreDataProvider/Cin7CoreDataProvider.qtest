@@ -69,6 +69,20 @@ class FakeCin7CoreHandler inherits AbstractHttpRequestHandler {
                 "body": make_json({"ErrorMessage": "invalid customer ID"}),
             };
         }
+        if (hdr.path =~ /(SalePack|SaleShip|StockAdjustment)$/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"TaskID": "t1"}),
+            };
+        }
+        if (hdr.path =~ /SalePayment$/) {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"ID": "p1"}),
+            };
+        }
         if (hdr.method == "POST") {
             return <HttpResponseInfo>{
                 "code": 200,
@@ -121,6 +135,10 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
         addTestCase("connection tests", \connectionTests());
         addTestCase("action catalog tests", \actionCatalogTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("add a pack to a sale", \addSalePackTest());
+        addTestCase("add a shipment to a sale", \addSaleShipmentTest());
+        addTestCase("update a sale payment", \updateSalePaymentTest());
+        addTestCase("update a stock adjustment", \updateStockAdjustmentTest());
 
         # Integration tests (require CIN7CORE_ACCOUNT_ID and CIN7CORE_API_KEY)
         addTestCase("integration tests", \integrationTests());
@@ -455,14 +473,14 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
             "logger": new Logger("server", LoggerLevel::getLevelError()),
         });
         on_exit server.stop();
-        int port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         FakeCin7CoreHandler handler();
         server.setHandler("cin7core", "", NOTHING, handler);
         server.setDefaultHandler("cin7core", handler);
 
         Cin7CoreDataProvider::Cin7CoreDataProvider provider({
             "cin7corerestclient_options": {
-                "url": "http://localhost:" + port + "/ExternalApi/v2",
+                "url": "http://127.0.0.1:" + port + "/ExternalApi/v2",
             },
             "account_id": "test-account",
             "apikey": "test-key",
@@ -498,6 +516,107 @@ public class Cin7CoreDataProviderTest inherits QUnit::Test {
             assertEq(400, ex.arg.status_code);
             assertEq("invalid customer ID", ex.arg.body.ErrorMessage);
         }
+    }
+
+    #! Makes a request with the given child provider against a local server
+    /** @param name the name of the child provider
+        @param req the request
+        @param id the name and the value of the ID field that the server returns
+
+        @return the request that the server received
+    */
+    private hash<auto> requestLocal(string name, hash<auto> req, hash<string, string> id) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeCin7CoreHandler handler();
+        server.setDefaultHandler("cin7core", handler);
+
+        Cin7CoreDataProvider::Cin7CoreDataProvider provider({
+            "cin7corerestclient_options": {
+                "url": "http://127.0.0.1:" + port + "/ExternalApi/v2",
+            },
+            "account_id": "test-account",
+            "apikey": "test-key",
+        });
+        auto result = provider.getChildProviderPath(name).doRequest(req);
+        assertEq(id.firstValue(), result{id.firstKey()}, "response");
+        assertEq(1, handler.requests.size());
+        return handler.requests[0].("method", "path", "body");
+    }
+
+    #! The request body has the sale ID, a string, and the list of lines (qore#10172)
+    addSalePackTest() {
+        assertEq({
+            "method": "POST",
+            "path": "ExternalApi/v2/SalePack",
+            "body": {
+                "SaleID": "s1",
+                "Lines": ({"ProductID": "p1", "Quantity": 2.5},),
+                "Memo": "fragile",
+                "PickDate": "2026-01-02T03:04:05",
+            },
+        }, requestLocal("add-sale-pack", {
+            "SaleID": "s1",
+            "Lines": ({"ProductID": "p1", "Quantity": 2.5},),
+            "Memo": "fragile",
+            "PickDate": 2026-01-02T03:04:05,
+        }, {"TaskID": "t1"}));
+    }
+
+    #! The request body has the sale ID, a string, and the list of lines (qore#10172)
+    addSaleShipmentTest() {
+        assertEq({
+            "method": "POST",
+            "path": "ExternalApi/v2/SaleShip",
+            "body": {
+                "SaleID": "s1",
+                "Lines": ({"ProductID": "p1", "Quantity": 2.5},),
+                "Carrier": "DHL",
+            },
+        }, requestLocal("add-sale-shipment", {
+            "SaleID": "s1",
+            "Lines": ({"ProductID": "p1", "Quantity": 2.5},),
+            "Carrier": "DHL",
+        }, {"TaskID": "t1"}));
+    }
+
+    #! The request body has the IDs, strings, and the amount, a number (qore#10172)
+    updateSalePaymentTest() {
+        assertEq({
+            "method": "PUT",
+            "path": "ExternalApi/v2/SalePayment",
+            "body": {
+                "ID": "p1",
+                "SaleID": "s1",
+                "Amount": 12.5,
+                "Reference": "ref",
+            },
+        }, requestLocal("update-sale-payment", {
+            "ID": "p1",
+            "SaleID": "s1",
+            "Amount": 12.5,
+            "Reference": "ref",
+        }, {"ID": "p1"}));
+    }
+
+    #! The request body has the task ID, a string, and the list of lines (qore#10172)
+    updateStockAdjustmentTest() {
+        assertEq({
+            "method": "PUT",
+            "path": "ExternalApi/v2/StockAdjustment",
+            "body": {
+                "TaskID": "t1",
+                "Lines": ({"SKU": "sku1", "Quantity": 3.5},),
+                "Memo": "recount",
+            },
+        }, requestLocal("update-stock-adjustment", {
+            "TaskID": "t1",
+            "Lines": ({"SKU": "sku1", "Quantity": 3.5},),
+            "Memo": "recount",
+        }, {"TaskID": "t1"}));
     }
 
     #! Connection tests - verify connection scheme registration

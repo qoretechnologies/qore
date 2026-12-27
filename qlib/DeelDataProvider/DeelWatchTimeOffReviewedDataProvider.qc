@@ -58,7 +58,7 @@ public class DeelWatchTimeOffReviewedDataProvider inherits DeelWatchDataProvider
         # NOTE: the Deel time_offs API does not support date filtering (no dateFrom param);
         # deduplication and time-based filtering is handled by the base class pollOnce()
         list<hash<auto>> all_records = ();
-        hash<auto> params = {"pageSize": DefaultPageSize};
+        hash<auto!> params = {"pageSize": DefaultPageSize};
         while (True) {
             hash<auto> response = doGet("time_offs", params);
             list<auto> page_data = response{"data"} ?? ();

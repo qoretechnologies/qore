@@ -45,7 +45,7 @@ module DataProviderML {
     # binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed() and
     # isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
     domains = "PROCESS_CONTROL,UNCONTROLLED_API";
-    version = "1.1.0";
+    version = "1.1.1";
     desc = "user module providing ML-based data pipeline processors wrapping the ml binary module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1996,6 +1996,11 @@ list<string> generated = replies.getColumn("generated_text").toList();
     @endcode
 */
 /** @page dataproviderml_relnotes Release Notes
+
+    @section dataproviderml_v1_1_1 DataProviderML v1.1.1
+    - fixed generating text with a causal language model from the Qore model registry when the number of input tokens
+      is limited
+      (<a href="https://github.com/qoretechnologies/qore/issues/10172">issue 10172</a>)
 
     @section dataproviderml_v1_1 DataProviderML v1.1
     - the tokenizer configuration of the tokenize, chunk-text and embed-text processors and the URL of the embedding

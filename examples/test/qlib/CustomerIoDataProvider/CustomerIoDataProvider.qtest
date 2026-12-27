@@ -93,6 +93,17 @@ class FakeCustomerIoHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Sends the Track API requests with the REST client given, as the URL of the Track API is not an option
+class LocalTrackAddDevice inherits CustomerIoDataProvider::CustomerIoAddDeviceDataProvider {
+    constructor(RestClientIo::RestClientIo rest)
+            : CustomerIoDataProvider::CustomerIoAddDeviceDataProvider(rest) {
+    }
+
+    RestClientIo::RestClientIo getTrackRestClient() {
+        return rest;
+    }
+}
+
 public class CustomerIoDataProviderTest inherits QUnit::Test {
     private {
         #! Customer.io REST client for integration tests
@@ -146,6 +157,7 @@ public class CustomerIoDataProviderTest inherits QUnit::Test {
         addTestCase("connection url tests", \connectionUrlTests());
         addTestCase("sync client rate limit", \syncClientRateLimitTest());
         addTestCase("example data rate limit", \exampleDataRateLimitTest());
+        addTestCase("add a device with its last use and attributes", \addDeviceTest());
 
         # Integration tests (require credentials)
         addTestCase("integration: App API read actions", \integrationAppApiReadTests());
@@ -575,6 +587,34 @@ public class CustomerIoDataProviderTest inherits QUnit::Test {
         assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
         assertEq(429, ex.arg.status_code);
         assertEq(1, handler.requests.size());
+    }
+
+    #! The device in the request has strings, the time of its last use, a number, and its attributes (qore#10172)
+    addDeviceTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeCustomerIoHandler handler();
+        server.setDefaultHandler("customerio", handler);
+
+        LocalTrackAddDevice add(new CustomerIoRestClient::CustomerIoRestClientIo({
+            "app_api_key": "test-key",
+            "url": "http://127.0.0.1:" + port + "/api/v1",
+        }));
+        add.doRequest({
+            "customer_id": "c1",
+            "device_id": "d1",
+            "platform": "ios",
+            "last_used": 1700000000,
+            "attributes": {"beta": True},
+        });
+        assertEq(1, handler.requests.size());
+        assertEq("PUT", handler.requests[0].method);
+        assertEq("api/v1/customers/c1/devices", handler.requests[0].path);
+        assertEq({"device": {"id": "d1", "platform": "ios", "last_used": 1700000000, "beta": True}},
+            handler.requests[0].body);
     }
 
     #! An explicit url option is honored, and copyWithUrl() keeps the credentials

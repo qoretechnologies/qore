@@ -37,7 +37,7 @@
 %modern
 
 module OneRecordClient {
-    version = "1.8";
+    version = "1.8.1";
     desc = "IATA ONE Record client module for air cargo data sharing via REST/JSON-LD";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -219,6 +219,10 @@ module OneRecordClient {
     @endcode
 
     @section onerecordclientrelnotes OneRecordClient Release Notes
+
+    @subsection onerecordclientv1_8_1 OneRecordClient v1.8.1
+    - a response whose JSON body is not an object, such as a list of logistics events, is accepted again
+      (<a href="https://github.com/qoretechnologies/qore/issues/10172">issue 10172</a>)
 
     @subsection onerecordclientv1_8 OneRecordClient v1.8
     - responses of the server are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json

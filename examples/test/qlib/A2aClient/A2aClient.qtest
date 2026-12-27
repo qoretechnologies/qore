@@ -168,6 +168,7 @@ class A2aClientTest inherits QUnit::Test {
         addTestCase("agent card test", \agentCardTest());
         addTestCase("send message test", \sendMessageTest());
         addTestCase("task lifecycle test", \taskLifecycleTest());
+        addTestCase("task history length test", \taskHistoryLengthTest());
         addTestCase("task state transitions test", \taskStateTransitionsTest());
         addTestCase("connection provider test", \connectionProviderTest());
         addTestCase("connection scheme test", \connectionSchemeTest());
@@ -299,6 +300,24 @@ class A2aClientTest inherits QUnit::Test {
         assertTrue(exists retrieved_task.status, "Retrieved task should have status");
 
         client.close();
+    }
+
+    #! The parameters of the request are the task ID, a string, and the history length, a number (qore#10172)
+    taskHistoryLengthTest() {
+        A2aClient::A2aClient client(base_url);
+        on_exit client.close();
+
+        # the history has the message sent and the answer of the agent
+        string task_id = client.sendMessage({
+            "role": "user",
+            "parts": ({"type": "text", "text": "history"},),
+        }).id;
+        assertEq(("user", "agent"), (map $1.role, client.getTask(task_id).history));
+
+        hash<auto> task = client.getTask(task_id, {"historyLength": 1});
+        assertEq(task_id, task.id);
+        assertEq(("agent",), (map $1.role, task.history));
+        assertEq("Echo: history", task.history[0].parts[0].text);
     }
 
     taskStateTransitionsTest() {

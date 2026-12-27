@@ -1678,7 +1678,7 @@ public class QoreRegistryModelProcessor inherits AbstractDataProviderMLProcessor
 
     #! Generates text using greedy decoding for an ONNX causal language model
     private hash<auto> generateCausalLmText(string prompt) {
-        hash<auto> encode_options = {
+        hash<auto!> encode_options = {
             "add_special_tokens": causal_lm_add_special_tokens,
         };
         if (causal_lm_max_input_tokens > 0) {
