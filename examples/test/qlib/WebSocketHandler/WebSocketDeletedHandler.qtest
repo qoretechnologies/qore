@@ -112,6 +112,12 @@ class Events {
         bool delete_in_finish = False;
         #! the handler's finishConnection() does not call the method of its parent class: "raises" an error or "returns"
         *string finish_error;
+        #! counts the calls of notifyIo() that find delete_in_notify set
+        Sequence notify_deletions();
+        #! the handler is deleted at the end of its start of a connection: "returns" True, or "raises" an error
+        *string delete_in_start;
+        #! the handler gets the socket of each request, not that of the connection
+        bool socket_view = False;
         #! gets an entry when a thread waits for the end of a connection
         Queue waiting();
         #! the handler's log raises errors
@@ -259,7 +265,8 @@ class EventConnection inherits DeletionGate, WebSocketConnection {
     }
 
     notifyIo() {
-        if (events.delete_in_notify) {
+        # two threads can wake the connection at the same time; only one of them deletes it
+        if (events.delete_in_notify && events.notify_deletions.next() == 0) {
             delete self;
         }
         WebSocketConnection::notifyIo();
@@ -401,10 +408,29 @@ class DeletedHandler inherits WebSocketHandler {
 
     constructor(Events events, Logger logger) : WebSocketHandler(NOTHING, {"logger": logger}) {
         self.events = events;
+        if (events.socket_view) {
+            setHandlerSocketView();
+        }
+    }
+
+    #! deletes the handler, whose method that starts a connection calls this, if the test asks for it
+    private:internal static deleteInStart(Events events) {
+        if (events.delete_in_start) {
+            events.delete_handler();
+            if (events.delete_in_start == "raises") {
+                throw "START-ERROR", "an error of the handler's start of the connection";
+            }
+        }
     }
 
     #! tells when the server's end of the connection has run
     bool start(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        if (events.delete_in_start) {
+            Events ev = events;
+            bool rv = WebSocketHandler::start(lid, cx, hdr, s);
+            DeletedHandler::deleteInStart(ev);
+            return rv;
+        }
         if (events.delete_in_setup) {
             remove cx."header-info".ws_end;
             on_exit events.started.push(True);
@@ -615,6 +641,13 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
             \testDeletedBeforeTransport(), ($1, True)), ("1.1", "2.0", "3.0");
         map addTestCase(sprintf("HTTP/%s: a handler is deleted while a connection is registered", $1),
             \testHandlerDeletedInSetup(), $1), ("1.1", "2.0", "3.0");
+        foreach string ver in ("1.1", "2.0", "3.0") {
+            map addTestCase(sprintf("HTTP/%s: a handler is deleted at the end of its start of a connection, which %s",
+                ver, $1), \testHandlerDeletedInStart(), (ver, $1)), ("returns", "raises");
+        }
+        map addTestCase(sprintf("HTTP/1.1: a handler that gets the socket of its request is deleted at the end of its "
+            "start of a connection, which %s", $1), \testHandlerDeletedInStart(), ("1.1", $1, True)),
+            ("returns", "raises");
         map addTestCase(sprintf("HTTP/%s: a connection is gone at the end of its setup in the handler's thread", $1),
             \testGoneInSetup(), $1), ("1.1", "2.0", "3.0");
         # HTTP/1.1 only: the server wakes the connection after the messages of a client
@@ -1189,6 +1222,41 @@ class WebSocketDeletedHandlerTest inherits QUnit::Test {
         # returns at once: the I/O of the connection has ended
         conn.leaveMessage();
         conn.flush();
+    }
+
+    #! the server's calls after the start need nothing from the handler that is gone
+    testHandlerDeletedInStart(string ver, string how, bool socket_view = False) {
+        Events events();
+        events.socket_view = socket_view;
+        events.delete_in_start = how;
+        hash<auto> h = startServer(events, NOTHING, "auto");
+        on_exit {
+            h.server.stop();
+            delete h.server;
+        }
+        WebSocketClient client(sub (*data msg) {}, {
+            "url": sprintf("wss://127.0.0.1:%d/", h.port),
+            "http_version": ver,
+            "ssl_verify_cert": False,
+            "timeout": HangGuard,
+        });
+        on_exit client.disconnect();
+        try {
+            client.connect();
+        } catch () {
+            # the server can end the stream before the client has set up the connection
+        }
+        assertTrue(events.registered.get(HangGuard), "the connection was started");
+        # waits for the thread that started the connection
+        h.server.stop();
+        assertTrue(events.destroyed.get(HangGuard), "the connection's object was released");
+        list<string> errors = getLoggedErrors(events);
+        if (how == "returns") {
+            assertEq((), errors, "a start that succeeded stays a success");
+        } else {
+            assertEq(1, errors.size(), sprintf("one error is logged: %y", errors));
+            assertRegex("START-ERROR", errors[0], "the error of the start");
+        }
     }
 
     #! the handler finds no connection any more, and its thread does not wait for it

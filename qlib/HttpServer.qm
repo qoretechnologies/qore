@@ -549,6 +549,8 @@ log("started listener on %s", lh.desc);
       waited the drain timeout for open connections.  A WebSocket connection that is still open keeps the program from
       ending, so a program closes such connections, or stops the server, before it ends; a response that is still being
       sent when such a server is released is cut off, as before
+    - a WebSocket connection whose handler is deleted while it starts the connection stays started; before, the server
+      logged an \c OBJECT-ALREADY-DELETED error and reset the stream of an HTTP/2 or HTTP/3 connection
 
     @section http1_30 HttpServer 1.30
     - a handler that reads the body of an HTTP/3 request and does not catch the \c HTTP-BODY-INCOMPLETE error of a body
@@ -9003,7 +9005,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 tld_marker = ServerFrameMarker::enter(handler, \tld_save);
             }
             on_exit if (tld_marker) {
-                handler.restoreThreadLocalData(tld_marker, tld_save);
+                Priv::HandlerCalls::restoreData(handler, tld_marker, tld_save);
             }
             # the handler's code that saves and sets the data can have deleted the listener (qore#10149)
             if (!listener) {
@@ -9309,7 +9311,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             tld_marker = ServerFrameMarker::enter(handler, \tld_save);
         }
         on_exit if (tld_marker) {
-            handler.restoreThreadLocalData(tld_marker, tld_save);
+            Priv::HandlerCalls::restoreData(handler, tld_marker, tld_save);
         }
 
         # an HTTP/2 connection goes on while the request is authenticated, which can take time: its other streams are
@@ -10748,7 +10750,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             # the start of this connection is the server's, with the context that the handler gets
                             # (qore#9079)
                             sockhandler.grantServerStart(start_sock, NOTHING, start_cx);
-                            on_exit sockhandler.revokeServerStart();
+                            on_exit Priv::HandlerCalls::endServerStart(sockhandler);
                             return sockhandler.start(listener.getID(), start_cx, sock_hdr,
                                 request_helper.startingHandler(handoffTestArg(start_sock)));
                         })) {
@@ -11008,14 +11010,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                                     # the start of this connection is the server's, with the context that the handler
                                     # gets (qore#9079)
                                     sockhandler.grantServerStart(start_sock, start_handle, start_cx);
-                                    on_exit sockhandler.revokeServerStart();
+                                    on_exit Priv::HandlerCalls::endServerStart(sockhandler);
                                     return call_object_method(handler, "startAsyncWebSocketForRequest",
                                         listener.getID(), start_cx, ws_hdr, start_sock,
                                         request_helper.startingHandler(handoffTestArg(start_handle)));
                                 })
                                 : startSocketHandler(handler, request_helper, ws_cx, bool sub (hash<auto> start_cx) {
                                     sockhandler.grantServerStart(start_sock, start_handle, start_cx);
-                                    on_exit sockhandler.revokeServerStart();
+                                    on_exit Priv::HandlerCalls::endServerStart(sockhandler);
                                     return sockhandler.start(listener.getID(), start_cx, ws_hdr,
                                         request_helper.startingHandler(handoffTestArg(start_sock)));
                                 }))
@@ -21259,7 +21261,7 @@ class ResponseAfterSendNotifier {
                 # the handler's code runs in a server frame, whose marker only the server's code creates (qore#9079)
                 *hash<auto> tld_save;
                 ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save);
-                on_exit handler.restoreThreadLocalData(tld_marker, tld_save);
+                on_exit Priv::HandlerCalls::restoreData(handler, tld_marker, tld_save);
                 callback(cx, sent);
             } else {
                 callback(cx, sent);
@@ -21273,6 +21275,51 @@ class ResponseAfterSendNotifier {
 } # namespace Priv
 
 namespace Priv {
+
+#! Calls of a handler's code that the server makes when the handler's own code has run
+/** The code of the handler, or another thread, can have deleted the handler by then: the server needs nothing from it
+    any more, and the result of the handler's code, or its exception, stays what it is
+*/
+class HandlerCalls {
+    #! Ends the grant of the current thread for the start of a connection
+    /** A handler that was deleted while it started the connection has no grant any more; its connection stays started,
+        and an exception of the start is the one that is reported
+
+        @param handler the handler; @ref nothing if it has been deleted
+    */
+    static endServerStart(*AbstractHttpSocketHandlerInterface handler) {
+        try {
+            if (handler) {
+                handler.revokeServerStart();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # deleted meanwhile
+            if (handler) {
+                rethrow;
+            }
+        }
+    }
+
+    #! Restores the thread-local data of a handler at the end of a server frame
+    /** A handler that was deleted by the code that ran in the frame, or by another thread, has no code left to call
+
+        @param handler the handler; @ref nothing if it has been deleted
+        @param marker the marker of the frame
+        @param data the data that the handler's save returned
+    */
+    static restoreData(*AbstractHttpRequestHandler handler, ServerFrameMarker marker, *hash<auto> data) {
+        try {
+            if (handler) {
+                handler.restoreThreadLocalData(marker, data);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # deleted meanwhile
+            if (handler) {
+                rethrow;
+            }
+        }
+    }
+}
 
 #! Calls the logging methods of a listener for the module's own messages; an error is not propagated (qore#8731)
 /** HttpListener::log(), HttpListener::logError() and HttpListener::logWarn() drop the errors of the logger, but a
@@ -21669,7 +21716,7 @@ class UpgradeHandoffGuard {
                 *hash<auto> tld_save;
                 step = "the save of the thread-local data for upgradeAbandoned()";
                 ServerFrameMarker tld_marker = ServerFrameMarker::enter(handler, \tld_save);
-                on_exit handler.restoreThreadLocalData(tld_marker, tld_save);
+                on_exit Priv::HandlerCalls::restoreData(handler, tld_marker, tld_save);
                 step = "upgradeAbandoned()";
                 handler.upgradeAbandoned(cx, why);
             }
