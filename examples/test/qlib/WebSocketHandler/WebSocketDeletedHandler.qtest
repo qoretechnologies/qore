@@ -112,6 +112,8 @@ class Events {
         bool delete_in_finish = False;
         #! the handler's finishConnection() does not call the method of its parent class: "raises" an error or "returns"
         *string finish_error;
+        #! counts the calls of notifyIo() that find delete_in_notify set
+        Sequence notify_deletions();
         #! the handler is deleted at the end of its start of a connection: "returns" True, or "raises" an error
         *string delete_in_start;
         #! the handler gets the socket of each request, not that of the connection
@@ -263,7 +265,8 @@ class EventConnection inherits DeletionGate, WebSocketConnection {
     }
 
     notifyIo() {
-        if (events.delete_in_notify) {
+        # two threads can wake the connection at the same time; only one of them deletes it
+        if (events.delete_in_notify && events.notify_deletions.next() == 0) {
             delete self;
         }
         WebSocketConnection::notifyIo();
