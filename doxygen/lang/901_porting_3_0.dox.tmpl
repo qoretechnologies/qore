@@ -1705,6 +1705,12 @@
     comment, or a value of an operator) whose encoding is invalid or that has a NUL character raises
     \c VALUE-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/6586">issue 6586</a>).
 
+    @par DbDataProvider Updates and Deletes Refuse Options That Select Rows
+    An update or a delete with DbDataProvider raises an error if it has an option that selects rows, such as \c limit
+    or an \c offset other than 0; they had no effect, and all matching rows were changed.  Stored calls must drop the
+    option and select the rows with their condition; see @ref dbdataprovider_v2_18 "DbDataProvider 2.18"
+    (<a href="https://github.com/qoretechnologies/qore/issues/10202">issue 10202</a>).
+
     @par SqlUtil Updates and Deletes Check Their Options
     @ref SqlUtil::AbstractTable::update() "AbstractTable::update()", @ref SqlUtil::AbstractTable::del() "del()" and
     their variants raise \c OPTION-ERROR for an unknown option and for \c "returning", which only an insert supports;
