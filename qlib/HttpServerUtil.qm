@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.24";
+    version = "1.25";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -517,6 +517,10 @@ class MyHandler inherits AbstractHttpRequestHandler {
     See @subpage httpserverutil_relnotes "HttpServerUtil Module Release Notes" for the changes in each version.
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
+
+    @section httputil1_25 HttpServerUtil 1.25
+    - @ref HttpServer::StreamResponseProducer::start() "StreamResponseProducer::start()" takes an optional call at the
+      end of the producer, and resets the response's stream if no thread can be started
 
     @section httputil1_24 HttpServerUtil 1.24
     - new listener option @ref HttpServer::HttpListenerOptionInfo::max_connection_handler_threads
@@ -2095,7 +2099,7 @@ public hashdecl HttpListenerOptionInfo {
     *timeout request_body_timeout;
 
     #! The most requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time; 0 = no limit
-    /** The next requests of the connection wait until a handler returns.  Without a value, the \c
+    /** The next requests of the connection wait until another one ends.  Without a value, the \c
         max_connection_handler_threads option of the server applies; see @ref httpserverasyncio_connection_threads
 
         @since HttpServerUtil 1.24
@@ -8227,12 +8231,24 @@ public class StreamResponseProducer {
     #! Spawns the producer on a background thread
     /** The producer begins reading from the @c InputStream and pushing
         frames immediately after this call returns.
+
+        @param at_end called on the producer's thread when it has finished, whatever its result; not called if this
+        method raises an exception (since %HttpServerUtil 1.25)
+
+        @throw THREAD-CREATION-FAILURE no thread can be started; the response's stream is reset, as its headers were
+        submitted already (since %HttpServerUtil 1.25)
     */
-    start() {
+    start(*code<nothing()> at_end) {
         # Capture `self` in a closure reference so the object stays alive
         # for the duration of the background task.
         StreamResponseProducer me = self;
-        background sub () { me.run(); }();
+        on_error abandon();
+        background sub () {
+            on_exit if (at_end) {
+                at_end();
+            }
+            me.run();
+        }();
     }
 
     #! Blocks the caller until the producer has finished; returns any error
@@ -8270,12 +8286,19 @@ public class StreamResponseProducer {
             }
         } catch (hash<ExceptionInfo> ex) {
             error_info = ex;
+            abandon();
+        }
+    }
+
+    #! Resets the stream of a response that cannot be completed, also in a canceled thread; raises no exception
+    private abandon() {
+        defer_thread_cancel(sub () {
             try {
                 resetStream();
-            } catch (hash<ExceptionInfo> reset_ex) {
+            } catch (hash<ExceptionInfo> ex) {
                 # stream likely already closed; swallow
             }
-        }
+        });
     }
 
     #! Sends a chunk, waiting for the peer within the bound of the stream

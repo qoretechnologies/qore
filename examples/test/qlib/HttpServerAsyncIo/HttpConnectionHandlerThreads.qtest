@@ -23,9 +23,9 @@
 
 
     The handler threads of one HTTP/2 or HTTP/3 connection are limited (max_connection_handler_threads): a request has
-    its place until its handler has returned, also when the client resets its stream before, and the next requests of
-    the connection wait in the order of arrival.  Every way in which a request can end gives its place back, once, and
-    a request that waits leaves when its client ends it.
+    its place until its handler has returned and a body of its answer that a thread must read has been read, also when
+    the client resets its stream before, and the next requests of the connection wait in the order of arrival.  Every
+    way in which a request can end gives its place back, once, and a request that waits leaves when its client ends it.
 */
 
 %modern
@@ -49,6 +49,8 @@
 
 #! the longest wait for an event that a correct server always produces
 const HangGuard = 60s;
+#! The time limit of the clients' requests: longer than it takes to queue the requests of a case on a slow machine
+const ClientTimeout = 10 * HangGuard;
 
 #! the limit of most of the servers in this test
 const Limit = 4;
@@ -178,6 +180,34 @@ class QueueListener {
     }
 }
 
+#! A body that the I/O thread may not read; its first read waits
+class SlowStream inherits InputStream {
+    private {
+        Queue tids;
+        Queue go;
+        int left = 2;
+    }
+
+    #! @param tids gets the thread of the first read
+    #! @param go the first read waits for an entry
+    constructor(Queue tids, Queue go) {
+        self.tids = tids;
+        self.go = go;
+    }
+
+    *binary read(int limit) {
+        if (left == 2) {
+            tids.push(gettid());
+            go.get(HangGuard);
+        }
+        return left-- > 0 ? <61> : NOTHING;
+    }
+
+    int peek() {
+        return left > 0 ? 0x61 : -1;
+    }
+}
+
 #! Forwards to the server's target; the requests of the test wait in their handler
 class GateTarget inherits HttpAsyncTarget {
     public {
@@ -194,6 +224,9 @@ class GateTarget inherits HttpAsyncTarget {
         bool fail_next_prepare = False;
         #! called by the thread before that
         *code<nothing()> at_fail;
+        #! gets the thread that prepares or handles a request with a body that is read slowly, and the one that reads it
+        Queue slow_tids();
+        Queue read_tids();
         #! called last by the target for a request on /late/...
         *code<nothing()> at_return;
         #! receives the path of each request on /late/upload/... or /late/collect/... when it is prepared
@@ -253,6 +286,9 @@ class GateTarget inherits HttpAsyncTarget {
                 c();
             }
             throw "TEST-ERROR", "the request cannot be prepared";
+        }
+        if (info.hdr.path == "/slow/prepared") {
+            return slow();
         }
         if (info.hdr.path =~ /^\/late\/(upload|collect)/) {
             late_prepared.push(info.hdr.path);
@@ -336,6 +372,11 @@ class GateTarget inherits HttpAsyncTarget {
             case "/answered": {
                 return answered(info);
             }
+            case "/late/slow":
+            case "/late/upload/slow":
+            case "/slow": {
+                return slow();
+            }
             case "/tunnel": {
                 return tunnel(info);
             }
@@ -365,6 +406,13 @@ class GateTarget inherits HttpAsyncTarget {
         }
         entered.push(path);
         return d.onHttpRequest(info);
+    }
+
+    #! Returns an answer with a body whose first read waits
+    private hash<HttpRequestResultInfo> slow() {
+        slow_tids.push(gettid());
+        return <HttpRequestResultInfo>{"code": 200, "hdr": {"content-type": "text/plain"},
+            "input_stream": new SlowStream(read_tids, getGate("/slow"))};
     }
 
     #! Sends the whole answer and works on
@@ -501,6 +549,10 @@ class GateController inherits HttpAsyncSocketIoController {
         bool fail_after;
         #! gets an entry for each task that was submitted
         Queue submitted();
+        #! starts the thread that reads the body of an answer
+        *code<nothing(HttpServer::StreamResponseProducer, *code<nothing()>)> start_body;
+        #! gets the error of a thread that could not be started
+        Queue start_errors();
     }
 
     constructor(AsyncSocketIoController ctrl, *LoggerInterface logger, hash<auto> opts)
@@ -520,6 +572,15 @@ class GateController inherits HttpAsyncSocketIoController {
         if (fail_after) {
             fail_after = False;
             throw "TEST-ERROR", "the submission fails after the task was submitted";
+        }
+    }
+
+    private startBodyThread(HttpServer::StreamResponseProducer producer, *code<nothing()> at_end) {
+        on_error start_errors.push($1.err);
+        if (start_body) {
+            start_body(producer, at_end);
+        } else {
+            HttpAsyncSocketIoController::startBodyThread(producer, at_end);
         }
     }
 
@@ -643,6 +704,22 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
                 (p, o, \largeBodiesTest()));
             addTestCase(p + ": a WebSocket that waits", \runDbg(), (p, o, \webSocketTest()));
             addTestCase(p + ": a handler that works on after its answer", \runDbg(), (p, o, \answeredTest()));
+            addTestCase(p + ": answers whose body is read slowly", \runDbg(), (p, o, \slowBodyTest()));
+            addTestCase(p + ": prepared answers whose body is read slowly", \runDbg(),
+                (p, o, \slowPreparedBodyTest()));
+            addTestCase(p + ": a body that is read slowly when the thread is canceled", \runDbg(),
+                (p, o, \canceledSlowBodyTest()));
+            addTestCase(p + ": a stop while a body is read slowly", \runDbg(), (p, o, \stopSlowTest()));
+            addTestCase(p + ": a stop while a body is read slowly for a client that has left", \runDbg(),
+                (p, o, \stopSlowResetTest(), {"drain_timeout": 2 * HangGuard}));
+            addTestCase(p + ": answers to tunnels whose body is read slowly", \runDbg(),
+                (p, o, \slowTunnelBodyTest()));
+            addTestCase(p + ": uploads while the bodies of other answers are read slowly", \runDbg(),
+                (p, {}, \slowBodyUploadTest()));
+            addTestCase(p + ": an immediate stop while a body is read slowly", \runDbg(),
+                (p, o, \stopSlowImmediateTest()));
+            addTestCase(p + ": a body for which no thread can be started", \runDbg(),
+                (p, o, \noThreadTest()));
             addTestCase(p + ": a request that cannot be prepared", \runDbg(), (p, o, \failedPrepareTest()));
             addTestCase(p + ": a dispatch context that cannot be saved", \runDbg(), (p, o, \failedSaveTest()));
             addTestCase(p + ": a submission that fails", \runDbg(), (p, o, \failedSubmitTest()));
@@ -735,7 +812,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
         return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": protocol,
             "accept_all_certs": True,
-            "request_timeout": HangGuard,
+            "request_timeout": ClientTimeout,
             "connect_timeout": HangGuard,
             "max_connections_per_host": 1,
             "max_streams_per_connection": 0,
@@ -940,6 +1017,24 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
     private int readHead(HttpClientIo::HttpClientStreamHandle s) {
         auto d = s.readData(HangGuard);
         return (d.typeCode() == NT_HASH ? d.status_code : NOTHING) ?? s.getResponse().status_code ?? -1;
+    }
+
+    #! Returns the rest of the body of an answer that has begun; raises the error of a stream that does not complete it
+    private string readBody(HttpClientIo::HttpClientStreamHandle s) {
+        string rv = "";
+        while (exists (auto d = s.readData(HangGuard))) {
+            if (d.typeCode() == NT_HASH) {
+                if (d.error) {
+                    throw d.error.err, d.error.desc;
+                }
+                if (d.end_stream) {
+                    break;
+                }
+                continue;
+            }
+            rv += d.typeCode() == NT_BINARY ? d.toString() : d;
+        }
+        return rv;
     }
 
     private int request(string method, string path, *data body, *HttpClientIo::HttpClientConnectionManager m) {
@@ -1332,6 +1427,179 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
             gate.getGate("/answered").push(True);
         }
         finish(h);
+    }
+
+    private slowBodyTest() {
+        slowBody("/slow");
+    }
+
+    private slowPreparedBodyTest() {
+        slowBody("/slow/prepared");
+    }
+
+    private slowTunnelBodyTest() {
+        slowBody("/slow", True);
+    }
+
+    #! Answers that are read slowly do not stop the uploads of the connection, also if their requests have unread bodies
+    private slowBodyUploadTest() {
+        gate.at_return = sub () {};
+        # with HTTP/3, more data than a connection has credit for
+        int n = 5;
+        list<HttpClientIo::HttpClientStreamHandle> streams = ();
+        for (int i = 0; i < n; ++i) {
+            streams += start("POST", "/late/upload/slow", NOTHING, NOTHING, True);
+            gate.read_tids.get(HangGuard);
+        }
+        Counter sending(n);
+        code send = sub (HttpClientIo::HttpClientStreamHandle s) {
+            on_exit sending.dec();
+            try {
+                for (int i = 0; i < 4; ++i) {
+                    s.sendData(strmul("x", 256 * 1024));
+                }
+            } catch () {
+                # the server does not read the body
+            }
+        };
+        foreach HttpClientIo::HttpClientStreamHandle s in (streams) {
+            background send(s);
+        }
+        assertEq(0, sending.waitForZero(HangGuard), "no client waits with a body that nobody reads");
+        assertEq(200, request("POST", "/late/upload/answer", strmul("y", 300 * 1024)), "another upload is handled");
+        for (int i = 0; i < n; ++i) {
+            gate.getGate("/slow").push(True);
+        }
+        expect("release", n + 1);
+        checkPlaces(0, 0, "the bodies have been read");
+    }
+
+    #! A request has its place until the body of its answer has been read, also if the client has left
+    private slowBody(string path, bool tunnel = False) {
+        foreach bool leave in ((False, True)) {
+            # that of the last request, which checkServed() made
+            events.release.clear();
+            list<HttpClientIo::HttpClientStreamHandle> streams = ();
+            for (int i = 0; i < Limit; ++i) {
+                streams += tunnel ? openTunnel(path) : start("GET", path);
+                int tid = gate.slow_tids.get(HangGuard);
+                assertNeq(tid, gate.read_tids.get(HangGuard), "a thread of its own reads the body");
+                assertEq(200, readHead(streams[i]), "the answer has begun");
+            }
+            if (leave) {
+                map $1.cancel(), streams;
+            }
+            hash<string, HttpClientIo::HttpClientStreamHandle> h = startWaiting(1);
+            checkPlaces(Limit, 1, "the bodies are not read yet");
+            for (int i = 0; i < Limit; ++i) {
+                gate.getGate("/slow").push(True);
+            }
+            finish(h);
+            assertTrue(h.hasKey(gate.entered.get(HangGuard)), "the request that waited is handled");
+            if (!leave) {
+                map assertEq("aa", readBody($1)), streams;
+            }
+            expect("release", Limit + 1);
+            checkPlaces(0, 0, "the bodies have been read");
+            checkNoRecords();
+        }
+    }
+
+    private canceledSlowBodyTest() {
+        # the handler's thread is canceled when it returns: the body is still read, and its thread ends the request
+        gate.at_return = \cancelThis();
+        for (int i = 0; i < 5; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = start("GET", "/late/slow");
+            gate.slow_tids.clear();
+            gate.read_tids.get(HangGuard);
+            assertEq(200, readHead(s), "the answer has begun");
+            checkPlaces(1, 0, "the body is not read yet");
+            gate.getGate("/slow").push(True);
+            assertEq("aa", readBody(s), "the whole answer");
+            expect("release", 1);
+        }
+        # the thread that reads is canceled: the read ends, and the client does not get a complete answer; some calls
+        # in a canceled thread fail only if they have to wait
+        for (int i = 0; i < 20; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = start("GET", "/slow");
+            int tid = gate.read_tids.get(HangGuard);
+            gate.slow_tids.clear();
+            assertEq(200, readHead(s), "the answer has begun");
+            cancel_thread(tid);
+            assertThrows(protocol == "h2" ? "HTTP2-STREAM-RESET" : "QUIC-STREAM-RESET", \readBody(), s);
+            expect("release", 1);
+        }
+        checkPlaces(0, 0, "the canceled read has ended");
+        checkNoRecords();
+    }
+
+    private stopSlowTest() {
+        stopSlowBody(False);
+    }
+
+    #! With a longer time for the drain than HangGuard
+    private stopSlowResetTest() {
+        stopSlowBody(False, True);
+    }
+
+    private stopSlowImmediateTest() {
+        stopSlowBody(True);
+    }
+
+    #! A stop does not wait for a read that blocks; the request ends when the read has returned
+    /** @param immediate True for a stop without a drain
+        @param leave True if the client leaves before the stop: the drain does not wait for the stream then
+    */
+    private stopSlowBody(bool immediate, bool leave = False) {
+        HttpClientIo::HttpClientStreamHandle s = start("GET", "/slow");
+        gate.read_tids.get(HangGuard);
+        assertEq(200, readHead(s), "the answer has begun");
+        if (leave) {
+            s.cancel();
+            # the server has the reset
+            checkServed();
+            expect("release", 1);
+        }
+        Counter done = inBackground(immediate ? \server.stopImmediate() : \server.stop());
+        assertEq(0, done.waitForZero(HangGuard), "the server stops");
+        checkPlaces(1, 0, "the body is not read yet");
+        gate.getGate("/slow").push(True);
+        expect("release", 1);
+        checkPlaces(0, 0, "the read has ended");
+    }
+
+    #! The client learns that an answer cannot be completed if no thread can be started for its body
+    private noThreadTest() {
+        SandboxManager sm();
+        sm.setMaxThreads(1);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse("%modern
+sub hold(Counter running, Queue end) {
+    background sub () { running.dec(); end.get(); }();
+    running.waitForZero();
+}
+sub start(object producer, *code at_end) {
+    producer.start(at_end);
+}
+", "one-thread");
+        p.setSandboxManager(sm);
+        Queue end();
+        on_exit end.push(True);
+        # the only thread that the sandbox allows
+        p.callFunction("hold", new Counter(1), end);
+        ctrl.start_body = sub (HttpServer::StreamResponseProducer producer, *code<nothing()> at_end) {
+            p.callFunction("start", producer, at_end);
+        };
+        foreach string path in ("/slow", "/slow/prepared") {
+            HttpClientIo::HttpClientStreamHandle s = start("GET", path);
+            assertEq("THREAD-CREATION-FAILURE", ctrl.start_errors.get(HangGuard));
+            # the reset can overtake the headers
+            assertEq(protocol == "h2" ? "HTTP2-STREAM-RESET" : "QUIC-STREAM-RESET", readStatus(s), path);
+            expect("release", 1);
+        }
+        checkPlaces(0, 0, "the requests have given their places back");
+        ctrl.start_body = NOTHING;
+        checkNoRecords();
     }
 
     private failedPrepareTest() {
@@ -2241,8 +2509,9 @@ AbstractHttpRequestHandler sub get(string file) { return new SandboxedHandler(fi
                 gate.entered.get(HangGuard);
                 checkServed();
             }
+            assertEq(0, ctrl.getActive().waitForZero(HangGuard), "the handlers have returned");
             hash<auto> rec = getRecords();
-            # the end of the last ones can still run
+            # the streams of the last ones can still be open
             assertLe(3, rec.ws_close_records, sprintf("the close records of %d WebSockets", n));
         }
         assertEq(1, gate.getPortCount(), "the test uses one connection");

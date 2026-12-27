@@ -677,7 +677,8 @@ public class HttpAsyncSocketIoController {
         - \c "ready": the request still waits after that
         - \c "start": the task of a request that has waited has been submitted; the task can have begun already
         - \c "run": the thread of a request is about to look whether the client has ended the stream
-        - \c "release": a request has given its place back, as its handler has returned or as it gets none
+        - \c "release": a request has given its place back, as its handler has returned and the body of its answer needs
+          no thread any more, or as it gets none
         - \c "leave": a request has left the queue, as its client has ended the stream or as a persistent session has
           taken it
         - \c "gone": the client has ended the stream of a request that is being prepared; \c "leave" follows
@@ -4634,7 +4635,7 @@ public class HttpAsyncSocketIoController {
         foreach string conn in (keys conns) {
             places.refuseWaiting(conn);
         }
-        if (linfo.http_version == HttpVersionMode::H3) {
+        if (h3) {
             # an entry whose listener object was deleted is not among them
             places.refuseWaiting(lhash + ":quic:");
         }
@@ -7438,7 +7439,7 @@ public class HttpAsyncSocketIoController {
         bool submitted = False;
         on_exit if (!submitted) {
             on_exit if (place) {
-                place.release();
+                place.handlerReturned();
             }
             if (deferred) {
                 deferred.release();
@@ -7455,7 +7456,7 @@ public class HttpAsyncSocketIoController {
                     } catch () {}
                 });
                 handleHttp3MultiplexedResult(uh, new_cinfo, session_id, stream_id,
-                    prepared_result);
+                    prepared_result, place);
                 return;
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -7495,7 +7496,7 @@ public class HttpAsyncSocketIoController {
             submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, new_cinfo.target, sub () {
                 # last, also if the end of the request raises an error: the next request of the connection can start
                 on_exit if (place) {
-                    place.release();
+                    place.handlerReturned();
                 }
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
@@ -7554,7 +7555,7 @@ public class HttpAsyncSocketIoController {
                     # it to the I/O controller).  Calling resumeMultiplexedReading()
                     # from this handler thread races with the I/O thread's dispatch
                     # of subsequent requests, causing lost requests and 30s timeouts.
-                    handleHttp3MultiplexedResult(uh, new_cinfo, session_id, stream_id, result);
+                    handleHttp3MultiplexedResult(uh, new_cinfo, session_id, stream_id, result, place);
                 } catch (hash<ExceptionInfo> ex) {
                     # also in a canceled thread: the client gets an answer
                     defer_thread_cancel(sub () {
@@ -7668,6 +7669,32 @@ public class HttpAsyncSocketIoController {
         handleHttp3MultiplexedResult(uh, cinfo, session_id, stream_id, Priv::DeletedTargetRefusal::refusal());
     }
 
+    #! Starts the producer of a response's body on a thread of its own, which gives the place of the request back
+    /** Called with the cancellation of the thread deferred
+    */
+    private:internal startProducer(HttpServer::StreamResponseProducer producer, *Priv::HttpRequestPlace place) {
+        if (!place) {
+            startBodyThread(producer);
+            return;
+        }
+        startBodyThread(producer, sub () { place.release(); });
+        # not before: if no thread was started, the place is given back when the handler has returned
+        place.body_thread = True;
+    }
+
+    #! Starts the thread that reads the body of an HTTP/2 or HTTP/3 response that the I/O thread may not read
+    /** A subclass can override this method; it must start the producer, or raise an exception if it cannot
+
+        @param producer the producer of the body; the headers of the response were submitted already
+        @param at_end to be given to the producer: called when the body has been read; an override must pass it on, as
+        the request otherwise counts as one that is being handled until its connection ends
+
+        @since %HttpServerAsyncIo 1.18
+    */
+    private startBodyThread(HttpServer::StreamResponseProducer producer, *code<nothing()> at_end) {
+        producer.start(at_end);
+    }
+
     #! Handles HTTP/3 multiplexed response from handler thread
     /** Uses submitQuicResponse() for the multiplexed path because
         continueReading() (called during dispatch) clears the h3op's
@@ -7681,17 +7708,22 @@ public class HttpAsyncSocketIoController {
         continuePoll().
 
         The answer is also sent if the thread was canceled after the handler returned it
+
+        A body that the I/O thread may not read is read on a thread of its own, which then gives the place of the
+        request back
+
+        @param place the place of the request, if it has one that the caller has not given back
     */
     private handleHttp3MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
-            int session_id, int stream_id, hash<HttpRequestResultInfo> result) {
+            int session_id, int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place) {
         defer_thread_cancel(sub () {
-            sendHttp3MultiplexedResult(uh, cinfo, session_id, stream_id, result);
+            sendHttp3MultiplexedResult(uh, cinfo, session_id, stream_id, result, place);
         });
     }
 
     #! Implements handleHttp3MultiplexedResult(), which defers the cancellation of the thread
     private:internal sendHttp3MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
-            int session_id, int stream_id, hash<HttpRequestResultInfo> result) {
+            int session_id, int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place) {
         timeout response_delay = result.response_delay ?? 0ms;
         remove result.response_delay;
         if (response_delay > 0ms && responseRequiresHandlerThread(result)) {
@@ -7777,7 +7809,7 @@ public class HttpAsyncSocketIoController {
                             stream_id, session_id, result.input_stream, wake_fn,
                             HttpServer::StreamSendBound::forHeaderInfo(HttpServer::StreamStallTimeout,
                                 getStreamSendSettings(cinfo.listener)));
-                        producer.start();
+                        startProducer(producer, place);
                         controller.wakeSocket(cinfo.sock);
                     }
                 } else {
@@ -11973,7 +12005,7 @@ public class HttpAsyncSocketIoController {
         # the task gives the place of a request that was submitted back
         bool submitted = False;
         on_exit if (place && !submitted) {
-            place.release();
+            place.handlerReturned();
         }
 
         # Releases the session's record of the stream once the request has been handled (as on HTTP/3): the session
@@ -12002,7 +12034,7 @@ public class HttpAsyncSocketIoController {
                     resume_body_once();
                 }
                 handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
-                    dispatch_stream_id, prepared_result);
+                    dispatch_stream_id, prepared_result, place);
                 return;
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -12047,7 +12079,7 @@ public class HttpAsyncSocketIoController {
             submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, dispatch_target, sub () {
                 # last, also if the end of the request raises an error: the next request of the connection can start
                 on_exit if (place) {
-                    place.release();
+                    place.handlerReturned();
                 }
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
@@ -12086,7 +12118,7 @@ public class HttpAsyncSocketIoController {
                         resume_body_once();
                     }
                     handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
-                        dispatch_stream_id, result);
+                        dispatch_stream_id, result, place);
                 } catch (hash<ExceptionInfo> ex) {
                     # also in a canceled thread: the client gets an answer
                     defer_thread_cancel(sub () {
@@ -12404,7 +12436,7 @@ public class HttpAsyncSocketIoController {
         # the task gives the place of a request that was submitted back
         bool submitted = False;
         on_exit if (place && !submitted) {
-            place.release();
+            place.handlerReturned();
         }
 
         # Apply the same pre-dispatch admission contract to extended CONNECT requests.
@@ -12414,7 +12446,7 @@ public class HttpAsyncSocketIoController {
             if (prepared_result) {
                 on_exit cleanup_stream();
                 handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
-                    dispatch_stream_id, prepared_result);
+                    dispatch_stream_id, prepared_result, place);
                 return;
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -12446,7 +12478,7 @@ public class HttpAsyncSocketIoController {
             submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, dispatch_target, sub () {
                 # last, also if the end of the request raises an error: the next request of the connection can start
                 on_exit if (place) {
-                    place.release();
+                    place.handlerReturned();
                 }
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
@@ -12471,7 +12503,7 @@ public class HttpAsyncSocketIoController {
                         persistentRequestReturned(dispatch_target, conn_info, result.persistent_request_end);
                     }
                     handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
-                        dispatch_stream_id, result);
+                        dispatch_stream_id, result, place);
                 } catch (hash<ExceptionInfo> ex) {
                     # also in a canceled thread: the client gets an answer
                     defer_thread_cancel(sub () {
@@ -12665,17 +12697,22 @@ public class HttpAsyncSocketIoController {
         - Streaming responses (SSE, WebSocket) via dedicated handlers
 
         The answer is also sent if the thread was canceled after the handler returned it
+
+        A body that the I/O thread may not read is read on a thread of its own, which then gives the place of the
+        request back
+
+        @param place the place of the request, if it has one that the caller has not given back
     */
     private handleHttp2MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
-            int stream_id, hash<HttpRequestResultInfo> result) {
+            int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place) {
         defer_thread_cancel(sub () {
-            sendHttp2MultiplexedResult(uh, cinfo, stream_id, result);
+            sendHttp2MultiplexedResult(uh, cinfo, stream_id, result, place);
         });
     }
 
     #! Implements handleHttp2MultiplexedResult(), which defers the cancellation of the thread
     private:internal sendHttp2MultiplexedResult(string uh, hash<HttpActiveConnectionInfo> cinfo,
-            int stream_id, hash<HttpRequestResultInfo> result) {
+            int stream_id, hash<HttpRequestResultInfo> result, *Priv::HttpRequestPlace place) {
         timeout response_delay = result.response_delay ?? 0ms;
         remove result.response_delay;
         if (response_delay > 0ms && responseRequiresHandlerThread(result)) {
@@ -12767,7 +12804,7 @@ public class HttpAsyncSocketIoController {
                         stream_id, NOTHING, result.input_stream, wake_fn,
                         HttpServer::StreamSendBound::forHeaderInfo(HttpServer::StreamStallTimeout,
                             getStreamSendSettings(cinfo.listener)));
-                    producer.start();
+                    startProducer(producer, place);
                     controller.wakeSocket(cinfo.sock);
                     return;
                 }
@@ -13655,7 +13692,7 @@ enum HttpRequestPlaceState : int {
     Waiting = 0,
     #! the request has a handler thread, or is given one
     Taken = 1,
-    #! the handler has returned, or the request was ended without one
+    #! the handler has returned and no thread reads the body of its answer, or the request was ended without a handler
     Ended = 2,
 }
 
@@ -13780,6 +13817,9 @@ class HttpRequestPlace {
         bool again = False;
         #! True if the client has ended the stream while a thread set the request up
         bool gone = False;
+        #! True if a thread that reads the body of the answer gives the place back; only the thread that sends the
+        #! answer uses this
+        bool body_thread = False;
     }
 
     private:internal {
@@ -13822,6 +13862,13 @@ class HttpRequestPlace {
         defer_thread_cancel(sub () {
             places.release(self);
         });
+    }
+
+    #! Gives the place back when the request has been handled, unless a thread that reads the body of its answer does so
+    handlerReturned() {
+        if (!body_thread) {
+            release();
+        }
     }
 
     #! Prepares a request that waits: it leaves the others when the client ends the stream
@@ -14027,8 +14074,9 @@ class HttpRequestPlace {
 #! The requests of each HTTP/2 and HTTP/3 connection that have a handler thread or wait for one
 /** A client can reset the stream of a request and send the next one while the handler of the first runs on, so the
     limit of the open streams of a connection does not limit its handler threads.  A request has its place until its
-    handler has returned, also after a reset.  A request without a place waits, in the order of arrival; it leaves when
-    the client ends its stream, so that no more requests can wait than the connection has open streams.
+    handler has returned and a body of its answer that a thread must read has been read, also after a reset.  A request
+    without a place waits, in the order of arrival; it leaves when the client ends its stream, so that no more requests
+    can wait than the connection has open streams.
 
     No other lock is taken and no code is called while the lock is held.
 */
@@ -14382,7 +14430,7 @@ class HttpConnectionPlaces {
         logged{conn} = True;
         last_log = now;
         return sprintf("connection %y has %d requests in their handlers: its next requests wait until one of them "
-            "returns (%s)", conn, n, limit);
+            "ends (%s)", conn, n, limit);
     }
 
     private:internal removeWaiting(HttpRequestPlace place) {
