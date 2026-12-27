@@ -3595,6 +3595,17 @@ void qore_program_private::resumeParse(QoreParseCreatorSandbox& creator, const P
     }
 }
 
+TryModuleError::~TryModuleError() {
+    if (var) {
+        free(var);
+    }
+    if (ex) {
+        // the parse is held, as while the module is loaded
+        QoreParseResumeHelper prh(getProgram());
+        ex->del(nullptr);
+    }
+}
+
 void qore_program_private::addPendingCaseValue(CaseNode* c) {
     if (!commit_initializing || !c->val.needsRef()) {
         return;
