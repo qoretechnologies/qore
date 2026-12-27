@@ -31,6 +31,21 @@ class AsksFuture {
 enum Code { Red = 1 }
 enum TextCode { Blue = "BLUE" }
 
+#! Counts the objects that have been released
+class Counted {
+    private {
+        Counter released;
+    }
+
+    constructor(Counter released) {
+        self.released = released;
+    }
+
+    destructor() {
+        released.inc();
+    }
+}
+
 #! A Future raises an error with the code and the description that it was given, whatever their types are (qore#9945)
 class FutureErrorValuesTest inherits QUnit::Test {
     private {
@@ -61,6 +76,8 @@ class FutureErrorValuesTest inherits QUnit::Test {
     constructor() : Test("FutureErrorValues", "1.0", \ARGV) {
         addTestCase("setError() with values of every type", \setErrorTest());
         addTestCase("setError() with named arguments", \namedTest());
+        addTestCase("setError() without an error code or a description", \missingTest());
+        addTestCase("the values of a refused call are released", \refusedReleaseTest());
         addTestCase("call_async() with values of every type", \callAsyncTest());
         addTestCase("text is raised as before", \textTest());
         addTestCase("objects and code are the ones that were given", \sameTest());
@@ -100,11 +117,43 @@ class FutureErrorValuesTest inherits QUnit::Test {
             assertTrue(f.isError());
             assertEq(direct(e), caught(sub () { f.get(10s); }), sprintf("%y", e));
         }
-        # without a description and an argument
+        # without an argument, and with a description that is no value
         Promise<auto> p();
         Future<auto> f = p.getFuture();
-        p.setError({"a": 1});
+        p.setError({"a": 1}, NOTHING);
         assertEq(direct(({"a": 1}, NOTHING, NOTHING)), caught(sub () { f.get(10s); }));
+    }
+
+    #! A call without an error code or a description is refused, and the Promise can still be used
+    missingTest() {
+        Promise<auto> p();
+        Future<auto> f = p.getFuture();
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "gives 0 argument", sub () { p.setError(); });
+        assertFalse(f.isDone());
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "gives 1 argument", sub () { p.setError("X"); });
+        assertFalse(f.isDone());
+        assertThrows("RUNTIME-OVERLOAD-ERROR", "gives 1 argument", sub () { p.setError({"a": 1}); });
+        assertFalse(f.isDone());
+        p.setError("X", "text");
+        assertEq(direct(("X", "text", NOTHING)), caught(sub () { f.get(10s); }));
+    }
+
+    #! The values of a refused call are released when the call has ended
+    refusedReleaseTest() {
+        Promise<auto> p();
+        Future<auto> f = p.getFuture();
+        p.setError("FIRST", "text", 1);
+        Counter released();
+        # text values and values of other types are stored in different ways
+        assertThrows("PROMISE-ERROR", sub () { p.setError("X", "text", new Counted(released)); });
+        assertEq(1, released.getCount());
+        assertThrows("PROMISE-ERROR", sub () { p.setError({"a": 1}, "text", new Counted(released)); });
+        assertEq(2, released.getCount());
+        assertThrows("PROMISE-ERROR", sub () { p.setError(new Counted(released), new Counted(released)); });
+        assertEq(4, released.getCount());
+        assertThrows("PROMISE-ERROR", sub () { p.set(new Counted(released)); });
+        assertEq(5, released.getCount());
+        assertEq(direct(("FIRST", "text", 1)), caught(sub () { f.get(10s); }));
     }
 
     namedTest() {

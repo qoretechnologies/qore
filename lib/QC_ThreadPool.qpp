@@ -849,6 +849,14 @@ WARNING: ThreadPool 0x55d0c8e4a2c0: a worker thread could not be started for 1 q
     The failures of the retries are not reported again until a worker has been started.  Tasks that still wait when
     the pool stops are canceled as other queued tasks are.
 
+    @anchor threadpool_task_release
+    @par Release of a Task's Values
+    A worker keeps the @ref Qore::Program "Program" of a task in use until the result of the task, its code and the
+    thread-local data that it left have been released, so that the destructors of these values can run in it.  A
+    destructor that deletes the %Program does not wait for the worker: the deletion is completed when the values have
+    been released.  A destructor that waits for another thread that deletes the %Program waits forever, as code of the
+    task itself would: the other thread waits until the worker has left the %Program.
+
     @par Pools of Published Loggers
     The publication of a logger (@ref Qore::set_async_io_logger() "set_async_io_logger()") shares every pool that the
     logger reaches, such as the worker pool of an appender queue: restricted code can then neither submit tasks to the

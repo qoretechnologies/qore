@@ -216,7 +216,7 @@ nothing Promise::set(T value) [flags=NAMED_ARGS] {
     @ref throw "throw statement" does.
 
     @param error the error code, normally a string
-    @param description the error description, normally a string
+    @param description the error description, normally a string; it must be given, also if it is @ref nothing
     @param argument an optional error argument
 
     @par Example:
@@ -225,8 +225,15 @@ p.setError(error: "MY-ERROR", description: "something went wrong");
     @endcode
 
     @throw PROMISE-ERROR Promise has already been resolved or rejected
+    @throw RUNTIME-OVERLOAD-ERROR the call does not give both an error code and a description
  */
 nothing Promise::setError(auto error, auto description, auto argument) [flags=NAMED_ARGS] {
+    // parameters that take any value can be left out of a call: an error without a code or a description is refused
+    if (num_args(args) < 2) {
+        xsink->raiseException("RUNTIME-OVERLOAD-ERROR", "Promise::setError() takes an error code and a description, "
+            "but the call gives %d argument(s)", (int)num_args(args));
+        return QoreValue();
+    }
     // checked and marked for the Promise and its Future, which a registration can have accepted (qore#6948)
     if (error.getType() == NT_STRING && description.getType() == NT_STRING) {
         QoreStringDataHelper err(error);
