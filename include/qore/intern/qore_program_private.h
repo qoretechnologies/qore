@@ -743,6 +743,8 @@ DLLLOCAL const char* qore_module_programs_closed_desc();
 DLLLOCAL int64 qore_dbg_program_constant_only_rounds();
 DLLLOCAL void qore_dbg_program_plock_enter();
 DLLLOCAL void qore_dbg_program_plock_leave();
+//! returns true if the thread is in a section with a Program's lock held that a QoreDbgProgramPlockGuard marks
+DLLLOCAL bool qore_dbg_program_plock_held();
 
 struct QoreDbgProgramPlockGuard {
     DLLLOCAL QoreDbgProgramPlockGuard() { qore_dbg_program_plock_enter(); }
@@ -5578,7 +5580,30 @@ public:
         return QoreProgramCreationHold::Held;
     }
 
-    //! Releases a hold taken with tryHoldForCompile() or tryHoldForCreation()
+    //! Keeps the Program's teardown from releasing its declarations while the types of a signature are read
+    //! (QoreSignatureTypeAccess)
+    /** A hold as tryHoldForCompile() takes it.  Unlike the others, it is taken also when the module cleanup has closed
+        the Programs of modules to the thread: a thread that is still in such a Program calls its functions without
+        entering it again, so their types must be found as well, and the teardown, which waits for the hold, has not
+        marked the Program yet.
+
+        @return \c Held if the hold was taken (released with releaseCompileHold()), \c NotNeeded if the thread tears
+        the Program down or the teardown waits for it, or \c Deleted if a call could not enter the Program any more
+    */
+    DLLLOCAL QoreProgramCreationHold tryHoldForSignature() {
+        int tid = q_gettid();
+        AutoLocker al(plock);
+        if (!canEnterIntern(tid)) {
+            return QoreProgramCreationHold::Deleted;
+        }
+        if (ptid) {
+            return QoreProgramCreationHold::NotNeeded;
+        }
+        ++compile_holds;
+        return QoreProgramCreationHold::Held;
+    }
+
+    //! Releases a hold taken with tryHoldForCompile(), tryHoldForCreation() or tryHoldForSignature()
     DLLLOCAL void releaseCompileHold() {
         AutoLocker al(plock);
         assert(compile_holds);
