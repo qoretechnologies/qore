@@ -867,7 +867,10 @@ public class AbstractDataField inherits Qore::Serializable {
         information
     */
     hash<DataFieldInfo> getInputInfo() {
-        on_error rethrow $1.err, sprintf("%s (while reading field %s %s)", $1.desc, getType().getName(), getName());
+        # the error of the limit names the type that is described, so nothing is added to it
+        on_error rethrow $1.err, $1.err == Priv::TypeInfoLimitError
+            ? $1.desc
+            : sprintf("%s (while reading field %s %s)", $1.desc, getType().getName(), getName());
         return <DataFieldInfo>{
             "name": getName(),
             "display_name": getDisplayName(),
@@ -882,7 +885,10 @@ public class AbstractDataField inherits Qore::Serializable {
 
     #! returns information about the field
     hash<DataFieldInfo> getInfo() {
-        on_error rethrow $1.err, sprintf("%s (while reading field %s %s)", $1.desc, getType().getName(), getName());
+        # the error of the limit names the type that is described, so nothing is added to it
+        on_error rethrow $1.err, $1.err == Priv::TypeInfoLimitError
+            ? $1.desc
+            : sprintf("%s (while reading field %s %s)", $1.desc, getType().getName(), getName());
         return getLocalInfo() + <DataFieldInfo>{
             "type": getType().getInfo(),
         };

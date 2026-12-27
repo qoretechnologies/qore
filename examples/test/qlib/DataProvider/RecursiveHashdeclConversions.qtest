@@ -1,0 +1,385 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The soft type of a hashdecl type that refers to itself, directly or through other hashdecls, refers to itself; the
+# names of its fields and its messages are listed once (qore#10286).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires reflection
+%requires DataProvider
+
+%exec-class RecursiveHashdeclConversionsTest
+
+hashdecl ConvNode {
+    int count;
+    *hash<ConvNode> next;
+}
+
+hashdecl ConvRequiredNode {
+    int count;
+    hash<ConvRequiredNode> next;
+}
+
+hashdecl ConvOrder {
+    int id;
+    *hash<ConvCustomer> customer;
+}
+
+hashdecl ConvCustomer {
+    string name;
+    *hash<ConvOrder> last_order;
+}
+
+#! no reference to itself
+hashdecl ConvPoint {
+    int x;
+    *int y;
+}
+
+hashdecl ConvLine {
+    hash<ConvPoint> from;
+    hash<ConvPoint> to;
+}
+
+class RecursiveHashdeclConversionsTest inherits QUnit::Test {
+    private {
+        #! A conversion that does not end fails its test case instead of the whole test
+        const Limit = 60s;
+    }
+
+    constructor() : Test("RecursiveHashdeclConversionsTest", "1.0") {
+        addTestCase("soft types", \softTest());
+        addTestCase("types without a reference to themselves", \plainTest());
+        addTestCase("a failed conversion leaves nothing behind", \failureTest());
+        addTestCase("a published soft type is for one object", \publishTest());
+        addTestCase("the end of a scope that is not the caller's", \scopeTest());
+        addTestCase("a class derived from TypedHash", \derivedTest());
+        addTestCase("an empty default value", \emptyDefaultTest());
+        addTestCase("a type that does not accept null", \noNullTest());
+        addTestCase("field names", \fieldNamesTest());
+        addTestCase("the messages of an action", \messagesTest());
+        set_return_value(main());
+    }
+
+    #! Returns the result of the code, which must end in the time limit
+    private static auto limited(code c) {
+        Queue q();
+        int tid = background sub () {
+            try {
+                q.push({"value": c()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"ex": ex});
+            }
+        }();
+        hash<auto> rv;
+        try {
+            rv = q.get(Limit);
+        } catch (hash<ExceptionInfo> ex) {
+            cancel_thread(tid);
+            q.get();
+            throw "TEST-ERROR", sprintf("no result in %y", Limit);
+        }
+        if (rv.ex) {
+            throw rv.ex.err, rv.ex.desc;
+        }
+        return rv.value;
+    }
+
+    private static AbstractDataProviderType getType(string name) {
+        return AbstractDataProviderType::get(new Type(name));
+    }
+
+    #! Returns the type of the field at the path
+    private static AbstractDataProviderType follow(AbstractDataProviderType t, string field, int times) {
+        for (int i = 0; i < times; ++i) {
+            t = t.getFields(){field}.getType();
+        }
+        return t;
+    }
+
+    softTest() {
+        foreach string name in (("ConvNode", "ConvRequiredNode")) {
+            AbstractDataProviderType t = getType(sprintf("hash<%s>", name));
+            AbstractDataProviderType soft = cast<AbstractDataProviderType>(limited(auto sub () {
+                return t.getSoftType();
+            }));
+            assertEq(sprintf("hash<%s>", name), soft.getName());
+            assertEq("softint", soft.getFieldType("count").getName());
+            assertEq("softint", follow(soft, "next", 3).getFieldType("count").getName());
+            assertEq(follow(soft, "next", 1).uniqueHash(), follow(soft, "next", 2).uniqueHash());
+            assertEq(1, follow(soft, "next", 3).getFieldType("count").acceptsValue("1"));
+        }
+        AbstractDataProviderType order = cast<AbstractDataProviderType>(limited(auto sub () {
+            return getType("hash<ConvOrder>").getSoftType();
+        }));
+        AbstractDataProviderType customer = order.getFieldType("customer");
+        AbstractDataProviderType last = customer.getFieldType("last_order");
+        assertEq("softint", last.getFieldType("id").getName());
+        assertEq(customer.uniqueHash(), last.getFieldType("customer").uniqueHash());
+        # a list of them converts its elements, and types shared by several conversions
+        list<AbstractDataProviderType> both = cast<list<AbstractDataProviderType>>(limited(auto sub () {
+            return AbstractDataProviderType::getSoftTypesShared((getType("hash<ConvNode>"),
+                getType("hash<ConvNode>")));
+        }));
+        assertEq(both[0].uniqueHash(), both[1].uniqueHash());
+    }
+
+    plainTest() {
+        AbstractDataProviderType t = getType("hash<ConvLine>");
+        AbstractDataProviderType soft = t.getSoftType();
+        foreach string field in (("from", "to")) {
+            assertEq(("x", "y"), keys soft.getFieldType(field).getFields());
+            assertEq("softint", soft.getFieldType(field).getFieldType("x").getName(), field);
+        }
+        assertEq(soft.getFieldType("from").uniqueHash(), soft.getFieldType("to").uniqueHash());
+        # each conversion makes types of its own
+        assertNeq(soft.uniqueHash(), t.getSoftType().uniqueHash());
+        assertNeq(soft.getFieldType("to").uniqueHash(), t.getSoftType().getFieldType("to").uniqueHash());
+    }
+
+    failureTest() {
+        FailingHashdeclType failing(TypedHash::forName("ConvLine"));
+        for (int i = 0; i < 2; ++i) {
+            assertThrows("TEST-FAILURE", sub () { failing.getSoftType(); });
+            plainTest();
+        }
+    }
+
+    publishTest() {
+        AbstractDataProviderType a = getType("hash<ConvPoint>");
+        AbstractDataProviderType b = getType("hash<ConvPoint>");
+        HashDataType published("Published");
+        AbstractDataProviderType::softTypeScopeEnter();
+        on_exit AbstractDataProviderType::softTypeScopeExit();
+        AbstractDataProviderType::publishSoftType(a, published);
+        assertEq(published.uniqueHash(), AbstractDataProviderType::getSoftTypeShared(a).uniqueHash());
+        # also if another type of the same hashdecl was converted before
+        AbstractDataProviderType c = getType("hash<ConvPoint>");
+        assertEq("hash<ConvPoint>", AbstractDataProviderType::getSoftTypeShared(b).getName());
+        AbstractDataProviderType::publishSoftType(c, published);
+        assertEq(published.uniqueHash(), AbstractDataProviderType::getSoftTypeShared(c).uniqueHash());
+        # another type of the same hashdecl, also as a field
+        AbstractDataProviderType soft = AbstractDataProviderType::getSoftTypeShared(b);
+        assertEq("hash<ConvPoint>", soft.getName());
+        assertEq(("x", "y"), keys soft.getFields());
+        assertEq(("x", "y"), keys getType("hash<ConvLine>").getSoftType().getFieldType("from").getFields());
+    }
+
+    scopeTest() {
+        # the same path in each Program, with other members
+        const string Source = "hashdecl ConvSamePath { %s; }";
+        Program p1(PO_NEW_STYLE);
+        p1.parse(sprintf(Source, "int a"), "p1");
+        Program p2(PO_NEW_STYLE);
+        p2.parse(sprintf(Source, "string b"), "p2");
+        AbstractDataProviderType::softTypeScopeEnter();
+        ScopeEndingHashdeclType t(new HashDeclDataType(TypedHash::forName(p1, "ConvSamePath")),
+            new HashDeclDataType(TypedHash::forName(p2, "ConvSamePath")));
+        AbstractDataProviderType opt = t.getOrNothingType();
+        assertEq(("a",), keys opt.getFieldType("one").getFields());
+        assertEq(("b",), keys opt.getFieldType("two").getFields());
+        assertTrue(t.ended, "the scope was ended during the conversion");
+    }
+
+    derivedTest() {
+        AbstractDataProviderType plain = new HashDeclDataType(TypedHash::forName("ConvPoint"));
+        AbstractDataProviderType derived = new HashDeclDataType(new FirstMemberTypedHash("ConvPoint"));
+        assertTrue(cast<HashDeclDataType>(plain).isAsDeclared());
+        assertFalse(cast<HashDeclDataType>(derived).isAsDeclared());
+        foreach list<AbstractDataProviderType> types in (((plain, derived), (derived, plain))) {
+            list<AbstractDataProviderType> soft = AbstractDataProviderType::getSoftTypesShared(types);
+            HashDataType both("Both");
+            both.addField(new QoreDataField("one", "one", types[0]));
+            both.addField(new QoreDataField("two", "two", types[1]));
+            AbstractDataProviderType r = AbstractDataProviderType::getFromGraph(both.getInfoGraph());
+            for (int i = 0; i < 2; ++i) {
+                list<string> expected = types[i] == derived ? ("x",) : ("x", "y");
+                assertEq(expected, keys soft[i].getFields());
+                assertEq(expected, keys r.getFieldType(i ? "two" : "one").getFields());
+            }
+        }
+        # a field that only one of them has decides if the other can be assigned
+        assertFalse(derived.isAssignableFrom(plain));
+        assertTrue(plain.isAssignableFrom(derived));
+        # in one comparison
+        code pair = AbstractDataProviderType sub (AbstractDataProviderType one, AbstractDataProviderType two) {
+            HashDataType rv("Pair");
+            rv.addField(new QoreDataField("one", "one", one));
+            rv.addField(new QoreDataField("two", "two", two));
+            return rv;
+        };
+        assertTrue(pair(derived, derived).isAssignableFrom(pair(derived, derived)));
+        assertFalse(pair(derived, derived).isAssignableFrom(pair(derived, plain)));
+    }
+
+    emptyDefaultTest() {
+        AbstractDataProviderType plain = getType("*hash<ConvPoint>");
+        HashDeclDataType empty(new Type("*hash<ConvPoint>"), NOTHING, NOTHING, {});
+        assertFalse(empty.isAsDeclared());
+        assertFalse((new HashDeclDataType(TypedHash::forName("ConvPoint"), NOTHING, NOTHING, {})).isAsDeclared());
+        list<AbstractDataProviderType> soft = AbstractDataProviderType::getSoftTypesShared((plain, empty));
+        assertEq(NOTHING, soft[0].getDefaultValue());
+        assertEq({}, soft[1].getDefaultValue());
+    }
+
+    noNullTest() {
+        AbstractDataProviderType plain = getType("hash<ConvPoint>").getOrNothingType();
+        assertEq(NOTHING, plain.acceptsValue(NOTHING));
+        assertEq({}, plain.acceptsValue(NULL));
+        HashDeclDataType t(new Type("hash<ConvPoint>"), {"qore.no_null": True});
+        AbstractDataProviderType opt = t.getOrNothingType();
+        assertEq("*hash<ConvPoint>", opt.getName());
+        assertTrue(opt.isOrNothingType());
+        assertEq(("x", "y"), keys opt.getFields());
+        assertEq(NOTHING, opt.acceptsValue(NOTHING));
+        assertThrows("TYPE-VALUE-ERROR", sub () { opt.acceptsValue(NULL); });
+        assertEq(1, opt.acceptsValue({"x": 1}).x);
+    }
+
+    fieldNamesTest() {
+        code names = list<string> sub (string name) {
+            return cast<list<string>>(limited(auto sub () {
+                return map $1.value, AbstractDataProviderType::getFieldNamesAsAllowedValues(getType(name));
+            }));
+        };
+        # the fields of the type and of each type below it, but not those of a type below itself
+        assertEq(("count", "next", "next.count", "next.next"), names("hash<ConvNode>"));
+        assertEq(("count", "next"), names("hash<ConvRequiredNode>"));
+        assertEq(("id", "customer", "customer.name", "customer.last_order", "customer.last_order.id",
+            "customer.last_order.customer"), names("hash<ConvOrder>"));
+        assertEq(("from", "from.x", "from.y", "to", "to.x", "to.y"), names("hash<ConvLine>"));
+    }
+
+    messagesTest() {
+        hash<auto> app = {
+            "name": "RecursiveHashdeclApp",
+            "display_name": "Recursive Hashdecl App",
+            "short_desc": "An app",
+            "desc": "An app",
+        };
+        list<hash<auto>> actions = ({
+            "app": app.name,
+            "action": "act",
+            "display_name": "Act",
+            "short_desc": "Acts",
+            "desc": "Acts",
+            "options": {
+                "node": {
+                    "display_name": "Node",
+                    "short_desc": "The node",
+                    "desc": "The node",
+                    "type": getType("hash<ConvNode>"),
+                },
+                "order": {
+                    "display_name": "Order",
+                    "short_desc": "The order",
+                    "desc": "The order",
+                    "type": getType("hash<ConvOrder>"),
+                },
+            },
+        },);
+        hash<auto> catalogs = limited(auto sub () {
+            return DataProviderPresentation::buildSourceCatalogs(app, actions);
+        });
+        list<string> texts = ();
+        collectTexts(catalogs, \texts);
+        foreach string text in (("The node", "The order",
+            "hashdecl \"hash<ConvNode>\" member \"count\"", "hashdecl \"*hash<ConvNode>\" member \"next\"",
+            "hashdecl \"*hash<ConvCustomer>\" member \"name\"", "hashdecl \"*hash<ConvOrder>\" member \"id\"")) {
+            assertTrue(texts.contains(text), text);
+        }
+    }
+
+    private static collectTexts(auto v, reference<list<string>> texts) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+            case NT_LIST:
+                foreach auto e in (v.iterator()) {
+                    collectTexts(e, \texts);
+                }
+                break;
+            case NT_STRING:
+                texts += v;
+                break;
+        }
+    }
+}
+
+#! a typed hash that shows only its first member
+class FirstMemberTypedHash inherits TypedHash {
+    constructor(string path) : TypedHash(path) {
+    }
+
+    list<TypedHashMember> getMembers() {
+        return (TypedHash::getMembers()[0],);
+    }
+}
+
+#! a hashdecl type with two fields; the conversion of the first one ends the scope of soft types that is open
+class ScopeEndingHashdeclType inherits HashDeclDataType {
+    public {
+        bool ended = False;
+    }
+
+    private {
+        AbstractDataProviderType one;
+        AbstractDataProviderType two;
+    }
+
+    constructor(AbstractDataProviderType one, AbstractDataProviderType two)
+            : HashDeclDataType(TypedHash::forName("ConvPoint")) {
+        self.one = one;
+        self.two = two;
+    }
+
+    *hash<string, AbstractDataField> getFields() {
+        return {
+            "one": new QoreDataField("one", "one", one),
+            "end": new ScopeEndingField(sub () {
+                ended = True;
+                AbstractDataProviderType::softTypeScopeExit();
+            }),
+            "two": new QoreDataField("two", "two", two),
+        };
+    }
+}
+
+class ScopeEndingField inherits QoreDataField {
+    private {
+        code end;
+    }
+
+    constructor(code end) : QoreDataField("end", "end", StringType) {
+        self.end = end;
+    }
+
+    AbstractDataField getOrNothingType() {
+        end();
+        return QoreDataField::getOrNothingType();
+    }
+}
+
+#! a hashdecl type whose last field cannot be converted
+class FailingHashdeclType inherits HashDeclDataType {
+    constructor(TypedHash hd) : HashDeclDataType(hd) {
+    }
+
+    *hash<string, AbstractDataField> getFields() {
+        return HashDeclDataType::getFields() + {"last": new FailingField()};
+    }
+}
+
+class FailingField inherits QoreDataField {
+    constructor() : QoreDataField("last", "last", StringType) {
+    }
+
+    AbstractDataField getSoftType() {
+        throw "TEST-FAILURE", "no soft type";
+    }
+}

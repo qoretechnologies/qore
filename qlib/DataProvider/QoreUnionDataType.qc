@@ -199,12 +199,22 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
         @since DataProvider 3.5.1
     */
     hash<DataTypeInfo> getInfo(*bool simple) {
+        # one count for the description, as the parts below are made after the base method has ended
+        bool first_part = Priv::open_type_parts(self);
+        on_exit if (first_part) {
+            remove Priv::iroot;
+        }
         hash<DataTypeInfo> rv = AbstractDataProviderType::getInfo(simple);
         # a reference in a type graph description describes nothing else
         if (rv.type_ref) {
             return rv;
         }
-        rv.union_types = map $1.getInfo(simple), types;
+        list<hash<DataTypeInfo>> union_types = ();
+        # a loop statement, so that a description in progress can be cancelled at each alternative
+        foreach AbstractDataProviderType type in (types) {
+            push union_types, type.getInfo(simple);
+        }
+        rv.union_types = union_types;
         return rv;
     }
 
@@ -375,6 +385,9 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     bool isAssignableFrom(AbstractDataProviderType t) {
         bool outer = Priv::open_type_comparison();
         on_exit if (outer) {
+            if (Priv::type_comparison.own_identities) {
+                remove Priv::type_identities;
+            }
             remove Priv::type_comparison;
         }
         string pair = Priv::get_type_pair(self, t);
@@ -430,6 +443,9 @@ public class QoreUnionDataType inherits AbstractDataProviderType {
     bool isAssignableFrom(Type t) {
         bool outer = Priv::open_type_comparison();
         on_exit if (outer) {
+            if (Priv::type_comparison.own_identities) {
+                remove Priv::type_identities;
+            }
             remove Priv::type_comparison;
         }
         string pair = Priv::get_type_pair(self, t);

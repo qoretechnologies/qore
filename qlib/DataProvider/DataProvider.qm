@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.63";
+    version = "3.64";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2432,6 +2432,50 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_64 DataProvider v3.64
+    - the @ref DataProvider::AbstractDataProviderType::getSoftType() "soft type" of a string, binary, date, number,
+      boolean or byte type made optional with
+      @ref DataProvider::AbstractDataProviderType::getOrNothingType() "AbstractDataProviderType::getOrNothingType()"
+      is optional as well and accepts @ref nothing; it refused it, so an optional field of a record was required in the
+      record's soft type; a @ref mapperintro "Mapper" mapping with an output data provider that sets \c mand to
+      @ref True for such a field is refused now, as for any other optional field, and one that sets it to @ref False is
+      accepted (<a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>)
+    - the type option \c qore.no_null is kept by all conversions of a type: an optional type made from a type with the
+      option refused @ref null only if the option was given when the type was created, and the soft types of optional
+      records and optional records restored from their description lost it; the optional and soft forms of the byte
+      types keep their options and have the names of optional types
+      (<a href="https://github.com/qoretechnologies/qore/issues/10330">issue 10330</a>)
+    - @ref DataProvider::AbstractDataProviderType::getOrNothingType() "AbstractDataProviderType::getOrNothingType()"
+      of an optional UNIX timestamp type in milliseconds returns the type itself; it returned the type for seconds, so
+      a date gave a value in seconds (<a href="https://github.com/qoretechnologies/qore/issues/10331">issue 10331</a>)
+    - the completion of expressions reads the texts of a field from the field, and no longer describes the whole type of
+      the field for them
+    - @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()" and
+      @ref DataProvider::AbstractDataProviderType::getInputInfo() "AbstractDataProviderType::getInputInfo()" make at
+      most 10000 type descriptions for one description, and raise \c DATA-TYPE-INFO-ERROR for a type that needs more,
+      such as a record of a large REST schema whose records refer to each other in many ways: before, such a call used
+      up the memory of the process;
+      @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()" describes
+      each type once and has no such limit
+    - types of hashdecls that refer to themselves, directly, through lists or through other hashdecls, can be described:
+      @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()",
+      @ref DataProvider::AbstractDataProviderType::getInputInfo() "AbstractDataProviderType::getInputInfo()" and
+      @ref DataProvider::AbstractDataProviderType::getExampleValue() "AbstractDataProviderType::getExampleValue()"
+      ended with \c STACK-LIMIT-EXCEEDED, and
+      @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()" did not
+      end; a hashdecl that more than one member refers to is described once in a type table
+      (<a href="https://github.com/qoretechnologies/qore/issues/10286">issue 10286</a>)
+    - the soft types of such types,
+      @ref DataProvider::AbstractDataProviderType::getFieldNamesAsAllowedValues() "AbstractDataProviderType::getFieldNamesAsAllowedValues()"
+      and the extraction of the messages of actions with such types end as well
+      (<a href="https://github.com/qoretechnologies/qore/issues/10286">issue 10286</a>)
+    - the fields of the types of hashdecls include the members of the hashdecls that they inherit, also in descriptions
+      and in the types that are made from them
+      (<a href="https://github.com/qoretechnologies/qore/issues/10288">issue 10288</a>)
+    - the soft and mandatory types of the types of hashdecls keep optional members optional, and the "or nothing" type
+      accepts @ref nothing; all of them keep the tags, the default value and the constraints
+      (<a href="https://github.com/qoretechnologies/qore/issues/10288">issue 10288</a>)
 
     @section dataprovider_v3_63 DataProvider v3.63
     - the removal of an application, by the rollback of a failed module load or with

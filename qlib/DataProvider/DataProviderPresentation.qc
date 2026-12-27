@@ -1100,10 +1100,16 @@ string desc = DataProviderPresentation::describeMessageId(
             bool option_scoped,
             reference<hash<string, hash<string, bool>>> type_seen) {
         string object_identity = get_object_unique_hash(type);
-        if (type_path{object_identity}) {
+        # a hashdecl that refers to itself has a new type object at each reference
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
+        string type_identity = Priv::get_described_identity(type);
+        if (type_path{type_identity}) {
             return;
         }
-        type_path{object_identity} = True;
+        type_path{type_identity} = True;
 
         if (type instanceof QoreUnionDataType) {
             foreach AbstractDataProviderType alternative in (
