@@ -84,13 +84,7 @@ the schema alone: an action passes a value on that its recorded document does no
 changes nothing for the caller, while an option that the module still sends and the vendor no longer has does.
 
 **A difference that needs a change of the module does not get an entry.**  It stays `breaking` until the module is
-changed.  These are open:
-
-| Document | Action | What the module sends |
-|---|---|---|
-| AssemblyAI `sync-api.yaml` | `transcribe-live-upload` | `config.language_code`; the vendor has only `config.language_codes` now |
-| Fireworks `gateway.openapi.yaml` | `create-dataset` | `dataset.transformed.filter`; the vendor removed it |
-| Fireworks `gateway.openapi.yaml` | `update-dataset` | `transformed.filter`; the vendor removed it |
+changed.
 
 The entry of GitLab dates from the introduction of the check, and most breaking differences of its document have none, so
 the check reports them.  The document is imported again with part 4 of qore#10251.  That commit removes the entry, which
