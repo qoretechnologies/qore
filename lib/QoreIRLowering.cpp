@@ -2701,6 +2701,107 @@ bool QoreIRLowering::lowerIfStatement(const IfStatement* if_stmt, std::string& e
     return true;
 }
 
+//! The cleanups of the variables that the head of a for, while or do statement declares
+/** The variables live until the loop ends.  When one can hold an object, whose destructor can raise an exception, they
+    get the cleanups of a block's locals: a return from the body releases them through emitBlockCleanups() (a break or a
+    continue does not: the flow target of the loop is pushed above their entry), an exception out of the loop releases
+    them in their own cleanup block before it reaches the enclosing target, and the exception that their release at the
+    loop's end raises goes to the enclosing target (qore#6084, qore#9860, qore#9916)
+*/
+class QoreIRLowering::LoopHeadLocals {
+public:
+    LoopHeadLocals(QoreIRLowering& lowering, const LVList* lvars, const QoreProgramLocation* loc)
+            : lowering(lowering), lvars(lvars), loc(loc), cleanup(lvars && lvars->mayHoldObject()) {
+    }
+
+    //! pops the compile-time state pushed for the variables unless the lowering of the statement has completed
+    ~LoopHeadLocals() {
+        pop();
+    }
+
+    LoopHeadLocals(const LoopHeadLocals&) = delete;
+    LoopHeadLocals& operator=(const LoopHeadLocals&) = delete;
+
+    //! Called before the head of the loop is lowered; returns false with \a error set if a block cannot be created
+    bool push(std::string& error) {
+        if (!cleanup) {
+            return true;
+        }
+        BlockCleanupEntry entry;
+        entry.type = BlockCleanupEntry::Lvars;
+        entry.lvars = lvars;
+        entry.loc = loc;
+        lowering.pushBlockCleanup(entry);
+        has_entry = true;
+        if ((outer_target = lowering.getCurrentExceptionTarget())) {
+            exception_block = lowering.createBlock("loop.lvars.exception.cleanup");
+            if (!exception_block) {
+                error = "IR builder failed to create the exception cleanup block of a loop's locals";
+                return false;
+            }
+            // a catch block in the body whose statement raises is left at the cleanup (qore#6472)
+            lowering.pushExceptionAnchor(exception_block);
+            has_handler = true;
+        }
+        return true;
+    }
+
+    //! Releases the variables in the exit block of the loop, in the reverse order of their declaration
+    void release() {
+        pop();
+        if (!lvars) {
+            return;
+        }
+        QoreIRBuilder& builder = lowering.builder;
+        for (int i = static_cast<int>(lvars->size()) - 1; i >= 0; --i) {
+            builder.createUninstantiateLocal(lvars->lv[i], loc);
+        }
+        if (!cleanup) {
+            return;
+        }
+        // a destructor's exception goes to the enclosing target (qore#6084) or leaves the function: no handler
+        // registered after the statement was reached (qore#9860)
+        builder.createCheckException(loc)->exception_target = lowering.getCurrentExceptionTarget();
+        if (exception_block) {
+            // an exception out of the loop releases the variables before it reaches the enclosing target
+            QoreIRBasicBlock* after_block = builder.getBlock();
+            builder.getFunction()->moveBlockToEnd(exception_block);
+            builder.setBlock(exception_block);
+            // a catch block in the body whose statement raised the exception is left first (qore#6472)
+            lowering.emitAnchorCatchLeave(exception_block, loc);
+            for (int i = static_cast<int>(lvars->size()) - 1; i >= 0; --i) {
+                builder.createUninstantiateLocal(lvars->lv[i], loc)->is_block_exit = true;
+            }
+            builder.createCheckException(loc)->exception_target = outer_target;
+            builder.createBranch(outer_target, loc);
+            builder.setBlock(after_block);
+        }
+    }
+
+private:
+    QoreIRLowering& lowering;
+    const LVList* lvars;
+    const QoreProgramLocation* loc;
+    //! true if a variable can hold an object
+    const bool cleanup;
+    bool has_entry = false;
+    bool has_handler = false;
+    //! the exception target outside of the loop, if any, and the block that releases the variables before it
+    QoreIRBasicBlock* outer_target = nullptr;
+    QoreIRBasicBlock* exception_block = nullptr;
+
+    void pop() {
+        if (has_handler) {
+            lowering.popExceptionAnchor();
+            has_handler = false;
+        }
+        if (has_entry) {
+            lowering.cleanup_stack.pop_back();
+            has_entry = false;
+        }
+    }
+};
+
 bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std::string& error) {
     // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
     const AbstractStatement* stmt = do_stmt;
@@ -2710,6 +2811,10 @@ bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std:
     QoreIRBasicBlock* exit_block = createBlock("do.exit");
     if (!body_block || !cond_block || !latch_block || !exit_block) {
         error = "IR builder failed to create blocks for do-while";
+        return false;
+    }
+    LoopHeadLocals head_locals(*this, do_stmt->getLVList(), stmt->loc);
+    if (!head_locals.push(error)) {
         return false;
     }
     // Mark condition block as loop header for OSR detection
@@ -2770,16 +2875,7 @@ bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std:
     builder.getFunction()->moveBlockToEnd(exit_block);
     builder.setBlock(exit_block);
 
-    // Emit UninstantiateLocal for DoWhileStatement loop variables in reverse order
-    if (const LVList* loop_lvars = do_stmt->getLVList()) {
-        for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
-            builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
-        }
-        // as for a for statement (qore#9860)
-        if (loop_lvars->mayHoldObject()) {
-            builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
-        }
-    }
+    head_locals.release();
 
     return true;
 }
@@ -2792,6 +2888,10 @@ bool QoreIRLowering::lowerWhileStatement(const WhileStatement* while_stmt, std::
     QoreIRBasicBlock* exit_block = createBlock("while.exit");
     if (!cond_block || !body_block || !exit_block) {
         error = "IR builder failed to create blocks for while";
+        return false;
+    }
+    LoopHeadLocals head_locals(*this, while_stmt->getLVList(), stmt->loc);
+    if (!head_locals.push(error)) {
         return false;
     }
     // Mark condition block as loop header for OSR detection
@@ -2888,16 +2988,7 @@ bool QoreIRLowering::lowerWhileStatement(const WhileStatement* while_stmt, std::
     builder.getFunction()->moveBlockToEnd(exit_block);
     builder.setBlock(exit_block);
 
-    // Emit UninstantiateLocal for WhileStatement loop variables in reverse order
-    if (const LVList* loop_lvars = while_stmt->getLVList()) {
-        for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
-            builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
-        }
-        // as for a for statement (qore#9860)
-        if (loop_lvars->mayHoldObject()) {
-            builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
-        }
-    }
+    head_locals.release();
     pop_invariant_hoists();
 
     return true;
@@ -2918,54 +3009,9 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
     cond_block->is_loop_header = true;
     // the statement checks for cancellation at the start of every iteration, as in the AST interpreter
     cond_block->loop_cancel = QoreIRLoopCancel::For;
-    // The locals declared in the statement's initializer live until the loop ends.  When one can hold an object,
-    // whose destructor can raise an exception, they get the cleanups of a block's locals: a return from the body
-    // releases them through emitBlockCleanups() (a break or a continue does not: the flow target is pushed above
-    // their entry), an exception out of the loop releases them in their own cleanup block before it reaches the
-    // enclosing target, and the exception that their release at the loop's end raises goes to the enclosing
-    // target (qore#6084)
-    const LVList* for_lvars = for_stmt->getLVList();
-    bool for_lvars_cleanup = false;
-    if (for_lvars) {
-        for_lvars_cleanup = for_lvars->mayHoldObject();
-    }
-    QoreIRBasicBlock* for_lvar_exception_cleanup_block = nullptr;
-    QoreIRBasicBlock* for_saved_exception_target = nullptr;
-    // pops the compile-time state pushed for the locals unless the lowering of the statement has completed
-    struct ForLvarsState {
-        QoreIRLowering& lowering;
-        bool entry = false;
-        bool handler = false;
-        ~ForLvarsState() {
-            pop();
-        }
-        void pop() {
-            if (handler) {
-                lowering.exception_stack.pop_back();
-                handler = false;
-            }
-            if (entry) {
-                lowering.cleanup_stack.pop_back();
-                entry = false;
-            }
-        }
-    } for_lvars_state{*this};
-    if (for_lvars_cleanup) {
-        BlockCleanupEntry lvars_entry;
-        lvars_entry.type = BlockCleanupEntry::Lvars;
-        lvars_entry.lvars = for_lvars;
-        lvars_entry.loc = for_stmt->loc;
-        pushBlockCleanup(lvars_entry);
-        for_lvars_state.entry = true;
-        if ((for_saved_exception_target = getCurrentExceptionTarget())) {
-            for_lvar_exception_cleanup_block = createBlock("for.lvars.exception.cleanup");
-            if (!for_lvar_exception_cleanup_block) {
-                error = "IR builder failed to create the exception cleanup block of a for statement's locals";
-                return false;
-            }
-            exception_stack.push_back(for_lvar_exception_cleanup_block);
-            for_lvars_state.handler = true;
-        }
+    LoopHeadLocals head_locals(*this, for_stmt->getLVList(), stmt->loc);
+    if (!head_locals.push(error)) {
+        return false;
     }
     QoreValue init = for_stmt->getAssignment();
     if (init && !init.isNothing()) {
@@ -3105,34 +3151,7 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
     builder.getFunction()->moveBlockToEnd(exit_block);
     builder.setBlock(exit_block);
 
-    // Emit UninstantiateLocal for ForStatement loop variables in reverse order
-    // (reverse order ensures destructors are called in LIFO order like in AST mode)
-    // The loop variables are declared in the for statement's initialization (e.g., "int j = 2")
-    // and must be cleaned up after the loop exits.
-    for_lvars_state.pop();
-    if (for_lvars) {
-        for (int i = static_cast<int>(for_lvars->size()) - 1; i >= 0; --i) {
-            builder.createUninstantiateLocal(for_lvars->lv[i], stmt->loc);
-        }
-    }
-    if (for_lvars_cleanup) {
-        // a destructor's exception goes to the enclosing target (qore#6084) or leaves the function: no handler registered
-        // after the statement was reached (qore#9860)
-        builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
-        if (for_lvar_exception_cleanup_block) {
-            // an exception out of the loop releases the locals before it reaches the enclosing target
-            QoreIRBasicBlock* after_block = builder.getBlock();
-            builder.getFunction()->moveBlockToEnd(for_lvar_exception_cleanup_block);
-            builder.setBlock(for_lvar_exception_cleanup_block);
-            for (int i = static_cast<int>(for_lvars->size()) - 1; i >= 0; --i) {
-                auto* ui = builder.createUninstantiateLocal(for_lvars->lv[i], stmt->loc);
-                ui->is_block_exit = true;
-            }
-            builder.createCheckException(stmt->loc)->exception_target = for_saved_exception_target;
-            builder.createBranch(for_saved_exception_target, stmt->loc);
-            builder.setBlock(after_block);
-        }
-    }
+    head_locals.release();
     pop_invariant_hoists();
 
     return true;

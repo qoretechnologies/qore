@@ -96,6 +96,10 @@ a class that is missing. The author decides for each local of the instruction:
 A debug build checks the first answer where the IR interpreter assigns a local on the runtime stack
 (`qore_ir_check_on_runtime_stack()`).
 
+`qore_ir_get_written_local()` (`lib/QoreIRAnalysis.cpp`) is a second list of the instructions that write a local, with
+a default that answers "none": the caches of values that were read from a local are dropped by it. A new instruction
+that writes a local must be added there as well; the compiler does not report it.
+
 ### What the optimizer can do with an IR-only local
 
 The instructions of a function do not show what its handlers do when they run out of line. "IR-only" says where a
