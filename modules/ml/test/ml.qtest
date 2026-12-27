@@ -229,6 +229,7 @@ public class MlTest inherits QUnit::Test {
         addTestCase("OnnxModel provider introspection", \onnxProviderIntrospectionTest());
         addTestCase("OnnxModel invalid provider", \onnxInvalidProviderTest());
         addTestCase("OnnxModel provider names", \onnxProviderNamesTest());
+        addTestCase("OnnxModel oneDNN provider", \onnxDnnlTest());
         addTestCase("OnnxModel invalid config", \onnxInvalidConfigTest());
         addTestCase("OnnxModel backward compat", \onnxBackwardCompatTest());
         addTestCase("OnnxModel empty providers", \onnxEmptyProvidersTest());
@@ -4916,10 +4917,10 @@ bool sub identity_complete(string path, *hash<auto> config) {
     return m.getContentIdentity().complete;
 }
 
-*hash<ExceptionInfo> sub load_provider(string path, hash<auto> options) {
+*hash<ExceptionInfo> sub load_provider(string path, hash<auto> options, string name = \"CPU\") {
     try {
         ML::OnnxModel m(path, <ML::OnnxSessionConfig>{
-            \"providers\": (<ML::OnnxProviderConfig>{\"name\": \"CPU\", \"options\": options},),
+            \"providers\": (<ML::OnnxProviderConfig>{\"name\": name, \"options\": options},),
         });
     } catch (hash<ExceptionInfo> ex) {
         return ex;
@@ -5147,6 +5148,13 @@ bool sub identity_complete(string path, *hash<auto> config) {
         ex = p.callFunction("load_provider", model, {"backend_path": outside + "/libQnnHtp.so"});
         assertEq("ML-ONNX-PROVIDER-ERROR", ex.err, "a provider option that loads a library is refused");
         assertRegex("cannot be set by a sandboxed program", ex.desc, "the error explains the refusal");
+        # each option that is listed as known is not refused as such, also for a provider that the runtime does not have
+        foreach hash<auto> i in (ML::ml_get_onnx_provider_options().pairIterator()) {
+            foreach string option in (keys i.value.known_options) {
+                ex = p.callFunction("load_provider", model, {option: "0"}, i.key);
+                assertNRegex("cannot be set by a sandboxed program", ex.desc ?? "", i.key + ": " + option);
+            }
+        }
     }
 
     onnxOrtArtifactTest() {
@@ -6157,6 +6165,7 @@ Future sub submit(object pool, hash<auto> inputs, *softlist<auto> outputs) {
             "DmlExecutionProvider": ("DML", "DirectML"),
             "ROCMExecutionProvider": ("ROCm",),
             "WebGpuExecutionProvider": ("WebGPU",),
+            "DnnlExecutionProvider": ("DNNL",),
         };
         hash<auto> options = ML::ml_get_onnx_provider_options();
         list<string> available = ML::ml_get_onnx_providers();
@@ -6200,6 +6209,8 @@ Future sub submit(object pool, hash<auto> inputs, *softlist<auto> outputs) {
                 }
             } catch (hash<ExceptionInfo> ex) {
                 assertEq("ML-ONNX-PROVIDER-ERROR", ex.err, name);
+                # a provider that the runtime lists can be given to it
+                assertEq(-1, ex.desc.find("Unknown provider name"), sprintf("%y: %s", name, ex.desc));
                 # a provider of the runtime can fail to start without its device; the errors of CUDA and TensorRT then
                 # have the short name
                 if (!available.contains(provider) || provider !~ /^(CUDA|Tensorrt)/) {
@@ -6207,6 +6218,43 @@ Future sub submit(object pool, hash<auto> inputs, *softlist<auto> outputs) {
                 }
             }
         }
+    }
+
+    #! The provider for oneDNN, which ONNX Runtime does not take with its generic call (qore#10264)
+    onnxDnnlTest() {
+        if (skipOnnx()) {
+            return;
+        }
+        if (!ML::ml_get_onnx_providers().contains("DnnlExecutionProvider")) {
+            testSkip("ONNX Runtime has no oneDNN provider");
+        }
+
+        # y = 2x + 1
+        hash<auto> input = {"X": ((1.0,), (2.0,))};
+        foreach *hash<string, string> options in ((NOTHING, {"use_arena": "0"}, {"use_arena": "1"})) {
+            ML::OnnxModel model(getTestModelPath(), <ML::OnnxSessionConfig>{
+                "providers": (<ML::OnnxProviderConfig>{"name": "DNNL", "options": options},),
+                "required_providers": ("dnnl",),
+            });
+            assertEq("DnnlExecutionProvider", model.getProviderInfo());
+            assertEq((3.0, 5.0), model.run(input).Y);
+        }
+
+        # the provider runs the model; the runtime would use its own CPU code if it were not given to the session
+        FsUtil::TmpFile prefix("qore-ml-onnx-dnnl-", "");
+        ML::OnnxModel profiled(getTestModelPath(), <ML::OnnxSessionConfig>{
+            "providers": (<ML::OnnxProviderConfig>{"name": "DNNL"},),
+            "profile_file_prefix": prefix.path,
+        });
+        profiled.run(input);
+        string profile = profiled.endProfiling();
+        on_exit unlink(profile);
+        assertRegex("DnnlExecutionProvider", ReadOnlyFile::readTextFile(profile));
+        assertThrows("ML-ONNX-PROVIDER-ERROR", "DNNL|Dnnl", sub () {
+            ML::OnnxModel model(getTestModelPath(), <ML::OnnxSessionConfig>{
+                "providers": (<ML::OnnxProviderConfig>{"name": "DNNL", "options": {"no_such_option": "1"}},),
+            });
+        });
     }
 
     onnxInvalidConfigTest() {
