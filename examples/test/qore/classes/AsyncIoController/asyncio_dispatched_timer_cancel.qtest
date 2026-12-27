@@ -242,11 +242,16 @@ class StubWsStreamContext inherits AsyncSocketIo::AbstractStreamContext {
     }
 }
 
+#! Raises an exception when the close timer of a WebSocket stream has logged its message
+/** The exception of the logger must not hinder the end of the stream; the one of the connection, which the timer asks
+    for its stream context next, must be reported.
+*/
 class ThrowingCloseTimerLogger inherits LoggerWrapper {
     private {
         Counter done;
         bool raise_other_oad;
         bool armed = True;
+        bool logged;
     }
 
     constructor(Counter done, bool raise_other_oad) {
@@ -255,17 +260,44 @@ class ThrowingCloseTimerLogger inherits LoggerWrapper {
     }
 
     logArgs(int level, string message, *softlist<auto> format_args) {
-        if (armed && message.find("did not answer the close frame") >= 0) {
+        # the handler can pass the finished text as the argument of a "%s" format
+        if (armed && vsprintf(message, format_args).find("did not answer the close frame") >= 0) {
             armed = False;
-            on_exit done.dec();
-            if (raise_other_oad) {
-                DummyDeletedTarget d();
-                DummyDeletedTarget d2 = d;
-                delete d;
-                d2.getVal();
-            }
-            throw "PROBE-WSH-CLOSE-ERROR", "post-entry WebSocketStreamProcessor close timer failure";
+            logged = True;
+            throw "PROBE-WSH-LOG-ERROR", "the log of the close timer fails";
         }
+    }
+
+    #! Called by the connection for its stream context; raises an exception once in the close timer
+    checkContext() {
+        if (!logged) {
+            return;
+        }
+        logged = False;
+        on_exit done.dec();
+        if (raise_other_oad) {
+            DummyDeletedTarget d();
+            DummyDeletedTarget d2 = d;
+            delete d;
+            d2.getVal();
+        }
+        throw "PROBE-WSH-CLOSE-ERROR", "post-entry WebSocketStreamProcessor close timer failure";
+    }
+}
+
+#! A connection whose stream context can be refused in the close timer
+class ProbeWsConnection inherits WebSocketConnection {
+    private {
+        ThrowingCloseTimerLogger probe;
+    }
+
+    constructor(WebSocketHandler handler, ThrowingCloseTimerLogger probe) : WebSocketConnection(handler) {
+        self.probe = probe;
+    }
+
+    *AsyncSocketIo::AbstractStreamContext getStreamContext() {
+        probe.checkContext();
+        return WebSocketConnection::getStreamContext();
     }
 }
 
@@ -273,16 +305,21 @@ class ProbeWsHandler inherits WebSocketHandler {
     public {
         *WebSocketConnection last_wsc;
         StubWsStreamContext stub_ctx();
+        *ThrowingCloseTimerLogger probe;
     }
 
-    constructor() : WebSocketHandler() {
+    constructor(*ThrowingCloseTimerLogger probe) : WebSocketHandler() {
+        if (probe) {
+            self.probe = probe;
+            setLogger(probe);
+        }
         # Disable the default 20s heartbeat timer so startImpl() arms no stray timer alongside wildcard hold tests
         heartbeat = 0;
         setCloseTimeout(1ms);
     }
 
     WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
-        last_wsc = new WebSocketConnection(self);
+        last_wsc = probe ? new ProbeWsConnection(self, probe) : new WebSocketConnection(self);
         return last_wsc;
     }
 
@@ -1811,8 +1848,7 @@ auto sub cancel_bg(int id) {
         # 3a. WebSocketStreamProcessor::startClose() post-entry custom exception
         {
             Counter done(1);
-            ProbeWsHandler handler();
-            handler.setLogger(new ThrowingCloseTimerLogger(done, False));
+            ProbeWsHandler handler(new ThrowingCloseTimerLogger(done, False));
             hash<auto> st = startStubH2WebSocketStream(handler);
             WebSocketConnection wsc = st.wsc;
             object proc = st.proc;
@@ -1833,8 +1869,7 @@ auto sub cancel_bg(int id) {
         # 3b. WebSocketStreamProcessor::startClose() post-entry OBJECT-ALREADY-DELETED
         {
             Counter done(1);
-            ProbeWsHandler handler();
-            handler.setLogger(new ThrowingCloseTimerLogger(done, True));
+            ProbeWsHandler handler(new ThrowingCloseTimerLogger(done, True));
             hash<auto> st = startStubH2WebSocketStream(handler);
             WebSocketConnection wsc = st.wsc;
             object proc = st.proc;
