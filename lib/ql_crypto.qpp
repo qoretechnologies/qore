@@ -785,6 +785,32 @@ binary sub get_key(int size) {
 }
     @endcode
 
+    @section encryption_streams Encryption in Streams
+
+    The transforms of @ref Qore::get_encryptor() "get_encryptor()" and @ref Qore::get_decryptor() "get_decryptor()"
+    process data in parts, and the output is the same whatever the size of the data written or read in one call: that of
+    @ref Qore::encrypt() "encrypt()", @ref Qore::decrypt_to_binary() "decrypt_to_binary()" and
+    @ref Qore::decrypt_to_string() "decrypt_to_string()" for all the data.
+
+    An algorithm that needs all data at once cannot give this output, so it is refused by get_encryptor() and
+    get_decryptor() with an exception; use the other functions above.  These are the algorithms with the mode CCM, SIV,
+    GCM-SIV, XTS (ex: \c "aes-256-xts") or WRAP (key wrapping, ex: \c "aes-256-wrap"), and those with ciphertext
+    stealing (the \c cts key of @ref Qore::get_cipher_info() "get_cipher_info()" is @ref True).  The algorithms that
+    combine a cipher with an HMAC (ex: \c "aes-256-cbc-hmac-sha256") are refused as well, as they are made for the
+    records of TLS.
+
+    @subsection encryption_streams_parts Data Written in Parts by Earlier Versions
+
+    Before %Qore 3.0, a stream with an XTS or a key wrapping algorithm encrypted each part of the data on its own.  Such
+    data cannot be decrypted with one call for all of it: call
+    @ref Qore::decrypt_to_binary() "decrypt_to_binary()" once for each part, with the same key and initialization
+    vector, and join the results.  The parts are those in which the data was encrypted: 4096 bytes and a shorter last
+    part for a @ref Qore::TransformInputStream "TransformInputStream", and the data of each call of
+    @ref Qore::TransformOutputStream::write() "write()" for a
+    @ref Qore::TransformOutputStream "TransformOutputStream".  An encrypted part has the size of its data with XTS; with
+    key wrapping it is longer: by 8 bytes for AES, after padding to a multiple of 8 bytes if the algorithm pads, and by
+    16 bytes for Triple DES.
+
     @note The following generic cryptographic functions are recommended over the older cipher-specific functions which will be deprecated in a later release of %Qore:
     - @ref Qore::decrypt_to_binary()
     - @ref Qore::decrypt_to_string()
@@ -3191,8 +3217,8 @@ Qore::TransformOutputStream ts(of, get_encryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
     @return a @ref Transform object for encrypting data using the given @ref crypto_transformations "algorithm" for use with @ref TransformInputStream and @ref TransformOutputStream
 
     @throw MAC-ERROR this exception is thrown if the \a mac_size argument is passed but no \a mac argument or vice-versa or if the \a mac_size argument is negative or greater than 4096 bytes
-    @throw ENCRYPT-ERROR unknown encryption algorithm; error with the encryption algorithm (ex: invalid key size),
-    or the algorithm name contains a NUL character
+    @throw ENCRYPT-ERROR unknown encryption algorithm; error with the encryption algorithm (ex: invalid key size); the
+    algorithm needs all data at once and cannot be used in a stream, or the algorithm name contains a NUL character
 
     @see
     - @ref Qore::decrypt_to_binary()
@@ -3201,8 +3227,10 @@ Qore::TransformOutputStream ts(of, get_encryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
     - @ref Qore::get_crypto_info()
     - @ref Qore::get_decryptor()
 
-    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
-    known ciphers
+    @note
+    - %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of known
+      ciphers
+    - An algorithm that needs all data at once is refused (see @ref encryption_streams)
 
     @since %Qore 0.8.13
  */
@@ -3233,7 +3261,7 @@ Transform get_encryptor(string algorithm, data key, data iv = Qore::DefaultIV, *
     }
     SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), true, keystr,
         (unsigned)key_len, ivstr, (unsigned)iv_len, nullptr, 0, (unsigned)mac_size, mac, aadstr, (unsigned)aad_len,
-        xsink));
+        EncryptionTransforms::STREAM, xsink));
     return *xsink ? nullptr : new QoreObject(QC_TRANSFORM, getProgram(), t.release());
 }
 
@@ -3252,8 +3280,8 @@ Qore::TransformOutputStream ts(of, get_decryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
 
     @return a @ref Transform object for decrypting data using the given @ref crypto_transformations "algorithm" for use with @ref TransformInputStream and @ref TransformOutputStream
 
-    @throw DECRYPT-ERROR unknown encryption algorithm; error decrypting the data, or the algorithm name contains a
-    NUL character
+    @throw DECRYPT-ERROR unknown encryption algorithm; error decrypting the data; the algorithm needs all data at once
+    and cannot be used in a stream, or the algorithm name contains a NUL character
 
     @see
     - @ref Qore::decrypt_to_binary()
@@ -3262,8 +3290,10 @@ Qore::TransformOutputStream ts(of, get_decryptor(Qore::CRYPTO_ALG_BLOWFISH, key)
     - @ref Qore::get_crypto_info()
     - @ref Qore::get_encryptor()
 
-    @note %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of
-    known ciphers
+    @note
+    - %Qore uses dynamic lookups of all ciphers known to the OpenSSL library; use @ref CipherMap for a list of known
+      ciphers
+    - An algorithm that needs all data at once is refused (see @ref encryption_streams)
 
     @since %Qore 0.8.13
  */
@@ -3293,7 +3323,7 @@ Transform get_decryptor(string algorithm, data key, data iv = Qore::DefaultIV, *
     if (q_check_cipher_name(*algorithm, false, xsink)) {
         return QoreValue();
     }
-    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr, (unsigned)key_len, ivstr, (unsigned)iv_len, macstr, (unsigned)mac_len, 0, nullptr, aadstr, (unsigned)aad_len, xsink));
+    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr, (unsigned)key_len, ivstr, (unsigned)iv_len, macstr, (unsigned)mac_len, 0, nullptr, aadstr, (unsigned)aad_len, EncryptionTransforms::STREAM, xsink));
     return *xsink ? nullptr : new QoreObject(QC_TRANSFORM, getProgram(), t.release());
 }
 
@@ -3361,7 +3391,7 @@ binary encrypt(string algorithm, data data, data key, data iv = Qore::DefaultIV,
     }
     SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), true, keystr,
             (unsigned)key_len, ivstr, (unsigned)iv_len, nullptr, 0, (unsigned)mac_size, mac, aadstr,
-            (unsigned)aad_len, xsink));
+            (unsigned)aad_len, data_len, xsink));
     if (*xsink) {
         return QoreValue();
     }
@@ -3431,7 +3461,7 @@ binary decrypt_to_binary(string algorithm, data data, data key, data iv = Qore::
     if (q_check_cipher_name(*algorithm, false, xsink)) {
         return QoreValue();
     }
-    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr, (unsigned)key_len, ivstr, (unsigned)iv_len, macstr, (unsigned)mac_len, 0, nullptr, aadstr, (unsigned)aad_len, xsink));
+    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr, (unsigned)key_len, ivstr, (unsigned)iv_len, macstr, (unsigned)mac_len, 0, nullptr, aadstr, (unsigned)aad_len, data_len, xsink));
     if (*xsink)
         return QoreValue();
 
@@ -3501,7 +3531,7 @@ string decrypt_to_string(string algorithm, data data, data key, data iv = Qore::
     if (q_check_cipher_name(*algorithm, false, xsink)) {
         return QoreValue();
     }
-    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr, (unsigned)key_len, ivstr, (unsigned)iv_len, macstr, (unsigned)mac_len, 0, nullptr, aadstr, (unsigned)aad_len, xsink));
+    SimpleRefHolder<Transform> t(EncryptionTransforms::getCryptoTransform(algorithm->c_str(), false, keystr, (unsigned)key_len, ivstr, (unsigned)iv_len, macstr, (unsigned)mac_len, 0, nullptr, aadstr, (unsigned)aad_len, data_len, xsink));
     if (*xsink)
         return QoreValue();
 

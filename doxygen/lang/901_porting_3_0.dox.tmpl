@@ -597,6 +597,12 @@
     raises \c REGEX-ERROR from every regular expression operator, function and method instead of reporting no match;
     see @ref qore_regex_limits.
 
+    @par Ciphers That Need All Data at Once Are Refused in Streams
+    @ref Qore::get_encryptor() "get_encryptor()" and @ref Qore::get_decryptor() "get_decryptor()" raise an exception
+    for a cipher that needs all data at once, such as an XTS or a key wrapping cipher, and for the ciphers for TLS
+    records.  Data that a stream of an earlier version wrote in several parts with an XTS or a key wrapping cipher is
+    decrypted part by part (see @ref encryption_streams_parts).
+
     @par Compression Functions Return a Valid Empty Stream for Empty Input
     @ref Qore::compress() "compress()" and @ref Qore::gzip() "gzip()" now return a valid compressed stream for empty
     data, as @ref Qore::bzip2() "bzip2()" does, instead of an empty binary. Decompressing an empty binary that an

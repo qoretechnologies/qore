@@ -79,11 +79,39 @@ static QoreNeverDestroyed<strmap_t> cipher_compat_aliases_storage(strmap_t{
 });
 static strmap_t& cipher_compat_aliases = cipher_compat_aliases_storage.value;
 
+//! Returns true if a cipher takes all data in one call of EVP_CipherUpdate() only
+/** In OpenSSL each call with most of these ciphers processes a message of its own, so that data in parts gives another
+    result than all data (XTS and key wrapping) or an error.  The ciphers combined with an HMAC need the records of TLS;
+    some take data in parts, but they are not made for streams.  Only the mode and the flags of the cipher decide it.
+*/
+static bool needs_all_data(const EVP_CIPHER* c) {
+    switch (EVP_CIPHER_get_mode(c)) {
+        case EVP_CIPH_CCM_MODE:
+        case EVP_CIPH_SIV_MODE:
+#ifdef EVP_CIPH_GCM_SIV_MODE
+        case EVP_CIPH_GCM_SIV_MODE:
+#endif
+        case EVP_CIPH_XTS_MODE:
+        case EVP_CIPH_WRAP_MODE:
+            return true;
+        case EVP_CIPH_GCM_MODE:
+        case EVP_CIPH_OCB_MODE:
+            return false;
+        default:
+            break;
+    }
+    unsigned long flags = EVP_CIPHER_get_flags(c);
+    // CTS (ciphertext stealing), and AEAD ciphers in another mode than those above: ChaCha20-Poly1305, which takes data
+    // in parts, and the ciphers combined with an HMAC, which need the records of TLS
+    return (flags & EVP_CIPH_FLAG_CTS)
+        || ((flags & EVP_CIPH_FLAG_AEAD_CIPHER) && !EVP_CIPHER_is_a(c, "ChaCha20-Poly1305"));
+}
+
 class CryptoTransform : public Transform {
 public:
     DLLLOCAL CryptoTransform(const char* cipher, bool do_crypt, const char* key, unsigned key_len, const char* iv,
             unsigned iv_len, const char* mac, unsigned mac_len, unsigned tag_length, const ReferenceNode* mac_ref,
-            const char* aad, unsigned aad_len, ExceptionSink* xsink) : cipher(cipher),
+            const char* aad, unsigned aad_len, int64 data_len, ExceptionSink* xsink) : cipher(cipher),
             err(do_crypt ? "ENCRYPT-ERROR" : "DECRYPT-ERROR"), tag_length(tag_length),
             mac_ref(mac_ref ? mac_ref->refRefSelf() : nullptr), do_crypt(do_crypt) {
         // if encrypting, we can't send a mac
@@ -94,6 +122,19 @@ public:
         if (findCipher(cipher, do_crypt, xsink)) {
             assert(*xsink);
             return;
+        }
+
+        if (ce.one_call) {
+            if (data_len == EncryptionTransforms::STREAM) {
+                xsink->raiseException(err, "the algorithm '%s' needs all data at once and cannot be used in a stream; "
+                    "use %s", cipher, do_crypt ? "encrypt()" : "decrypt_to_binary() or decrypt_to_string()");
+                return;
+            }
+            if (data_len > INT_MAX - EVP_MAX_BLOCK_LENGTH) {
+                xsink->raiseException(err, "the algorithm '%s' needs all data at once and takes at most %d bytes; got "
+                    QLLD, cipher, INT_MAX - EVP_MAX_BLOCK_LENGTH, data_len);
+                return;
+            }
         }
 
         if (iv && ce.iv_len > 0 && (int)iv_len < ce.iv_len) {
@@ -253,6 +294,14 @@ public:
             len = INT_MAX - EVP_MAX_BLOCK_LENGTH;
         }
 
+        // a cipher that needs all data in one call cannot take it in parts
+        if (ce.one_call && (updated || len < srcLen)) {
+            xsink->raiseException(err, "the algorithm '%s' needs all data in one call", cipher.c_str());
+            state = STATE_ERROR;
+            return std::make_pair(0, 0);
+        }
+        updated = true;
+
         // issue #3111 outlen is output-only in EVP_CipherUpdate()
         int outlen;
         if (!EVP_CipherUpdate(*ctx, (unsigned char*)dst, &outlen, (const unsigned char*)src, static_cast<int>(len))) {
@@ -293,6 +342,9 @@ private:
 
     State state = STATE_NOT_INIT;
 
+    // true once data has been processed
+    bool updated = false;
+
     // number of bytes in MAC requested
     unsigned tag_length;
     // reference to store the MAC
@@ -308,6 +360,7 @@ private:
         }
 
         ce.gcm = EVP_CIPHER_get_mode(ce.cipher_type) == EVP_CIPH_GCM_MODE;
+        ce.one_call = needs_all_data(ce.cipher_type);
         unsigned long flags = EVP_CIPHER_get_flags(ce.cipher_type);
         if (flags & EVP_CIPH_CUSTOM_IV) {
             ce.iv_len = -1;
@@ -327,9 +380,10 @@ private:
 
 Transform* EncryptionTransforms::getCryptoTransform(const char* cipher, bool do_crypt, const char* key,
     unsigned key_len, const char* iv, unsigned iv_len, const char* mac, unsigned mac_len, unsigned tag_length,
-    const ReferenceNode* mac_ref, const char* aad, unsigned aad_len, ExceptionSink* xsink) {
+    const ReferenceNode* mac_ref, const char* aad, unsigned aad_len, int64 data_len,
+    ExceptionSink* xsink) {
     ReferenceHolder<Transform> rv(new CryptoTransform(cipher, do_crypt, key, key_len, iv, iv_len, mac, mac_len,
-        tag_length, mac_ref, aad, aad_len, xsink), xsink);
+        tag_length, mac_ref, aad, aad_len, data_len, xsink), xsink);
     return *xsink ? nullptr : rv.release();
 }
 

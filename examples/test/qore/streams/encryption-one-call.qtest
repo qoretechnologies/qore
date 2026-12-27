@@ -1,0 +1,150 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Ciphers that need all data at once are refused in streams; with every other cipher the output of a stream does not
+# depend on the sizes of the parts of the data
+
+%enable-debug
+%disable-warning return-value-ignored
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class EncryptionOneCallTest
+
+class EncryptionOneCallTest inherits QUnit::Test {
+    private {
+        #! A multiple of the block sizes, as key wrapping without padding needs it, and more than one buffer of a stream
+        const Size = 5008;
+        #! The sizes of the first parts; the rest of the data is the last part
+        const Parts = ((), (16,), (4096,), (4128,), (16, 4112), (1, 4127, 7));
+    }
+
+    constructor() : Test("EncryptionOneCallTest", "1.0", \ARGV) {
+        addTestCase("every cipher", \everyCipherTest());
+        addTestCase("refused ciphers", \refusedTest());
+        addTestCase("refused ciphers in the functions", \functionTest());
+
+        set_return_value(main());
+    }
+
+    #! For each cipher of the library: an exception, or the output of encrypt() for each way to divide the data
+    everyCipherTest() {
+        int refused = 0;
+        int same = 0;
+        binary plain = get_random_bytes(Size);
+        foreach string alg in (keys get_crypto_info()) {
+            hash<auto> info = get_cipher_info(alg);
+            binary key = get_random_bytes(info.key_len);
+            binary iv = getIv(alg, info);
+            try {
+                getEncryptor(alg, info, key, iv);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("ENCRYPT-ERROR", ex.err, alg);
+                assertRegex("needs all data at once and cannot be used in a stream; use encrypt", ex.desc, alg);
+                assertThrows("DECRYPT-ERROR", "needs all data at once and cannot be used in a stream; use decrypt_to",
+                    \get_decryptor(), (alg, key, iv), alg);
+                ++refused;
+                continue;
+            }
+
+            binary mac;
+            binary expected = info.type == "GCM"
+                ? encrypt(alg, plain, key, iv, \mac, 16)
+                : encrypt(alg, plain, key, iv);
+            foreach list<auto> parts in (Parts) {
+                string label = sprintf("%s in parts of %y bytes", alg, parts);
+                binary encrypted = write(getEncryptor(alg, info, key, iv), plain, parts);
+                assertTrue(expected == encrypted, label);
+                if (info.type != "OCB" && alg !~ /poly1305/) {
+                    assertTrue(plain == write(get_decryptor(alg, key, iv, info.type == "GCM" ? mac : NOTHING),
+                        encrypted, parts), label);
+                }
+            }
+            ++same;
+        }
+        assertGt(20, refused, "refused ciphers");
+        assertGt(50, same, "ciphers for streams");
+    }
+
+    #! The ciphers that must be refused, found by their mode
+    refusedTest() {
+        hash<auto> ciphers = get_crypto_info();
+        hash<string, int> found;
+        foreach hash<auto> i in (ciphers.pairIterator()) {
+            string kind;
+            if (i.value.cts) {
+                kind = "CTS";
+            } else if (inlist(i.value.type, ("XTS", "WRAP", "CCM", "SIV"))) {
+                kind = i.value.type;
+            } else if (i.key =~ /gcm-siv/) {
+                kind = "GCM-SIV";
+            } else if (i.key =~ /-hmac-sha/) {
+                kind = "HMAC";
+            } else {
+                continue;
+            }
+            found{kind} = (found{kind} ?? 0) + 1;
+            binary key = get_random_bytes(i.value.key_len);
+            string desc = "needs all data at once";
+            assertThrows("ENCRYPT-ERROR", desc, \get_encryptor(), (i.key, key, get_random_bytes(16)),
+                kind + " " + i.key);
+            assertThrows("DECRYPT-ERROR", desc, \get_decryptor(), (i.key, key, get_random_bytes(16)),
+                kind + " " + i.key);
+        }
+        # the ciphers of OpenSSL 3.0 and later
+        foreach string kind in (("CTS", "XTS", "WRAP", "CCM", "SIV")) {
+            assertGt(0, found{kind} ?? 0, kind);
+        }
+    }
+
+    #! The functions take all the data at once
+    functionTest() {
+        binary plain = get_random_bytes(Size);
+        int count = 0;
+        foreach hash<auto> i in (get_crypto_info().pairIterator()) {
+            if (!i.value.cts && i.value.type != "XTS" && i.value.type != "WRAP") {
+                continue;
+            }
+            binary key = get_random_bytes(i.value.key_len);
+            binary iv = get_random_bytes(16);
+            binary encrypted = encrypt(i.key, plain, key, iv);
+            assertTrue(plain == decrypt_to_binary(i.key, encrypted, key, iv), i.key);
+            ++count;
+        }
+        assertGt(10, count);
+
+        # IEEE 1619-2007 vector 2 for AES-128-XTS; RFC 3394 section 4.1 for AES-128 key wrapping
+        assertEq(<c454185e6a16936e39334038acef838bfb186fff7480adc4289382ecd6d394f0>, encrypt("aes-128-xts",
+            parse_hex_string(strmul("44", 32)), <1111111111111111111111111111111122222222222222222222222222222222>,
+            <33333333330000000000000000000000>));
+        assertEq(<1fa68b0a8112b447aef34bd8fb5a7b829d3e862371d2cfe5>, encrypt("aes-128-wrap",
+            <00112233445566778899aabbccddeeff>, <000102030405060708090a0b0c0d0e0f>, <a6a6a6a6a6a6a6a6>));
+    }
+
+    private static Transform getEncryptor(string alg, hash<auto> info, binary key, binary iv) {
+        if (info.type == "GCM") {
+            binary mac;
+            return get_encryptor(alg, key, iv, \mac, 16);
+        }
+        return get_encryptor(alg, key, iv);
+    }
+
+    private static binary getIv(string alg, hash<auto> info) {
+        return get_random_bytes(info.type == "OCB" || alg =~ /poly1305/ ? 12 : 16);
+    }
+
+    private static binary write(Transform t, binary data, list<auto> parts) {
+        BinaryOutputStream out();
+        TransformOutputStream stream(out, t);
+        int offset = 0;
+        foreach int part in (parts) {
+            stream.write(data.substr(offset, part));
+            offset += part;
+        }
+        stream.write(data.substr(offset));
+        stream.close();
+        return out.getData();
+    }
+}
