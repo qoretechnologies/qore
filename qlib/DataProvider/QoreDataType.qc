@@ -332,6 +332,10 @@ public class QoreDataType inherits AbstractDataProviderType {
         @return the value to be assigned; can be converted by the type
 
         @throw TYPE-VALUE-ERROR value cannot be assigned to type
+
+        @note A class derived from \c Type that overrides its \c acceptsValue() method must do so with a parameter that
+        takes every value: if it overrides the method for some values only, the others are refused with
+        \c INVALID-FUNCTION-ACCESS in a %Program with @ref Qore::PO_NO_REFLECTION
     */
     auto acceptsValue(auto value) {
         if (blacklist_type_hash && blacklist_type_hash{value.typeCode()}) {

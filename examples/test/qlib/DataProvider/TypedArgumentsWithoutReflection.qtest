@@ -115,7 +115,7 @@ class TypedArgumentsWithoutReflectionTest inherits QUnit::Test {
     }
 
     globalSetUp() {
-        host = new Program(PO_NEW_STYLE);
+        host = new Program(PO_MODERN);
         map host.loadModule($1), ("DataProvider", "CsvUtil");
         host.parse(Code, "host");
         tenant = makeTenant();
@@ -124,7 +124,7 @@ class TypedArgumentsWithoutReflectionTest inherits QUnit::Test {
 
     #! Returns a restricted Program with a sandbox and without code
     private static Program makeTenant(softlist<string> modules = ()) {
-        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
         SandboxManager sm();
         sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
         sm.setFilesystemDefaultPolicy(False);

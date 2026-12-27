@@ -69,6 +69,17 @@ class SmallOwnType inherits PlainOwnType {
     }
 }
 
+#! A type of the host's own that converts integers itself and leaves the other values to the Qore type
+class PartlyOwnType inherits PlainOwnType {
+    constructor(string name) : PlainOwnType(name) {
+    }
+
+    auto acceptsValue(int value) {
+        ++calls;
+        return value + 1000;
+    }
+}
+
 #! A type of the host's own whose optional and mandatory types have the same class
 class DerivingOwnType inherits SmallOwnType {
     constructor(string name) : SmallOwnType(name) {
@@ -364,6 +375,7 @@ hash<auto> sub own_types() {
         addTestCase("the Program's own reflection stays refused", \ownReflectionTest());
         addTestCase("a type of the user's own converts the value", \ownTypeTest());
         addTestCase("types of the host's own classes", \hostTypeTest());
+        addTestCase("descriptions of types of the host's own classes", \hostTypeDescriptionTest());
 
         set_return_value(main());
     }
@@ -374,7 +386,7 @@ hash<auto> sub own_types() {
         @param domain the isolation domain of the sandbox of a Program with the options of a tenant
     */
     private Program makeProgram(*int po, string code_str = Code, string domain = "one") {
-        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po);
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS | po);
         if (exists po) {
             SandboxManager sm();
             sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
@@ -682,5 +694,99 @@ hash<auto> sub own_types() {
             {"allowed_values": (<AllowedValueInfo>{"value": 7},)});
         assertEq("TYPE-VALUE-ERROR", h.err);
         assertRegex("\"small\" does not accept value 3", h.desc);
+        # a class that overrides the conversion for some values only: see QoreDataType::acceptsValue()
+        Program p = makeProgram(Restrictions.tenant, OwnCode);
+        assertEq(1003, convertWith(p, new PartlyOwnType("auto"), 3).value);
+        assertEq("INVALID-FUNCTION-ACCESS", convertWith(p, new PartlyOwnType("auto"), "3").err);
+        assertEq("3", convertWith(unrestricted, new PartlyOwnType("auto"), "3").value);
+    }
+
+    private hostTypeDescriptionTest() {
+        const string DescriptionCode = '%modern
+auto sub describe(string what, auto type, DataProvider::QoreDataType t) {
+    switch (what) {
+        case "name": return t.getName();
+        case "description": return t.getDesc();
+        case "info": return t.getInfo();
+        case "simple info": return t.getInfo(True);
+        case "accepted types": return t.getAcceptTypeHash();
+        case "element type": {
+            *DataProvider::AbstractDataProviderType e = t.getElementType();
+            return e ? e.getInfo() : NOTHING;
+        }
+        case "optional": return t.getOrNothingType().getInfo();
+        case "mandatory": return t.getMandatoryType().getInfo();
+        case "soft": return t.getSoftType().getInfo();
+        case "copy": return t.copy().getInfo();
+        case "field": return (new DataProvider::QoreDataField("f", "a field", t)).getInfo();
+        case "made here": return (new DataProvider::QoreDataType(type)).getInfo();
+        case "list": return (new DataProvider::ListDataType("l", t)).getInfo();
+        case "optional list": return (new DataProvider::ListDataType("l", t, True)).getInfo();
+        case "list of the type":
+            return (new DataProvider::ListDataType(<DataProvider::QoreTypeInfo>{"type": type})).getInfo();
+        case "changed element type": {
+            DataProvider::ListDataType l("l", DataProvider::AbstractDataProviderType::get(IntType));
+            l.updateElementType(t);
+            return l.getInfo();
+        }
+        case "hash": {
+            DataProvider::HashDataType h(type);
+            h.addField(new DataProvider::QoreDataField("f", "a field",
+                DataProvider::AbstractDataProviderType::get(IntOrNothingType)));
+            h.checkConvertOrNothing();
+            return h.getInfo();
+        }
+    }
+    throw "TEST-ERROR", what;
+}
+';
+        const list<string> Questions = ("name", "description", "info", "simple info", "accepted types",
+            "element type", "optional", "mandatory", "soft", "copy", "field", "made here", "list", "optional list", "list of the type",
+            "changed element type", "hash");
+        const list<string> TypeNames = ("int", "*int", "softint", "*softdate", "string", "softlist<string>",
+            "*list<int>", "hash<auto>", "*hash<auto>", "auto");
+        Program unrestricted = makeProgram(NOTHING, DescriptionCode);
+        # the number of answers of each question that are no error
+        hash<string, int> answers = map {$1: 0}, Questions;
+        foreach hash<auto> i in (Restrictions.pairIterator()) {
+            Program p = makeProgram(i.value, DescriptionCode);
+            foreach string type_name in (TypeNames) {
+                foreach string cls in ("PlainOwnType", "NamedOwnType", "DerivingOwnType") {
+                    foreach string what in (Questions) {
+                        hash<auto> expected = describeWith(unrestricted, what, cls, type_name);
+                        assertEq(expected, describeWith(p, what, cls, type_name), sprintf("%s: %s %s: %s", i.key, cls,
+                            type_name, what));
+                        if (!expected.err) {
+                            ++answers{what};
+                        }
+                    }
+                }
+            }
+        }
+        map assertGt(0, $1.value, $1.key), answers.pairIterator();
+    }
+
+    #! Returns what a Program gets for a question about a type of the host's own class, or the error
+    private static hash<auto> describeWith(Program p, string what, string cls, string type_name) {
+        Type own = cls == "PlainOwnType"
+            ? new PlainOwnType(type_name)
+            : (cls == "NamedOwnType" ? new NamedOwnType(type_name) : new DerivingOwnType(type_name));
+        try {
+            auto v = p.callFunction("describe", what, own, new QoreDataType(own));
+            return {"type": v.fullType(), "value": withoutKeys(v)};
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.("err", "desc");
+        }
+    }
+
+    #! Returns the description without the keys that every object has of its own
+    private static auto withoutKeys(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                return map {$1.key: withoutKeys($1.value)}, v.pairIterator(), $1.key != "unique_key";
+            case NT_LIST:
+                return map withoutKeys($1), v;
+        }
+        return v;
     }
 }
