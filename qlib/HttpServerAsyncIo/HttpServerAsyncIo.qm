@@ -224,7 +224,8 @@ module HttpServerAsyncIo {
     - A request, also an extended CONNECT request, counts from its dispatch until its handler has returned, whether its
       stream is still open or not.  If the answer has a body that a thread must read (an
       @ref Qore::InputStream "InputStream" of a class that is written in %Qore, for example), the request counts until
-      that body has been read and sent.  An answer with \c response_delay and such a body whose class declares that
+      that body has been read and sent; if a read of it never returns, the request counts as long as the connection
+      lives.  An answer with \c response_delay and such a body whose class declares that
       the I/O thread may read it is not counted after the return of the handler.
     - A request above the limit waits, and is handled when another request of the connection ends; the requests get the
       free places in the order in which they arrived.  No error is sent.  A request whose stream the client ends while
