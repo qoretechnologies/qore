@@ -696,6 +696,8 @@ entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.q
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetLingeringCloseHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetRunningDispatchEndHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStopPhaseHook
+entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetPoolStopDoneHook
+entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStreamsClosedHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetStopSubmitWaitHook
 entry never-handed-out+code qlib/HttpServerAsyncIo/HttpAsyncSocketIoController.qc HttpAsyncSocketIoController::dbgSetSubmissionRefusedHook
 gate - qlib/HttpServerUtil.qm AbstractHttpRequestHandler::claimHostDispatch

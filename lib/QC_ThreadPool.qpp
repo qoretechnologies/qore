@@ -68,6 +68,50 @@ static void tpt_start_thread(ExceptionSink* xsink, ThreadPoolThread* tpt) {
    tpt->worker(xsink);
 }
 
+#ifdef DEBUG
+namespace {
+struct ThreadPoolWorkerExitHold {
+    std::mutex m;
+    std::condition_variable cv;
+    bool hold = false;
+    int held = 0;
+
+    static ThreadPoolWorkerExitHold& get() {
+        static ThreadPoolWorkerExitHold* state = new ThreadPoolWorkerExitHold;
+        return *state;
+    }
+};
+
+static void qore_dbg_thread_pool_worker_exit_hold_point() {
+    ThreadPoolWorkerExitHold& state = ThreadPoolWorkerExitHold::get();
+    std::unique_lock<std::mutex> l(state.m);
+    if (!state.hold) {
+        return;
+    }
+    ++state.held;
+    state.cv.notify_all();
+    while (state.hold) {
+        state.cv.wait(l);
+    }
+    --state.held;
+}
+}
+
+void qore_dbg_hold_thread_pool_worker_exit(bool hold) {
+    ThreadPoolWorkerExitHold& state = ThreadPoolWorkerExitHold::get();
+    std::lock_guard<std::mutex> l(state.m);
+    state.hold = hold;
+    state.cv.notify_all();
+}
+
+bool qore_dbg_wait_thread_pool_worker_exit_held(int timeout_ms) {
+    ThreadPoolWorkerExitHold& state = ThreadPoolWorkerExitHold::get();
+    std::unique_lock<std::mutex> l(state.m);
+    return state.cv.wait_for(l, std::chrono::milliseconds(timeout_ms),
+        [&state]() { return state.held > 0; });
+}
+#endif
+
 thread_local constinit ThreadPoolThread* ThreadPoolThread::current = nullptr;
 
 ThreadPoolThread::ThreadPoolThread(ThreadPool& n_tp, QoreSandboxManager* charge_sbx, ExceptionSink* xsink) : tp(n_tp) {
@@ -205,6 +249,9 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
     // (stopConfirm()); the wake-up takes pool locks, so this thread's lock is not held (the pool takes it while it
     // holds its own)
     unlock();
+    // free any empty program thread-local hashes (tld_map) before signaling stopCond so ThreadPool::stop() /
+    // ThreadPool::stopWait() does not return while this exiting worker still holds them (qore#10250)
+    free_all_program_thread_local_data();
     // code that the thread still runs when it no longer holds a slot does not wait for the threads of the sandbox to be
     // joined, as it could wait for itself (qore#9437)
     qore_set_thread_ending();
@@ -214,6 +261,10 @@ void ThreadPoolThread::worker(ExceptionSink* xsink) {
     if (stopCond) {
         stopped = true;
         stopCond->signal();
+#ifdef DEBUG
+        unlock();
+        qore_dbg_thread_pool_worker_exit_hold_point();
+#endif
     } else {
         unlock();
         finalize(xsink);
@@ -624,6 +675,10 @@ void ThreadPool::worker(ExceptionSink* xsink) {
         qore_counter_ops(thread_counter).dec();
     }
     assert(!cancel_sbx);
+    if (!q_copy.empty()) {
+        // free any thread-local hashes created by cancel callbacks before signaling waitStopped() (qore#10250)
+        free_all_program_thread_local_data();
+    }
 
     // the callback is handed over to a thread that waits for the end of this thread's work (it stops or destroys the
     // pool, see waitStopped()), which releases it: its release can run code of the callback's Program, which, at the

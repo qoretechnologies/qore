@@ -3720,6 +3720,10 @@ DLLLOCAL void qore_dbg_release_thread_finish_hold();
 DLLLOCAL void qore_dbg_hold_next_reaper_release(int ms);
 //! Waits until the reaper is held by qore_dbg_hold_next_reaper_release(); returns false on timeout
 DLLLOCAL bool qore_dbg_wait_reaper_release_held(int timeout_ms);
+//! Holds ThreadPoolThread::worker() right after signaling stopCond->signal(), before end_thread_data() runs (qore#10250)
+DLLLOCAL void qore_dbg_hold_thread_pool_worker_exit(bool hold);
+//! Waits until at least one ThreadPoolThread::worker() is held by qore_dbg_hold_thread_pool_worker_exit()
+DLLLOCAL bool qore_dbg_wait_thread_pool_worker_exit_held(int timeout_ms);
 //! Releases the reaper that qore_dbg_hold_next_reaper_release() holds, if it is held, and returns when it continued
 DLLLOCAL void qore_dbg_release_reaper_release_hold();
 //! Waits until the background thread count (thread_counter) is at most \a count; returns false on timeout
@@ -6595,6 +6599,14 @@ DLLLOCAL int qore_cancellable_sleep(int64 usecs, ExceptionSink* xsink, const cha
     the values assigned while the other data is cleared are released afterwards.
 */
 DLLLOCAL void clear_all_program_thread_local_data();
+
+//! Frees all program thread-local data hashes of the calling worker thread before it signals its stop (qore#10250)
+/** Like clear_all_program_thread_local_data(), except that it also frees the empty QoreHashNode entries in
+    ThreadProgramData::tld_map and unregisters the thread from each Program family root, so that a caller waiting for
+    ThreadPool::stop() / ThreadPool::stopWait() sees no worker thread-local hashes left behind before end_thread_data()
+    runs.
+*/
+DLLLOCAL void free_all_program_thread_local_data();
 
 //! Releases the values stored after clear_all_program_thread_local_data(), if there are any
 /** For a worker that can run %Qore code once more before its next task: a thread exit handler, the destructors of a

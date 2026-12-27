@@ -5733,7 +5733,18 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
             delete async_item.native_task;
             async_item.native_task = nullptr;
         }
+#ifdef DEBUG
+        // Keep pending-release tokens alive until after clear_all_program_thread_local_data() so
+        // dbg_async_io_wait_releases() and dbg_async_io_wait_sync_releases() do not return while this worker still
+        // holds thread-local values created by release destructors (qore#10250)
+        std::shared_ptr<void> dbg_release_pending;
+        std::shared_ptr<void> dbg_release_sync_pending;
+#endif
         if (async_item.release) {
+#ifdef DEBUG
+            dbg_release_pending = std::move(async_item.release->dbg_pending);
+            dbg_release_sync_pending = std::move(async_item.release->dbg_sync_pending);
+#endif
             async_item.release->release(xsink);
             delete async_item.release;
             async_item.release = nullptr;
@@ -5760,6 +5771,10 @@ void QoreCallDispatcher::workerLoop(ExceptionSink* xsink) {
         // NOTE: must be after all object derefs above, because destructors may run
         // Qore code that accesses thread-local data.
         clear_all_program_thread_local_data();
+#ifdef DEBUG
+        dbg_release_pending.reset();
+        dbg_release_sync_pending.reset();
+#endif
         // the releases above can run destructors that fork: the child takes neither the lock nor another item
         // (qore#7579)
         if (forked_here()) {

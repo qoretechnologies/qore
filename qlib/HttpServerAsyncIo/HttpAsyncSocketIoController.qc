@@ -184,6 +184,12 @@ public class HttpAsyncSocketIoController {
         #! the test hook that a stop calls at its phases (see dbgSetStopPhaseHook()): not readable by subclasses
         static *code<nothing(HttpAsyncSocketIoController, string)> dbg_stop_phase_hook;
 
+        #! the test hook that getPoolStopWait() calls right after signaling done (see dbgSetPoolStopDoneHook())
+        static *code<nothing()> dbg_pool_stop_done_hook;
+
+        #! the test hook that startStreamsClosed() calls in its background thread (see dbgSetStreamsClosedHook())
+        static *code<nothing()> dbg_streams_closed_hook;
+
         #! if True, a stop does not start the thread that stops the handler pool, as if no thread could be started
         #! (see dbgSetFailPoolStopThread()): not readable by subclasses
         static bool dbg_fail_pool_stop_thread = False;
@@ -920,6 +926,35 @@ public class HttpAsyncSocketIoController {
                 "restricted process control";
         }
         dbg_stop_phase_hook = hook;
+    }
+
+    #! Sets the test hook called right after getPoolStopWait() signals done (debug builds of the library only)
+    /** For tests (qore#10250): allows holding the background pool-stop thread right after it wakes waitPoolStop()
+        to verify it no longer holds the pool or logger references.  Process-wide; only trusted code with process
+        control can set it.
+    */
+    static dbgSetPoolStopDoneHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the pool stop done hook of HTTP I/O controllers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the pool stop done hook of HTTP I/O controllers from a context "
+                "with restricted process control";
+        }
+        dbg_pool_stop_done_hook = hook;
+    }
+
+    #! Sets the test hook called in the background thread spawned by startStreamsClosed() (debug builds only)
+    /** For tests (qore#10250): allows observing or holding the background stream-close notification thread.
+        Process-wide; only trusted code with process control can set it.
+    */
+    static dbgSetStreamsClosedHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the streams closed hook of HTTP I/O controllers", hook);
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the streams closed hook of HTTP I/O controllers from a context "
+                "with restricted process control";
+        }
+        dbg_streams_closed_hook = hook;
     }
 
     #! Makes the stops of controllers fail to start the thread that stops the handler pool (debug builds of the library
@@ -2726,10 +2761,33 @@ public class HttpAsyncSocketIoController {
 
     #! Returns a call that stops a handler pool and ends the given wait for it; static, so that it does not refer to
     #! an object (see waitPoolStop())
-    private:internal static code<nothing()> getPoolStopWait(Priv::HttpHandlerPool pool, Priv::HttpPoolStopWait w,
+    private:internal static code<nothing()> getPoolStopWait(*Priv::HttpHandlerPool pool, *Priv::HttpPoolStopWait w,
             *LoggerInterface stop_logger) {
         return sub () {
-            on_exit w.setDone();
+            on_exit {
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    *code<nothing()> hook = dbg_pool_stop_done_hook;
+                    if (hook) {
+                        try {
+                            hook();
+                        } catch (hash<ExceptionInfo> ex) {
+                        }
+                    }
+                }
+            }
+            # Release the pool, logger, and wait object as waitPoolStop() is woken so stop() does not return while
+            # this background thread still holds them and their hashes (qore#10250).  Each release has its own on_exit
+            # block declared after w.setDone() (LIFO) so w.setDone() always runs even if stop_logger's or pool's
+            # destructor throws.
+            on_exit {
+                (remove w).setDone();
+            }
+            on_exit {
+                remove pool;
+            }
+            on_exit {
+                remove stop_logger;
+            }
             try {
                 pool.stopWait();
             } catch (hash<ExceptionInfo> ex) {
@@ -11164,7 +11222,10 @@ public class HttpAsyncSocketIoController {
     */
     private notifyH2StreamsEnded(*AbstractPollOperation op) {
         if (op instanceof Http2PollOperation) {
-            startStreamsClosed(op);
+            Http2PollOperation h2op = cast<Http2PollOperation>(op);
+            if (h2op.needsStreamCloseNotification()) {
+                startStreamsClosed(h2op);
+            }
         }
     }
 
@@ -11172,7 +11233,7 @@ public class HttpAsyncSocketIoController {
     /** @param h3op the listener's operation; nothing is done unless it is an HTTP/3 listener that has one
     */
     private notifyH3StreamsEnded(*Http3ServerPollOperation h3op) {
-        if (h3op) {
+        if (h3op && h3op.needsStreamCloseNotification()) {
             # on a thread of its own, as for HTTP/2 (see notifyH2StreamsEnded())
             startStreamsClosed(h3op);
         }
@@ -12572,18 +12633,43 @@ public class HttpAsyncSocketIoController {
 
     #! Calls @ref notifyStreamsClosed() on a thread of its own; see @ref runOnThreadOfItsOwn()
     private:internal startStreamsClosed(object op, *int before) {
-        runOnThreadOfItsOwn(sub () {
+        runOnThreadOfItsOwn(HttpAsyncSocketIoController::getStreamsClosedCall(self, op, before));
+    }
+
+    #! Returns a call that notifies stream listeners of an ended operation without holding a strong reference to the
+    #! controller (qore#10250)
+    private:internal static code<nothing()> getStreamsClosedCall(HttpAsyncSocketIoController ctrl, object op,
+            *int before) {
+        HttpAsyncSocketIoController weak_ctrl := ctrl;
+        return sub () {
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                *code<nothing()> hook = dbg_streams_closed_hook;
+                if (hook) {
+                    try {
+                        hook();
+                    } catch (hash<ExceptionInfo> ex) {
+                    }
+                }
+            }
             try {
-                notifyStreamsClosed(op, before);
+                *HttpAsyncSocketIoController c = weak_ctrl;
+                if (c) {
+                    c.notifyStreamsClosed(op, before);
+                } else {
+                    op.notifyStreamListenersClosed();
+                }
             } catch (hash<ExceptionInfo> ex) {
                 # the controller may be gone by the time this thread runs
                 try {
-                    logIntern(LoggerLevel::DEBUG, "error notifying the streams of an ended HTTP/2 connection or HTTP/3 "
-                        "listener: %s", log_get_masked_exception_summary(ex));
+                    *HttpAsyncSocketIoController c = weak_ctrl;
+                    if (c) {
+                        c.logIntern(LoggerLevel::DEBUG, "error notifying the streams of an ended HTTP/2 connection or "
+                            "HTTP/3 listener: %s", log_get_masked_exception_summary(ex));
+                    }
                 } catch () {
                 }
             }
-        });
+        };
     }
 
     #! Handles HTTP/2 async send completion (called on I/O thread)
