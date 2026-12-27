@@ -105,7 +105,8 @@ module HttpServer {
         request body handling and streaming|nothing|the baseline (about 7.8 million user-space instructions of server CPU \
         per request on a Linux x86_64 release build)
     |an inline handler (@ref HttpServer::AbstractHttpRequestHandler::canHandleInline() "canHandleInline()" returns \
-        @ref True "True")|runs on the async callback dispatcher worker, in the thread that read the request headers; \
+        @ref True "True")|runs on the async callback dispatcher worker that gets the request from the I/O thread, not on \
+        the I/O thread itself; \
         only a handler without an authenticator and without an overridden \c authenticateRequest() or \
         \c preprocessRequest() is answered inline, and only while the server has no response filter (see \
         @ref HttpServer::HttpServer::setResponseFilter() "setResponseFilter()"): any other handler gets the full \
