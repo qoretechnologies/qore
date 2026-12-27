@@ -1,0 +1,382 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 and HTTP/2 over TCP and TLS and HTTP/3 over QUIC connections that end while a request is submitted
+
+/*  RestClientIoSentRequest.qtest
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#10254: a request that was given to its protocol counts as sent, also if its submission fails
+    after that: it is sent again only if its method is idempotent.  See SentRequestCases.qc for the cases.
+
+    This test sends the requests with the asynchronous request, event stream and ping operations of RestClientIo.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires Util
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires DataProvider
+%requires RestClient
+%requires RestClientIo
+%requires ../../ServiceTlsTestPki.qm
+%requires ../../RefusedQuicPort.qm
+
+%include ../HttpClientIo/SentRequestCases.qc
+
+%exec-class RestClientIoSentRequestTest
+
+#! A RestConnection whose clients share the connection manager of the test
+class SharedMgrRestConnection inherits RestClient::RestConnection {
+    private {
+        HttpClientIo::HttpClientConnectionManager shared_mgr;
+        hash<auto> client_opts;
+    }
+
+    constructor(string name, string url, HttpClientIo::HttpClientConnectionManager mgr, *hash<auto> opts)
+            : RestClient::RestConnection(name, name, url, {}, {"ssl_verify_cert": False}) {
+        shared_mgr = mgr;
+        client_opts = {"url": url, "data": "text", "ssl_verify_cert": False} + opts;
+    }
+
+    private object getAsyncImpl(bool connect = True, *hash<auto> rtopts) {
+        return new RestClientIo::RestClientIo(client_opts, shared_mgr);
+    }
+}
+
+#! Records the first event of an SSE observable
+class FirstEventObserver inherits DataProvider::Observer {
+    public {
+        Queue events();
+    }
+
+    update(string event_id, hash<auto> data) {
+        events.push({"event_id": event_id, "data": data});
+    }
+}
+
+#! An HTTP/1.1 server that reads the first requests for each path and closes their connections without a response
+class LostResponseServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        #! The threads of the server
+        Counter threads(1);
+        Mutex m();
+        bool stopping = False;
+        hash<string, int> requests = {};
+        #! The number of requests for each path that get no response
+        int lost;
+    }
+
+    constructor(int lost = 1) {
+        self.lost = lost;
+        listener.bindINET("127.0.0.1", "0", False, AF_INET);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    #! Returns the number of requests received for the path
+    int getRequests(string path) {
+        AutoLock al(m);
+        return requests{path} ?? 0;
+    }
+
+    #! Stops the server; the connections of the client must be closed before
+    stop() {
+        {
+            AutoLock al(m);
+            stopping = True;
+        }
+        # wakes the accepting thread
+        Socket s();
+        s.connect(sprintf("127.0.0.1:%d", port), 10s);
+        s.close();
+        threads.waitForZero();
+        listener.close();
+    }
+
+    private run() {
+        on_exit threads.dec();
+        while (True) {
+            Socket s = listener.accept();
+            {
+                AutoLock al(m);
+                if (stopping) {
+                    return;
+                }
+            }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
+            }
+            threads.inc();
+            background serve(s);
+        }
+    }
+
+    private serve(Socket s) {
+        on_exit threads.dec();
+        on_exit s.close();
+        hash<auto> hdr;
+        try {
+            hdr = s.readHTTPHeader(60s);
+        } catch (hash<ExceptionInfo> ex) {
+            # a connection that the client opened in advance and closed without a request
+            return;
+        }
+        if (int len = hdr."content-length".toInt()) {
+            s.recv(len, 60s);
+        }
+        bool answer;
+        {
+            AutoLock al(m);
+            requests{hdr.path} = (requests{hdr.path} ?? 0) + 1;
+            answer = requests{hdr.path} > lost;
+        }
+        if (answer) {
+            s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": MimeTypeJson, "Connection": "close"},
+                "{\"access_token\":\"new\",\"token_type\":\"bearer\",\"expires_in\":3600}");
+        }
+    }
+}
+
+class RestClientIoSentRequestTest inherits SentRequestCases {
+    constructor() : SentRequestCases("RestClientIoSentRequest", \ARGV) {
+        addSentCases(("rest-request", "rest-sse", "rest-ping"));
+        foreach string api in ("rest-request", "rest-ping") {
+            foreach string proto in ("h1", "h2", "h3") {
+                addTestCase(sprintf("%s %s GET: the wait for the response of the request sent again", proto, api),
+                    \waitAfterResend(), (proto, api));
+            }
+        }
+        foreach string method in ("GET", "POST") {
+            addTestCase(sprintf("rest-ping %s: the connection ends without a response", method), \pingResponseLost(),
+                method);
+        }
+        addTestCase("rest-ping GET: two connections end without a response", \pingResponseLost(), ("GET", 2));
+        addTestCase("rest-ping GET: the connection ends without a response and no request is sent again",
+            \pingResponseLost(), ("GET", 1, 0));
+        addTestCase("rest-ping GET: more connections end without a response than requests are sent again",
+            \pingResponseLost(), ("GET", 3));
+        addTestCase("rest-ping: the connection of the token request ends without a response", \tokenResponseLost());
+        set_return_value(main());
+    }
+
+    #! An event stream that cannot be started is reported to the observers as closed
+    private bool hidesError(string api) {
+        return api == "rest-sse";
+    }
+
+    #! Sends a request with the given API; returns its error, if any
+    private *hash<auto> send(string api, HttpClientConnectionManager mgr, string url, string method) {
+        *string body = method == "POST" ? "body" : NOTHING;
+        try {
+            switch (api) {
+                case "rest-request": {
+                    RestClientIo rest({"url": url, "data": "text", "ssl_verify_cert": False}, mgr);
+                    assertEq(200, rest.restDoRequestAsync(method, "/sent", body, NOTHING).get(Guard).status_code);
+                    return;
+                }
+                case "rest-sse": {
+                    RestClientIo rest({"url": url, "data": "text", "ssl_verify_cert": False}, mgr);
+                    HttpClientStreamingIo::SseObservable obs = rest.restObserveSse(method, "sent", body, NOTHING,
+                        {"serialization": "none"});
+                    FirstEventObserver observer();
+                    obs.registerObserver(observer);
+                    on_exit obs.stopEvents();
+                    obs.observersReady();
+                    *hash<auto> ev = observer.events.get(Guard);
+                    if (ev.event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+                        return {"err": "SSE-CLOSED", "desc": sprintf("%y", ev.data)};
+                    }
+                    return;
+                }
+                case "rest-ping": {
+                    SharedMgrRestConnection rc("sent-ping", url, mgr);
+                    RestClientIoPingPollOperation op(rc, {"ping_method": method, "ping_path": "/sent"});
+                    on_exit op.abort();
+                    drive(op);
+                    assertTrue(op.goalReached(), "the ping succeeded");
+                    return;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex{"err", "desc"};
+        }
+        throw "TEST-ERROR", api;
+    }
+
+    #! Drives the operation until it ends
+    private static drive(AbstractPollOperation op) {
+        int deadline = clock_get_monotonic_us() + 60000000;
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            int left_ms = (deadline - clock_get_monotonic_us()) / 1000;
+            if (left_ms <= 0) {
+                throw "TEST-ERROR", "the operation did not end in time";
+            }
+            Socket::poll((info,), min(left_ms, info.poll_timeout_ms ?? left_ms));
+        }
+    }
+
+    #! Makes a ping and returns its error, if any
+    private static *hash<auto> ping(SharedMgrRestConnection rc, string method) {
+        try {
+            RestClientIoPingPollOperation op(rc, {"ping_method": method, "ping_path": "/ping"});
+            on_exit op.abort();
+            drive(op);
+            return op.goalReached() ? NOTHING : {"err": "NOT-REACHED"};
+        } catch (hash<ExceptionInfo> ex) {
+            return ex{"err", "desc"};
+        }
+    }
+
+    private static HttpClientConnectionManager getH1Manager(int max_retries = 2) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h1",
+            "max_request_retries": max_retries,
+        });
+    }
+
+    #! A ping whose connection ends after the server received it is sent again only if its method is idempotent, and as
+    #! often as the connection manager allows
+    /** @param method the method of the ping
+        @param lost the number of pings that get no response
+        @param max_retries the limit of the connection manager
+    */
+    pingResponseLost(string method, int lost = 1, int max_retries = 2) {
+        LostResponseServer server(lost);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getH1Manager(max_retries);
+        on_exit mgr.closeAll();
+        *hash<auto> err = ping(new SharedMgrRestConnection("lost-ping", sprintf("http://127.0.0.1:%d", server.port),
+            mgr), method);
+        if (method == "GET" && lost <= max_retries) {
+            assertEq(NOTHING, err, "the ping succeeded");
+            assertEq(lost + 1, server.getRequests("/ping"), "the ping was sent again");
+        } else {
+            assertEq(method == "GET" ? max_retries + 1 : 1, server.getRequests("/ping"),
+                sprintf("the ping was not sent again more often than allowed (%y)", err));
+            assertTrue(exists err, "the ping failed");
+            assertNeq("TEST-ERROR", err.err, err.desc);
+        }
+    }
+
+    #! The token request of a ping, a POST, is not sent again if its connection ends after the server received it
+    tokenResponseLost() {
+        LostResponseServer server();
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getH1Manager();
+        on_exit mgr.closeAll();
+        string url = sprintf("http://127.0.0.1:%d", server.port);
+        *hash<auto> err = ping(new SharedMgrRestConnection("lost-token", url, mgr, {
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_auth_url": url + "/authorize",
+            "oauth2_token_url": url + "/token",
+            "token": "token-0",
+            "oauth2_refresh_token": "refresh-0",
+            "oauth2_token_expiry": 2020-01-01Z,
+        }), "GET");
+        assertEq(1, server.getRequests("/token"), sprintf("the token request was sent once (%y)", err));
+        assertTrue(exists err, "the ping failed");
+        assertNeq("TEST-ERROR", err.err, err.desc);
+        assertEq(0, server.getRequests("/ping"), "no ping was sent without a new token");
+    }
+
+    #! The poll operation of a request that was sent again waits for the response, and does not return at once again and
+    #! again because the failed request signaled its notifier
+    waitAfterResend(string proto, string api) {
+        check();
+        SentHandler handler();
+        handler.hold_count = 2;
+        string url;
+        HttpServer server = startServer(handler, proto, \url);
+        on_exit server.stop();
+        on_exit {
+            handler.release.push(True);
+            handler.release.push(True);
+        }
+        HttpClientConnectionManager mgr = getManager(proto);
+        on_exit mgr.closeAll();
+        assertEq(200, mgr.request(url, "GET", "/warm", NOTHING, NOTHING, Guard).status_code);
+
+        Counter submits();
+        setBeforeSubmitHook(sub (HttpClientConnection c) {
+            submits.inc();
+        });
+        on_exit setBeforeSubmitHook();
+        setFailAfterSubmit(handler, proto);
+        on_exit setAfterSubmitHook();
+
+        AbstractPollOperation op;
+        if (api == "rest-ping") {
+            SharedMgrRestConnection rc("sent-ping", url, mgr);
+            op = new RestClientIoPingPollOperation(rc, {"ping_method": "GET", "ping_path": "/sent"});
+        } else {
+            RestClientIo rest({"url": url, "data": "text", "ssl_verify_cert": False}, mgr);
+            op = rest.startPollRequest("GET", "/sent");
+        }
+        on_exit op.abort();
+        *hash<SocketPollInfo> info;
+        int deadline = clock_get_monotonic_us() + 60000000;
+        while (True) {
+            info = op.continuePoll();
+            assertTrue(exists info, "the operation waits");
+            if (submits.getCount() == 2) {
+                break;
+            }
+            int left_ms = (deadline - clock_get_monotonic_us()) / 1000;
+            if (left_ms <= 0) {
+                throw "TEST-ERROR", "the request was not sent again in time";
+            }
+            Socket::poll((info,), min(left_ms, info.poll_timeout_ms ?? left_ms));
+        }
+        assertTrue(handler.held.get(Guard), "the server holds the request that was sent again");
+        # the response cannot have come
+        assertEq(0, Socket::poll((info,), 0).size(), "the operation has nothing to do before the response");
+        handler.release.push(True);
+        handler.release.push(True);
+        while (info = op.continuePoll()) {
+            int left_ms = (deadline - clock_get_monotonic_us()) / 1000;
+            if (left_ms <= 0) {
+                throw "TEST-ERROR", "the operation did not end in time";
+            }
+            Socket::poll((info,), min(left_ms, info.poll_timeout_ms ?? left_ms));
+        }
+        assertTrue(op.goalReached(), "the request succeeded");
+        assertEq(2, handler.requests.getCount(), "the server received the request twice");
+    }
+}

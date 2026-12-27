@@ -1,0 +1,226 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 and HTTP/2 over TCP and TLS and HTTP/3 over QUIC connections that end while a request is submitted
+
+/*  HttpClientSentRequestNotResent.qtest
+
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#10254: a request that was given to its protocol counts as sent, also if its submission fails
+    after that: it is sent again only if its method is idempotent.  See SentRequestCases.qc for the cases.
+
+    This test sends the requests with the calls of the connection manager and of a stream handle.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Mime
+%requires Logger
+%requires Util
+%requires FsUtil
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../ServiceTlsTestPki.qm
+%requires ../../RefusedQuicPort.qm
+
+%include SentRequestCases.qc
+
+%exec-class HttpClientSentRequestNotResentTest
+
+class HttpClientSentRequestNotResentTest inherits SentRequestCases {
+    public {
+        #! The submissions of a stream handle
+        const HandleCalls = ("request", "submitAsync", "submitAsyncWithNotifier", "submitAsyncNonBlocking",
+            "startStreaming", "startStreaming with notifier", "startSseStreaming");
+    }
+
+    constructor() : SentRequestCases("HttpClientSentRequestNotResent", \ARGV) {
+        addSentCases(("request", "streaming", "async", "poll"));
+        foreach string proto in ("h1", "h2", "h3") {
+            foreach string call in (HandleCalls) {
+                addTestCase(sprintf("%s handle %s: a failed submission of a sent request", proto, call),
+                    \handleSent(), (proto, call));
+            }
+            addTestCase(proto + " handle: a request that was not sent, then one that is", \handleReused(), (proto,));
+        }
+        foreach string proto in ("h1", "h2", "h3") {
+            addTestCase(proto + " poll GET: a failed submission is no failed connection attempt",
+                \noFailedAttempt(), (proto,));
+        }
+        addTestCase("h3 handle submitAsyncWithDatagram: a failed submission of a sent request", \handleSent(),
+            ("h3", "submitAsyncWithDatagram"));
+        set_return_value(main());
+    }
+
+    #! Sends a request with the given API; returns its error, if any
+    private *hash<auto> send(string api, HttpClientConnectionManager mgr, string url, string method) {
+        *string body = method == "POST" ? "body" : NOTHING;
+        try {
+            switch (api) {
+                case "request":
+                    assertEq(200, mgr.request(url, method, "/sent", NOTHING, body, Guard).status_code);
+                    return;
+                case "async":
+                    assertEq(200, mgr.submitRequestAsync(url, method, "/sent", NOTHING, body).future.get(Guard)
+                        .status_code);
+                    return;
+                case "poll":
+                    assertEq(200, mgr.requestAsync(url, method, "/sent", NOTHING, body).get(Guard).status_code);
+                    return;
+                case "streaming": {
+                    HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, method, "/sent", NOTHING, False,
+                        body);
+                    on_exit stream.cancel();
+                    while (True) {
+                        auto chunk = stream.readData(Guard);
+                        if (chunk.typeCode() == NT_HASH) {
+                            if (chunk.error) {
+                                return chunk.error{"err", "desc"};
+                            }
+                            if (chunk.end_stream) {
+                                break;
+                            }
+                        } else if (!exists chunk) {
+                            throw "TEST-ERROR", "no response data";
+                        }
+                    }
+                    assertEq(200, stream.getResponse().status_code);
+                    return;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex{"err", "desc"};
+        }
+        throw "TEST-ERROR", api;
+    }
+
+    #! Submits a request on a stream handle
+    private submitOn(HttpClientStreamHandle stream, string call) {
+        switch (call) {
+            case "request": stream.request("GET", "/sent"); return;
+            case "submitAsync": stream.submitAsync("GET", "/sent"); return;
+            case "submitAsyncWithNotifier":
+                stream.submitAsyncWithNotifier("GET", "/sent", NOTHING, NOTHING, new EventNotifier());
+                return;
+            case "submitAsyncNonBlocking": stream.submitAsyncNonBlocking("GET", "/sent"); return;
+            case "submitAsyncWithDatagram":
+                stream.submitAsyncWithDatagram("GET", "/sent", NOTHING, NOTHING, <00>);
+                return;
+            case "startStreaming": stream.startStreaming("GET", "/sent"); return;
+            case "startStreaming with notifier":
+                stream.startStreaming("GET", "/sent", NOTHING, False, NOTHING, new EventNotifier());
+                return;
+            case "startSseStreaming": stream.startSseStreaming("GET", "/sent"); return;
+        }
+        throw "TEST-ERROR", call;
+    }
+
+    #! A handle whose submission failed after the request was sent says that it was submitted, and raises the error as
+    #! it is, not HTTPCLIENT-NOT-READY, for which callers send the request on another connection
+    handleSent(string proto, string call) {
+        check();
+        SentHandler handler();
+        string url;
+        HttpServer server = startServer(handler, proto, \url);
+        on_exit server.stop();
+        on_exit handler.release.push(True);
+        HttpClientConnectionManager mgr = getManager(proto);
+        on_exit mgr.closeAll();
+        assertEq(200, mgr.request(url, "GET", "/warm", NOTHING, NOTHING, Guard).status_code);
+
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit stream.cancel();
+        assertFalse(stream.isSubmitted(), "no request yet");
+        if (call == "submitAsyncWithDatagram") {
+            # the datagram that follows the submitted request is too large
+            assertThrows("QUIC-DATAGRAM-SIZE-ERROR", \stream.submitAsyncWithDatagram(),
+                ("GET", "/sent", NOTHING, NOTHING, binary(strmul("x", 70000))));
+            assertTrue(stream.isSubmitted(), "the request was sent");
+            return;
+        }
+        setFailAfterSubmit(handler, proto);
+        on_exit setAfterSubmitHook();
+        assertThrows(HookErrors{proto}, "the wake failed", \submitOn(), (stream, call));
+        assertTrue(stream.isSubmitted(), "the request was sent");
+        assertEq(1, handler.requests.getCount(), "the server received the request once");
+    }
+
+    #! The connection that the request opened was used: its end is not counted as a failed connection attempt, so that
+    #! the request is sent again also without any connect retries
+    noFailedAttempt(string proto) {
+        check();
+        SentHandler handler();
+        string url;
+        HttpServer server = startServer(handler, proto, \url);
+        on_exit server.stop();
+        on_exit handler.release.push(True);
+        HttpClientConnectionManager mgr = getManager(proto);
+        on_exit mgr.closeAll();
+        setFailAfterSubmit(handler, proto);
+        on_exit setAfterSubmitHook();
+        HttpClientRequestPollOperation op(mgr, url + "/sent", "GET", NOTHING, NOTHING, <HttpClientRequestPollOptions>{
+            "max_connect_retries": 0,
+        });
+        assertEq(200, op.startAsync().get(Guard).status_code);
+        assertEq(2, handler.requests.getCount(), "the server received the request twice");
+    }
+
+    #! A handle whose submission was refused before the request was sent says that it was not submitted
+    handleReused(string proto) {
+        check();
+        SentHandler handler();
+        handler.release.push(True);
+        string url;
+        HttpServer server = startServer(handler, proto, \url);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager(proto);
+        on_exit mgr.closeAll();
+        assertEq(200, mgr.request(url, "GET", "/warm", NOTHING, NOTHING, Guard).status_code);
+
+        HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit stream.cancel();
+        assertThrows("HTTPCLIENT-REQUEST-HEADER-ERROR", \stream.request(), ("GET", "/sent", {"bad name": "x"}));
+        assertFalse(stream.isSubmitted(), "a refused header is not a sent request");
+        # a sent request whose submission fails, then a request that finds its connection ended: it was not sent
+        setAfterSubmitHook(sub (HttpClientConnection c) {
+            throw "TEST-WAKE-ERROR", "the wake failed (test)";
+        });
+        on_exit setAfterSubmitHook();
+        HttpClientStreamHandle second = mgr.acquireStream(url);
+        on_exit second.cancel();
+        assertThrows("TEST-WAKE-ERROR", \second.submitAsync(), ("GET", "/other"));
+        assertTrue(second.isSubmitted(), "the request was sent before its submission failed");
+        HttpClientConnection conn = second.getConnection();
+        setBeforeSubmitHook(sub (HttpClientConnection c) {
+            conn.getPollOperation().abort();
+            waitForClosed(conn);
+        });
+        on_exit setBeforeSubmitHook();
+        assertThrows("HTTPCLIENT-NOT-READY", \second.submitAsyncWithNotifier(),
+            ("GET", "/other", NOTHING, NOTHING, new EventNotifier()));
+        assertFalse(second.isSubmitted(), "each request says for itself if it was sent");
+    }
+}

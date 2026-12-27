@@ -110,13 +110,14 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
     #! Protocol-specific async request submission — returns {stream_id, future}
     hash<auto> submitAsyncImpl(string method, string path, *hash<auto> headers,
             *data body) {
-        return conn.submitRequest(method, path, headers, body);
+        return conn.submitRequest(method, path, headers, body, False, \request_sent);
     }
 
     #! Protocol-specific async submission with EventNotifier signaling
     hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers,
             *data body, EventNotifier notifier) {
-        return conn.submitRequestWithNotifier(method, path, headers, body, notifier);
+        return conn.submitRequestWithNotifier(method, path, headers, body, notifier,
+            \request_sent);
     }
 
     #! Returns True; HTTP/2 supports streaming (WebSocket, SSE)
@@ -163,6 +164,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
             streaming = True;
             request_body_streaming = body_streaming;
             data_channel = new Channel(-1);
@@ -228,7 +230,8 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         bool cancelled;
         try {
             cancelled = recordSubmittedStream(h2conn.submitRequestStreaming(method, path, headers, body,
-                data_channel, body_streaming, notifier, sse_install_eligible));
+                data_channel, body_streaming, notifier, sse_install_eligible,
+                \request_sent));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
             # before the lock, which raises an interrupt again
@@ -272,6 +275,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
             streaming = True;
         }
         # the submission ends with this call, whatever its result (see cancel())
@@ -319,7 +323,8 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
 
         bool cancelled;
         try {
-            cancelled = recordSubmittedStream(h2conn.submitRequestSse(method, path, headers, body, queue, notifier));
+            cancelled = recordSubmittedStream(h2conn.submitRequestSse(method, path, headers, body, queue, notifier,
+                \request_sent));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
             # before the lock, which raises an interrupt again

@@ -273,6 +273,16 @@ public class QlibDebugHookProcessControlTest inherits QUnit::Test {
                 "hook_expr": "sub (HttpClientConnection c) {}",
                 "restore_args": (),
             },
+            {
+                "mod": "HttpClientIo",
+                "cls": "HttpClientIo::HttpClientConnection",
+                "method": "dbgSetAfterSubmitHook",
+                "parse_call": "HttpClientIo::HttpClientConnection::dbgSetAfterSubmitHook()",
+                "runtime_args": (),
+                "sandbox_err": "SANDBOX-REGISTRATION-ERROR",
+                "hook_expr": "sub (HttpClientConnection c) {}",
+                "restore_args": (),
+            },
         );
 
         const RuntimeCallerSource = "%modern

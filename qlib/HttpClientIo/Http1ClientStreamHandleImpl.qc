@@ -170,6 +170,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
         }
         # the submission ends with this call, whatever its result (see cancel())
         on_exit endSubmission();
@@ -234,7 +235,8 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         bool cancelled;
         try {
             cancelled = recordSubmittedStream(h1conn.submitRequestStreaming(method, path, headers, body,
-                data_channel, True, body_streaming, notifier, sse_install_eligible));
+                data_channel, True, body_streaming, notifier, sse_install_eligible,
+                \request_sent));
             @assert(stream_id >= 0);
             # the connection of a request that asked for an upgrade is closed when the handle is released, unless
             # the caller takes its socket over (qore#7500)
@@ -277,6 +279,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             }
             state = HttpClientStreamState::Open;
             submitting = True;
+            request_sent = False;
         }
         # the submission ends with this call, whatever its result (see cancel())
         on_exit endSubmission();
@@ -323,7 +326,8 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
 
         bool cancelled;
         try {
-            cancelled = recordSubmittedStream(h1conn.submitRequestSse(method, path, headers, body, queue, notifier));
+            cancelled = recordSubmittedStream(h1conn.submitRequestSse(method, path, headers, body, queue, notifier,
+                \request_sent));
             @assert(stream_id >= 0);
         } catch (hash<ExceptionInfo> ex) {
             endFailedSubmission();
@@ -605,13 +609,14 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
     #! Protocol-specific async request submission — returns {stream_id, future}
     hash<auto> submitAsyncImpl(string method, string path, *hash<auto> headers,
             *data body) {
-        return conn.submitRequest(method, path, headers, body);
+        return conn.submitRequest(method, path, headers, body, False, \request_sent);
     }
 
     #! Protocol-specific async submission with EventNotifier signaling
     hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers,
             *data body, EventNotifier notifier) {
-        return conn.submitRequestWithNotifier(method, path, headers, body, notifier);
+        return conn.submitRequestWithNotifier(method, path, headers, body, notifier,
+            \request_sent);
     }
 
 }

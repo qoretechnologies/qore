@@ -261,6 +261,12 @@ resp = rc.restGet("/api/data");
     - added @ref RestClientIo::RestClientIo::isTokenErrorResponse() "RestClientIo::isTokenErrorResponse()", with which
       a subclass tells which responses report a rejected token
       (<a href="https://github.com/qoretechnologies/qore/issues/9997">issue 9997</a>)
+    - an asynchronous request, the request of an event stream or a ping whose connection ends right after it was
+      submitted is sent again only if its method is idempotent
+      (<a href="https://github.com/qoretechnologies/qore/issues/10254">issue 10254</a>)
+    - a ping whose connection ends before the response is sent again only if its method is idempotent, and as often as
+      \c max_request_retries allows; the token request of a ping is no longer sent again after its own operation failed
+      (<a href="https://github.com/qoretechnologies/qore/issues/10254">issue 10254</a>)
 
     @subsection restclientio_v1_28 Version 1.28
     - a request header replaces all spellings of a default header, including in event streams
@@ -5261,6 +5267,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             }
             # the body is received as octets for response_body_raw; buildResponse() decodes text
             stream.setDecodeText(False);
+            RestClientIoSubmitScope::setStream(stream);
             hash<auto> result = stream.submitAsyncWithNotifier(method, path, mgr.addDefaultHeaders(request_hdr),
                 prepared.serialized_body, notifier);
             return result + {
@@ -5340,6 +5347,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 request_hdr = addClientCookiesIntern(origin, path, hdr);
             }
             stream.setDecodeText(False);
+            RestClientIoSubmitScope::setStream(stream);
             return stream.submitAsyncWithNotifier(method, path, mgr.addDefaultHeaders(request_hdr), body, notifier) + {
                 "stream": stream,
             };
@@ -5724,6 +5732,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 method, maskDiagnosticUrl(url), maskDiagnosticPath(path));
 
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+            RestClientIoSubmitScope::setStream(stream);
             return stream.submitAsyncWithNotifier(method, path, request_headers,
                 prepared.serialized_body, notifier) + {
                 "stream": stream,
@@ -10064,6 +10073,9 @@ class RestClientIoSseStreamReader inherits HttpClientStreamingIo::SseStreamReade
 #! The code that started the request that the current thread submits; see RestClientIoStarterScope (qore#9992)
 thread_local *HttpClientIo::HttpClientOwnerIdentity rest_client_io_starter;
 
+#! Where the stream of the request that the current thread submits is recorded; see RestClientIoSubmitScope (qore#10254)
+thread_local *RestClientIo::RestClientIoSubmitRecord rest_client_io_submit_record;
+
 #! The innermost entry for an event stream that the current thread starts, also if its start has ended (qore#9992)
 thread_local *RestClientIo::RestClientIoStreamMaker rest_client_io_stream_maker;
 
@@ -10143,6 +10155,52 @@ class RestClientIoStarterScope {
 
     copy() {
         throw "COPY-ERROR", "RestClientIoStarterScope objects cannot be copied";
+    }
+}
+
+#! The stream on which a request was submitted; see RestClientIoSubmitScope
+class RestClientIoSubmitRecord {
+    public {
+        *HttpClientIo::HttpClientStreamHandle stream;
+    }
+}
+
+#! Gives an operation the stream on which a submit method of the client submitted its request, also if that then failed
+/** The submit methods can be overridden and return the stream only when they succeed.  An operation whose submission
+    failed must know if its request was sent before that, as such a request can have reached the server (see
+    @ref HttpClientIo::HttpClientStreamHandle::isSubmitted(); qore#10254)
+*/
+class RestClientIoSubmitScope {
+    private:internal {
+        RestClientIoSubmitRecord record();
+        #! that of the submission during which another one is made
+        *RestClientIoSubmitRecord previous;
+    }
+
+    constructor() {
+        previous = rest_client_io_submit_record;
+        rest_client_io_submit_record = record;
+    }
+
+    destructor() {
+        rest_client_io_submit_record = previous;
+    }
+
+    #! Records the stream on which the current thread submits a request; does nothing if no operation waits for it
+    static setStream(HttpClientIo::HttpClientStreamHandle stream) {
+        if (rest_client_io_submit_record) {
+            rest_client_io_submit_record.stream = stream;
+        }
+    }
+
+    #! Returns the stream if a request was submitted on it, otherwise @ref nothing
+    *HttpClientIo::HttpClientStreamHandle getSubmittedStream() {
+        *HttpClientIo::HttpClientStreamHandle stream = record.stream;
+        return stream && stream.isSubmitted() ? stream : NOTHING;
+    }
+
+    copy() {
+        throw "COPY-ERROR", "RestClientIoSubmitScope objects cannot be copied";
     }
 }
 
@@ -10740,6 +10798,16 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         # a request cancelled while its connection was acquired, or after an earlier attempt, is not sent
         checkSettled();
         state = SPS_IO_WAITING;
+        # that of an earlier attempt can be signaled, or be signaled later: with it, the wait for the response would
+        # return at once again and again (qore#10254)
+        io_notifier = new EventNotifier();
+        RestClientIoSubmitScope submission();
+        # a request that was sent before its submission failed is a submitted one: resendAfter() decides if it is sent
+        # again, and the end of its connection is not a failed connection attempt (qore#10254)
+        on_error if (*HttpClientIo::HttpClientStreamHandle stream = submission.getSubmittedStream()) {
+            connector.submitted();
+            defer_thread_cancel(\recordFailedStream(), stream);
+        }
         if (isRedirected()) {
             # the request was prepared for the original request; it is sent as changed by the redirects
             # the server of a target of another origin is verified whatever the opt-out of the client (qore#9124);
@@ -10857,6 +10925,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         if (promise_done) {
             throw "HTTPCLIENT-CANCELLED", "async request was canceled";
         }
+    }
+
+    #! Records the stream of a request that was sent before its submission failed, under the lock of @ref cancel()
+    private:internal recordFailedStream(HttpClientIo::HttpClientStreamHandle stream) {
+        AutoLock al(m);
+        pending_stream = stream;
     }
 
     #! Records the response Future and the stream of a submitted request attempt
@@ -11218,15 +11292,50 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             if (ex.err == "HTTPCLIENT-NOT-READY") {
                 # a connection that ended refused the request: the attempts are bounded (qore#9143)
                 connector.refused(ex, \resend);
-                connection_ready_notifier = new EventNotifier();
-                connection_ready_notifier.notify();
-                self_signaled_notifier = True;
-                state = SPS_CONNECTING;
-                waiting_for_connection = False;
+                acquireAgain();
+                return;
+            }
+            if (resendSubmitted(ex)) {
                 return;
             }
             rethrow;
         }
+    }
+
+    #! Prepares a request to be sent again if its submission failed after it was sent
+    /** The connection manager decides, as for its own requests: the request can have reached the server, so only an
+        idempotent one is sent again (qore#10254)
+
+        @param ex the error of the submission
+
+        @return @ref True if the request is sent again, on a connection acquired anew
+    */
+    private bool resendSubmitted(hash<ExceptionInfo> ex) {
+        if (!pending_stream || !pending_stream.isSubmitted()) {
+            return False;
+        }
+        # the connection had connected: its end is not a failed connection attempt
+        connector.submitted();
+        HttpClientIo::HttpClientConnectionManager mgr = rcio.getConnectionManager();
+        {
+            HttpClientIo::HttpClientRequestScope scope(mgr, starter);
+            if (!mgr.resendRequest(isRedirected() ? rf.getOrigin() : rcio.getUrl(),
+                    isRedirected() ? rf.getMethod() : method, pending_stream, ex, \resend)) {
+                return False;
+            }
+        }
+        clearPendingStream();
+        acquireAgain();
+        return True;
+    }
+
+    #! Lets the next step acquire a connection for the request again
+    private acquireAgain() {
+        connection_ready_notifier = new EventNotifier();
+        connection_ready_notifier.notify();
+        self_signaled_notifier = True;
+        state = SPS_CONNECTING;
+        waiting_for_connection = False;
     }
 
     private doSubmitStreaming() {
@@ -11668,9 +11777,6 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         #! Failed main endpoint connection attempts in this ping operation
         int connection_attempts = 0;
 
-        #! Refusals of the ping by pooled connections that the server ended, which were not counted (qore#9143)
-        int recycled_refusals = 0;
-
         #! Failed OAuth2 endpoint connection attempts in this ping operation
         int oauth2_connection_attempts = 0;
 
@@ -11680,11 +11786,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         #! Last OAuth2 endpoint connection error seen while connecting
         *hash<ExceptionInfo> oauth2_connection_error;
 
-        #! Whether we have already retried after the in-flight ping request lost its socket
-        bool request_retried = False;
-
-        #! Whether we have already retried after the OAuth2 refresh request lost its socket
-        bool oauth2_request_retried = False;
+        #! How often the ping was sent again, for the limits of the connection manager, with its refusals by pooled
+        #! connections that the server ended, which are not counted as failed connection attempts (qore#9143)
+        hash<HttpClientIo::HttpClientResendInfo> resend_state();
 
         #! GSS context for the current Negotiate ping exchange
         *auto negotiate_context;
@@ -11942,17 +12046,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 }
                 # Notifier fired — acknowledge and retrieve the OAuth2 response
                 oauth2_notifier.acknowledge();
-                try {
-                    processOAuth2RefreshResult();
-                } catch (hash<ExceptionInfo> ex) {
-                    if (!oauth2_request_retried
-                            && (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-ERROR")) {
-                        oauth2_request_retried = True;
-                        doStartOAuth2Refresh();
-                        continue;
-                    }
-                    rethrow;
-                }
+                # the operation of the request has sent it again if that was allowed (qore#10254)
+                processOAuth2RefreshResult();
                 # Start connecting (or submit ping immediately if already connected)
                 doStartConnecting();
                 # Fall through to SPS_CONNECTING or SPS_IO_WAITING handling below
@@ -12031,10 +12126,10 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 try {
                     resp = pending_future.get();
                 } catch (hash<ExceptionInfo> ex) {
+                    bool again = resendSubmitted(ex, pending_stream);
                     delete pending_future;
                     delete pending_stream;
-                    if (!request_retried && (ex.err == "SOCKET-CLOSED" || ex.err == "SOCKET-ERROR")) {
-                        request_retried = True;
+                    if (again) {
                         on_error conn.authFailure();
                         doStartConnecting();
                         continue;
@@ -12266,16 +12361,18 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             # HttpClientRequestPollOperation (qore#8955).  If the endpoint is actually down,
             # the replacement connection created on the next acquisition step will fail and be
             # counted by recordTrackedConnectionFailure().
+            RestClientIoSubmitScope submission();
             try {
                 doSubmitPing();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "HTTPCLIENT-NOT-READY") {
                     # a connection that ended refused the ping: the attempts are bounded (qore#9143)
                     countRefusal(ex);
-                    connection_ready_notifier = new EventNotifier();
-                    connection_ready_notifier.notify();
-                    state = SPS_CONNECTING;
-                    waiting_for_connection = False;
+                    acquireAgain();
+                    return;
+                }
+                if (resendSubmitted(ex, submission.getSubmittedStream())) {
+                    acquireAgain();
                     return;
                 }
                 rethrow;
@@ -12398,6 +12495,31 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         return True;
     }
 
+    #! Returns @ref True if a ping that failed after it was sent is sent again
+    /** Only if the connection manager would send a request of its own again, and as often: the ping can have reached
+        the server, so only one with an idempotent method is (qore#10254)
+
+        @param ex the error of the submission or of the response
+        @param stream the stream of the ping if it was sent
+    */
+    private bool resendSubmitted(hash<ExceptionInfo> ex, *HttpClientIo::HttpClientStreamHandle stream) {
+        if (!stream || !rcio.getConnectionManager().resendRequest(rcio.getUrl(), ping_method, stream, ex,
+            \resend_state)) {
+            return False;
+        }
+        # the connection had connected: its end is not counted as a failed connection attempt
+        connection_ready_conn = NOTHING;
+        return True;
+    }
+
+    #! Lets the next step acquire a connection for the ping again
+    private acquireAgain() {
+        connection_ready_notifier = new EventNotifier();
+        connection_ready_notifier.notify();
+        state = SPS_CONNECTING;
+        waiting_for_connection = False;
+    }
+
     #! Counts a refusal of the ping by a connection that ended after the acquisition found it ready (qore#9143)
     /** A pooled connection that the server ended (it is draining after a GOAWAY, or closed) is acquired again without
         counting, up to @ref HttpClientIo::MaxRecycledResends times, as for the requests (see
@@ -12412,8 +12534,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             return;
         }
         if (ex.arg.connection_served && rcio.getConnectionManager().getMaxRequestRetries() > 0
-                && recycled_refusals < HttpClientIo::MaxRecycledResends) {
-            ++recycled_refusals;
+                && resend_state.recycled < HttpClientIo::MaxRecycledResends) {
+            ++resend_state.recycled;
             return;
         }
         connection_error = <ExceptionInfo>{
@@ -12457,6 +12579,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
     */
     private doSubmitPing() {
         state = SPS_IO_WAITING;
+        # that of an earlier attempt can be signaled, or be signaled later: with it, the wait for the response would
+        # return at once again and again (qore#10254)
+        notifier = new EventNotifier();
         hash<auto> result = rcio.submitPingRequestWithNotifier(
             ping_method, \ping_path, ping_body, \ping_headers, notifier,
             \negotiate_context, ping_context);

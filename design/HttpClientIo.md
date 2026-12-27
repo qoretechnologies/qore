@@ -497,6 +497,16 @@ is sent again on a new connection of the same protocol, whatever its method (qor
   `MaxRecycledResends`.  They took a connection again without counting before; a busy or connecting connection is
   still taken again without counting (qore#8955).
 
+A request counts as sent from the moment its protocol took it, whatever fails after that in its submission (the end of
+an HTTP/3 connection before the stream of the request is registered, a wake of the I/O thread that raises an error):
+the submit methods of a connection set their `sent` argument, a reference that the stream handle passes on to its
+`request_sent` member, right after the protocol took the request, and `HttpClientStreamHandle::isSubmitted()` is
+`True` for such a request although it has no stream ID.  `canRetryRequest()` then sends it again only for an
+idempotent method, and `checkSubmissionRefused()` leaves its error as it is instead of raising
+`HTTPCLIENT-NOT-READY`, for which a caller submits the request on another connection.  The operations of RestClientIo
+get the stream of a failed submission from `RestClientIoSubmitScope`, as the submit methods of the client return it
+only when they succeed (qore#10254).  A request that its protocol did not take is still sent again for any method.
+
 A readiness wait that expires without an error raises `HTTPCLIENT-TIMEOUT` with the time actually waited
 (`waited_ms`) besides the limit of the wait (`timeout_ms`).
 

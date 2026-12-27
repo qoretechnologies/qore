@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.40";
+    version = "1.41";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,12 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_41 Version 1.41
+    - a request whose connection ends right after it was submitted counts as sent: it is sent again only if its method
+      is idempotent, so the server cannot receive a \c POST twice; the abstract submit methods of
+      @ref HttpClientIo::HttpClientConnection "HttpClientConnection" have a new last parameter, \c sent, for this
+      (<a href="https://github.com/qoretechnologies/qore/issues/10254">issue 10254</a>)
 
     @subsection httpclientio_v1_40 Version 1.40
     - @ref HttpClientIo::HttpClientStreamHandle::readData() "HttpClientStreamHandle::readData()" returns the status and
