@@ -3147,18 +3147,17 @@ static QoreValue qore_rt_get_borrowed_list_element(const QoreListNode* l, size_t
 /** The element is no value or a weak reference to a hash.  A weak reference does not keep its hash, so the hash is held
     with a reference of its own while it is read; the hash of which the last reference was released reads as empty
     (qore#7198).  The declared type does not prove that its values are integers.  If another thread releases its
-    reference meanwhile, this releases the last one and runs the destructors of the values: the expression does not
-    raise their exceptions, so an exception of a destructor is reported when the sink here is destroyed.
+    reference meanwhile, this releases the last one and runs the destructors of the values, whose exceptions are raised
+    in \a xsink.
 
     @return the member, or no value if there is none or it has no value
 */
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue qore_rt_get_weak_hash_int_member(const QoreValue& elem,
-        const char* key) {
+        const char* key, ExceptionSink* xsink) {
     if (elem.getType() != NT_WEAKREF_HASH) {
         return QoreValue();
     }
-    ExceptionSink xsink;
-    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), &xsink);
+    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), xsink);
     // a key can have no value
     QoreValue val = h->getKeyValue(key);
     return val.isNothing() ? QoreValue() : QoreValue(val.getAsBigInt());
@@ -3166,12 +3165,11 @@ static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue qore_rt_get_weak_hash_int
 
 //! As qore_rt_get_weak_hash_int_member() for a hash or hashdecl with an integer member \a key; gives 0 for no value
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD int64_t qore_rt_get_weak_hash_int(const QoreValue& elem,
-        const char* key) {
+        const char* key, ExceptionSink* xsink) {
     if (elem.getType() != NT_WEAKREF_HASH) {
         return 0;
     }
-    ExceptionSink xsink;
-    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), &xsink);
+    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), xsink);
     return h->getKeyValue(key).getAsBigInt();
 }
 
@@ -13511,7 +13509,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntOrNothingTypeInfo), xsink);
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
-    if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
+    if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) -> bool {
         QoreValue elem = l->retrieveEntry(i);
         if (elem.getType() == NT_HASH) {
             bool exists = false;
@@ -13520,8 +13518,13 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val
             qore_rt_append_map_result(result_priv, **result,
                 exists ? QoreValue(val.getAsBigInt()) : QoreValue(), xsink);
         } else {
-            qore_rt_append_map_result(result_priv, **result, qore_rt_get_weak_hash_int_member(elem, key), xsink);
+            QoreValue value = qore_rt_get_weak_hash_int_member(elem, key, xsink);
+            if (*xsink) {
+                return true;
+            }
+            qore_rt_append_map_result(result_priv, **result, value, xsink);
         }
+        return false;
     })) {
         return toBits(QoreValue());
     }
@@ -13539,15 +13542,19 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_offset_int_checked(uint64_t l
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
-    if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
+    if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) -> bool {
         QoreValue elem = l->retrieveEntry(i);
+        int64_t value;
         if (elem.getType() == NT_HASH) {
-            qore_rt_append_map_result(result_priv, **result,
-                QoreValue(qore_int_add(elem.get<const QoreHashNode>()->getKeyValue(key).getAsBigInt(), offset)), xsink);
+            value = elem.get<const QoreHashNode>()->getKeyValue(key).getAsBigInt();
         } else {
-            qore_rt_append_map_result(result_priv, **result,
-                QoreValue(qore_int_add(qore_rt_get_weak_hash_int(elem, key), offset)), xsink);
+            value = qore_rt_get_weak_hash_int(elem, key, xsink);
+            if (*xsink) {
+                return true;
+            }
         }
+        qore_rt_append_map_result(result_priv, **result, QoreValue(qore_int_add(value, offset)), xsink);
+        return false;
     })) {
         return toBits(QoreValue());
     }
@@ -13637,15 +13644,19 @@ extern "C" DLLEXPORT uint64_t qore_rt_map_hash_key_scale_int_checked(uint64_t li
     size_t sz = l->size();
     ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
     qore_list_private* result_priv = qore_rt_prepare_map_result(**result, sz);
-    if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
+    if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) -> bool {
         QoreValue elem = l->retrieveEntry(i);
+        int64_t value;
         if (elem.getType() == NT_HASH) {
-            qore_rt_append_map_result(result_priv, **result,
-                QoreValue(qore_int_mul(elem.get<const QoreHashNode>()->getKeyValue(key).getAsBigInt(), scale)), xsink);
+            value = elem.get<const QoreHashNode>()->getKeyValue(key).getAsBigInt();
         } else {
-            qore_rt_append_map_result(result_priv, **result,
-                QoreValue(qore_int_mul(qore_rt_get_weak_hash_int(elem, key), scale)), xsink);
+            value = qore_rt_get_weak_hash_int(elem, key, xsink);
+            if (*xsink) {
+                return true;
+            }
         }
+        qore_rt_append_map_result(result_priv, **result, QoreValue(qore_int_mul(value, scale)), xsink);
+        return false;
     })) {
         return toBits(QoreValue());
     }

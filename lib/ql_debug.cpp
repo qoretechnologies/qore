@@ -57471,6 +57471,10 @@ DerefPointHold& weak_source_copy_hold = weak_source_copy_hold_storage.value;
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<DerefPointHold> container_free_hold_storage;
 DerefPointHold& container_free_hold = container_free_hold_storage.value;
+//! the hold of dbg_hold_weak_hash_read(); its class name is "hash"
+// never destroyed: code run at exit can use it (qore#8458)
+static QoreNeverDestroyed<DerefPointHold> weak_hash_read_hold_storage;
+DerefPointHold& weak_hash_read_hold = weak_hash_read_hold_storage.value;
 #endif
 
 //! runs in the dereferencing thread with no lock held; disarms the hook, so it holds that thread once
@@ -57545,6 +57549,11 @@ void dbg_hold_weak_source_copy_hook(const char* type_name) {
 void dbg_hold_container_free_hook(const char* type_name) {
     dbg_run_deref_point_hold(container_free_hold, qore_dbg_container_free_hook, type_name,
         "dbg_hold_container_free");
+}
+
+void dbg_hold_weak_hash_read_hook(const char* type_name) {
+    dbg_run_deref_point_hold(weak_hash_read_hold, qore_dbg_weak_hash_read_hook, type_name,
+        "dbg_hold_weak_hash_read");
 }
 #endif
 
@@ -57924,6 +57933,27 @@ static QoreValue f_dbg_hold_container_free(const QoreListNode* params, RuntimeCo
         params, xsink);
 #else
     xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_container_free() requires a debug build");
+    return QoreValue();
+#endif
+}
+
+//! holds the next thread that takes a reference to a hash through a weak reference
+/** The hold is taken once, in WeakHashReferenceNode::lock(), when the thread has its reference to the hash and before
+    it reads the hash.  If another thread releases all other references meanwhile, the held thread releases the last one
+    after the read, and the destructors of the values run in it; tests use the hold to make that deterministic.
+
+    @param type_name \c "hash"
+    @param held decremented once the reading thread is held
+    @param release the reading thread continues when this Counter reaches zero
+
+    @throw DBG-ARGUMENT-ERROR a hold is already armed, or the build is not a debug build
+*/
+static QoreValue f_dbg_hold_weak_hash_read(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    return dbg_arm_deref_point_hold(weak_hash_read_hold, qore_dbg_weak_hash_read_hook, dbg_hold_weak_hash_read_hook,
+        params, xsink);
+#else
+    xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_hold_weak_hash_read() requires a debug build");
     return QoreValue();
 #endif
 }
@@ -69565,6 +69595,10 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_hold_weak_source_copy_disarm", f_dbg_hold_weak_source_copy_disarm,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 0);
     qns.addBuiltinVariant("dbg_hold_container_free", f_dbg_hold_container_free,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name",
+        QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
+        "release");
+    qns.addBuiltinVariant("dbg_hold_weak_hash_read", f_dbg_hold_weak_hash_read,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 3, stringTypeInfo, QORE_PARAM_NO_ARG, "type_name",
         QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "held", QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG,
         "release");
