@@ -1223,6 +1223,8 @@ struct IRScopeEntry {
     IRCallFrame* frame = nullptr;
     const QoreIRFunction* func = nullptr;
     const IRPreInstantiated* pre_instantiated = nullptr;
+    //! counts the exit block of the scope that runs as part of the function (QoreIRScopeExitInstruction::trim)
+    QoreExitBlockRunning exit_block;
 };
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
@@ -12446,7 +12448,8 @@ static QORE_INTERN_NOINLINE bool qore_ir_handler_return(QoreValue value, Excepti
 // run takes none
 static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink* obe_xsink,
         IRCallFrame* parent_frame = nullptr, const StatementBlock* dbg_statements = nullptr,
-        QoreProgram* dbg_pgm = nullptr, bool unwinding = false, const std::vector<uint32_t>* try_returns = nullptr,
+        QoreProgram* dbg_pgm = nullptr, const ExceptionSink* unwinding = nullptr,
+        const std::vector<uint32_t>* try_returns = nullptr,
         const QoreIRScopeExitInstruction* scope_exit = nullptr, IRHandlerRunInfo* run_info = nullptr) {
     const QoreIRScopeExitInstruction* returning = scope_exit && scope_exit->hand_over_return ? scope_exit : nullptr;
     if (returning) {
@@ -12497,7 +12500,7 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
             run_info->forwarded = outer;
         }
     } else {
-        run_ctx.unwinding = unwinding;
+        run_ctx.unwinding = unwinding != nullptr;
         run_ctx.returning = returning != nullptr;
         if (parent_frame) {
             run_ctx.hand_over = returning ? qore_ir_handler_hand_over_return : qore_ir_handler_hand_over;
@@ -12526,6 +12529,7 @@ static int executeHandlerBody(const IROnBlockExitHandler& handler, ExceptionSink
         run_ctx.body_entry_frame = parent_frame;
     }
     QoreHandlerRunGuard run_guard(run_ctx);
+    QoreExitBlockStackHelper stack_helper(unwinding, handler.handler_ir->getHandlerIdentity());
     // a ScopeExit with a result gives whether a value was handed over to the function that takes the values of its
     // handlers: the delta of its count in the runs (#6552)
     uint64_t* count = scope_exit && scope_exit->result.isValid() ? run_ctx.hand_over_count : nullptr;
@@ -12618,7 +12622,8 @@ static QORE_INTERN_NOINLINE int executeOnBlockExitHandlersIntern(std::vector<IRO
                     // keeps a return request, as with the AST interpreter (StatementBlock::execIntern(), qore#6999)
                     IRHandlerRunInfo run_info{handlers, static_cast<size_t>(i), 0, error};
                     const int hrc = executeHandlerBody(handlers[i], &obe_xsink, parent_slot_cache, dbg_statements,
-                        dbg_pgm, error || (xsink && xsink->isThreadExit()), nullptr, nullptr, &run_info);
+                        dbg_pgm, error || (xsink && xsink->isThreadExit()) ? xsink : nullptr, nullptr, nullptr,
+                        &run_info);
                     if (hrc || nrc != RC_RETURN) {
                         nrc = hrc;
                     }
@@ -12637,7 +12642,7 @@ static QORE_INTERN_NOINLINE int executeOnBlockExitHandlersIntern(std::vector<IRO
                 }
                 if (obe_xsink) {
                     if (xsink) {
-                        xsink->assimilate(obe_xsink);
+                        qore_exit_block_merge(*xsink, obe_xsink);
                     }
                     // a thread_exit is not an exception: the scope's on_error handlers do not run after it (#5893)
                     if (!error && xsink && xsink->isException()) {
@@ -15112,7 +15117,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                             IRHandlerRunInfo run_info{on_block_exit_handlers, i - 1, scope_start, error};
                             executeHandlerBody(on_block_exit_handlers[i - 1], &obe_xsink, &frame,
                                         debug_active ? statements : nullptr, debug_active ? pgm : nullptr,
-                                        error || (xsink && xsink->isThreadExit()), nullptr, nullptr, &run_info);
+                                        error || (xsink && xsink->isThreadExit()) ? xsink : nullptr, nullptr, nullptr,
+                                        &run_info);
                             // Restore td->catchException BEFORE clearing xsink to avoid
                             // a use-after-free window where td->catchException points to
                             // the freed exception chain
@@ -15127,7 +15133,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                             }
                             if (obe_xsink) {
                                 if (xsink) {
-                                    xsink->assimilate(obe_xsink);
+                                    qore_exit_block_merge(*xsink, obe_xsink);
                                 }
                                 // a thread_exit is not an exception: the scope's on_error handlers do not run after it (#5893)
                                 if (!error && xsink && xsink->isException()) {
@@ -16322,7 +16328,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         while (!scope_stack.empty()) {
             // the locals of a block without an exception path of its own are released after its handlers and before
             // the events of the statements that contain it, as the AST interpreter releases them (#5867)
-            const IRScopeEntry scope = scope_stack.back();
+            // an exit block of the scope that raised the exception has ended
+            scope_stack.back().exit_block.end();
+            const IRScopeEntry scope = std::move(scope_stack.back());
             releaseScopeTemps(scope_stack.back());
             fireScopeExits(scope_stack.size() - 1);
             if (qore_ir_scope_records_locals(scope)) {
@@ -17914,7 +17922,7 @@ dbg_dismissed_exit:
                                     IRHandlerRunInfo run_info{on_block_exit_handlers, i - 1, scope_start, error};
                                     executeHandlerBody(on_block_exit_handlers[i - 1], &obe_xsink, &frame,
                                         dbgHandlerStatements(), dbgHandlerProgram(),
-                                        error || (xsink && xsink->isThreadExit()),
+                                        error || (xsink && xsink->isThreadExit()) ? xsink : nullptr,
                                         // the try statement of this landing pad catches the exception: a handler's
                                         // return replaces the value of its try block's return (#6074)
                                         qore_ir_exception_catch_returns(func, block), nullptr, &run_info);
@@ -17933,7 +17941,7 @@ dbg_dismissed_exit:
                                 }
                                 if (obe_xsink) {
                                     if (xsink) {
-                                        xsink->assimilate(obe_xsink);
+                                        qore_exit_block_merge(*xsink, obe_xsink);
                                     }
                                     // a thread_exit is not an exception: the scope's on_error handlers do not run after it (#5893)
                                     if (!error && xsink && xsink->isException()) {
@@ -22596,6 +22604,16 @@ load_local_done:
                     cleanupLocalCaches();
                     return exitAfterUnwind();
                 }
+                // the handler is registered: if the stack left is not enough for it, it runs because of the exception
+                // raised here
+                if (obe_inst->checks_stack && qore_exit_block_check_stack(xsink)) {
+                    if (branchToExceptionTarget(inst)) {
+                        break;
+                    }
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
+                }
                 ++ip;
                 break;
             }
@@ -23202,6 +23220,7 @@ load_local_done:
                         if (on_block_exit_handlers.size() > keep) {
                             on_block_exit_handlers.resize(keep);
                         }
+                        scope_stack.back().exit_block.start();
                     }
                     ++ip;
                     break;
@@ -23272,7 +23291,7 @@ load_local_done:
                                         scope_inst};
                                     const int hrc = executeHandlerBody(on_block_exit_handlers[i - 1], &obe_xsink,
                                         &frame, dbgHandlerStatements(), dbgHandlerProgram(),
-                                        error || (xsink && xsink->isThreadExit()),
+                                        error || (xsink && xsink->isThreadExit()) ? xsink : nullptr,
                                         // where a try statement of the function catches the exception, a handler's
                                         // return replaces the value of its try block's return (#6074); in the
                                         // cleanups of a return past the inline cap, the value of the return (#6137,
@@ -23298,7 +23317,7 @@ load_local_done:
                                     }
                                     if (obe_xsink) {
                                         if (xsink) {
-                                            xsink->assimilate(obe_xsink);
+                                            qore_exit_block_merge(*xsink, obe_xsink);
                                         }
                                         // a thread_exit is not an exception: the scope's on_error handlers do not run after it (#5893)
                                         if (!error && xsink && xsink->isException()) {

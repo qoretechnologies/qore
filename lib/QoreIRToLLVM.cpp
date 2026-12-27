@@ -49529,12 +49529,23 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     obe_handler_fns.emplace(sinst->handler_ir.get(), handler_fn);
                 }
             }
-            if (aot_mode) {
-                // the handler runs with this function's AOT context
+            if (aot_mode && !sinst->checks_stack) {
                 auto helper = module.getOrInsertFunction("qore_rt_push_compiled_handler_aot",
-                        llvm::FunctionType::get(void_type,
-                            {ptr_type, llvm::Type::getInt32Ty(ctx), ptr_type}, false));
+                        llvm::FunctionType::get(void_type, {ptr_type, llvm::Type::getInt32Ty(ctx), ptr_type}, false));
                 builder->CreateCall(helper, {aot_ctx_arg, type_val, handler_fn});
+            } else if (aot_mode) {
+                // the handler runs with this function's AOT context
+                auto helper = module.getOrInsertFunction("qore_rt_register_exit_block_aot",
+                        llvm::FunctionType::get(void_type,
+                            {ptr_type, llvm::Type::getInt32Ty(ctx), ptr_type, ptr_type}, false));
+                // referenced weakly, so that a libqore without it can load the image and refuse it with its message
+                // for the AOT runtime identity, before any of its code runs; strongly in an executable linked
+                // statically with libqore, where a weak reference does not take the object out of the archive
+                if (!qore_aot_compile_static_link()) {
+                    llvm::cast<llvm::Function>(helper.getCallee())->setLinkage(
+                        llvm::GlobalValue::ExternalWeakLinkage);
+                }
+                builder->CreateCall(helper, {aot_ctx_arg, type_val, handler_fn, xsink_arg});
             } else {
                 llvm::Value* handler_func_ptr = llvm::ConstantInt::get(i64_type,
                         reinterpret_cast<uint64_t>(sinst->handler_ir.get()));
@@ -49542,13 +49553,16 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         handler_func_ptr, ptr_type);
                 auto helper = module.getOrInsertFunction("qore_rt_push_compiled_handler",
                         llvm::FunctionType::get(void_type,
-                            {llvm::Type::getInt32Ty(ctx), ptr_type, ptr_type}, false));
-                builder->CreateCall(helper, {type_val, handler_fn, handler_func_as_ptr});
+                            {llvm::Type::getInt32Ty(ctx), ptr_type, ptr_type, ptr_type}, false));
+                builder->CreateCall(helper, {type_val, handler_fn, handler_func_as_ptr,
+                    sinst->checks_stack ? xsink_arg : llvm::Constant::getNullValue(ptr_type)});
             }
             // OnBlockExit produces NOTHING as its result
             values[inst->result.id] = llvm::ConstantInt::get(i64_type, VAL_NOTHING);
             nanboxed_values.insert(inst->result.id);
-            emitExceptionCheck(module, llvm_func, inst);
+            if (sinst->checks_stack) {
+                emitExceptionCheck(module, llvm_func, inst);
+            }
             return true;
         }
         case QoreIROpcode::Context: {
@@ -50705,9 +50719,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             auto it = scope_obe_counts.find(sinst->scope_id);
             if (it != scope_obe_counts.end() && sinst->trim) {
                 // The scope stays open: drop the handlers registered after its first keep_handlers ones without
-                // running them (they are lowered inline); see QoreIRScopeExitInstruction::trim
-                auto discard_fn = module.getOrInsertFunction("qore_rt_discard_on_block_exit",
+                // running them (they are lowered inline), and record that one of them runs; see
+                // QoreIRScopeExitInstruction::trim
+                auto discard_fn = module.getOrInsertFunction("qore_rt_start_inline_exit_block",
                         llvm::FunctionType::get(void_type, {i64_type}, false));
+                // weak in an AOT image, as qore_rt_register_exit_block_aot() is
+                if (aot_mode && !qore_aot_compile_static_link()) {
+                    llvm::cast<llvm::Function>(discard_fn.getCallee())->setLinkage(
+                        llvm::GlobalValue::ExternalWeakLinkage);
+                }
                 llvm::Value* keep = builder->CreateAdd(it->second,
                         llvm::ConstantInt::get(i64_type, sinst->keep_handlers));
                 builder->CreateCall(discard_fn, {keep});

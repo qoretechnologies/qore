@@ -45,7 +45,7 @@ class Module;
 /** Every compiled function checks the stack in its entry block (qore_rt_check_stack()), after its prologue has
     allocated its frame: a frame that does not fit in the stack guard (QORE_STACK_GUARD) can reach past the end of the
     thread's stack before the check runs, and the check's own call then faults.  A function whose frame can be larger
-    than half the guard is therefore emitted as a thunk with the function's name and signature, which checks the stack
+    than getThreshold() is therefore emitted as a thunk with the function's name and signature, which checks the stack
     for the frame before it calls the function's code (qore_rt_check_stack_reserve()), and the code as a function of
     its own (QoreIRFrameCheck::BodySuffix), which the thunk calls with a tail call.
 

@@ -643,6 +643,46 @@ int sub check(int i) {
     By using this statement, programmers ensure that necessary cleanup will be performed regardless of the exit status
     of the block (exception, @ref return "return", etc).
 
+    @anchor on_exit_stack
+    @par Handlers and the Stack Limit
+    When an <tt><b>on_exit</b></tt>, <tt><b>on_success</b></tt> or <tt><b>on_error</b></tt> statement is reached, the
+    thread must have 32 KB of stack left for its code.  Where a thread can use less than 128 KB of stack, or a @ref
+    sandbox_stack_limit "sandbox stack size limit" is smaller, a quarter of it is enough, but at least 20 KB, so that no
+    function with such a statement can be called with a limit of 20 KB or less.  If less is left, the statement raises a
+    \c STACK-LIMIT-EXCEEDED exception once its code is registered, so that the code of \c on_exit and \c on_error
+    statements still runs.  When such statements follow each other, the last \c on_exit or \c on_error statement raises
+    it, once the code of those before it is registered too, and an \c on_success statement raises it only if no other
+    such statement follows in its block; if the function is left between the two, the code of the \c on_success
+    statement can run with less stack, so release a lock in an \c on_exit statement.  Code that releases a lock, closes
+    a file or writes a line to a log therefore runs wherever the stack limit is reached; other code should not need much
+    stack in a handler.  In sandboxed code there is an exception to this; see @ref sandbox_stack_limit.  A function with
+    such a statement that a handler calls needs 20 KB there, so it is refused only near the end of the stack. Register
+    the code that releases a lock directly after the lock is taken, not after a handler with other statements after it.
+
+    A handler that runs because the stack limit was exceeded gets 20 KB beyond the limit once, together with everything
+    that it calls.  A function that it calls can therefore take a lock at the very end of that stack and have nothing
+    left for its own handler: the lock is then kept.  Release locks in handlers, and do not take others there.
+
+    Handlers that exceed the stack limit again and again get less and less stack, also those far from the end of the
+    stack.  Once this has happened about a thousand times while an exception is raised, each further handler can use
+    32 KB.  After about two thousand times, a handler can use only 20 KB if it runs in another one, if the same handler
+    has exceeded the limit with 32 KB before in a call further down, or if 16 other handlers have.  A function that a
+    handler with 20 KB calls cannot have a handler of its own: that one runs, but the rest of the function does not.
+    So a function that calls itself very often and fails in its handlers can also keep a function at the start of the
+    stack from releasing something, if that is done by a function with a handler of its own: release it in the handler
+    itself, or in a function without a handler.
+
+    This does not limit a function that calls itself in its handlers and also catches the exception and raises a new
+    one or none, that calls itself in a handler and in a handler within that one, or that parses code at each level: its
+    calls can double at each level, so it can run for a very long time.
+
+    Of the handlers' \c STACK-LIMIT-EXCEEDED exceptions, those that would make the chain longer than eight exceptions
+    are not chained; one more exception after them then gives their number.
+
+    What is taken in the statement before the handler can still be kept if the thread is
+    @ref cancel_cleanup "cancelled", or a sandbox limit is reached, between the two statements: take a lock with
+    @ref Qore::Thread::AutoLock "AutoLock", or register a handler that checks if the lock is held first.
+
     @anchor on_exit_return
     @par Return Statements in Handlers
     The code of <tt><b>on_exit</b></tt>, <tt><b>on_success</b></tt> and <tt><b>on_error</b></tt> statements runs with

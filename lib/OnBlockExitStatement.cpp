@@ -44,12 +44,20 @@ OnBlockExitStatement::~OnBlockExitStatement() {
 int OnBlockExitStatement::execImpl(QoreValue& return_value, ExceptionSink *xsink) {
     // "activate" this block when the block exits in the thread "on block exit" stack
     advance_on_block_exit();
+    // the block is registered: if the stack left is not enough for it, it runs because of the exception raised here
+    if (checks_stack) {
+        qore_exit_block_check_stack(xsink);
+    }
     return 0;
 }
 
 int OnBlockExitStatement::execImpl(RuntimeConfig& rc, QoreValue& return_value, ExceptionSink* xsink) {
     // "activate" this block when the block exits in the thread "on block exit" stack
     advance_on_block_exit();
+    // the block is registered: if the stack left is not enough for it, it runs because of the exception raised here
+    if (checks_stack) {
+        qore_exit_block_check_stack(xsink);
+    }
     return 0;
 }
 
@@ -61,9 +69,7 @@ int OnBlockExitStatement::parseInitImpl(QoreParseContext& parse_context) {
     // turn off top-level flag for statement vars
     QoreParseContextFlagHelper fh(parse_context);
     fh.unsetFlags(PF_TOP_LEVEL | PF_BREAK_OK | PF_CONTINUE_OK);
-    if (type == OBE_Error) {
-        fh.setFlags(PF_RETHROW_OK);
-    }
+    fh.setFlags(PF_EXIT_BLOCK_BODY | (type == OBE_Error ? PF_RETHROW_OK : 0));
     // issue #4961: set implicit arg type; only an on_error block runs with implicit arguments of its own (the
     // exception), the code of an on_exit or on_success block reads those of the enclosing code (qore#5805)
     ParseImplicitArgTypeHelper pia(type == OBE_Error ? hashdeclExceptionInfo->getTypeInfo() : nothingTypeInfo, nullptr,
