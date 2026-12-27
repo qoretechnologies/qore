@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module FreshBooksRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling FreshBooks REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -90,6 +90,11 @@ printf("User: %s %s\n", result.body.response.first_name, result.body.response.la
     @endcode
 
     @section freshbooksrestclientrelnotes Release Notes
+
+    @subsection freshbooksrestclientv1_2 FreshBooksRestClient v1.2
+    - the \c oauth2_* options that the caller gives to the client and the connection are used instead of being replaced
+      by the defaults of this module
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
 
     @subsection freshbooksrestclientv1_1 FreshBooksRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -176,7 +181,8 @@ public class FreshBooksRestClientBase {
             && !opts.oauth2_refresh_token;
 
         if (!token_only && opts.oauth2_client_id) {
-            rv += OAuth2Options;
+            # only for options that the caller did not give (qore#10226)
+            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !exists rv{$1};
         } else if (opts.token) {
             # Bearer token mode
             hdr.Authorization = "Bearer " + opts.token;
@@ -402,9 +408,13 @@ public class FreshBooksRestConnection inherits RestClient::RestConnection {
     #! Returns connection options
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
         hash<auto> rv = RestConnection::getConnectionOptions(rtopts);
-        # Always set OAuth2 URLs
-        rv.oauth2_auth_url = FreshBooksRestClientBase::DefaultAuthUrl;
-        rv.oauth2_token_url = FreshBooksRestClientBase::DefaultTokenUrl;
+        # the defaults are only for options that the connection does not have (qore#10226)
+        if (!rv.oauth2_auth_url) {
+            rv.oauth2_auth_url = FreshBooksRestClientBase::DefaultAuthUrl;
+        }
+        if (!rv.oauth2_token_url) {
+            rv.oauth2_token_url = FreshBooksRestClientBase::DefaultTokenUrl;
+        }
         if (!rv.oauth2_grant_type) {
             rv.oauth2_grant_type = FreshBooksRestClientBase::DefaultGrantType;
         }

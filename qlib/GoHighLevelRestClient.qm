@@ -36,7 +36,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module GoHighLevelRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "User module for calling GoHighLevel REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -86,6 +86,11 @@ printf("Calendars: %y\n", result.body.calendars);
     @endcode
 
     @section gohighlevelrestclientrelnotes Release Notes
+
+    @subsection gohighlevelrestclientv1_3 GoHighLevelRestClient v1.3
+    - the \c oauth2_* options that the caller gives to the client are used instead of being replaced
+      by the defaults of this module
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
 
     @subsection gohighlevelrestclientv1_2 GoHighLevelRestClient v1.2
     - the \c "locationId" value of an OAuth2 login response is validated in every code path; a value with any
@@ -198,11 +203,12 @@ public class GoHighLevelRestClientBase {
         hash<auto!> rv = DefaultOptions + opts;
 
         if (opts.oauth2_client_id) {
-            rv += OAuth2Options;
+            # only for options that the caller did not give (qore#10226)
+            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !exists rv{$1};
             # GoHighLevel requires version_id in the auth URL; it is derived from the
             # client_id by taking the portion before the first hyphen
             *string version_id = (opts.oauth2_client_id =~ x/^([0-9a-f]{24})-/)[0];
-            if (version_id) {
+            if (version_id && !rv.oauth2_auth_args.version_id) {
                 # the argument is set in an "auto!" local: a caller's oauth2_auth_args option may be narrowed (e.g.
                 # hash<string, int> for {"max_age": 3600}), and adding the string version_id would throw
                 hash<auto!> auth_args = rv.oauth2_auth_args ?? {};

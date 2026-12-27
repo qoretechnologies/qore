@@ -41,7 +41,7 @@
 %requires Util >= 3.10
 
 module BigCommerceRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "User module for calling BigCommerce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -100,6 +100,11 @@ printf("Product count: %d\n", result.body.data.product_count);
     @endcode
 
     @section bigcommercerestclientrelnotes Release Notes
+
+    @subsection bigcommercerestclientv1_4 BigCommerceRestClient v1.4
+    - the \c oauth2_* options that the caller gives to the connection are used instead of being replaced
+      by the defaults of this module
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
 
     @subsection bigcommercerestclientv1_3 BigCommerceRestClient v1.3
     - the store hash of the \c "context" value of an OAuth2 token response is accepted only in the form
@@ -214,7 +219,7 @@ public class BigCommerceRestClientBase {
 
         if (opts.oauth2_client_id) {
             # OAuth2 mode: add the default OAuth2 options; OAuth2 options given explicitly take precedence
-            rv = OAuth2Options + rv;
+            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !exists rv{$1};
         }
         return rv;
     }
@@ -552,13 +557,17 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns connection options
-    /** Always injects BigCommerce OAuth2 URLs so they are available when OAuth2 mode is used
+    /** The default OAuth2 options of BigCommerce are added for each option that the connection does not have
     */
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
         hash<auto> rv = RestConnection::getConnectionOptions(rtopts);
-        # Always set OAuth2 URLs (they are fixed for BigCommerce)
-        rv.oauth2_auth_url = BigCommerceRestClientBase::DefaultAuthUrl;
-        rv.oauth2_token_url = BigCommerceRestClientBase::DefaultTokenUrl;
+        # the defaults are only for options that the connection does not have (qore#10226)
+        if (!rv.oauth2_auth_url) {
+            rv.oauth2_auth_url = BigCommerceRestClientBase::DefaultAuthUrl;
+        }
+        if (!rv.oauth2_token_url) {
+            rv.oauth2_token_url = BigCommerceRestClientBase::DefaultTokenUrl;
+        }
         if (!rv.oauth2_grant_type) {
             rv.oauth2_grant_type = BigCommerceRestClientBase::DefaultGrantType;
         }

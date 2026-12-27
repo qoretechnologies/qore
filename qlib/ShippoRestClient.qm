@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module ShippoRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Shippo REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -84,6 +84,11 @@ printf("Addresses: %Y\n", result.body);
     @endcode
 
     @section shipporestclientrelnotes Release Notes
+
+    @subsection shipporestclientv1_2 ShippoRestClient v1.2
+    - the \c oauth2_* options that the caller gives to the client are used instead of being replaced
+      by the defaults of this module
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
 
     @subsection shipporestclientv1_1 ShippoRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -165,7 +170,8 @@ public class ShippoRestClientBase {
             remove rv.oauth2_token_url;
         } else {
             # OAuth2 mode: Authorization: Bearer <token>
-            rv += OAuth2Options;
+            # only for options that the caller did not give (qore#10226)
+            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !exists rv{$1};
             # RestClient handles Bearer prefix for token option
         }
 

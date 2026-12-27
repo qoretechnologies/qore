@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module SmartSheetRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Smartsheet REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -68,6 +68,11 @@ module SmartSheetRestClient {
       @ref connectionproviderintro "ConnectionProvider" module)
 
     @section smartsheetrestclientrelnotes Release Notes
+
+    @subsection smartsheetrestclientv1_2 SmartSheetRestClient v1.2
+    - the \c oauth2_* options that the caller gives to the client are used instead of being replaced by the defaults of
+      this module; a connection still builds the OAuth2 URLs from its domain
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
 
     @subsection smartsheetrestclientv1_1 SmartSheetRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -182,9 +187,13 @@ public class SmartSheetRestClientBase {
             rv.url = DomainUrlMap{domain} ?? DefaultUrl;
         }
 
-        # Build OAuth2 URLs from domain
-        rv.oauth2_auth_url = DomainAuthUrlMap{domain} ?? DefaultAuthUrl;
-        rv.oauth2_token_url = DomainTokenUrlMap{domain} ?? DefaultTokenUrl;
+        # Build OAuth2 URLs from domain, if the caller did not give them (qore#10226)
+        if (!rv.oauth2_auth_url) {
+            rv.oauth2_auth_url = DomainAuthUrlMap{domain} ?? DefaultAuthUrl;
+        }
+        if (!rv.oauth2_token_url) {
+            rv.oauth2_token_url = DomainTokenUrlMap{domain} ?? DefaultTokenUrl;
+        }
         if (!rv.oauth2_grant_type) {
             rv.oauth2_grant_type = DefaultGrantType;
         }

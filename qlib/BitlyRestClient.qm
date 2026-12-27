@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module BitlyRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Bitly REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -67,6 +67,11 @@ module BitlyRestClient {
       @ref connectionproviderintro "ConnectionProvider" module)
 
     @section bitlyrestclientrelnotes Release Notes
+
+    @subsection bitlyrestclientv1_2 BitlyRestClient v1.2
+    - the \c oauth2_* options that the caller gives to the client and the connection are used instead of being replaced
+      by the defaults of this module
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
 
     @subsection bitlyrestclientv1_1 BitlyRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -160,7 +165,8 @@ public class BitlyRestClientBase {
         }
 
         if (opts.oauth2_client_id) {
-            rv += OAuth2Options;
+            # only for options that the caller did not give (qore#10226)
+            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !exists rv{$1};
         } else if (opts.apikey) {
             # API key / Bearer token mode
             hdr.Authorization = "Bearer " + opts.apikey;
@@ -342,9 +348,13 @@ public class BitlyRestConnection inherits RestClient::RestConnection {
     #! Returns connection options
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
         hash<auto> rv = RestConnection::getConnectionOptions(rtopts);
-        # Always set OAuth2 URLs
-        rv.oauth2_auth_url = BitlyRestClientBase::DefaultAuthUrl;
-        rv.oauth2_token_url = BitlyRestClientBase::DefaultTokenUrl;
+        # the defaults are only for options that the connection does not have (qore#10226)
+        if (!rv.oauth2_auth_url) {
+            rv.oauth2_auth_url = BitlyRestClientBase::DefaultAuthUrl;
+        }
+        if (!rv.oauth2_token_url) {
+            rv.oauth2_token_url = BitlyRestClientBase::DefaultTokenUrl;
+        }
         if (!rv.oauth2_grant_type) {
             rv.oauth2_grant_type = BitlyRestClientBase::DefaultGrantType;
         }

@@ -3846,6 +3846,10 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - the clients of Apollo, BigCommerce, Bitly, Close, Constant Contact, Discord (WebSocket), FreshBooks, Freshsales,
+      GoHighLevel, Gorgias, Keap, Kit, Linear, Shippo, Smartsheet, Square, Squarespace, Unbounce, and Wave use the
+      options that the caller gives, such as \c oauth2_token_url, instead of the defaults of their modules
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
     - @ref filelocationhandlerintro "FileLocationHandler" 3.17 verifies the server against the CA certificates of the
       client that a handler is bound to (see @ref filelocationhandler_v3_17)
     - @ref filelocationhandlerintro "FileLocationHandler" 3.14 gives the effective location of a local file only to code
