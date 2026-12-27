@@ -547,6 +547,10 @@ log("started listener on %s", lh.desc);
     @section http1_34 HttpServer 1.34
     - the HTTP/1.x request bodies that the server reads before a thread handles the request use at most 64 MiB together;
       while there is no room for another one, the request is authenticated before its body is read
+    - if @ref HttpServer::HttpServerOptionInfo::max_handler_threads "max_handler_threads" is set, the number of requests
+      that wait for a thread has a limit (see
+      @ref HttpServer::HttpServerOptionInfo::max_waiting_requests "max_waiting_requests"); another request is answered
+      with HTTP 503 and \c Retry-After
 
     @section http1_33 HttpServer 1.33
     - the requests of one HTTP/2 or HTTP/3 connection that have a handler thread at a time are limited, and the next
@@ -1582,6 +1586,29 @@ public hashdecl HttpServerOptionInfo {
         @since HttpServer 1.33
     */
     *int max_connection_handler_threads;
+
+    #! Maximum number of requests that wait for a handler thread if \c max_handler_threads is set
+    /** Not set (the default): 16 for each handler thread, at least 1024; 0: no limit.  Without a maximum number of
+        handler threads no request waits, and this option has no effect.
+
+        A request that finds no place is answered with HTTP 503 (Service Unavailable) and \c Retry-After, before it is
+        authenticated.  An HTTP/1.x connection is closed after this answer if the body of the request was not read, and
+        kept otherwise.  An HTTP/2 or HTTP/3 request whose body the server has collected gives its place back when its
+        client closes the stream; other requests keep it until a thread has them.  At most 4 times this number of
+        requests, with those whose client is gone, are in the queue of the handler threads.
+
+        The bodies of the requests that wait are in memory: up to 1 MiB for each request, so with the default of 1024
+        requests up to 1 GiB.  Set a lower value on a server with less memory.
+
+        Requests that wait in an HTTP/2 or HTTP/3 connection for a place among its handler threads
+        (@ref max_connection_handler_threads) do not count yet; see @ref httpserverasyncio_connection_threads for all
+        limits.
+
+        @throw HTTP-SERVER-INIT-ERROR the value is negative
+
+        @since HttpServer 1.34
+    */
+    *int max_waiting_requests;
 
     #! Minimum idle handler threads kept alive in the async I/O thread pool
     /**
@@ -7144,6 +7171,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             },
             "max_handler_threads": opts.max_handler_threads,
             "max_connection_handler_threads": opts.max_connection_handler_threads,
+            "max_waiting_requests": opts.max_waiting_requests,
             "min_idle_handler_threads": opts.min_idle_handler_threads,
             "max_idle_handler_threads": opts.max_idle_handler_threads,
             "quic_drain_timeout": drain_timeout,

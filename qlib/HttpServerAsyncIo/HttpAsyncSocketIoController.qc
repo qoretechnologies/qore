@@ -410,6 +410,12 @@ public class HttpAsyncSocketIoController {
         #! The memory of all HTTP/1.x bodies that are read, or wait for a handler thread, after their first part
         HttpServer::PendingRequestBodies pending_bodies();
 
+        #! True if the number of handler threads has a limit, so that a request can wait for one
+        bool handler_threads_limited = False;
+
+        #! The requests that wait for a handler thread; none if their number has no limit
+        *Priv::HttpWaitingRequests waiting_requests;
+
         #! The listeners that accept no new connection or session, as their stop has started: listener hash -> True
         /** Set by stopAccepting(), removed by removeListener(); their connections in progress are served (qore#7690)
         */
@@ -546,6 +552,9 @@ public class HttpAsyncSocketIoController {
           thread at a time, for a listener without a value of its own; the next ones wait (default
           @ref HttpServer::DefaultMaxConnectionHandlerThreads "DefaultMaxConnectionHandlerThreads"); 0 means no limit;
           see @ref httpserverasyncio_connection_threads
+        - \c max_waiting_requests: the maximum number of requests that wait for a handler thread if
+          \c max_handler_threads is set (default: 16 for each handler thread, at least 1024; 0 = no limit); another
+          request is answered with 503 (Service Unavailable); see getWaitingRequestInfo()
         - \c min_idle_handler_threads: minimum idle handler threads (default 0)
         - \c max_idle_handler_threads: maximum idle handler threads (default 0)
         - \c lingering_close_timeout: the maximum time to wait for an HTTP/1.x client to close its side of the
@@ -563,7 +572,7 @@ public class HttpAsyncSocketIoController {
           with a sensitive name; see @ref httpserverutil_query_log_masking)
 
         @throw HTTP-SERVER-INIT-ERROR \c io_operation_timeout is not greater than zero, or
-        \c max_connection_handler_threads is negative
+        \c max_connection_handler_threads or \c max_waiting_requests is negative
     */
     constructor(AsyncSocketIoController controller, *LoggerInterface logger,
             hash<auto> opts = {}) {
@@ -583,6 +592,14 @@ public class HttpAsyncSocketIoController {
             own_log = False;
         }
         self.pool_opts = opts;
+        if (opts.max_waiting_requests < 0) {
+            throw "HTTP-SERVER-INIT-ERROR", sprintf("max_waiting_requests (%d) must not be negative",
+                opts.max_waiting_requests);
+        }
+        handler_threads_limited = opts.max_handler_threads > 0;
+        if (handler_threads_limited && opts.max_waiting_requests !== 0) {
+            waiting_requests = new Priv::HttpWaitingRequests(opts.max_handler_threads, opts.max_waiting_requests);
+        }
         max_header_size = opts.max_header_size ?? 0;
         io_operation_timeout = exists opts.io_operation_timeout
             ? milliseconds(opts.io_operation_timeout)
@@ -1174,6 +1191,49 @@ public class HttpAsyncSocketIoController {
         # the stop that the destructor runs never returns before a stop in progress has ended (see joinStop())
         destructor_tid = gettid();
         stop();
+    }
+
+    #! Returns information about the requests that wait for a handler thread, if their number has a limit
+    /** @return the number of requests and their limit, or @ref nothing if their number has no limit (see the
+        \c max_waiting_requests option of the constructor)
+
+        @since HttpServerAsyncIo 1.18
+    */
+    *hash<HttpWaitingRequestInfo> getWaitingRequestInfo() {
+        return waiting_requests ? waiting_requests.getInfo() : NOTHING;
+    }
+
+    #! Returns the answer of a request for which there is no place among those that wait for a handler thread
+    /** The request is not authenticated, and its target does not get it
+
+        @param conn_info the request
+        @param ttl the idle time of an HTTP/1.x connection, which is kept if the body of the request was read
+    */
+    private:internal hash<HttpRequestResultInfo> refuseWaitingRequest(hash<HttpConnectionInfo> conn_info,
+            *timeout ttl) {
+        if (int refused = waiting_requests.getRefusedToLog()) {
+            logIntern(LoggerLevel::WARN, "requests refused with 503 as too many wait for a handler thread: %d "
+                "(max_waiting_requests: %d)", refused, waiting_requests.getInfo().max_waiting);
+        }
+        bool head = conn_info.hdr.method == "HEAD";
+        # the rest of a body that was not read cannot be told apart from the next request
+        bool close = !exists ttl || conn_info.header_info.close || (!exists conn_info.header_info.body
+            && (exists http_get_field(conn_info.hdr, "transfer-encoding")
+                || (http_get_field(conn_info.hdr, "content-length") ?? "0") != "0"));
+        hash<auto> hdr = {"Content-Type": "text/plain", "Retry-After": "1"};
+        if (exists ttl) {
+            hdr.Connection = close ? "close" : "Keep-Alive";
+        }
+        return <HttpRequestResultInfo>{
+            "head": head,
+            "code": 503,
+            "status_message": "Service Unavailable",
+            "hdr": hdr,
+            "body": head ? NOTHING : "Service Unavailable",
+            "close": close,
+            "return_to_idle": !close,
+            "ttl": ttl,
+        };
     }
 
     #! Returns the bytes that are reserved for HTTP/1.x request bodies that are read without a handler thread
@@ -3073,13 +3133,17 @@ public class HttpAsyncSocketIoController {
 
         @throw any exception raised by ThreadPool::submit(); the dispatch is then the caller's to end
     */
-    private submitDispatchToHandlerPool(HttpAsyncTarget target, code<nothing()> body) {
+    private submitDispatchToHandlerPool(HttpAsyncTarget target, code<nothing()> body,
+            *Priv::HttpWaitingRequest waiting) {
         check_thread_callable(body, "HttpAsyncSocketIoController::submitToHandlerPool()");
         check_thread_callable(target, "HttpAsyncSocketIoController::submitToHandlerPool()");
         body = AsyncIoController::wrapModuleCleanupWork(body);
         Priv::HttpHandlerPool pool = handler_pool;
         # the body is handed over, as in submitToHandlerPool() (qore#7792)
         Priv::HttpHandlerHandoff handoff(target, remove body);
+        if (waiting) {
+            handoff.waiting = waiting;
+        }
         # the handoff is the task's cancel data, with which the pool's task cancel callback ends the dispatch of a task
         # that the pool cancels (qore#7784)
         submitHandlerTask(pool, dispatchTaskRunner(pool, handoff), handoff);
@@ -7464,9 +7528,16 @@ public class HttpAsyncSocketIoController {
                 deferred.release();
             }
         }
+        # the place of the request while it waits for a thread, if their number has a limit
+        *Priv::HttpWaitingRequest waiting;
         # Give the target a protocol-independent admission point before the shared handler queue.
         try {
-            *hash<HttpRequestResultInfo> prepared_result = new_cinfo.target.prepareHttpRequest(conn_info);
+            *hash<HttpRequestResultInfo> prepared_result;
+            if (waiting_requests && !(waiting = waiting_requests.take())) {
+                prepared_result = refuseWaitingRequest(conn_info);
+            } else {
+                prepared_result = new_cinfo.target.prepareHttpRequest(conn_info);
+            }
             if (prepared_result) {
                 # also in a canceled thread
                 on_exit defer_thread_cancel(sub () {
@@ -7510,12 +7581,19 @@ public class HttpAsyncSocketIoController {
         #   - error paths during framework body reading (timeout, max_body, etc.)
         # resumeMultiplexedReading() silently handles double-resume (catches STATE-ERROR).
         try {
+            if (waiting && deferred) {
+                cast<Priv::HttpDeferredBody>(deferred).setWaiting(waiting);
+            }
             # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
             # (qore#7011)
             submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, new_cinfo.target, sub () {
                 # last, also if the end of the request raises an error: the next request of the connection can start
                 on_exit if (place) {
                     place.handlerReturned();
+                }
+                # a thread has the request
+                if (waiting) {
+                    waiting.started();
                 }
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
@@ -9880,11 +9958,17 @@ public class HttpAsyncSocketIoController {
             return;
         }
 
+        # the place of the request while it waits for a thread, if their number has a limit
+        *Priv::HttpWaitingRequest waiting;
         # Give the target a protocol-independent admission point before the shared handler queue.
         bool handled2;
         try {
-            *hash<HttpRequestResultInfo> prepared_result =
-                dispatch_target.prepareHttpRequest(conn_info);
+            *hash<HttpRequestResultInfo> prepared_result;
+            if (waiting_requests && !(waiting = waiting_requests.take())) {
+                prepared_result = refuseWaitingRequest(conn_info, dispatch_ttl);
+            } else {
+                prepared_result = dispatch_target.prepareHttpRequest(conn_info);
+            }
             if (prepared_result) {
                 handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
                     remove prepared_result, dispatch_target);
@@ -9980,7 +10064,7 @@ public class HttpAsyncSocketIoController {
         # the task ends the dispatch once it is submitted; the closure is handed over, so that the worker releases it
         # (qore#7792)
         try {
-            submitDispatchToHandlerPool(dispatch_target, remove request_handler);
+            submitDispatchToHandlerPool(dispatch_target, remove request_handler, waiting);
         } catch (hash<ExceptionInfo> ex) {
             # the connection is closed, then the dispatch ends; static, as the target's code can have deleted the
             # controller, whose submission then fails (qore#8005)
@@ -10513,6 +10597,8 @@ public class HttpAsyncSocketIoController {
         # which it tells by the lock that is still held or by dispatch_counter with no value: a try of its own, or a
         # local to tell it, would cost every request (qore#8005)
         bool handled3;
+        # the place of the request while it waits for a thread, if their number has a limit
+        *Priv::HttpWaitingRequest waiting;
         try {
             # the lock is released below, or by the catch, if an exception is raised while it is held: an
             # AutoWriteLock in a block of the try would cost every request (qore#8005)
@@ -10549,8 +10635,12 @@ public class HttpAsyncSocketIoController {
             # methods, as no method of a deleted controller can be called (qore#8005)
 
             # Give the target the same pre-dispatch admission point as a bodyless request.
-            *hash<HttpRequestResultInfo> prepared_result =
-                dispatch_target.prepareHttpRequest(conn_info);
+            *hash<HttpRequestResultInfo> prepared_result;
+            if (waiting_requests && !(waiting = waiting_requests.take())) {
+                prepared_result = refuseWaitingRequest(conn_info, dispatch_ttl);
+            } else {
+                prepared_result = dispatch_target.prepareHttpRequest(conn_info);
+            }
             if (prepared_result) {
                 handleRequestResult(dispatch_sock, dispatch_uh, dispatch_cinfo, dispatch_cx,
                     remove prepared_result, dispatch_target);
@@ -10650,7 +10740,7 @@ public class HttpAsyncSocketIoController {
         # the task ends the dispatch once it is submitted; the closure is handed over, so that the worker releases it
         # (qore#7792)
         try {
-            submitDispatchToHandlerPool(dispatch_target, remove request_handler);
+            submitDispatchToHandlerPool(dispatch_target, remove request_handler, waiting);
         } catch (hash<ExceptionInfo> ex) {
             # the connection is closed, then the dispatch ends; static, as the target's code can have deleted the
             # controller, whose submission then fails (qore#8005)
@@ -11877,8 +11967,10 @@ public class HttpAsyncSocketIoController {
         # request reaches the live loop and is recognised generically via
         # AbstractHttpRequestHandler::isPersistentSessionEndRequest().
 
-        # a body that has arrived already, as most small ones have, is read without a wait
-        if (body_streaming && !dispatch_h2op.isStreamBodyReceived(dispatch_stream_id)
+        # a body that has arrived already, as most small ones have, is read without a wait; the connection is not read
+        # until a thread has read the body, so if the number of threads has a limit, this is not done: the connection's
+        # other requests would wait for the thread too
+        if (body_streaming && (handler_threads_limited || !dispatch_h2op.isStreamBodyReceived(dispatch_stream_id))
                 && canDeferRequestBody(dispatch_target, conn_info)) {
             deferHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, claim_body_resume,
                 resume_body_once);
@@ -12061,10 +12153,16 @@ public class HttpAsyncSocketIoController {
             });
         };
 
+        # the place of the request while it waits for a thread, if their number has a limit
+        *Priv::HttpWaitingRequest waiting;
         # Give the target a protocol-independent admission point before the shared handler queue.
         try {
-            *hash<HttpRequestResultInfo> prepared_result =
-                dispatch_target.prepareHttpRequest(conn_info);
+            *hash<HttpRequestResultInfo> prepared_result;
+            if (waiting_requests && !(waiting = waiting_requests.take())) {
+                prepared_result = refuseWaitingRequest(conn_info);
+            } else {
+                prepared_result = dispatch_target.prepareHttpRequest(conn_info);
+            }
             if (prepared_result) {
                 on_exit cleanup_stream();
                 if (body_streaming) {
@@ -12111,12 +12209,19 @@ public class HttpAsyncSocketIoController {
         # at most once, so a completed stream's safety net cannot steal a subsequent
         # body_streaming stream's REQUEST_READY pause (qore#5859, qore#9399).
         try {
+            if (waiting && deferred) {
+                cast<Priv::HttpDeferredBody>(deferred).setWaiting(waiting);
+            }
             # a request of the controller: a task that cannot run it cancels its preparation and releases its stream
             # (qore#7011)
             submitTaskOfKind(Priv::HttpHandlerTaskKind::SelfEnding, dispatch_target, sub () {
                 # last, also if the end of the request raises an error: the next request of the connection can start
                 on_exit if (place) {
                     place.handlerReturned();
+                }
+                # a thread has the request
+                if (waiting) {
+                    waiting.started();
                 }
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
@@ -12476,10 +12581,16 @@ public class HttpAsyncSocketIoController {
             place.handlerReturned();
         }
 
+        # the place of the request while it waits for a thread, if their number has a limit
+        *Priv::HttpWaitingRequest waiting;
         # Apply the same pre-dispatch admission contract to extended CONNECT requests.
         try {
-            *hash<HttpRequestResultInfo> prepared_result =
-                dispatch_target.prepareHttpRequest(conn_info);
+            *hash<HttpRequestResultInfo> prepared_result;
+            if (waiting_requests && !(waiting = waiting_requests.take())) {
+                prepared_result = refuseWaitingRequest(conn_info);
+            } else {
+                prepared_result = dispatch_target.prepareHttpRequest(conn_info);
+            }
             if (prepared_result) {
                 on_exit cleanup_stream();
                 handleHttp2MultiplexedResult(dispatch_uh, dispatch_cinfo,
@@ -12516,6 +12627,10 @@ public class HttpAsyncSocketIoController {
                 # last, also if the end of the request raises an error: the next request of the connection can start
                 on_exit if (place) {
                     place.handlerReturned();
+                }
+                # a thread has the request
+                if (waiting) {
+                    waiting.started();
                 }
                 # the connection of the request that this thread runs (see running_stream_conn, qore#7692), cleared
                 # when the task ends, in the cleanup block below
@@ -13303,6 +13418,149 @@ class HttpHandlerPool inherits ThreadPool {
         if (cancel_data instanceof HttpTaskHandoff) {
             return cast<HttpTaskHandoff>(cancel_data).runForTaskError();
         }
+    }
+}
+
+#! The requests that wait for a thread of the handler pool, if the pool has a maximum number of threads
+/** A request takes a place before its target prepares it, and gives it back when a thread has it, or when its client is
+    gone.  The task of such a request stays in the pool's queue until a thread skips it, so the entries of the queue
+    have a limit of their own: a client that starts requests and resets them again and again cannot fill the queue.
+*/
+class HttpWaitingRequests {
+    public {
+        #! the default limit for each thread of the pool, and the least default
+        const PerThread = 16;
+        const MinDefault = 1024;
+
+        #! the entries of the pool's queue for each request that can wait
+        const EntryFactor = 4;
+
+        #! the least time between two log messages about refused requests, in milliseconds
+        const LogInterval = 60000;
+    }
+
+    private:internal {
+        Mutex lck();
+        int max_waiting;
+        int waiting = 0;
+        int entries = 0;
+        int refused = 0;
+        #! the time of the last log message
+        *int logged;
+    }
+
+    #! Creates the object
+    /** @param threads the maximum number of threads of the pool
+        @param limit the most requests that wait; none for the default
+    */
+    constructor(int threads, *int limit) {
+        max_waiting = limit ?? max(MinDefault, PerThread * threads);
+    }
+
+    #! Returns a place for a request, or none if too many requests wait
+    *HttpWaitingRequest take() {
+        {
+            AutoLock al(lck);
+            if (waiting >= max_waiting || entries >= max_waiting * EntryFactor) {
+                ++refused;
+                return;
+            }
+            ++waiting;
+            ++entries;
+        }
+        return new HttpWaitingRequest(self);
+    }
+
+    #! Gives back a place
+    /** @param request the request does not wait any more
+        @param entry the task has left the queue
+    */
+    release(bool request, bool entry) {
+        AutoLock al(lck);
+        if (request) {
+            --waiting;
+        }
+        if (entry) {
+            --entries;
+        }
+    }
+
+    #! Returns the number of refused requests to log now, or 0; the first one is logged at once
+    int getRefusedToLog() {
+        AutoLock al(lck);
+        int now = clock_get_monotonic_us() / 1000;
+        if (!refused || (exists logged && now - logged < LogInterval)) {
+            return 0;
+        }
+        logged = now;
+        int rv = refused;
+        refused = 0;
+        return rv;
+    }
+
+    hash<HttpServerAsyncIo::HttpWaitingRequestInfo> getInfo() {
+        AutoLock al(lck);
+        return <HttpServerAsyncIo::HttpWaitingRequestInfo>{
+            "max_waiting": max_waiting,
+            "waiting": waiting,
+            "queue_entries": entries,
+        };
+    }
+}
+
+#! The place of a request that waits for a thread of the handler pool (see HttpWaitingRequests)
+/** The pool's thread and the thread that learns that the client is gone can use it at the same time */
+class HttpWaitingRequest {
+    private:internal {
+        HttpWaitingRequests all;
+        Mutex lck();
+        bool waiting = True;
+        bool entry = True;
+    }
+
+    constructor(HttpWaitingRequests all) {
+        self.all = all;
+    }
+
+    #! Gives back what is left, also for a request that is not submitted, or whose task the pool cancels
+    destructor() {
+        started();
+    }
+
+    #! A thread has the task, or it is not in the queue
+    /** Runs with the cancellation of the thread deferred: each lock is a cancellation point, and a place that is not
+        given back is lost for the life of the controller
+    */
+    started() {
+        defer_thread_cancel(sub () {
+            bool w;
+            bool e;
+            {
+                AutoLock al(lck);
+                w = waiting;
+                e = entry;
+                waiting = entry = False;
+            }
+            if (w || e) {
+                all.release(w, e);
+            }
+        });
+    }
+
+    #! The client is gone; the task is still in the queue
+    /** Runs with the cancellation of the thread deferred, as started()
+    */
+    clientGone() {
+        defer_thread_cancel(sub () {
+            {
+                AutoLock al(lck);
+                if (!waiting) {
+                    return;
+                }
+                waiting = False;
+            }
+            all.release(True, False);
+        });
     }
 }
 
@@ -14452,6 +14710,8 @@ class HttpDeferredBody inherits HttpServer::DeferredRequestBody {
         *code<nothing(HttpDeferredBody)> cb;
         #! the place of the request among the handler threads of its connection, if the request waits for it
         *HttpRequestPlace place;
+        #! the place of the request while it waits for a thread, if their number has a limit
+        *HttpWaitingRequest waiting;
     }
 
     constructor(AsyncSocketIoController io, DeferredBodySizes sizes, string conn, HttpServer::HttpListenerInterface listener,
@@ -14505,6 +14765,15 @@ class HttpDeferredBody inherits HttpServer::DeferredRequestBody {
         });
     }
 
+    #! Sets the place that the request gives back when its client is gone
+    setWaiting(HttpWaitingRequest waiting) {
+        self.waiting = waiting;
+        # the client can be gone already
+        if (getAbortError()) {
+            waiting.clientGone();
+        }
+    }
+
     #! Ends a request whose client is gone; returns False if the request is to be dispatched
     /** Runs with the cancellation of the thread deferred, as release()
     */
@@ -14533,6 +14802,9 @@ class HttpDeferredBody inherits HttpServer::DeferredRequestBody {
                 "desc": "the stream or the connection ended before a thread could handle the request",
             };
             if (letGo(error)) {
+                if (*HttpWaitingRequest w = waiting) {
+                    w.clientGone();
+                }
                 discardRest();
                 cleanupStream();
                 report(error);
@@ -14798,6 +15070,11 @@ class HttpDispatchLoan {
     work item is handed to the worker of its own submission, never to a worker submitted by other code
 */
 class HttpHandlerHandoff {
+    public {
+        #! the place of the request while it waits for a thread, if their number has a limit
+        *HttpWaitingRequest waiting;
+    }
+
     private {
         *hash<auto> task;
     }
@@ -14832,6 +15109,9 @@ class HttpHandlerHandoff {
 
     #! Returns the work item and releases the handoff's reference to it; the worker calls it once
     *hash<auto> take() {
+        if (waiting) {
+            waiting.started();
+        }
         *hash<auto> rv = remove task;
         return rv;
     }
