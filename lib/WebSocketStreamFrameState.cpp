@@ -37,6 +37,8 @@
 #include "qore/intern/ql_websocket.h"
 #include "qore/intern/QoreIoClassesOps.h"
 
+#include <cassert>
+
 WebSocketStreamFrameState::WebSocketStreamFrameState(Queue* msg_queue_, SendCallback send_cb_,
         bool is_server_)
     : msg_queue(msg_queue_),
@@ -93,6 +95,19 @@ void WebSocketStreamFrameState::creditUnusedData() {
 }
 
 int WebSocketStreamFrameState::feedData(const void* data, size_t len) {
+#ifdef DEBUG
+    // the decoder and the reassembler have no lock: the callers exclude each other
+    struct FeedCheck {
+        std::atomic<bool>& feeding;
+        FeedCheck(std::atomic<bool>& f) : feeding(f) {
+            [[maybe_unused]] bool busy = feeding.exchange(true, std::memory_order_acq_rel);
+            assert(!busy);
+        }
+        ~FeedCheck() {
+            feeding.store(false, std::memory_order_release);
+        }
+    } feed_check(dbg_feeding);
+#endif
     if (error_state || peer_closed) {
         // Ignore further data once the stream is done — control-frame
         // responses have already been dispatched (or never will be).

@@ -79,7 +79,10 @@ class QueueItemConsumeHook;
 
     Thread safety:
     - feedData(), processPending(), and all state accessors are intended
-      to run on the I/O thread only.  They are NOT re-entrant.
+      to run on the I/O thread only.  They are NOT re-entrant.  A caller
+      that feeds the last data of a stream on another thread excludes the
+      I/O thread with the lock of its registration; debug builds assert
+      that no call of feedData() starts before the last one has ended.
     - msg_queue is a thread-safe Qore Queue; the consumer drains it from
       any thread.
     - The send callback is invoked synchronously from feedData()/
@@ -141,6 +144,14 @@ public:
                 (useful for dispatch-notification counters)
     */
     DLLLOCAL int feedData(const void* data, size_t len);
+
+    //! Ends the sending: control frames received from now on are not answered
+    /** Called before the data left of a stream whose connection has ended is decoded: the messages are still pushed to
+        msg_queue.  Subject to the same exclusion as feedData().
+    */
+    DLLLOCAL void endSending() {
+        send_cb = nullptr;
+    }
 
     //! Returns and clears the messages-pushed counter
     /** For integration with AsyncIoController's `getAndClearItemsPushed()`
@@ -288,6 +299,11 @@ private:
     bool close_sent = false;      //!< true once sendClose() has been called
     bool error_state = false;
     std::string error_msg;
+
+#ifdef DEBUG
+    //! set while a thread is in feedData()
+    std::atomic<bool> dbg_feeding{false};
+#endif
 
     //! Drains any complete frames from the decoder and dispatches them
     DLLLOCAL int processFrames();

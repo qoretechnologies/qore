@@ -1413,8 +1413,9 @@ HEADERS or DATA) and `QuicStreamInfo::fin_received` (set in `h3EndHeadersCallbac
   the socket while the operation waited for it (`endWithError()`, called by the asynchronous I/O controller, which
   does not continue the operation after that).  It ends every registered stream (`endStream()`): the data that the
   stream still has goes first, then a body that the client completed ends with NOTHING, and any other with the error;
-  a Queue that is registered after that gets the same at once.  The frame state of a WebSocket stream takes the rest of
-  the data only on the I/O thread: when another thread aborts the operation, the stream ends without it.
+  a Queue that is registered after that gets the same at once.  The frame state of a WebSocket stream decodes the rest
+  of the data first; when another thread than the I/O thread ends the operation, the control frames in it are not
+  answered.
   A bounded Queue takes more than its maximum only for a completed body.  The operation keeps the session of its
   connection: the session leaves the socket when the connection is closed, and the socket can have another one then.
   A registration that replaces another one takes over the stream and the data held back for it; the Queue that it

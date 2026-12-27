@@ -722,9 +722,13 @@ void Http2PollOperationPriv::endStream(int32_t stream_id, StreamQueueInfo& info,
     // the client ended the stream itself: its data is complete
     const bool complete = session && session->isStreamEndStreamReceived(stream_id);
     if (info.frame_state) {
-        // its answers to control frames are sent on the I/O thread only: another thread that aborts the operation ends
-        // the stream without the data that the session still has
-        if (session && qore_on_async_io_thread()) {
+        // the caller excludes the I/O thread: it holds op_lock, or nothing else has the operation.  Answers to control
+        // frames are made on the I/O thread only: another thread, which ends the operation, decodes the data left
+        // without them
+        if (!qore_on_async_io_thread()) {
+            info.frame_state->endSending();
+        }
+        if (session) {
             SimpleRefHolder<BinaryNode> rest(session->takeStreamData(stream_id, 0, &end_xsink, false));
             if (rest && !rest->empty()) {
                 info.frame_state->feedData(rest->getPtr(), rest->size());
@@ -2046,8 +2050,8 @@ nothing Http2PollOperationBase::deregisterPersistentSessionQueue() {
     @note
     - Must be called before the handler starts reading; it can be called on any thread.
     - If the operation is closed on another thread than the I/O controller's, also in a call of @ref continuePoll()
-      there, a Queue registered before gets its end without the messages in data that was not read from the session
-      yet.
+      there, a Queue registered before gets the messages in the data that was received and then its end; the control
+      frames in that data are not answered.
 
     @since %Qore 3.0
 */

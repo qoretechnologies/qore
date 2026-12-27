@@ -133,6 +133,7 @@
 #include "qore/intern/QC_HttpKeepAlivePollOperationBase.h"
 #include "qore/intern/QC_HttpAcceptPollOperationBase.h"
 #include "qore/intern/QC_WebSocketClientPollOperationBase.h"
+#include "qore/intern/WebSocketStreamFrameState.h"
 #include "qore/intern/NegotiatingConnectionPollOp.h"
 #include "qore/intern/RSection.h"
 #include "qore/intern/RSet.h"
@@ -61601,6 +61602,23 @@ static QoreValue f_dbg_http_ws_simulate_send_progress(const QoreListNode* params
     return QoreValue();
 }
 
+//! feeds the decoder of a WebSocket stream while it is being fed, which its assertion does not allow
+/** The nested call is made by the callback that sends the answer to a PING, on the same thread, and has no data; the
+    process ends with the assertion of WebSocketStreamFrameState::feedData().
+*/
+static QoreValue f_dbg_ws_frame_state_nested_feed(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    WebSocketStreamFrameState* state = nullptr;
+    WebSocketStreamFrameState frame_state(nullptr, [&state](BinaryNode* frame) {
+        SimpleRefHolder<BinaryNode> holder(frame);
+        state->feedData(nullptr, 0);
+    }, /* is_server */ true);
+    state = &frame_state;
+    SimpleRefHolder<BinaryNode> ping(WebSocketFrameEncoder::encode(WSOP_PING, "p", 1, /* fin */ true, /* mask */ true));
+    frame_state.feedData(ping->getPtr(), ping->size());
+    return QoreValue();
+}
+
 //! simulates a peer that takes the data of an HTTP/2 or HTTP/3 client stream a little at a time
 /** The next \a reads reads of the stream's progress count (Socket::getQuicClientStreamAckedBytes() or
     Socket::getHttp2StreamTakenBytes(), which a send waiting for a full send buffer to drain makes at the start and
@@ -69848,6 +69866,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http2_simulate_stream_progress", f_dbg_quic_simulate_stream_progress,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "stream_id",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "reads");
+    qns.addBuiltinVariant("dbg_ws_frame_state_nested_feed", f_dbg_ws_frame_state_nested_feed, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_http_ws_simulate_send_progress", f_dbg_http_ws_simulate_send_progress,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "rate",
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "step_ms");
