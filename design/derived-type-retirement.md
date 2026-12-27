@@ -367,6 +367,9 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
   of types (`A`, and `*A` built on it) for each name and index that all Programs share.  The pair belongs to no function
   from the start and is not in the cache of type parameter types, so no function that exists is given it.  It is freed at
   library cleanup after the types that name it.
+  The type checks compare type parameters by their addresses, so a type that names the type parameter of a deleted
+  function is not equal to the one of a tombstone that was made from it.  No value has such a type: each call of generic
+  code binds every type parameter, and a closure or call reference made in it keeps the type arguments.
 - A type that is freed with a declaration, but whose names have been replaced already, as one built on an orphaned
   immortal type, is made from its parts again (`examples/test/qore/classes/type-retirement-generic-arguments.qtest`).
 - What cannot be tombstoned (a type parameter of a function or method that still exists, an unknown kind of derived
@@ -779,6 +782,13 @@ compiler's inlining in the unity chunks (see above).
   is immortal, as the copies do not make a type mortal: it is orphaned when the Program is deleted and is kept until
   library cleanup, as before stage 2, about one type for each such type and Program.  A type made of such a copy after
   the deletion is freed.
+- The types of a Program that an embedder creates (type parameters, list types and the types of variables, for
+  example) are kept until library cleanup, so their number grows with the number of such Programs.  So does the number
+  of the type parameters of functions, and of the types built only on them, with any Program.  Retired declarations and
+  tombstones do not grow with the number of Programs made from the same source, except in the case below.
+- A generic method of a class in a nested namespace still has its signature when a generic hashdecl of an outer
+  namespace that it names is retired: hashdecls of a namespace are released before the classes of the namespaces in it.
+  If the type is kept until library cleanup, the hashdecl gets no tombstone and is kept until library cleanup, too.
 - Out-of-tree modules that type-check values in threads of their own must enter a Program (debug builds assert it for
   derived types that name user declarations).
 - The three stack-limit tests of `qore/threads` (`frame-check-stack`, `parse-stack-boundary`, `small-thread-stack`)
