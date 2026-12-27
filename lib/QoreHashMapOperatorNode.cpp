@@ -279,7 +279,14 @@ QoreValue QoreHashMapOperatorNode::evalCommon(bool& needs_deref, ExceptionSink* 
         }
     } else { // List of values
         ConstListIterator li(arg_lst->get<const QoreListNode>());
-        while (li.next()) {
+        QoreElementCancelCheck cancel;
+        while (true) {
+            if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+                return QoreValue();
+            }
+            if (!li.next()) {
+                break;
+            }
             // set offset in thread-local data for "$#"
             ImplicitElementHelper eh(li.index());
             SingleArgvContextHelper argv_helper(li.getReferencedValue(), xsink);
@@ -355,8 +362,12 @@ QoreValue QoreHashMapOperatorNode::mapIterator(AbstractIteratorHelper& h, Except
     QoreTypeDeclPin value_type_pin;
 
     size_t i = 0;
+    QoreElementCancelCheck cancel;
     // set offset in thread-local data for "$#"
     while (true) {
+        if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+            return QoreValue();
+        }
         bool has_next = h.next(xsink);
         if (*xsink)
             return QoreValue();

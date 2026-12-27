@@ -21,7 +21,7 @@ The section directory, string pool and data follow the 68-byte header as they fo
 moves.  The format version is v58, the version of the AOT7 batch, which this change shares with the batch's other
 format changes (the closure flag of #8613): `QORE_AOT_FEATURE_WORD2_VERSION = QORE_AOT_BATCH_AOT7_VERSION` (58), and
 `QORE_AOT_BINARY_MIN_VERSION` was v58 with it.  The current format, which is also the minimum, is v60 (the AOT9 batch);
-its header is that of v58.
+its header, as that of v59, is that of v58.
 
 ## Reader compatibility
 

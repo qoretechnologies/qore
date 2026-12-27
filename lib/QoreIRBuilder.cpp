@@ -680,10 +680,15 @@ QoreIRInstruction* QoreIRBuilder::createCheckCancelEvery(QoreIRValue count, Qore
     if (!limit.isValid()) {
         limit = createConstInt(0, loc)->result;
     }
+    return createCheckCancelEvery(count, point_val, limit, loc);
+}
+
+QoreIRInstruction* QoreIRBuilder::createCheckCancelEvery(QoreIRValue count, QoreIRValue point, QoreIRValue limit,
+        const QoreProgramLocation* loc) {
     auto inst = append<QoreIRInstruction>(QoreIROpcode::CheckCancelEvery);
     inst->loc = loc;
     inst->operands.push_back(count);
-    inst->operands.push_back(point_val);
+    inst->operands.push_back(point);
     inst->operands.push_back(limit);
     return inst;
 }

@@ -936,6 +936,29 @@ private:
         inst->exception_target = getCurrentExceptionTarget();
         return inst;
     }
+    //! The constant operands of the check that createElementLimitCheck() makes for each element of a loop
+    struct ElementLimitCheck {
+        QoreIRValue point;
+        QoreIRValue limit;
+    };
+    //! Creates the constants of createElementLimitCheck(); called before the loop, so that it does not make them again
+    //! for each element
+    /** @param point a point for which qore_ir_cancel_point_is_element_limit() is true
+        @param limit see QoreIRCancelPoint::FoldReverse and DropElement; for other points, a value that is 0, or an
+        invalid value to create it
+    */
+    ElementLimitCheck prepareElementLimitCheck(QoreIRCancelPoint point, const QoreProgramLocation* loc,
+        QoreIRValue limit = QoreIRValue());
+    //! prepareElementLimitCheck() for the first stage of a pipeline, which takes the elements of the source
+    ElementLimitCheck preparePipelineLimitCheck(LazyPipelineStage::Kind kind, QoreIRValue limit,
+        const QoreProgramLocation* loc);
+    //! Checks the limits of sandboxed code before a loop of an operator takes its next element (qore#10192)
+    /** At the head of the loop, before the test for the end, as the AST interpreter checks (QoreElementCancelCheck)
+
+        @param taken the number of elements taken; for FoldReverse, the index of the next element
+        @param check the constants, from prepareElementLimitCheck()
+    */
+    void createElementLimitCheck(QoreIRValue taken, const ElementLimitCheck& check, const QoreProgramLocation* loc);
     void setLoopCheckpointExceptionTarget(QoreIRInstruction* inst, QoreIRBasicBlock* target,
         QoreIRBasicBlock* handler = nullptr);
     bool needsNotNothingGuard(const QoreValue& expr) const;

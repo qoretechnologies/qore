@@ -347,6 +347,9 @@ FunctionalOperatorInterface* QoreGenericMapOperatorNode::getFunctionalIteratorIm
 }
 
 bool QoreFunctionalMapListOperator::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
+    if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+        return false;
+    }
     if (!next())
         return true;
 
@@ -386,6 +389,9 @@ bool QoreFunctionalMapSingleValueOperator::getNextImpl(ValueOptionalRefHolder& v
 }
 
 bool QoreFunctionalMapIteratorOperator::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
+    if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+        return false;
+    }
     bool b = h.next(xsink);
     if (!b)
         return true;

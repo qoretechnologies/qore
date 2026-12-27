@@ -318,6 +318,9 @@ QORE_INTERN_ALWAYS_INLINE FunctionalOperatorInterface* QoreMapSelectOperatorNode
 template <bool StrictBoolean>
 bool QoreFunctionalMapSelectListOperator<StrictBoolean>::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
     while (true) {
+        if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+            return false;
+        }
         if (!next())
             return true;
 
@@ -378,6 +381,9 @@ bool QoreFunctionalMapSelectSingleValueOperator<StrictBoolean>::getNextImpl(Valu
 template <bool StrictBoolean>
 bool QoreFunctionalMapSelectIteratorOperator<StrictBoolean>::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
     while (true) {
+        if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) {
+            return false;
+        }
         bool b = h.next(xsink);
         if (!b)
             return true;
