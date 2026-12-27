@@ -569,6 +569,8 @@ module MewsRestDataProvider {
     - fixed data providers created from constructor options (also through the factory): they check the REST client and
       have the Swagger data provider as those created from a REST client, so that the \c api child and the tables work
       (<a href="https://github.com/qoretechnologies/qore/issues/10244">issue 10244</a>)
+    - the \c table option of the table data providers is not required any more; only the name of the provider's table is
+      accepted (<a href="https://github.com/qoretechnologies/qore/issues/10244">issue 10244</a>)
 
     @subsection mewsrestdataprovider_v1_4 MewsRestDataProvider v1.4
     - paginated searches now apply \c limit and \c offset after local filtering, stop fetching pages once enough matching
