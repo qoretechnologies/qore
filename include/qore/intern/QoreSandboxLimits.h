@@ -173,6 +173,9 @@ public:
         return isExpired() || used_up.load(std::memory_order_relaxed);
     }
 
+    //! Returns the remaining time in microseconds for a timed or lost wall/CPU budget, or -1 if untimed
+    DLLLOCAL int64 remainingTimeUs() const;
+
     //! References the budget for the watchdog; see QoreTimedEvent
     DLLLOCAL bool tryRefEvent() override {
         return tryRef();

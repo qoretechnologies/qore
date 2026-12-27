@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.36";
+    version = "1.39";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,13 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_39 Version 1.39
+    - stream listener notifications kept during a sandboxed listener call now run their follow-up task in the
+      call context of the kept notification with the most time left (preferring untimed contexts), so external
+      notifications are not lost to an expired or nearly-expired listener time budget while notifications from
+      within a timed call remain bounded by that call's deadline
+      (<a href="https://github.com/qoretechnologies/qore/issues/10114">issue 10114</a>)
 
     @subsection httpclientio_v1_36 Version 1.36
     - a request with an automatic protocol and without HTTP/3 (through a proxy or with \c enable_http3 disabled) no

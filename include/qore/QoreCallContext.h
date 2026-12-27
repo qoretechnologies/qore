@@ -172,6 +172,13 @@ public:
     */
     DLLEXPORT qore_program_id_t getApplicationId() const;
 
+    //! Returns the remaining time in microseconds of the tightest captured wall-time or CPU-time limit, or -1 if none
+    /** As @ref Qore::CallContext::timeLimitRemainingUs() "CallContext::timeLimitRemainingUs()": returns 0 if any
+        captured time limit has expired or could not be enforced, or if the object is empty (fails closed).
+        Memory-only and stack-only limits are not time limits.
+    */
+    DLLEXPORT int64 timeLimitRemainingUs() const;
+
     //! Runs a callback with its arguments in the captured context on the current thread and returns its value
     /** The C++ counterpart of @ref Qore::with_call_context() "with_call_context()": the context is applied as by
         QoreCallContextHelper (with its checks), the callback is then checked as code that a module runs for its

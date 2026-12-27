@@ -658,6 +658,7 @@ gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::getS
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::hasCallersId  # if the running code has only the ID of the code that called it (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerIdentity::restricted  # if the creator was restricted code (qore#9992)
 gate - qlib/HttpClientIo/HttpClientCreatorProof.qc HttpClientOwnerScope::constructor  # only library code in a trusted build says for whom it makes a client (qore#9899)
+gate - qlib/HttpClientIo/HttpClientPollOperation.qc HttpClientStreamListeners::submitRest  # follow-up listener tasks run in the kept notification's call context without inheriting the caller's expired time budget (qore#10114)
 gate - qlib/HttpClientIo/HttpClientResponseStream.qc HttpClientResponseStream::copy  # refuses a copy by code that a sandbox restricts (qore#9608)
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeReadyCheckHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook

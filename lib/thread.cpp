@@ -22190,6 +22190,20 @@ bool QoreSandboxCapture::isSandboxed() const {
     return ctx->manager || ctx->policy_manager || ctx->restricted;
 }
 
+int64 QoreSandboxCapture::timeLimitRemainingUs() const {
+    int64 min_rem = -1;
+    for (const QoreSandboxCallBudget* budget : ctx->budgets) {
+        if (!budget) {
+            continue;
+        }
+        int64 rem = budget->remainingTimeUs();
+        if (rem >= 0 && (min_rem < 0 || rem < min_rem)) {
+            min_rem = rem;
+        }
+    }
+    return min_rem;
+}
+
 bool QoreSandboxCapture::sameSandbox(const QoreSandboxCapture& other) const {
     return QoreSandboxComposition::same(ctx->manager, other.ctx->manager)
         && QoreSandboxComposition::same(ctx->policy_manager, other.ctx->policy_manager)
