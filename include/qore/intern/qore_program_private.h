@@ -1580,6 +1580,11 @@ public:
         restores it when it ends.  Written under plock and read under it by incThreadCount().
     */
     std::atomic<bool> commit_entry_restricted{false};
+    //! true while a commit initializes the pending code, before it counts as committed
+    /** Code that the commit runs then cannot parse, commit or roll back code in the Program.  Read and written by the
+        thread that holds the parse lock, which the commit keeps
+    */
+    bool commit_initializing = false;
 
     //! Set once the program cleanup callbacks have been run for this Program
     /** There are two teardown entry points - waitForTerminationAndClear() and clearNamespaceData()
@@ -5897,6 +5902,16 @@ public:
         return 0;
     }
 
+    //! Raises an exception if a commit in this thread initializes the pending code; the parse lock must be held
+    DLLLOCAL int checkCommitInitializing(ExceptionSink* xsink) const {
+        if (!commit_initializing) {
+            return 0;
+        }
+        xsink->raiseException("PARSE-ERROR", "code called by an initializer that is needed while the code of the "
+            "Program is being committed cannot parse, commit or roll back code in the same Program");
+        return -1;
+    }
+
     //! Raises an exception if the Program cannot be parsed now, without starting a parse
     DLLLOCAL int checkParse(ExceptionSink* xsink) {
         AutoLocker al(plock);
@@ -6214,6 +6229,9 @@ public:
         }
         ProgramRuntimeParseContextHelper pch(xsink, pgm);
         if (*xsink) {
+            return -1;
+        }
+        if (checkCommitInitializing(xsink)) {
             return -1;
         }
 

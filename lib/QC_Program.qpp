@@ -2141,6 +2141,8 @@ while (wh) {
     - Qore::Program::parseCommit()
     - Qore::parse()
 
+    @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
+    commit or roll back code in the same %Program (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has
     running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
@@ -2228,6 +2230,8 @@ pgm.parseCommit();
     - Qore::Program::parseRollback()
     - Qore::parse()
 
+    @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
+    commit or roll back code in the same %Program (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
     stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
@@ -2289,6 +2293,8 @@ pgm.parseCommit();
     - Qore::Program::parseRollback()
     - Qore::parse()
 
+    @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
+    commit or roll back code in the same %Program (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has
     running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
@@ -2490,6 +2496,8 @@ pgm.parseCommit();
     - Qore::Program::parsePending()
     - @ref PO_ALLOW_REPARSE
 
+    @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
+    commit or roll back code in the same %Program (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program
     object has running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call

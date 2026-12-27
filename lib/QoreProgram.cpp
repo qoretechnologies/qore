@@ -997,6 +997,7 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
         parse_tid = -1;
         commit_entry_restricted = false;
         commit_restricted_caller = false;
+        commit_initializing = false;
     }
     // the other threads of the parent do not exist in the child, whose TIDs can be given to other threads
     // (erased without allocating)
@@ -3509,6 +3510,9 @@ int qore_program_private_base::copyExternalData(ExceptionSink* xsink) {
 }
 
 int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guard, bool nested) {
+    if (checkCommitInitializing(xsink)) {
+        return -1;
+    }
     {
         // PO_ALLOW_REPARSE is read and the mark set with the write lock of the options held, which the changes of the
         // options hold as well (see checkReparseOptionChange()); the write lock before plock
@@ -4628,6 +4632,16 @@ int qore_program_private::internParseCommit(bool standard_parse) {
             // the missing return checks of the code wait until all of the code is initialized, as they analyze the
             // code that it calls (issue #5940)
             QoreMissingReturnCheckHelper mrch(missing_return_checks);
+
+            // code that runs from here on cannot parse in the Program; see commit_initializing
+            struct CommitInitializingHelper {
+                bool& flag;
+                const bool old;
+                ~CommitInitializingHelper() {
+                    flag = old;
+                }
+            } cih{commit_initializing, commit_initializing};
+            commit_initializing = true;
 
             // initialize new statements second (for "our" and "my" declarations)
             // also initializes namespaces, constants, etc
