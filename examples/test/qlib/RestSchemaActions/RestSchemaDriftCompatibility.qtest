@@ -1,0 +1,262 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires OpenApi3
+%requires RestSchemaActions
+%requires json
+
+%exec-class RestSchemaDriftCompatibilityTest
+
+#! Tests which changes of a schema RestSchemaDrift reports as breaking (qore#10256)
+/** A new option was compatible even if it was required, although no existing call gives it, and an option that accepted
+    every value was compatible when it got a list of allowed values.  An option whose list was dropped was breaking,
+    although it accepts more values than before.
+*/
+class RestSchemaDriftCompatibilityTest inherits QUnit::Test {
+    public {
+        #! a document with one operation that has query parameters and a body
+        const Document = "{
+            \"openapi\": \"3.0.3\",
+            \"info\": {\"title\": \"drift\", \"version\": \"1\"},
+            \"paths\": {\"/items\": {\"post\": {
+                \"operationId\": \"createItem\",
+                \"parameters\": [{\"name\": \"view\", \"in\": \"query\", \"schema\": {\"type\": \"string\"}}],
+                \"requestBody\": {\"required\": true, \"content\": {\"application/json\": {\"schema\": {
+                    \"type\": \"object\",
+                    \"required\": [\"name\"],
+                    \"properties\": {
+                        \"name\": {\"type\": \"string\"},
+                        \"size\": {\"type\": \"integer\"},
+                        \"status\": {\"type\": \"string\", \"enum\": [\"draft\", \"active\"]}
+                    }
+                }}}},
+                \"responses\": {\"200\": {\"description\": \"done\"}}
+            }}}
+        }";
+    }
+
+    constructor() : QUnit::Test("RestSchemaDrift compatibility", "1.0", \ARGV) {
+        addTestCase("a new optional option is compatible", \newOptionalTest());
+        addTestCase("a new required option is breaking", \newRequiredTest());
+        addTestCase("a default or a nullable type does not make a new required option compatible",
+            \newRequiredCornerTest());
+        addTestCase("an option that gets a list of allowed values is breaking", \newListTest());
+        addTestCase("an option whose list is dropped is compatible", \droppedListTest());
+        addTestCase("changes of a list", \changedListTest());
+        addTestCase("requiredness of an existing option", \requirednessTest());
+        addTestCase("the choices of an overlay", \overlayTest());
+        set_return_value(main());
+    }
+
+    #! returns the document as changed by \a change
+    private static hash<auto> getDocument(*code change) {
+        hash<auto> doc = parse_json(Document);
+        if (change) {
+            change(\doc.paths."/items".post);
+        }
+        return doc;
+    }
+
+    private static OpenApi3Schema getSchema(hash<auto> doc) {
+        return OpenApi3Loader::fromString(make_json(doc), True);
+    }
+
+    private static RestSchemaActionSet getActions(hash<auto> doc,
+            *hash<string, hash<RestSchemaFieldOverlayInfo>> fields) {
+        hash<RestSchemaActionInfo> info = <RestSchemaActionInfo>{
+            "action": "create-item",
+            "method": "POST",
+            "path": "/items",
+            "display_name": "Create Item",
+            "short_desc": "Create an item",
+            "desc": "Creates an item",
+        };
+        if (fields) {
+            info.fields = fields;
+        }
+        return new RestSchemaActionSet(getSchema(doc), (info,));
+    }
+
+    #! returns the differences of \a new_doc for the action of \a old_doc
+    private static list<hash<RestSchemaDriftInfo>> getDrift(hash<auto> old_doc, hash<auto> new_doc,
+            *hash<string, hash<RestSchemaFieldOverlayInfo>> fields) {
+        return RestSchemaDrift::compare(getActions(old_doc, fields), getSchema(new_doc));
+    }
+
+    #! returns what the action says to a request without the option \a name
+    private static string omitOption(hash<auto> doc, string name) {
+        try {
+            getActions(doc).getOperationEx("create-item").getRequestFields(){name}.acceptsValue(NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "accepted";
+    }
+
+    #! returns the document with a new query parameter
+    private static hash<auto> addParameter(hash<auto> param) {
+        return getDocument(sub (reference<hash<auto>> op) {
+            op.parameters += {"name": "tenant", "in": "query"} + param;
+        });
+    }
+
+    #! returns the document with a new body field
+    private static hash<auto> addField(hash<auto> schema, bool required) {
+        return getDocument(sub (reference<hash<auto>> op) {
+            op.requestBody.content."application/json".schema.properties.tenant = schema;
+            if (required) {
+                op.requestBody.content."application/json".schema.required += "tenant";
+            }
+        });
+    }
+
+    #! returns the document with other allowed values of a body field, or none
+    private static hash<auto> setValues(string field, *list<auto> values) {
+        return getDocument(sub (reference<hash<auto>> op) {
+            if (values) {
+                op.requestBody.content."application/json".schema.properties{field}."enum" = values;
+            } else {
+                remove op.requestBody.content."application/json".schema.properties{field}."enum";
+            }
+        });
+    }
+
+    #! checks a new option \c tenant
+    private checkAdded(hash<auto> new_doc, bool compatible, string desc, string label) {
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(getDocument(), new_doc);
+        assertEq(1, drift.size(), label);
+        assertEq({"kind": RSD_OPTION_ADDED, "action": "create-item", "option": "tenant", "desc": desc,
+            "compatible": compatible}, drift[0]{"kind", "action", "option", "desc", "compatible"}, label);
+        assertEq(compatible ? 0 : 1, (RestSchemaDrift::getBreaking(drift) ?? ()).size(), label);
+        assertRegex(compatible ? "\\[ok\\] tenant: option \"tenant\" is new\n"
+            : "\\[BREAKING\\] tenant: option \"tenant\" is new and required\n",
+            RestSchemaDrift::getReport(drift), label);
+    }
+
+    private newOptionalTest() {
+        string desc = "option \"tenant\" is new";
+        checkAdded(addParameter({"schema": {"type": "string"}}), True, desc, "a parameter without \"required\"");
+        checkAdded(addParameter({"required": False, "schema": {"type": "string"}}), True, desc, "a parameter");
+        checkAdded(addField({"type": "string"}, False), True, desc, "a body field");
+        checkAdded(addField({"type": "string", "enum": ("a", "b")}, False), True, desc,
+            "the list of a new option restricts no existing request");
+    }
+
+    private newRequiredTest() {
+        string desc = "option \"tenant\" is new and required";
+        hash<auto> doc = addParameter({"required": True, "schema": {"type": "string"}});
+        assertEq("TYPE-VALUE-ERROR", omitOption(doc, "tenant"), "the action refuses a request without it");
+        checkAdded(doc, False, desc, "a parameter");
+        doc = addField({"type": "integer"}, True);
+        assertEq("TYPE-VALUE-ERROR", omitOption(doc, "tenant"), "the action refuses a request without it");
+        checkAdded(doc, False, desc, "a body field");
+
+        # each new option is judged on its own
+        doc.paths."/items".post.parameters += {"name": "trace", "in": "query", "schema": {"type": "boolean"}};
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(getDocument(), doc);
+        assertEq({"tenant": False, "trace": True}, map {$1.option: $1.compatible}, drift);
+    }
+
+    private newRequiredCornerTest() {
+        string desc = "option \"tenant\" is new and required";
+        # the action does not fill in the default of the schema
+        hash<auto> doc = addField({"type": "string", "default": "main"}, True);
+        assertEq("TYPE-VALUE-ERROR", omitOption(doc, "tenant"));
+        checkAdded(doc, False, desc, "a body field with a default");
+        # these types accept no value, so only the "required" attribute says that the vendor needs the option
+        checkAdded(addField({"type": "string", "nullable": True}, True), False, desc, "a nullable body field");
+        checkAdded(addField({}, True), False, desc, "a body field of any type");
+        checkAdded(addParameter({"required": True, "schema": {"type": "string", "nullable": True}}), False, desc,
+            "a nullable parameter");
+    }
+
+    #! checks a change of the allowed values of \a option
+    private checkValues(hash<auto> old_doc, hash<auto> new_doc, string option, auto old_value, auto new_value,
+            bool compatible, string label) {
+        list<hash<RestSchemaDriftInfo>> drift = getDrift(old_doc, new_doc);
+        assertEq(1, drift.size(), label);
+        assertEq({"kind": RSD_OPTION_VALUES_CHANGED, "option": option, "old_value": old_value, "new_value": new_value,
+            "compatible": compatible}, drift[0]{"kind", "option", "old_value", "new_value", "compatible"}, label);
+        assertEq(compatible ? 0 : 1, (RestSchemaDrift::getBreaking(drift) ?? ()).size(), label);
+    }
+
+    private newListTest() {
+        hash<auto> doc = setValues("name", ("a", "b"));
+        checkValues(getDocument(), doc, "name", NOTHING, ("a", "b"), False, "a string");
+        # the action refuses what it accepted before
+        AbstractDataField old_field = getActions(getDocument()).getOperationEx("create-item").getRequestFields().name;
+        AbstractDataField new_field = getActions(doc).getOperationEx("create-item").getRequestFields().name;
+        assertEq("c", old_field.acceptsValue("c"));
+        assertThrows("TYPE-VALUE-ERROR", \new_field.acceptsValue(), "c");
+
+        checkValues(getDocument(), setValues("size", (1, 2)), "size", NOTHING, (1, 2), False, "an integer");
+        doc = getDocument(sub (reference<hash<auto>> op) {
+            op.parameters[0].schema."enum" = ("full",);
+        });
+        checkValues(getDocument(), doc, "view", NOTHING, ("full",), False, "a parameter");
+    }
+
+    private droppedListTest() {
+        checkValues(getDocument(), setValues("status"), "status", ("draft", "active"), NOTHING, True, "a string");
+        checkValues(setValues("size", (1, 2)), getDocument(), "size", (1, 2), NOTHING, True, "an integer");
+    }
+
+    private changedListTest() {
+        list<string> old_values = ("draft", "active");
+        foreach hash<auto> i in ((
+            {"values": ("draft", "active", "retired"), "compatible": True, "label": "a value more"},
+            {"values": ("active", "draft"), "compatible": True, "label": "another order"},
+            {"values": ("draft",), "compatible": False, "label": "a value less"},
+            {"values": ("draft", "retired"), "compatible": False, "label": "a value replaced"},
+            {"values": ("x", "y"), "compatible": False, "label": "other values"},
+        )) {
+            checkValues(getDocument(), setValues("status", i.values), "status", old_values, i.values, i.compatible,
+                i.label);
+        }
+        assertEq((), getDrift(getDocument(), setValues("status", old_values)), "the same values");
+    }
+
+    private requirednessTest() {
+        hash<auto> required = getDocument(sub (reference<hash<auto>> op) {
+            op.parameters[0].required = True;
+        });
+        list<hash<RestSchemaDriftInfo>> drift = select getDrift(getDocument(), required),
+            $1.kind == RSD_OPTION_REQUIREDNESS_CHANGED;
+        assertEq((False,), (map $1.compatible, drift));
+        assertEq("option \"view\" is now required", drift[0].desc);
+        drift = select getDrift(required, getDocument()), $1.kind == RSD_OPTION_REQUIREDNESS_CHANGED;
+        assertEq((True,), (map $1.compatible, drift));
+        assertEq("option \"view\" is now optional", drift[0].desc);
+
+        # a nullable parameter has the same type in both, so its "required" attribute is the only difference
+        code nullable = hash<auto> sub (bool req) {
+            return getDocument(sub (reference<hash<auto>> op) {
+                op.parameters[0] = {"name": "view", "in": "query", "required": req,
+                    "schema": {"type": "string", "nullable": True}};
+            });
+        };
+        drift = getDrift(nullable(False), nullable(True));
+        assertEq((RSD_OPTION_REQUIREDNESS_CHANGED,), (map $1.kind, drift));
+        assertFalse(drift[0].compatible);
+    }
+
+    #! The choices of an overlay replace the list of the schema in both versions, also when other values are accepted
+    private overlayTest() {
+        foreach bool open in ((True, False)) {
+            hash<string, hash<RestSchemaFieldOverlayInfo>> fields = {
+                "name": <RestSchemaFieldOverlayInfo>{
+                    "allowed_values": ("a", "b"),
+                    "allowed_values_creatable": open,
+                },
+            };
+            assertEq((), getDrift(getDocument(), setValues("name", ("a", "b", "c")), fields), "open: " + open);
+            # a choice that the new schema does not accept is found when the action is built
+            list<hash<RestSchemaDriftInfo>> drift = getDrift(getDocument(), setValues("name", ("a", "c")), fields);
+            assertEq((RSD_OPERATION_REMOVED,), (map $1.kind, drift), "open: " + open);
+            assertFalse(drift[0].compatible);
+        }
+    }
+}
