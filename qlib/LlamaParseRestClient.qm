@@ -34,7 +34,7 @@
 %requires QoreAsyncJobUtils
 
 module LlamaParseRestClient {
-    version = "1.3.1";
+    version = "1.3.2";
     desc = "user module for calling LlamaParse document-extraction REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -119,6 +119,13 @@ module LlamaParseRestClient {
     variables.
 
     @section LlamaParseRestClientRelnotes Release Notes
+
+    @subsection LlamaParseRestClientv1_3_2 LlamaParseRestClient v1.3.2
+    - fixed the path of the requests that @ref QoreRagUtils::LlamaParseChunker "LlamaParseChunker" makes for a URL: its
+      default URL ended in \c /api/parsing, to which the path of the parse API was added; that ending is also removed
+      from \c options.url
+    - @ref LlamaParseRestClient::LlamaParseRestConnection::normalizeUrl() "LlamaParseRestConnection::normalizeUrl()"
+      removes \c /api/parsing only at the end of the path of a URL; other addresses that contain it are not changed
 
     @subsection LlamaParseRestClientv1_3_1 LlamaParseRestClient v1.3.1
     - fixed parsing a document with \c parsing_instruction, \c language or \c extra options
@@ -627,19 +634,27 @@ public class LlamaParseRestConnection inherits RestClient::RestConnection {
         return False;
     }
 
-    #! Returns the URL with any legacy base path removed
+    #! Returns the URL without the base path of earlier versions
     /** Earlier versions of this module pointed the connection at \c /api/parsing, because the
         module only covered the v1 parsing API.  Every path in the API description is spelled from
-        the host root, so that base path would now be prepended to paths that already carry their
-        own prefix, and every request would 404.  Stripping it keeps a connection created then
+        the root of the API, so that base path would now be prepended to paths that already carry
+        their own prefix, and every request would 404.  Removing it keeps a connection created then
         working without anyone having to edit it.
+
+        Only @ref LegacyUrlPath as the last two segments of the path is removed, with a final slash
+        if there is one; everything else in the URL stays as it is.  A path before it stays too:
+        \c /tenant/api/parsing gives \c /tenant, as this is where a proxy serves the root of the API.
+        Longer paths and other names, such as \c /api/parsing/v3 and \c /api/parsing-proxy, are
+        addresses of their own.
 
         @param u the configured URL
 
-        @return the URL with a trailing \c /api/parsing removed
+        @return the URL without a trailing \c /api/parsing in its path
     */
     static string normalizeUrl(string u) {
-        return replace(u, LegacyUrlPath, "");
+        # the scheme and the host are matched first, so that a host named "api" is not taken for a part of the path
+        return regex_subst(u, "^((?:[A-Za-z][A-Za-z0-9+.-]*://)?+[^/?#]+[^?#]*?)" + LegacyUrlPath + "/?(?=[?#]|\\z)",
+            "$1");
     }
 
     bool hasDataProvider() {
@@ -717,7 +732,7 @@ public namespace QoreRagUtils {
 public class LlamaParseChunker inherits AbstractChunker, HttpClientIo::AbstractOwnedObjects {
     public {
         #! Default LlamaParse REST API URL
-        const DefaultUrl = "https://api.cloud.llamaindex.ai/api/parsing";
+        const DefaultUrl = LlamaParseRestClient::LlamaParseRestClientBase::DefaultUrl;
     }
 
     private {
@@ -898,7 +913,7 @@ public class LlamaParseChunker inherits AbstractChunker, HttpClientIo::AbstractO
     #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
         hash<auto!> opts = {
-            "url": config.options.url ?? DefaultUrl,
+            "url": LlamaParseRestClient::LlamaParseRestConnection::normalizeUrl(config.options.url ?? DefaultUrl),
             "apikey": config.options.api_key,
         };
         # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
