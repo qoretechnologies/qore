@@ -142,7 +142,7 @@ i = 0;
 while (i < 2) {
     ++i;
     if (i == 1)
-	continue;
+        continue;
     printf("after continue: i = %d\n", i);
 }
 

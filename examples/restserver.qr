@@ -1,9 +1,43 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file restserver.qr example REST server that manages the files of a directory, using the RestHandler module
 
-# @file restserver.qr example program using the RestHandler and HttpServer modules
+/*  restserver.qr
 
-/*  restserver.qr Copyright (C) 2013 - 2026 David Nichols
+    A REST API for one directory: its files and subdirectories can be listed, created, changed, renamed and deleted.
+    Each kind of object of the API is a class, and each HTTP method a method of that class.
+
+    Start it with an address and a directory:
+
+        mkdir /tmp/files
+        qore restserver.qr --bind=127.0.0.1:8080 --dir=/tmp/files
+
+    and try it in another terminal:
+
+        json='Content-Type: application/json'
+        curl localhost:8080/files -H "$json" -d '{"name": "a.txt", "contents": "hello"}'
+        curl localhost:8080/files
+        curl localhost:8080/files/a.txt
+        curl -X PUT localhost:8080/files/a.txt -H "$json" -d '{"action": "rename", "newPath": "b.txt"}'
+        curl -X DELETE localhost:8080/files/b.txt
+        curl -X PUT localhost:8080/system?action=shutdown
+
+    All requests:
+
+        GET    /files, /dirs                       the names of the files or of the subdirectories
+        POST   /files   {name, contents, mode}     creates a file; only the name is required
+        POST   /dirs    {name, mode}               creates a subdirectory
+        GET    /files/<name>, /dirs/<name>         the size, owner, permissions and times
+        PUT    /files/<name>, /dirs/<name>
+                 {action: "rename", newPath}       newPath is a name in the same directory
+                 {action: "chmod", mode}           the mode is a decimal number in JSON: 384 is 0600
+                 {action: "chown", user, group}    numeric IDs; one of them is enough
+        DELETE /files/<name>, /dirs/<name>         a subdirectory must be empty
+        PUT    /system?action=shutdown             ends the program, like Ctrl-C
+
+    The server asks for no login, so whoever can connect to it can do all of this: keep it on 127.0.0.1.
+
+    Copyright (C) 2013 - 2026 David Nichols
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -24,422 +58,274 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-/*  Version History
-    * 1.0: initial example program showing usage of the RestHandler and
-           HttpServer user modules
-
-    This is a very simple REST server program using the RestHandler and
-    HttpServer user modules.
-    To exit the program, send it an appropriate signal (SIGTERM, SIGINT, SIGHUP,
-    SIGUSR1, SIGUSR2), interrupt it on the console (which sends the process a
-    SIGINT which is handled like other signals), or send a shutdown request
-    (PUT /system?action=shutdown)
-
-    it accepts bind and path argument and serves simple functionality on the
-    files and directories in the path given on the command line.
-
-    for example:
-    GET /files
-
-    will return a list of files, and
-
-    GET /dirs
-
-    will return a list of directories
-
-    if there is a file name "temp.txt" in the current directory, then
-
-    GET /files/temp.txt
-
-    will return a hash of stat information as returned from hstat()
-
-    the following actions can be performed on the files and directories
-
-    PUT /files/temp.txt
-    {'action': 'chown', 'user': 1001}
-
-    PUT /files/temp.txt
-    {'action': 'chmod', 'mode': 0600}
-
-    PUT /files/temp.txt
-    {'action': 'rename', 'newPath': 'temp1.txt'}
-
-    DELETE /files/temp.txt
-
-    POST /files/
-    {'name': 'newfile.txt', 'mode': 0644, 'contents': 'text for the new file'}
-
-    POST /dirs/
-    {'name': 'subdir', 'mode': 0755}
-
-    a name is always a name in the directory that is served, without a path
-
-    to try it, for example:
-
-        restserver.qr --bind=127.0.0.1:8080 --dir=/tmp
-        curl -s -H 'Accept: application/json' localhost:8080/files
-        curl -s -H 'Content-Type: application/json' localhost:8080/files -d '{"name": "newfile.txt", "contents": "text"}'
-*/
-
-
-# execute the restServer class as the application object
-%exec-class restServer
-
-# ensure minimum qore version
-%requires qore >= 0.8.8
-
-# use the HttpServer module
-%requires HttpServer >= 0.3.11
-
-# use the Logger module
+%requires HttpServer
 %requires Logger
+%requires RestHandler
 
-# use the HttpServerUtil module
-%requires HttpServerUtil >= 0.3.11
+%exec-class RestServer
 
-# use the Mime module
-%requires Mime >= 1.3
-
-# use the RestHandler module
-%requires RestHandler >= 0.1
-
-our restServer app;
-
-class AbstractExampleInstanceBaseClass inherits AbstractRestClass {
-    private {
-        hash h;
-    }
-
-    constructor(hash n_h) {
-        h = n_h;
-    }
-
-    hash get(hash cx, *hash ah) {
-        return RestHandler::makeResponse(200, h);
-    }
-
-    hash putChown(hash cx, *hash ah) {
-        if (!exists cx.body.user && !exists cx.body.group)
-            return RestHandler::make400("missing 'user' and/or 'group' parameters for chown(%y)", h.path);
-        int rc = chown(h.path, cx.body.user, cx.body.group);
-        return rc ? RestHandler::make400("ERROR chown(%y): %s", h.path, strerror()) : RestHandler::makeResponse(200, "OK");
-    }
-
-    hash putChmod(hash cx, *hash ah) {
-        if (!exists cx.body.mode)
-            return RestHandler::make400("missing 'mode' parameter for chmod(%y)", h.path);
-        int rc = chmod(h.path, cx.body.mode);
-        return rc ? RestHandler::make400("ERROR chmod(%y): %s", h.path, strerror()) : RestHandler::makeResponse(200, "OK");
-    }
-
-    hash putRename(hash cx, *hash ah) {
-        if (!exists cx.body.newPath)
-            return RestHandler::make400("missing 'newPath' parameter for rename(%y)", h.path);
-        try {
-            rename(h.path, ExampleRestHandler::getPath(cx.body.newPath));
+#! The directory that is served
+class ServedDir inherits Dir {
+    constructor(string path) {
+        if (!chdir(path)) {
+            throw "DIRECTORY-ERROR", sprintf("%y does not exist or is not readable", path);
         }
-        catch (hash ex) {
-            return RestHandler::make400("rename (%y): %s: %s", h.path, ex.err, ex.desc);
+    }
+
+    #! Returns the path of a file or subdirectory; a name that would lead out of the directory is refused
+    string entryPath(string name) {
+        if (name == "" || name == "." || name == ".." || name =~ /[\/\0]/) {
+            throw "NAME-ERROR", sprintf("%y is not the name of a file or directory", name);
         }
-        return RestHandler::makeResponse(200, "OK");
+        return path() + "/" + name;
     }
 }
 
-class ExampleFileInstanceClass inherits AbstractExampleInstanceBaseClass {
-    constructor(hash n_h) : AbstractExampleInstanceBaseClass(n_h) {
+#! One file or subdirectory: /files/<name> or /dirs/<name>
+class EntryClass inherits AbstractRestClass {
+    private {
+        ServedDir dir;
+        string path;
+        hash<StatInfo> info;
+    }
+
+    constructor(ServedDir dir, string path, hash<StatInfo> info) {
+        self.dir = dir;
+        self.path = path;
+        self.info = info;
     }
 
     string name() {
-        return "file";
+        return info.type == "DIRECTORY" ? "directory" : "file";
     }
 
-    hash del(hash cx, *hash ah) {
-        int rc = unlink(h.path);
-        return rc ? RestHandler::make400("ERROR unlink(%y): %s", h.path, strerror()) : RestHandler::makeResponse(200, "OK");
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, {"path": path} + info);
+    }
+
+    hash<HttpHandlerResponseInfo> del(hash<auto> cx, *hash<auto> ah) {
+        return info.type == "DIRECTORY" ? result("rmdir", rmdir(path)) : result("unlink", unlink(path));
+    }
+
+    # a PUT request with {"action": "chown"} calls putChown()
+    hash<HttpHandlerResponseInfo> putChown(hash<auto> cx, *hash<auto> ah) {
+        if (!exists cx.body.user && !exists cx.body.group) {
+            return RestHandler::make400("missing 'user' and/or 'group' parameters for chown(%y)", path);
+        }
+        return result("chown", chown(path, cx.body.user, cx.body.group));
+    }
+
+    hash<HttpHandlerResponseInfo> putChmod(hash<auto> cx, *hash<auto> ah) {
+        if (!exists cx.body.mode) {
+            return RestHandler::make400("missing 'mode' parameter for chmod(%y)", path);
+        }
+        return result("chmod", chmod(path, cx.body.mode));
+    }
+
+    hash<HttpHandlerResponseInfo> putRename(hash<auto> cx, *hash<auto> ah) {
+        if (!exists cx.body.newPath) {
+            return RestHandler::make400("missing 'newPath' parameter for rename(%y)", path);
+        }
+        try {
+            rename(path, dir.entryPath(cx.body.newPath));
+        } catch (hash<ExceptionInfo> ex) {
+            return RestHandler::make400("rename (%y): %s: %s", path, ex.err, ex.desc);
+        }
+        return RestHandler::makeResponse(200, "OK");
+    }
+
+    #! Makes the response from the return code of a system call
+    private hash<HttpHandlerResponseInfo> result(string call, int rc) {
+        return rc
+            ? RestHandler::make400("ERROR %s(%y): %s", call, path, strerror())
+            : RestHandler::makeResponse(200, "OK");
     }
 }
 
-class ExampleFilesClass inherits AbstractRestClass {
-    *AbstractRestClass subClass(string name, hash cx, *hash args) {
-        string path = ExampleRestHandler::getPath(name);
-        *hash h = hstat(path);
-        if (!h)
-            return;
+#! What /files and /dirs have in common
+class AbstractEntriesClass inherits AbstractRestClass {
+    private {
+        ServedDir dir;
+    }
 
-        # make sure it's a file
-        if (h.type == "DIRECTORY")
-            throw "FILE-ERROR", sprintf("%s: is a directory", path);
-        return new ExampleFileInstanceClass(("path": path) + h);
+    constructor(ServedDir dir) {
+        self.dir = dir;
+    }
+
+    #! Returns the object for /files/<name> or /dirs/<name>; without one the client gets a 404 response
+    *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> ah) {
+        string path = dir.entryPath(name);
+        if (*hash<StatInfo> info = hstat(path)) {
+            checkType(path, info.type);
+            return new EntryClass(dir, path, info);
+        }
+    }
+
+    #! Throws an exception if the type is not of this kind of entry; the client gets it in a 409 response
+    private abstract checkType(string path, string type);
+}
+
+#! All files: /files
+class FilesClass inherits AbstractEntriesClass {
+    constructor(ServedDir dir) : AbstractEntriesClass(dir) {
     }
 
     string name() {
         return "files";
     }
 
-    hash get(hash cx, *hash ah) {
-        return RestHandler::makeResponse(200, ExampleRestHandler::Dir.listFiles());
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, dir.listFiles());
     }
 
-    hash post(hash cx, *hash ah) {
-        if (!cx.body.name)
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        if (!cx.body.name) {
             return RestHandler::make400("missing 'name' parameter for new file");
-
+        }
         try {
             File f();
-            f.open2(ExampleRestHandler::getPath(cx.body.name), O_CREAT | O_WRONLY | O_TRUNC, cx.body.mode ?? 0644);
-            if (cx.body.contents)
+            f.open2(dir.entryPath(cx.body.name), O_CREAT | O_WRONLY | O_TRUNC, cx.body.mode ?? 0644);
+            if (cx.body.contents) {
                 f.write(cx.body.contents);
-        } catch (hash ex) {
+            }
+        } catch (hash<ExceptionInfo> ex) {
             return RestHandler::make400("create %y: %s: %s", cx.body.name, ex.err, ex.desc);
         }
         return RestHandler::makeResponse(200, "OK");
     }
-}
 
-class ExampleDirInstanceClass inherits AbstractExampleInstanceBaseClass {
-    constructor(hash n_h) : AbstractExampleInstanceBaseClass(n_h) {
-    }
-
-    string name() {
-        return "directory";
-    }
-
-    hash del(hash cx, *hash ah) {
-        int rc = rmdir(h.path);
-        return rc ? RestHandler::make400("ERROR rmdir(%y): %s", h.path, strerror()) : RestHandler::makeResponse(200, "OK");
+    private checkType(string path, string type) {
+        if (type == "DIRECTORY") {
+            throw "FILE-ERROR", sprintf("%s: is a directory", path);
+        }
     }
 }
 
-class ExampleDirsClass inherits AbstractRestClass {
-    *AbstractRestClass subClass(string name, hash cx, *hash args) {
-        string path = ExampleRestHandler::getPath(name);
-        *hash h = hstat(path);
-        if (!h)
-            return;
-
-        # make sure it's a directory
-        if (h.type != "DIRECTORY")
-            throw "DIR-ERROR", sprintf("%s: is not a directory", path);
-        return new ExampleDirInstanceClass(("path": path) + h);
+#! All subdirectories: /dirs
+class DirsClass inherits AbstractEntriesClass {
+    constructor(ServedDir dir) : AbstractEntriesClass(dir) {
     }
 
     string name() {
         return "dirs";
     }
 
-    hash get(hash cx, *hash ah) {
-        return RestHandler::makeResponse(200, ExampleRestHandler::Dir.listDirs());
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, dir.listDirs());
     }
 
-    hash post(hash cx, *hash ah) {
-        if (!cx.body.name)
+    hash<HttpHandlerResponseInfo> post(hash<auto> cx, *hash<auto> ah) {
+        if (!cx.body.name) {
             return RestHandler::make400("missing 'name' parameter for new directory");
-
-        try {
-            ExampleRestHandler::Dir.mkdir(basename(ExampleRestHandler::getPath(cx.body.name)), cx.body.mode ?? 0755);
-            return RestHandler::makeResponse(200, "OK");
         }
-        catch (hash ex) {
+        try {
+            dir.mkdir(basename(dir.entryPath(cx.body.name)), cx.body.mode ?? 0755);
+        } catch (hash<ExceptionInfo> ex) {
             return RestHandler::make400("mkdir %y: %s: %s", cx.body, ex.err, ex.desc);
+        }
+        return RestHandler::makeResponse(200, "OK");
+    }
+
+    private checkType(string path, string type) {
+        if (type != "DIRECTORY") {
+            throw "DIR-ERROR", sprintf("%s: is not a directory", path);
         }
     }
 }
 
-class ExampleSystemClass inherits AbstractRestClass {
+#! The program itself: /system
+class SystemClass inherits AbstractRestClass {
+    private {
+        Queue stop;
+    }
+
+    constructor(Queue stop) {
+        self.stop = stop;
+    }
+
     string name() {
         return "system";
     }
 
-    hash putShutdown(hash cx, *hash ah) {
-        app.shutdown();
+    hash<HttpHandlerResponseInfo> putShutdown(hash<auto> cx, *hash<auto> ah) {
+        stop.push("shutdown request");
         return RestHandler::makeResponse(200, "OK");
     }
 }
 
-class ExampleRestHandler inherits RestHandler {
-    public {
-        static Dir Dir();
-        *bool verbose;
+#! The API: the path of a request starts with the name() of one of the classes that are added here
+class ApiHandler inherits RestHandler {
+    constructor(Logger logger, ServedDir dir, Queue stop) : RestHandler(logger) {
+        addClass(new FilesClass(dir));
+        addClass(new DirsClass(dir));
+        addClass(new SystemClass(stop));
     }
 
-    constructor(*AbstractAuthenticator auth, string dir, *softbool verb) : RestHandler(auth) {
-        if (!Dir.chdir(dir))
-            throw "DIRECTORY-ERROR", sprintf("%y: does not exist or is not readable", dir);
-        verbose = verb;
-        addClass(new ExampleSystemClass());
-        addClass(new ExampleFilesClass());
-        addClass(new ExampleDirsClass());
-    }
-
-    # returns the path of a file or directory of the directory that is served; a name that would lead out of it is
-    # refused
-    static string getPath(string name) {
-        if (name == "" || name == "." || name == ".." || name =~ /[\/\0]/)
-            throw "NAME-ERROR", sprintf("%y is not the name of a file or directory", name);
-        return Dir.path() + "/" + name;
-    }
-
-    hash get(*hash cx, *hash ah) {
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
         return RestHandler::makeResponse(200, ("files", "dirs"));
-    }
-
-    logInfo(string fmt) {
-        printf("%s: INFO: ", now_us().format("YYYY-MM-DD HH:mm:SS.uu"));
-        vprintf(fmt + "\n", argv);
-    }
-
-    logError(string fmt) {
-        printf("%s: ERROR: ", now_us().format("YYYY-MM-DD HH:mm:SS.uu"));
-        vprintf(fmt + "\n", argv);
-    }
-
-    logDebug(string fmt) {
-        if (!verbose)
-            return;
-        printf("%s: DEBUG: ", now_us().format("YYYY-MM-DD HH:mm:SS.uu"));
-        vprintf(fmt + "\n", argv);
     }
 }
 
-class restServer {
+class RestServer {
     private {
-	const Opts = (
-	    "dir"    : "d,dir=s",
-	    "bind"   : "b,bind=s@",
-	    "help"   : "h,help",
-	    "verbose": "v,verbose:i+"
-	    );
+        const Opts = {
+            "bind": "b,bind=s@",
+            "dir": "d,dir=s",
+            "verbose": "v,verbose",
+            "help": "h,help",
+        };
 
-	# HttpServer object
-	HttpServer hs;
+        const Usage = "usage: %s --bind=ARG --dir=ARG [--verbose]\n"
+            " -b,--bind=ARG  the address to listen on, for example 127.0.0.1:8080; it can be given more than once;\n"
+            "                a port number alone means all addresses of the computer\n"
+            " -d,--dir=ARG   the directory to serve\n"
+            " -v,--verbose   show debugging messages\n"
+            " -h,--help      show this help text\n";
 
-	# command line options
-	hash opt;
+        #! Gets the reason when the program is to end
+        Queue stop();
     }
-
-    # no public members
-    public {}
 
     constructor() {
-	# process command line options
-	GetOpt g(Opts);
-        # NOTE: by passing a reference to the list, the arguments parsed will be removed from the list
-        # NOTE: calling GetOpt::parse3() means that errors will cause the script to exit immediately
-        #       with an informative message
-	opt = g.parse3(\ARGV);
+        # wrong options end the program with a message
+        hash<auto> opt = new GetOpt(Opts).parse3(\ARGV);
+        if (opt.help) {
+            printf(Usage, get_script_name());
+            exit(0);
+        }
+        if (!opt.bind || !opt.dir) {
+            stderr.printf("ERROR: --bind and --dir are required\n" + Usage, get_script_name());
+            exit(1);
+        }
 
-	# --help: show help text and exit
-	if (opt.help)
-	    usage();
-
-	# need bind argument
-	if (opt.bind.empty()) {
-	    stderr.print("ERROR: missing bind argument\n");
-	    usage();
-	}
-
-	# need dir argument
-	if (opt.dir.empty()) {
-	    stderr.print("ERROR: missing directory argument\n");
-	    usage();
-	}
-
-	# make sure we can read the directory
-	if (!is_readable(opt.dir)) {
-	    stderr.printf("ERROR: %y: is not readable\n", opt.dir);
-	    exit(2);
-	}
-
-	# use default authenticator (all connections are allowed)
-	AbstractAuthenticator auth();
-
-        # setup app variable
-        app = self;
-
-	# create our example rest handler object
-	ExampleRestHandler rh(auth, opt.dir, opt.verbose);
-
+        Logger logger("restserver", opt.verbose ? LoggerLevel::getLevelDebug() : LoggerLevel::getLevelInfo());
+        logger.addAppender(new StdoutAppender());
+        HttpServer server(<HttpServerOptionInfo>{"logger": logger});
         try {
-            Logger logger("restserver", LoggerLevel::getLevelInfo());
-            logger.addAppender(new StdoutAppender());
+            ServedDir dir(opt.dir);
+            server.setDefaultHandler("files", new ApiHandler(logger, dir, stop));
 
-	    # create the HttpServer object and add the RestHandler
-            hs = new HttpServer(<HttpServerOptionInfo>{
-                "logger": logger,
-            });
-	    hs.setHandler("example-rest-handler", "", "*", rh);
-            hs.setDefaultHandler("example-rest-handler", rh);
-
-            # start a listener on each bind address
-            foreach *string listener in (opt.bind) {
-                foreach hash h in (hs.addListeners(listener, <HttpListenerOptionInfo>{})) {
-                    log("HTTP listener %s started on %s", listener, h.address_desc);
+            foreach string bind in (opt.bind) {
+                foreach hash<auto> listener in (server.addListeners(bind, <HttpListenerOptionInfo>{})) {
+                    printf("HTTP listener %s started on %s\n", bind, listener.desc);
                 }
             }
-
-            # make sure at least one listener was started
-            if (!hs.getListenerCount())
-                throw "NO-LISTENERS", "no listeners could be started";
-
-	    # install signal handlers
-            installShutdownHandlers();
-        }
-        catch (hash ex) {
-            stderr.printf("%s: %s\n", ex.err, ex.desc);
-            stderr.printf("Please correct the above error and try again - the HTTP server was NOT started\n");
-            shutdown();
+            # an address that cannot be used is logged; the server runs with the others
+            if (!server.getListenerCount()) {
+                throw "NO-LISTENERS", "it cannot listen on any of the addresses";
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            stderr.printf("ERROR: the server was not started: %s: %s\n", ex.err, ex.desc);
+            server.stop();
+            exit(1);
         }
 
-        /* wait for the HttpServer to stop and then exit the program
-	   also we have to ensure that our Program object does not go out of scope before the HttpServer does
-        */
-	hs.waitStop();
-    }
+        foreach int sig in (SIGTERM, SIGINT, SIGHUP, SIGUSR1, SIGUSR2) {
+            set_signal_handler(sig, sub (int sig) { stop.push(SignalToName{sig}); });
+        }
 
-    private installShutdownHandlers() {
-        set_signal_handler(SIGTERM, \shutdownSignalHandler());
-        set_signal_handler(SIGINT,  \shutdownSignalHandler());
-        set_signal_handler(SIGHUP,  \shutdownSignalHandler());
-        set_signal_handler(SIGUSR1, \shutdownSignalHandler());
-        set_signal_handler(SIGUSR2, \shutdownSignalHandler());
-    }
-
-    private removeShutdownHandlers() {
-        remove_signal_handler(SIGTERM);
-        remove_signal_handler(SIGINT);
-        remove_signal_handler(SIGHUP);
-        remove_signal_handler(SIGUSR1);
-        remove_signal_handler(SIGUSR2);
-    }
-
-    private shutdownSignalHandler(int sig) {
-        log("%s received, starting system shutdown", SignalToName{sig});
-        shutdown();
-    }
-
-    synchronized shutdown() {
-        removeShutdownHandlers();
-        log("HTTP server pid %d shutting down now", getpid());
-        hs.stopNoWait();
-    }
-
-    private log(string fmt) {
-	stdout.printf("%y: %s\n", now_us(), vsprintf(fmt, argv));
-    }
-
-    private errorLog(string fmt) {
-	stdout.printf("%y: ERROR: %s\n", now_us(), vsprintf(fmt, argv));
-    }
-
-    static usage() {
-	stderr.printf("usage: %s [options]\n"
-		      "options:\n"
-		      " -b,--bind=ARG     (required) gives a bind address, if only a port number is\n"
-		      "                   given, then that port is bound on all interfaces\n"
-		      " -d,--dir=ARG      (required) base directory for serving files\n"
-		      " -h,--help         this help text\n"
-		      " -v,--verbose      show verbose operational messages\n",
-		      get_script_name());
-	exit(1);
+        printf("%s: shutting down now\n", stop.get());
+        # waits for the requests that are still being answered
+        server.stop();
     }
 }

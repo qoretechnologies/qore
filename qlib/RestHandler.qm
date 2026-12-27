@@ -66,8 +66,7 @@ module RestHandler {
     - @ref RestHandler::RestHandler "RestHandler": this class can be used to plug in to the %Qore
       @ref httpserverintro "HttpServer" to expose REST services
 
-    See example file <tt>restserver.qr</tt> in the examples directory for an example of using this module to
-    implement REST services.
+    The example program <tt>examples/restserver.qr</tt> implements a REST API that manages the files of a directory.
 
     @section restserialization Data Serialization Support
 
