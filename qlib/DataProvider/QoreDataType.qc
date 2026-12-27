@@ -503,6 +503,9 @@ public class QoreDataType inherits AbstractDataProviderType {
             if (options."qore.no_null") {
                 # the option can have been set after the type was created
                 rv.refuseNull();
+            } else {
+                # the option can have been removed after the type was created
+                remove rv.blacklist_type_hash{NT_NULL};
             }
             return rv;
         }

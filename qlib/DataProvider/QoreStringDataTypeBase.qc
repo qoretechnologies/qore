@@ -169,12 +169,23 @@ public class QoreStringDataTypeBase inherits QoreDataType {
     }
 
     #! sets the given option without any validation of the option
-    private setOptionInternal(string opt, auto value) {
-        if (opt == "string.encoding") {
-            # make sure the encoding is recognized and is the internal target encoding
-            options."string.encoding" = string("", options."string.encoding").encoding();
-        } else {
-            options{opt} = value;
+    private setOptionIntern(string opt, auto value) {
+        QoreDataType::setOptionIntern(opt, value);
+        # only string types support this option also if they are optional
+        if (opt == "qore.no_null" && or_nothing_type) {
+            if (value) {
+                refuseNull();
+            } else {
+                acceptNull();
+            }
+        }
+    }
+
+    #! Makes the type accept @ref null again, if its Qore type accepts it
+    private acceptNull() {
+        if (type.getAcceptTypeHash()."null") {
+            accept_type_hash."null" = accept_type_hash_simple."null" = True;
+            remove blacklist_type_hash{NT_NULL};
         }
     }
 }

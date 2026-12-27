@@ -2461,6 +2461,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
     - a @ref DataProvider::DpqlActionSession "DpqlActionSession" keeps its context when \c dpql-set-context ends with an
       error, and the error of a field that cannot be described names the field: before, the session could answer from the
       context that was refused; setting the context again does not delete a provider that its factory keeps
+    - the option \c qore.no_null also takes effect if it is set or removed after an optional string type was created, and
+      if it is removed before another type is made optional; the soft type of a record that is optional by the default
+      values of its fields gives these values if there is no value, as the record does
+      (<a href="https://github.com/qoretechnologies/qore/issues/10335">issue 10335</a>)
     - types of hashdecls that refer to themselves, directly, through lists or through other hashdecls, can be described:
       @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()",
       @ref DataProvider::AbstractDataProviderType::getInputInfo() "AbstractDataProviderType::getInputInfo()" and

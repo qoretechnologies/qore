@@ -58,6 +58,7 @@ class OptionalTypeConversionsTest inherits QUnit::Test {
         addTestCase("an optional output field of a mapper", \mapperTest());
         addTestCase("a type that does not accept null", \noNullTest());
         addTestCase("a type created as an optional type and the option", \createdOptionalTest());
+        addTestCase("the option of a type that is already optional", \lateOptionTest());
         addTestCase("a record that is optional by its default values", \defaultsTest());
         addTestCase("names and limits of byte types", \byteTest());
         addTestCase("UNIX timestamp types", \timestampTest());
@@ -180,12 +181,43 @@ class OptionalTypeConversionsTest inherits QUnit::Test {
         }
     }
 
+    #! The option is set on types that are already optional: string types support it, others don't
+    lateOptionTest() {
+        foreach AbstractDataProviderType t in ((new QoreStringDataType()).getOrNothingType(),
+            (new QoreSoftStringDataType()).getOrNothingType(), new QoreStringOrNothingDataType(),
+            new QoreSoftStringOrNothingDataType()) {
+            assertEq(NULL, t.acceptsValue(NULL) ?? NULL);
+            for (int i = 0; i < 2; ++i) {
+                t.setOption("qore.no_null", True);
+                assertThrows("TYPE-VALUE-ERROR", sub () { t.acceptsValue(NULL); });
+                assertFalse(t.getAcceptTypeHash().null ?? False);
+                assertThrows("TYPE-VALUE-ERROR", sub () { t.getSoftType().acceptsValue(NULL); });
+                assertEq(NOTHING, t.acceptsValue(NOTHING));
+                assertEq("a", t.acceptsValue("a"));
+                t.setOptions({"qore.no_null": False});
+                assertFalse(t.acceptsValue(NULL).val());
+                assertTrue(t.getAcceptTypeHash().null);
+            }
+        }
+        AbstractDataProviderType opt = (new QoreIntDataType()).getOrNothingType();
+        assertThrows("TYPE-OPTION-ERROR", \opt.setOption(), ("qore.no_null", True));
+        # a mandatory type accepts no null in any case
+        foreach AbstractDataProviderType mand in ((new QoreStringDataType({"qore.no_null": True}),
+            new QoreIntDataType({"qore.no_null": True}), new HashDataType("Rec", {"qore.no_null": True}))) {
+            mand.setOption("qore.no_null", False);
+            assertThrows("TYPE-VALUE-ERROR", sub () { mand.acceptsValue(NULL); });
+            assertFalse(mand.getOrNothingType().acceptsValue(NULL).val());
+            assertFalse(mand.getOrNothingType().getSoftType().acceptsValue(NULL).val());
+        }
+    }
+
     defaultsTest() {
         foreach bool no_null in ((False, True)) {
             HashDataType r("Rec");
             r.setOption("qore.no_null", no_null);
             r.addField(new QoreDataField("x", "x", AbstractDataProviderType::get(IntType), 1));
-            foreach AbstractDataProviderType t in ((r, r.getOrNothingType())) {
+            foreach AbstractDataProviderType t in ((r, r.getOrNothingType(), r.getSoftType(),
+                r.getSoftType().getOrNothingType(), r.getOrNothingType().getSoftType())) {
                 assertTrue(t.isOrNothingType());
                 assertEq({"x": 1}, t.acceptsValue(NOTHING));
                 if (no_null) {
@@ -208,15 +240,20 @@ class OptionalTypeConversionsTest inherits QUnit::Test {
             assertEq("*soft" + name, t.getSoftType().getOrNothingType().getName());
             assertEq(name, opt.getMandatoryType().getName());
             assertEq("soft" + name, opt.getSoftType().getMandatoryType().getName());
+            assertEq("soft" + name, opt.getMandatoryType().getSoftType().getName());
         }
         foreach AbstractDataProviderType t in ((new QoreSignedByteOrNothingDataType(),
             new QoreUnsignedByteOrNothingDataType(), new QoreSoftSignedByteOrNothingDataType(),
             new QoreSoftUnsignedByteOrNothingDataType())) {
             assertEq(t.getName()[1..], t.getMandatoryType().getName());
+            AbstractDataProviderType soft = t.getMandatoryType().getSoftType();
+            assertThrows("TYPE-VALUE-ERROR", \soft.acceptsValue(), NOTHING);
         }
         assertEq(5, (new QoreSignedByteDataType({"number.max": 5})).getOrNothingType().getSoftType()
             .acceptsValue("9"));
         assertEq(5, (new QoreUnsignedByteDataType({"number.max": 5})).getSoftType().acceptsValue("9"));
+        assertEq(5, (new QoreUnsignedByteDataType({"number.max": 5})).getOrNothingType().getSoftType()
+            .acceptsValue("9"));
     }
 
     timestampTest() {

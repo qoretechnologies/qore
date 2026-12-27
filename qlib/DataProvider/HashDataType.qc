@@ -982,6 +982,7 @@ response.setFieldList((id_field, name_field));
         on_exit AbstractDataProviderType::softTypeScopeExit();
         HashDataType rv(type, name, options, tags, default_value);
         keepNullOption(rv);
+        rv.optional_by_defaults = boolean(optional_by_defaults);
         rv.constraints = constraints;
         # publish the new type before converting fields: a field reaching this type again (a recursive type, or any
         # other path to it in the graph) then uses this object instead of converting this type a second time
