@@ -473,7 +473,8 @@ hash<auto> sub own_types() {
         assertEq((1, "a", ("enum<Color>", 1), {"a": "x", "n": 2}, (1, "a"), ("a",)), expected);
         foreach hash<auto> i in (Restrictions.pairIterator()) {
             Program p = makeProgram(i.value);
-            assertEq((False, i.key != "sandbox only"), p.callFunction("trusted_state"), i.key);
+            # neither the sandbox nor the parse options of the calling code govern the code of the call
+            assertEq((False, False), p.callFunction("trusted_state"), i.key);
             assertEq(expected, p.callFunction("trusted"), i.key);
             assertEq((1, 12, "a", ("enum<Color>", 1), {"a": 1}, (1, "a")), p.callFunction("trusted_library_types"),
                 i.key);
