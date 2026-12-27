@@ -102,6 +102,19 @@ public hashdecl RestSchemaValueRepairInfo {
     auto replacement;
 }
 
+#! Operations kept from another document because the vendor's document does not declare them any more
+/** @see @ref RestSchemaActions::RestSchemaNormalizationInfo::retain_operations "retain_operations"
+
+    @since %RestSchemaActions 1.9
+*/
+public hashdecl RestSchemaRetainedOperationsInfo {
+    #! The URL or file path of the document that declares the operations
+    string source;
+
+    #! The operations to take from it
+    list<hash<SchemaOperationInfo>> operations;
+}
+
 #! One declared repair applied to a source document before it is pruned
 /** A vendor's description is sometimes <b>incomplete</b> rather than merely unhelpful: it omits something the
     API accepts and the vendor documents elsewhere.  Bitbucket describes \c page and \c pagelen on a shared
@@ -183,6 +196,32 @@ public hashdecl RestSchemaNormalizationInfo {
 
     #! Checked corrections of existing values, such as a numeric default published as a string
     *list<hash<RestSchemaValueRepairInfo>> replace_values;
+
+    #! Keeps operations that the vendor's document does not declare any more
+    /** An operation that is missing in a new document has not necessarily been switched off: vendors also drop
+        operations from the description that still work.  Until the vendor says that an operation is gone, it can be
+        taken from another document, normally a small local file that was made from the document of the last import.
+
+        The operation is added with everything that it needs:
+        - the declarations that it refers to.  One that the vendor's document has with the same name and other
+          contents is added with \c "Retained" at the end of its name (and a number, if that name is used as well), so
+          that the other operations are not changed
+        - the parameters of its path item, and the servers and security requirements that apply to it, where they are
+          not the same in the vendor's document; with other servers, it can be imported only if
+          @ref RestSchemaActions::RestSchemaImportInfo::server_url "server_url" selects one that it declares
+
+        Like the other repairs it is <b>checked</b>: an operation that the vendor's document declares (again) is an
+        error, so that the entry must be removed.  The other document must declare exactly the operations that are
+        named, and each of them must be selected for the import.  It is also an error if the two documents have
+        different versions of the specification, as the same declaration can have another meaning there.  The report of
+        the import names the operations each time, and says so if the vendor's document has another operation with the
+        same \c operationId (see @ref RestSchemaImporter::getReport()).
+
+        The entry is applied after the others of the same repair.
+
+        @since %RestSchemaActions 1.9
+    */
+    *hash<RestSchemaRetainedOperationsInfo> retain_operations;
 }
 
 #! Describes one document to import
@@ -269,6 +308,18 @@ public hashdecl RestSchemaImportResultInfo {
     #! The number of operations repaired before pruning
     int normalized_operations = 0;
 
+    #! The operations that repairs kept although the document does not declare them, each as \c "METHOD /path"
+    /** @since %RestSchemaActions 1.9
+    */
+    list<string> retained_operations;
+
+    #! Operations of the document that have the same \c operationId as a retained one, by the retained operation
+    /** The vendor has probably moved such an operation to another path.  Both are given as \c "METHOD /path".
+
+        @since %RestSchemaActions 1.9
+    */
+    hash<string, softlist<string>> moved_operations;
+
     #! The pruned document
     hash<auto> schema;
 }
@@ -324,6 +375,9 @@ public class RestSchemaImporter {
         /** Alias for the bundled YAML parser's core schema option. */
         const YamlParseCoreSchema = YAML::ParseCoreSchema;
 
+        #! The end of the name of a retained declaration whose name the document uses for another one
+        const RetainedSuffix = "Retained";
+
         #! The provenance fields this class can supply
         /** Used by @ref updateProvenanceSource() to decide which members of an application's provenance
             record it owns.  Anything else in that record - Stripe's \c api_version, say - is left alone.
@@ -371,16 +425,26 @@ public class RestSchemaImporter {
         # the written artifact all see the same thing
         hash<auto> source_schema = src.schema;
         int normalized_operations = 0;
+        # the checksums of the documents that the repairs read, by their source
+        hash<string, string> checksums = {};
         if (doc.normalize) {
-            source_schema = RestSchemaImporter::normalize(source_schema, doc.normalize,
-                \normalized_operations);
+            source_schema = RestSchemaImporter::normalizeIntern(source_schema, doc.normalize,
+                \normalized_operations, \checksums);
         }
+        list<string> retained = RestSchemaImporter::getRetainedOperations(doc.normalize);
+        hash<string, softlist<string>> moved = RestSchemaImporter::getMovedOperations(source_schema, retained);
 
         list<hash<RestSchemaOperationMatchInfo>> matches = RestSchemaImporter::resolveOperations(
             source_schema, doc.operations);
         list<hash<SchemaOperationInfo>> resolved = ();
         foreach hash<RestSchemaOperationMatchInfo> m in (matches) {
             resolved += <SchemaOperationInfo>{"method": m.method, "path": m.path};
+        }
+        foreach string op in (retained) {
+            if (!(select resolved, sprintf("%s %s", $1.method.upr(), $1.path) == op)) {
+                throw "REST-SCHEMA-IMPORT-ERROR", sprintf("operation %y is retained by a repair, but not selected for "
+                    "the import, so it must be removed from the repair", op);
+            }
         }
 
         if (doc.server_url.val()) {
@@ -407,6 +471,15 @@ public class RestSchemaImporter {
                 };
                 if (n.replace_values) {
                     record.replace_values = n.replace_values;
+                }
+                if (n.retain_operations) {
+                    # the name without its directory, as the artifact must not depend on where the import was run
+                    record.retain_operations = {
+                        "source": basename(n.retain_operations.source),
+                        "source_sha256": checksums{n.retain_operations.source},
+                        "operations": (map sprintf("%s %s", $1.method.upr(), $1.path),
+                            n.retain_operations.operations),
+                    };
                 }
                 applied += record;
             }
@@ -454,8 +527,43 @@ public class RestSchemaImporter {
             "output_size": text.strlen(),
             "matches": matches,
             "normalized_operations": normalized_operations,
+            "retained_operations": retained,
+            "moved_operations": moved,
             "schema": out_schema,
         };
+    }
+
+    #! Returns the other operations that have the same operation ID as a retained one, by the retained operation
+    private static hash<string, softlist<string>> getMovedOperations(hash<auto> schema, list<string> retained) {
+        hash<string, softlist<string>> rv = {};
+        if (!retained) {
+            return rv;
+        }
+        hash<string, list<string>> by_id = {};
+        foreach hash<auto> i in (schema.paths.pairIterator()) {
+            foreach string method in (RestSchemaPruner::methodsOf(i.value)) {
+                auto id = i.value{method}.operationId;
+                if (id.typeCode() == NT_STRING) {
+                    by_id{id} = (by_id{id} ?? ()) + sprintf("%s %s", method.upr(), i.key);
+                }
+            }
+        }
+        foreach list<string> ops in (by_id.iterator()) {
+            list<string> others = select ops, !inlist($1, retained);
+            if (others) {
+                map rv{$1} = others, ops, inlist($1, retained);
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the operations that repairs retain, each as \c "METHOD /path"
+    private static list<string> getRetainedOperations(*list<hash<RestSchemaNormalizationInfo>> normalizations) {
+        list<string> rv = ();
+        foreach hash<RestSchemaNormalizationInfo> n in (normalizations) {
+            rv += map sprintf("%s %s", $1.method.upr(), $1.path), n.retain_operations.operations ?? ();
+        }
+        return rv;
     }
 
     #! Raises an exception if a document has an external reference
@@ -706,6 +814,21 @@ public class RestSchemaImporter {
     */
     static hash<auto> normalize(hash<auto> schema, list<hash<RestSchemaNormalizationInfo>> normalizations,
             reference<int> operations_normalized) {
+        hash<string, string> checksums = {};
+        return RestSchemaImporter::normalizeIntern(schema, normalizations, \operations_normalized, \checksums);
+    }
+
+    #! Applies declared repairs to a document
+    /** @param schema the source document; not modified
+        @param normalizations the repairs to apply
+        @param operations_normalized a reference receiving the number of operations repaired
+        @param checksums a reference receiving the checksum of each document that a repair reads, by its source
+
+        @return a new document with the repairs applied
+    */
+    private static hash<auto> normalizeIntern(hash<auto> schema,
+            list<hash<RestSchemaNormalizationInfo>> normalizations, reference<int> operations_normalized,
+            reference<hash<string, string>> checksums) {
         hash<auto> rv = schema;
         foreach hash<RestSchemaNormalizationInfo> n in (normalizations) {
             if (!n.reason.val()) {
@@ -719,13 +842,8 @@ public class RestSchemaImporter {
                         "the document has changed or the repair is a no-op and must be reviewed",
                         n.reason, repair.expected, repair.pointer);
                 }
-                list<string> tokens = ();
-                foreach string raw in (split("/", repair.pointer.substr(2), False, True)) {
-                    raw =~ s/~1/\//g;
-                    raw =~ s/~0/~/g;
-                    push tokens, raw;
-                }
-                rv = RestSchemaImporter::setAtPath(rv, tokens, repair.replacement);
+                rv = RestSchemaImporter::setAtPath(rv, RestSchemaImporter::getPointerTokens(repair.pointer),
+                    repair.replacement);
                 ++operations_normalized;
             }
             foreach hash<SchemaOperationInfo> op in (n.operations) {
@@ -820,8 +938,368 @@ public class RestSchemaImporter {
                 remove rv.paths{rename.key};
                 ++operations_normalized;
             }
+            if (n.retain_operations) {
+                hash<RestSchemaSourceInfo> src = RestSchemaImporter::fetch(n.retain_operations.source);
+                checksums{n.retain_operations.source} = src.sha256;
+                rv = RestSchemaImporter::retainOperations(rv, src.schema, n.retain_operations, n.reason);
+                operations_normalized += n.retain_operations.operations.size();
+            }
         }
         return rv;
+    }
+
+    #! Adds operations of another document that the given document does not declare
+    /** @param schema the document to add the operations to; not modified
+        @param old the document that declares the operations
+        @param retain the operations and the source of the other document
+        @param reason the reason of the repair, for error messages
+
+        @return a new document with the operations and the declarations that they need
+
+        @throw REST-SCHEMA-IMPORT-ERROR the document declares an operation already, the other document does not declare
+        it, or the two documents cannot be combined
+    */
+    private static hash<auto> retainOperations(hash<auto> schema, hash<auto> old,
+            hash<RestSchemaRetainedOperationsInfo> retain, string reason) {
+        if (!retain.operations) {
+            throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y names no operations to retain", reason);
+        }
+        string source = mask_diagnostic_url(retain.source);
+        string version = RestSchemaImporter::getSpecVersion(schema);
+        string old_version = RestSchemaImporter::getSpecVersion(old);
+        if (version != old_version) {
+            throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y retains operations of %y, which has version %s "
+                "of the specification, but the document has version %s; the operations have to be converted first",
+                reason, source, old_version, version);
+        }
+
+        # the spellings of each path in the document, by its comparable form
+        hash<string, list<string>> by_normal = {};
+        foreach string path in (keys schema.paths) {
+            string normal = RestSchemaImporter::normalizePath(path);
+            by_normal{normal} = (by_normal{normal} ?? ()) + path;
+        }
+
+        # the other document has to be made for this purpose: an operation in it that is not named was forgotten
+        hash<string, bool> named = map {$1.method.upr() + " " + $1.path: True}, retain.operations;
+        foreach hash<auto> i in (old.paths.pairIterator()) {
+            *list<string> other = select (map $1.upr() + " " + i.key, RestSchemaPruner::methodsOf(i.value)), !named{$1};
+            if (other) {
+                throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y retains operations of %y, which also declares "
+                    "%y; it must declare only the operations that are retained", reason, source, other);
+            }
+        }
+
+        # the operations to add, each complete without its path item
+        list<hash<auto>> added = ();
+        hash<string, bool> seen = {};
+        foreach hash<SchemaOperationInfo> op in (retain.operations) {
+            string method = op.method.lwr();
+            string label = sprintf("%s %s", op.method.upr(), op.path);
+            if (!exists old.paths{op.path}{method}) {
+                throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y retains operation \"%s\", but %y does not "
+                    "declare it", reason, label, source);
+            }
+            string normal = RestSchemaImporter::normalizePath(op.path);
+            list<string> spellings = by_normal{normal} ?? ();
+            foreach string present in (spellings) {
+                if (exists schema.paths{present}{method}) {
+                    throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y retains operation \"%s\", but the document "
+                        "declares \"%s %s\", so the operation must be removed from the repair", reason, label,
+                        op.method.upr(), present);
+                }
+            }
+            if (spellings && !inlist(op.path, spellings)) {
+                throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y retains operation \"%s\", but the document "
+                    "spells this path %y; the operation has to have the same spelling", reason, label, spellings[0]);
+            }
+            string key = method + " " + normal;
+            if (seen{key}) {
+                throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y retains operation \"%s\" twice", reason,
+                    label);
+            }
+            seen{key} = True;
+            added += {
+                "path": op.path,
+                "method": method,
+                "operation": RestSchemaImporter::getCompleteOperation(schema, old, op, reason),
+            };
+        }
+
+        # the declarations that the operations need, by the reference that addresses each
+        hash<string, auto> needed = {};
+        list<auto> nodes = map $1.operation, added;
+        while (nodes) {
+            hash<string, bool> refs = {};
+            RestSchemaPruner::collectRefs(nodes, \refs);
+            nodes = ();
+            foreach string ref in (keys refs) {
+                string target = RestSchemaImporter::getDeclarationReference(ref, reason);
+                if (exists needed{target}) {
+                    continue;
+                }
+                auto value = RestSchemaPruner::resolveRef(old, target);
+                if (!exists value) {
+                    throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y needs %y, which %y does not declare",
+                        reason, target, source);
+                }
+                needed{target} = value;
+                nodes += value;
+            }
+        }
+
+        # those that have to be renamed: the document has another declaration with this name, or one with the same
+        # contents that refers to such a declaration
+        hash<string, string> renamed = {};
+        foreach hash<auto> i in (needed.pairIterator()) {
+            auto present = RestSchemaPruner::resolveRef(schema, i.key);
+            if (exists present && present !== i.value) {
+                renamed{i.key} = RestSchemaImporter::getRetainedName(i.key, schema, needed);
+            }
+        }
+        bool changed = renamed.val();
+        while (changed) {
+            changed = False;
+            foreach hash<auto> i in (needed.pairIterator()) {
+                if (renamed{i.key} || !exists RestSchemaPruner::resolveRef(schema, i.key)) {
+                    continue;
+                }
+                hash<string, bool> refs = {};
+                RestSchemaPruner::collectRefs(i.value, \refs);
+                foreach string ref in (keys refs) {
+                    if (renamed{RestSchemaImporter::getDeclarationReference(ref, reason)}) {
+                        renamed{i.key} = RestSchemaImporter::getRetainedName(i.key, schema, needed);
+                        changed = True;
+                        break;
+                    }
+                }
+            }
+        }
+
+        hash<auto!> rv = schema;
+        foreach hash<auto> i in (needed.pairIterator()) {
+            # one that is not renamed and that the document has is the same there
+            if (renamed{i.key} || !exists RestSchemaPruner::resolveRef(schema, i.key)) {
+                rv = RestSchemaImporter::addAtPath(rv, RestSchemaImporter::getPointerTokens(renamed{i.key} ?? i.key),
+                    RestSchemaImporter::renameReferences(i.value, renamed));
+            }
+        }
+        foreach hash<auto> i in (added) {
+            hash<auto!> item = rv.paths{i.path} ?? {};
+            item{i.method} = RestSchemaImporter::renameReferences(i.operation, renamed);
+            rv = RestSchemaImporter::addAtPath(rv, ("paths", i.path), item);
+        }
+        return rv;
+    }
+
+    #! Returns the reference for a retained declaration that cannot keep its name
+    /** @param ref the reference to the declaration in the document that declares it
+        @param schema the document that the declaration is added to
+        @param needed the declarations that are added, by their references
+        @return a reference that neither the document nor another declaration uses
+    */
+    private static string getRetainedName(string ref, hash<auto> schema, hash<string, auto> needed) {
+        string base = ref + RetainedSuffix;
+        string rv = base;
+        for (int i = 2; exists RestSchemaPruner::resolveRef(schema, rv) || needed.hasKey(rv); ++i) {
+            rv = base + i;
+        }
+        return rv;
+    }
+
+    #! Returns a hash with a value added at a path, with the hashes on the way that are missing
+    private static hash<auto> addAtPath(*hash<auto> node, list<string> tokens, auto value) {
+        # the values can have other types than those that the document has there
+        hash<auto!> rv = node ?? {};
+        rv{tokens[0]} = tokens.size() == 1
+            ? value
+            : RestSchemaImporter::addAtPath(rv{tokens[0]}, tokens[1..], value);
+        return rv;
+    }
+
+    #! Returns an operation of another document with what its path item and that document declare for it
+    /** @param schema the document that the operation is added to
+        @param old the document that declares the operation
+        @param op the operation
+        @param reason the reason of the repair, for error messages
+
+        @return the operation, independent of its path item and of the servers and the security of its document
+
+        @throw REST-SCHEMA-IMPORT-ERROR the operation cannot be used in the document
+    */
+    private static hash<auto> getCompleteOperation(hash<auto> schema, hash<auto> old, hash<SchemaOperationInfo> op,
+            string reason) {
+        hash<auto> item = old.paths{op.path};
+        hash<auto!> rv = item{op.method.lwr()};
+        string label = sprintf("%s %s", op.method.upr(), op.path);
+
+        # the operation's own declaration of a parameter replaces that of the path item
+        if (item.parameters) {
+            hash<string, bool> own = map {RestSchemaImporter::getParameterKey(old, $1): True}, rv.parameters ?? ();
+            list<auto> parameters = select item.parameters, !own{RestSchemaImporter::getParameterKey(old, $1)};
+            rv.parameters = parameters + (rv.parameters ?? ());
+        }
+        # the parameters of the path item in the document would apply to the operation as well
+        hash<string, bool> declared = map {RestSchemaImporter::getParameterKey(old, $1): True}, rv.parameters ?? ();
+        foreach auto p in (schema.paths{op.path}.parameters ?? ()) {
+            string key = RestSchemaImporter::getParameterKey(schema, p);
+            if (!declared{key}) {
+                throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y retains operation \"%s\", but the document "
+                    "declares the parameter %y for the whole path, which the operation does not have", reason, label,
+                    key);
+            }
+        }
+
+        # Swagger 2 has one address for all operations
+        foreach string key in ("host", "basePath", "schemes") {
+            if (schema{key} != old{key}) {
+                throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y retains operation \"%s\", whose document has "
+                    "another value for %y", reason, label, key);
+            }
+        }
+        # and one list of media types each way for those operations that have none; an empty list means none
+        foreach string key in ("consumes", "produces") {
+            if (!exists rv{key} && schema{key} != old{key}) {
+                rv{key} = old{key} ?? ();
+            }
+        }
+        # a document without servers has the one that it was read from
+        if (exists schema.openapi) {
+            list<auto> servers = (rv.servers ?? item.servers ?? old.servers) ?* ({"url": "/"},);
+            list<auto> present = (schema.paths{op.path}.servers ?? schema.servers) ?* ({"url": "/"},);
+            if ((map RestSchemaImporter::getServerAddress($1), servers)
+                    != (map RestSchemaImporter::getServerAddress($1), present)) {
+                rv.servers = servers;
+            }
+        }
+
+        # an operation of a document without security requirements has none: an empty list says so
+        if (!exists rv.security && old.security != schema.security) {
+            rv.security = old.security ?? ();
+        }
+        foreach auto requirement in (rv.security ?? old.security ?? ()) {
+            foreach string name in (keys requirement) {
+                auto scheme = old.components.securitySchemes{name} ?? old.securityDefinitions{name};
+                if (scheme != (schema.components.securitySchemes{name} ?? schema.securityDefinitions{name})) {
+                    throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y retains operation \"%s\", which needs the "
+                        "security scheme %y; the document does not declare it in the same way", reason, label, name);
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the parts of a server declaration that determine the address of a request
+    private static hash<auto> getServerAddress(hash<auto> server) {
+        return {
+            "url": server.url,
+            "variables": map {$1.key: {"default": $1.value."default", "enum": $1.value."enum"}},
+                (server.variables ?? {}).pairIterator(),
+        };
+    }
+
+    #! Returns the location and the name that identify a parameter of an operation
+    private static string getParameterKey(hash<auto> schema, hash<auto> parameter) {
+        hash<auto> p = parameter;
+        if (p."$ref") {
+            p = RestSchemaPruner::resolveRef(schema, p."$ref") ?? p;
+        }
+        return sprintf("%s %s", p."in" ?? p."$ref", p.name);
+    }
+
+    #! Returns the version of the specification without the patch level
+    private static string getSpecVersion(hash<auto> schema) {
+        auto version = schema.openapi ?? schema.swagger;
+        return (version.toString() =~ x/^([0-9]+\.[0-9]+)/)[0] ?? "unknown";
+    }
+
+    #! Returns the members that a local JSON pointer names, decoded
+    private static list<string> getPointerTokens(string pointer) {
+        list<string> tokens = ();
+        foreach string raw in (split("/", pointer.substr(2), False, True)) {
+            raw =~ s/~1/\//g;
+            raw =~ s/~0/~/g;
+            push tokens, raw;
+        }
+        return tokens;
+    }
+
+    #! Returns the reference to the declaration that a reference points to or into
+    private static string getDeclarationReference(string ref, string reason) {
+        *string rv = (ref =~ x/^(#\/(?:components\/[^\/]+|definitions|parameters|responses)\/[^\/]+)/)[0];
+        if (!rv) {
+            throw "REST-SCHEMA-IMPORT-ERROR", sprintf("the repair %y retains an operation that refers to %y; only "
+                "references to shared declarations can be retained", reason, ref);
+        }
+        return rv;
+    }
+
+    #! Returns a node in which the references to the given declarations are changed
+    private static auto renameReferences(auto node, hash<string, string> renamed) {
+        if (!renamed) {
+            return node;
+        }
+        switch (node.typeCode()) {
+            case NT_LIST: {
+                list<auto> rv = ();
+                foreach auto v in (node) {
+                    push rv, RestSchemaImporter::renameReferences(v, renamed);
+                }
+                return rv;
+            }
+            case NT_HASH: {
+                hash<auto> rv = {};
+                foreach hash<auto> i in (node.pairIterator()) {
+                    if (i.key == "$ref" && i.value.typeCode() == NT_STRING) {
+                        rv{i.key} = RestSchemaImporter::renameReference(i.value, renamed);
+                    } else {
+                        rv{i.key} = RestSchemaImporter::renameReferences(i.value, renamed);
+                    }
+                }
+                if (node.discriminator.typeCode() == NT_HASH) {
+                    rv.discriminator = RestSchemaImporter::getRenamedDiscriminator(node, renamed);
+                }
+                return rv;
+            }
+        }
+        return node;
+    }
+
+    #! Returns the discriminator of a schema in which the references to the given declarations are changed
+    private static hash<auto> getRenamedDiscriminator(hash<auto> node, hash<string, string> renamed) {
+        hash<auto!> rv = node.discriminator;
+        # as in RestSchemaPruner::collectRefs(): the values of the mapping are references too
+        hash<string, bool> mapped = {};
+        if (node.discriminator.mapping.typeCode() == NT_HASH) {
+            foreach hash<auto> i in (node.discriminator.mapping.pairIterator()) {
+                if (i.value.typeCode() == NT_STRING) {
+                    string ref = OpenApi3::SchemaObject::getDiscriminatorReference(i.value);
+                    mapped{ref} = True;
+                    string target = RestSchemaImporter::renameReference(ref, renamed);
+                    if (target != ref) {
+                        rv.mapping{i.key} = target;
+                    }
+                }
+            }
+        }
+        # the name of an alternative that the mapping does not have is its value, which has to stay the same
+        foreach auto alternative in ((node.oneOf ?? ()) + (node.anyOf ?? ())) {
+            auto ref = alternative."$ref";
+            if (ref.typeCode() != NT_STRING || !renamed{ref} || mapped{ref}) {
+                continue;
+            }
+            string name = RestSchemaImporter::getPointerTokens(ref).last();
+            if (!exists rv.mapping{name}) {
+                rv.mapping{name} = renamed{ref};
+            }
+        }
+        return rv;
+    }
+
+    #! Returns a reference, changed if it points to or into one of the given declarations
+    private static string renameReference(string ref, hash<string, string> renamed) {
+        *string target = (ref =~ x/^(#\/(?:components\/[^\/]+|definitions|parameters|responses)\/[^\/]+)/)[0];
+        return target && renamed{target} ? renamed{target} + ref.substr(target.length()) : ref;
     }
 
     #! Partitions selected operations into a document using their declared fixed server
@@ -1307,6 +1785,16 @@ public class RestSchemaImporter {
             if (r.normalized_operations) {
                 rv += sprintf("  repaired: %d declaration(s) before pruning; the artifact records this "
                     "under %y\n", r.normalized_operations, NormalizationMarker);
+            }
+            if (r.retained_operations) {
+                rv += sprintf("  retained: %d operation(s) that the document does not declare; check whether the "
+                    "vendor still offers them:\n", r.retained_operations.size());
+                foreach string op in (r.retained_operations) {
+                    rv += sprintf("    %s%s\n", op, r.moved_operations{op}
+                        ? sprintf(" (the document declares %s with the same operationId: the vendor may have moved it)",
+                            r.moved_operations{op}.join(", "))
+                        : "");
+                }
             }
             list<hash<RestSchemaOperationMatchInfo>> norm = ();
             foreach hash<RestSchemaOperationMatchInfo> m in (r.matches) {
