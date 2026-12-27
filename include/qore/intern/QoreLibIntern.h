@@ -5061,6 +5061,21 @@ DLLLOCAL int q_get_mode(const QoreString& path);
 */
 DLLLOCAL int q_get_open_file_path(int fd, const struct stat& sbuf, const char* opened_path, std::string& canon);
 
+#ifdef HAVE_READLINK
+//! gets the whole target of a symbolic link
+/** The target is given whole, whatever its length, or there is an error: it is never cut.  A target that is replaced
+    by a longer one while it is read is read again.
+
+    @param dirfd the directory that a relative path is relative to, or \c AT_FDCWD
+    @param path the path of the link; its last component is not followed
+    @param target the target of the link; empty if there is an error
+
+    @return 0 for OK, -1 for an error (errno is set; \c ENAMETOOLONG if the target is longer than any that the
+    operating system follows)
+*/
+DLLLOCAL int q_readlink(int dirfd, const char* path, std::string& target);
+#endif
+
 //! checks the sandbox filesystem policy for the file actually opened by a name that the policy allowed
 /** The policy is checked for the canonical path of the open descriptor (q_get_open_file_path()) unless it is the name
     that was checked before it was opened.  The exception names the file as given, not the file reached.

@@ -77,15 +77,17 @@ static int dir_entry_stat(DIR* dptr, const char* name, const QoreString& fname, 
 #endif
 }
 
-// reads the target of a link that is an entry of a directory being listed; see dir_entry_stat()
-static qore_offset_t dir_entry_readlink(DIR* dptr, const char* name, const QoreString& fname, char* buf,
-        size_t size) {
+#ifdef HAVE_LSTAT
+// reads the whole target of a link that is an entry of a directory being listed; see dir_entry_stat(); returns 0 for
+// OK, -1 for an error (errno is set)
+static int dir_entry_readlink(DIR* dptr, const char* name, const QoreString& fname, std::string& target) {
 #ifndef _Q_WINDOWS
-    return readlinkat(dirfd(dptr), name, buf, size);
+    return q_readlink(dirfd(dptr), name, target);
 #else
-    return readlink(fname.getBuffer(), buf, size);
+    return q_readlink(-1, fname.c_str(), target);
 #endif
 }
+#endif
 
 #ifndef _Q_WINDOWS
 // gets the status of an entry of a directory listed under a file-system policy, for a listing that reports it: the
@@ -128,16 +130,13 @@ static int dir_entry_policy_status(QoreSandboxManager& sm, DIR* dptr, const char
     // test hook: the link replaced between the policy's decision for the entry and the read of the link (qore#7833)
     q_dbg_fs_swap_point(fname.c_str());
 #endif
-    char tbuf[QORE_PATH_MAX + 1];
-    ssize_t len = readlinkat(dirfd(dptr), name, tbuf, QORE_PATH_MAX);
-    // a link replaced by an entry that is not a link is left out, as is a link whose text may have been cut short
-    if (len < 0 || len == QORE_PATH_MAX) {
+    std::string text;
+    // a link replaced by an entry that is not a link is left out
+    if (q_readlink(dirfd(dptr), name, text)) {
         return -1;
     }
-    tbuf[len] = '\0';
     // the target that the text names, relative to the directory of the link
-    std::string target = tbuf[0] == '/' ? std::string(tbuf) : (check_dir == "/" ? check_dir : check_dir
-        + QORE_DIR_SEP_STR) + tbuf;
+    std::string target = text[0] == '/' ? text : (check_dir == "/" ? check_dir : check_dir + QORE_DIR_SEP_STR) + text;
     int rc = q_sandbox_pinned_stat(sm, target.c_str(), true, buf, &denied);
     denied.clear();
     if (rc) {
@@ -150,7 +149,7 @@ static int dir_entry_policy_status(QoreSandboxManager& sm, DIR* dptr, const char
     if (fstatat(dirfd(dptr), name, &fbuf, 0) || fbuf.st_dev != buf.st_dev || fbuf.st_ino != buf.st_ino) {
         return -1;
     }
-    link_text = tbuf;
+    link_text.swap(text);
     return 0;
 }
 #endif
@@ -304,16 +303,13 @@ ReferenceHolder<QoreListNode> qore_qd_private::list(ExceptionSink *xsink, int st
 
                 if (S_ISLNK(buf.st_mode)) {
                     {
-                        char lbuf[QORE_PATH_MAX + 1];
-                        qore_offset_t len = dir_entry_readlink(dptr, de->d_name, fname, lbuf, QORE_PATH_MAX);
-                        if (len < 0) {
+                        std::string target;
+                        if (dir_entry_readlink(dptr, de->d_name, fname, target)) {
                             xsink->raiseErrnoException("DIR-READ-FAILURE", errno, "readlink('%s') failed",
                                 qore_msg_path(fname.getBuffer()).c_str());
                             return ReferenceHolder<QoreListNode>(xsink);
                         }
-                        assert(len <= QORE_PATH_MAX);
-                        lbuf[len] = '\0';
-                        lpath = new QoreStringNode(lbuf);
+                        lpath = new QoreStringNode(target.c_str(), target.size(), QCS_DEFAULT);
                     }
 
                     if (dir_entry_stat(dptr, de->d_name, fname, true, buf)) {

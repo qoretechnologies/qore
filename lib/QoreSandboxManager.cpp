@@ -697,9 +697,9 @@ struct DLLLOCAL qore_fs_security_private {
                         qore_msg_path(path).c_str(), strerror(ELOOP));
                     return "";
                 }
-                char buf[QORE_PATH_MAX + 1];
-                ssize_t len = readlink(probe.c_str(), buf, QORE_PATH_MAX);
-                if (len < 0) {
+                // the whole target: the checks must judge the path that the operating system follows
+                std::string target;
+                if (q_readlink(AT_FDCWD, probe.c_str(), target)) {
                     int link_err = errno;
                     if (failure) {
                         failure->os_err = link_err;
@@ -708,8 +708,6 @@ struct DLLLOCAL qore_fs_security_private {
                         "read: %s", qore_msg_path(path).c_str(), strerror(link_err));
                     return "";
                 }
-                assert(len <= QORE_PATH_MAX);
-                buf[len] = '\0';
                 // a link in procfs that does not resolve is a link to an object without a path (ex: /proc/self/fd/N,
                 // also reached as /dev/fd/N, to "pipe:[1234]" or "anon_inode:..."), to a removed file ("/path
                 // (deleted)") or to a memfd ("/memfd:name (deleted)"): its target names no file, and it is not
@@ -723,13 +721,13 @@ struct DLLLOCAL qore_fs_security_private {
                         "applied to it", qore_msg_path(path).c_str());
                     return "";
                 }
-                if (*buf == '/') {
-                    probe = buf;
+                if (target[0] == '/') {
+                    probe = target;
                 } else {
                     // a relative link target is resolved against the directory holding the link
                     std::string parent, leaf;
                     splitPath(probe, parent, leaf);
-                    probe = parent == "/" ? parent + buf : parent + "/" + buf;
+                    probe = parent == "/" ? parent + target : parent + "/" + target;
                 }
                 continue;
             }
