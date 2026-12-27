@@ -1,0 +1,682 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpUtil
+%requires Logger
+%requires Mime
+%requires DataProvider
+%requires JsonRpcHandler
+%requires McpServerHandler
+%exec-class McpConcurrentRequestsTest
+
+#! Authenticates the caller named by a test header, as an authenticator of the platform would
+class HeaderUserAuthenticator inherits PermissiveAuthenticator {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr, reference<hash> cx) {
+        *string user = http_get_field(hdr, "x-test-user");
+        if (user.val()) {
+            cx.user = user;
+        }
+    }
+}
+
+#! A tool input schema with a parameter that is mirrored in a header
+class RoutedInput inherits HashDataType {
+    constructor() {
+        addQoreFields({
+            "region": {
+                "display_name": "Region",
+                "type": AbstractDataProviderTypeMap."string",
+                "desc": "The region to run in",
+            },
+        });
+    }
+}
+
+#! A handler that lets the test order requests that it handles at the same time (qore#10176)
+class ConcurrentHandler inherits McpServerHandler {
+    public {
+        #! the session IDs that getSessionId() made, in order
+        list<string> session_ids = ();
+        #! initialize() of the client "first" pushes here when it has created its session
+        Queue first_init();
+        #! initialize() of the client "first" returns when the test pushes here
+        Queue first_release();
+        #! the IDs of the modern tasks that reached a terminal state
+        Queue done();
+        #! the IDs of the modern tasks that wait for input
+        Queue waiting();
+        #! when set, the lookups of an idempotency key with "race-" return when this many have been made
+        *Counter key_barrier;
+        #! the number of calls of findToolForCall() for each tool name
+        hash<string, int> lookups = {};
+        #! the response of the request that initialize() of the client "nested" handles inside it
+        *hash<auto> nested_response;
+        #! the number of calls of createTask()
+        int create_task_calls = 0;
+        #! the IDs of the tasks of sessions that have their result
+        Queue session_done();
+    }
+
+    private {
+        #! the tools of each caller, which are not registered: user -> name -> tool
+        hash<string, hash<string, hash<McpToolInfo>>> user_tools;
+        Mutex ids_lock();
+    }
+
+    constructor(LoggerInterface logger) : McpServerHandler(logger, new HeaderUserAuthenticator()) {
+        hash<auto> task_meta = {"execution": {"taskSupport": "required"}};
+        registerTool("who", "returns the caller", NOTHING, \whoTool(), NOTHING, task_meta, NOTHING);
+        registerTool("legacy_who", "returns the caller", NOTHING, \whoTool());
+        # alice's own tools
+        user_tools.alice.mine = getTool("mine", "asks the client for input", NOTHING, \askTool(), NOTHING,
+            task_meta, NOTHING);
+        user_tools.alice.routed_mine = getTool("routed_mine", "runs in a region", new RoutedInput(),
+            \whoTool(), NOTHING, NOTHING, NOTHING);
+    }
+
+    hash<auto> whoTool(*hash<auto> args) {
+        return {"content": ({"type": "text", "text": "done by " + whoami()},)};
+    }
+
+    hash<auto> askTool(*hash<auto> args) {
+        hash<auto> ctx = McpServerHandler::getToolCallContext();
+        hash<auto> answers = ctx.handler.requestInput({
+            "ok": {"method": "elicitation/create", "params": {"message": "Go on?"}},
+        }, {"asked": True});
+        return {"content": ({"type": "text", "text": sprintf("%s for %s", answers.ok.action, whoami())},)};
+    }
+
+    #! the number of modern tasks whose idempotency key is the given one
+    int countModernTasks(string operation_id) {
+        AutoReadLock al(rwl);
+        return (select mtasks.iterator(), $1.clientOperationId == operation_id).size();
+    }
+
+    #! the number of tasks in the session whose idempotency key is the given one
+    int countSessionTasks(string session, string operation_id) {
+        AutoReadLock al(rwl);
+        return (select (smap{session}.tasks ?? {}).iterator(), $1.clientOperationId == operation_id).size();
+    }
+
+    #! the principal of the request context that the tool runs with
+    private static string whoami() {
+        return McpServerHandler::getToolCallContext().cx.user ?? "-";
+    }
+
+    #! a caller's own tools are found first; the lookup of the tool "starting" raises, as the lookup of an
+    #! application does while its tools are loaded
+    private *hash<McpToolInfo> findToolForCall(hash<auto> cx, string name) {
+        {
+            ids_lock.lock();
+            on_exit ids_lock.unlock();
+            ++lookups{name};
+        }
+        if (name == "starting") {
+            throw "TEST-TOOLS-STARTING", "the tools are not ready";
+        }
+        return user_tools{cx.user ?? ""}{name} ?? McpServerHandler::findToolForCall(cx, name);
+    }
+
+    #! the header annotation of the tools with a region
+    *hash<auto> getToolInputSchema(hash<auto> cx, hash<McpToolInfo> info) {
+        *hash<auto> schema = McpServerHandler::getToolInputSchema(cx, info);
+        if (schema.properties.region) {
+            schema.properties.region{McpClient::McpHeaderAnnotation} = "Region";
+        }
+        return schema;
+    }
+
+    #! a request with the test header may not access any task, or the task that it names, as with an owner check of
+    #! an application
+    bool isTaskOwner(hash<auto> cx, hash<McpTaskInfo> task) {
+        if (http_get_field(cx.hdr ?? {}, "x-test-not-owner") == "yes"
+            || http_get_field(cx.hdr ?? {}, "x-test-deny-task") == task.taskId) {
+            return False;
+        }
+        return McpServerHandler::isTaskOwner(cx, task);
+    }
+
+    string getSessionId(hash<auto> hdr) {
+        string id = McpServerHandler::getSessionId(hdr);
+        ids_lock.lock();
+        on_exit ids_lock.unlock();
+        session_ids += id;
+        return id;
+    }
+
+    #! initialize() of the client "first" waits after it has created its session until the test releases it;
+    #! initialize() of the client "nested" handles a request without a session in the same thread after it has
+    #! created its session
+    private hash<auto> initialize(hash<auto> cx, *hash<auto> params) {
+        hash<auto> rv = McpServerHandler::initialize(cx, params);
+        if (params.clientInfo.name == "first") {
+            first_init.push(True);
+            first_release.get(30000);
+        } else if (params.clientInfo.name == "nested") {
+            nested_response = handleRequest(cx - "mcp_session", cx.hdr - McpClient::McpSessionHeader.lwr(),
+                make_json({"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 99}));
+        }
+        return rv;
+    }
+
+    #! the lookup of a key with "refuse-" gives no task, as a lookup of an application that separates its callers in
+    #! this hook
+    private *hash<McpTaskInfo> getModernTaskByOperationId(string operation_id) {
+        *hash<McpTaskInfo> rv = McpServerHandler::getModernTaskByOperationId(operation_id);
+        keyBarrier(operation_id);
+        return operation_id =~ /:refuse-/ ? NOTHING : rv;
+    }
+
+    private *hash<McpTaskInfo> getTaskByClientOperationId(string sessionId, string clientOperationId) {
+        *hash<McpTaskInfo> rv = McpServerHandler::getTaskByClientOperationId(sessionId, clientOperationId);
+        keyBarrier(clientOperationId);
+        return clientOperationId =~ /:refuse-/ ? NOTHING : rv;
+    }
+
+    #! counts the tasks that a session creates with this method
+    private hash<McpTaskInfo> createTask(string sessionId, string method, *hash<auto> params, *int ttl,
+            *auto requestId, *string clientOperationId, *string owner) {
+        {
+            ids_lock.lock();
+            on_exit ids_lock.unlock();
+            ++create_task_calls;
+        }
+        return McpServerHandler::createTask(sessionId, method, params, ttl, requestId, clientOperationId, owner);
+    }
+
+    #! makes a modern task expired
+    expireModernTask(string task_id) {
+        AutoWriteLock al(rwl);
+        mtasks{task_id}.lastUpdatedAt = 2000-01-01;
+    }
+
+    #! makes a task of a session expired
+    expireSessionTask(string session, string task_id) {
+        AutoWriteLock al(rwl);
+        smap{session}.tasks{task_id}.lastUpdatedAt = 2000-01-01;
+    }
+
+    #! removes the expired tasks of a session
+    int cleanupSessionTasks(string session) {
+        return cleanupExpiredTasks(session);
+    }
+
+    private setTaskResult(string sessionId, string taskId, *hash<auto> result, *hash<auto> error) {
+        McpServerHandler::setTaskResult(sessionId, taskId, result, error);
+        session_done.push(taskId);
+    }
+
+    private setModernTaskResult(string taskId, string status, *hash<auto> result, *hash<auto> error_info) {
+        McpServerHandler::setModernTaskResult(taskId, status, result, error_info);
+        done.push(taskId);
+    }
+
+    private setModernTaskInputRequired(string taskId, *hash<auto> info) {
+        McpServerHandler::setModernTaskInputRequired(taskId, info);
+        waiting.push(taskId);
+    }
+
+    #! both requests have looked up the key before either goes on; the lookup that a request makes again after it
+    #! found the task of the key under the lock does not wait
+    private keyBarrier(string key) {
+        if (key_barrier && key =~ /:race-/ && key_barrier.getCount() > 0) {
+            key_barrier.dec();
+            if (key_barrier.waitForZero(30000)) {
+                throw "TEST-ERROR", "the other request did not look up the key";
+            }
+        }
+    }
+}
+
+public class McpConcurrentRequestsTest inherits QUnit::Test {
+    public {
+        const Version = McpClient::McpVersion::V2026_07_28;
+        const LegacyVersion = McpClient::McpVersion::V2025_11_25;
+
+        const BaseMeta = {
+            McpClient::MCP_MetaProtocolVersion: Version,
+            McpClient::MCP_MetaClientInfo: {"name": "ConcurrentTestClient", "version": "1.0"},
+            McpClient::MCP_MetaClientCapabilities: {
+                "elicitation": {},
+                "extensions": {McpClient::MCP_ExtensionTasks: {}},
+            },
+        };
+    }
+
+    private {
+        Logger logger;
+        list<HttpServer> servers = ();
+    }
+
+    constructor() : Test("McpConcurrentRequestsTest", "1.0") {
+        addTestCase("initialize at the same time as another initialize", \initInitTest());
+        addTestCase("initialize at the same time as another request", \initOtherTest());
+        addTestCase("a request after an initialize on the same connection", \initThenOtherTest());
+        addTestCase("modern tasks with the same key at the same time", \modernKeyTest());
+        addTestCase("legacy tasks with the same key at the same time", \legacyKeyTest());
+        addTestCase("a task of the key that the caller may not access", \notOwnerKeyTest());
+        addTestCase("a resumed task finds the tool of its caller", \resumeUserToolTest());
+        addTestCase("the headers of a call of a tool of the caller", \userToolHeaderTest());
+        addTestCase("a tool lookup that raises in the check of the headers", \headerLookupRaisesTest());
+        addTestCase("the tool of a call is looked up as often as before the header check", \lookupCountTest());
+        addTestCase("a task that the key lookup refuses is not given to the request", \refusedKeyTest());
+        addTestCase("a request handled inside initialize() gets no session of the outer one", \nestedInitTest());
+        addTestCase("a task of a session is created with createTask()", \createTaskTest());
+        addTestCase("an expired task does not take the key of a newer task", \expiredKeyTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("concurrent-test", LoggerLevel::getLevelFatal());
+    }
+
+    globalTearDown() {
+        foreach HttpServer http in (servers) {
+            http.stop();
+        }
+        servers = ();
+    }
+
+    #! the session ID of an initialize is the one that it created, also when another initialize ends before it
+    initInitTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        Queue first_rv();
+        background first_rv.push(legacyPost(to, "initialize", initParams("first"), NOTHING, "alice"));
+        # the first initialize has created its session and has not returned
+        h.first_init.get(30000);
+        hash<auto> second = legacyPost(to, "initialize", initParams("second"), NOTHING, "bob");
+        h.first_release.push(True);
+        hash<auto> first = first_rv.get(30000);
+
+        assertEq(2, h.session_ids.size(), "each initialize created a session");
+        assertEq(200, first.status, "the first initialize succeeded");
+        assertEq(200, second.status, "the second initialize succeeded");
+        assertEq(h.session_ids[0], first.session, "the first initialize gets its own session");
+        assertEq(h.session_ids[1], second.session, "the second initialize gets its own session");
+        # each session works for its owner
+        assertEq(200, legacyPost(to, "tools/list", {}, first.session, "alice").status, "alice uses her session");
+        assertEq(200, legacyPost(to, "tools/list", {}, second.session, "bob").status, "bob uses his session");
+    }
+
+    #! another request at the same time does not take the session ID from an initialize
+    initOtherTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> bob = legacyPost(to, "initialize", initParams("other"), NOTHING, "bob");
+        assertEq(200, bob.status, "bob opens a session");
+
+        Queue first_rv();
+        background first_rv.push(legacyPost(to, "initialize", initParams("first"), NOTHING, "alice"));
+        h.first_init.get(30000);
+        hash<auto> other = legacyPost(to, "tools/list", {}, bob.session, "bob");
+        h.first_release.push(True);
+        hash<auto> first = first_rv.get(30000);
+
+        assertEq(200, other.status, "the other request succeeded");
+        assertEq(bob.session, other.session, "the other request keeps its session");
+        assertEq(200, first.status, "the initialize succeeded");
+        assertEq(h.session_ids[1], first.session, "the initialize gets its own session");
+    }
+
+    #! the session of an initialize is not given to the next request on the same connection, which the same thread
+    #! of the server handles
+    initThenOtherTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        HTTPClient hc({"url": to});
+        on_exit hc.disconnect();
+        hash<auto> init = sendOn(hc, {"jsonrpc": "2.0", "method": "initialize", "params": initParams("legacy"),
+            "id": 1}, NOTHING, "alice");
+        assertEq(200, init.status, "alice opens a session");
+        assertEq(h.session_ids[0], init.session, "the initialize gets its session");
+        hash<auto> next = sendOn(hc, {"jsonrpc": "2.0", "method": "initialize", "params": initParams("legacy"),
+            "id": 2}, h.session_ids[0], "alice");
+        assertEq(200, next.status, "the next request on the connection succeeded");
+        assertEq(1, h.session_ids.size(), "an initialize in a session creates no session");
+        assertEq(h.session_ids[0], next.session, "the next request has the session that it gave");
+        hash<auto> other = sendOn(hc, {"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 3}, NOTHING,
+            "alice");
+        assertNothing(other.session, "a request without a session after an initialize on the connection gets none");
+    }
+
+    #! two modern requests with the same key at the same time get one task, which runs once
+    modernKeyTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        h.key_barrier = new Counter(2);
+        hash<auto> op = {"clientOperationId": "race-m"};
+        Queue rv();
+        background rv.push(post(to, "tools/call", {"name": "who"}, "alice", op));
+        background rv.push(post(to, "tools/call", {"name": "who"}, "alice", op));
+        hash<auto> r1 = rv.get(30000);
+        hash<auto> r2 = rv.get(30000);
+        remove h.key_barrier;
+
+        assertEq(200, r1.status, "the first request succeeded");
+        assertEq(200, r2.status, "the second request succeeded");
+        string task_id = r1.body.result.task.taskId;
+        assertEq(task_id, r2.body.result.task.taskId, "both requests get the same task");
+        assertEq(1, h.countModernTasks("race-m"), "one task was created");
+        waitFor(h.done, task_id);
+        assertEq("done by alice", post(to, "tasks/get", {"taskId": task_id}, "alice").body.result.result.content[0]
+            .text, "the task ran for the caller");
+
+        # another caller's key is still its own
+        string bob_task = post(to, "tools/call", {"name": "who"}, "bob", op).body.result.task.taskId;
+        assertNeq(task_id, bob_task, "the same key of another caller creates another task");
+        waitFor(h.done, bob_task);
+    }
+
+    #! two requests of a session with the same key at the same time get one task
+    legacyKeyTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> init = legacyPost(to, "initialize", initParams("legacy"), NOTHING, "alice");
+        assertEq(200, init.status, "alice opens a session");
+        string session = init.session;
+
+        h.key_barrier = new Counter(2);
+        hash<auto> params = {"name": "legacy_who", "task": {}, "_meta": {"clientOperationId": "race-l"}};
+        Queue rv();
+        background rv.push(legacyPost(to, "tools/call", params, session, "alice", 11));
+        background rv.push(legacyPost(to, "tools/call", params, session, "alice", 12));
+        hash<auto> r1 = rv.get(30000);
+        hash<auto> r2 = rv.get(30000);
+        remove h.key_barrier;
+
+        assertEq(200, r1.status, "the first request succeeded");
+        assertEq(200, r2.status, "the second request succeeded");
+        string task_id = r1.body.result.task.taskId;
+        assertTrue(task_id.val(), "the first request gets a task");
+        assertEq(task_id, r2.body.result.task.taskId, "both requests get the same task");
+        assertEq(1, h.countSessionTasks(session, "race-l"), "one task was created in the session");
+        assertEq((task_id,), (map $1.taskId, legacyPost(to, "tasks/list", {}, session, "alice").body.result.tasks),
+            "the session lists one task");
+    }
+
+    #! a task that the idempotency key names is not given to a request that may not access it, which gets a task of
+    #! its own
+    notOwnerKeyTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> op = {"clientOperationId": "owned-m"};
+        string owned = post(to, "tools/call", {"name": "who"}, "alice", op).body.result.task.taskId;
+        waitFor(h.done, owned);
+        hash<auto> r = post(to, "tools/call", {"name": "who"}, "alice", op, {"X-Test-Not-Owner": "yes"});
+        assertEq(200, r.status, "the request succeeded");
+        string other = r.body.result.task.taskId;
+        assertNeq(owned, other, "a modern request that may not access the task of the key gets a task of its own");
+        assertEq(2, h.countModernTasks("owned-m"), "it created a task");
+        waitFor(h.done, other);
+
+        hash<auto> init = legacyPost(to, "initialize", initParams("legacy"), NOTHING, "alice");
+        string session = init.session;
+        hash<auto> params = {"name": "legacy_who", "task": {}, "_meta": {"clientOperationId": "owned-l"}};
+        string legacy_owned = legacyPost(to, "tools/call", params, session, "alice", 21).body.result.task.taskId;
+        r = legacyPost(to, "tools/call", params, session, "alice", 22, {"X-Test-Not-Owner": "yes"});
+        assertEq(200, r.status, "the legacy request succeeded");
+        assertTrue(r.body.result.task.taskId.val(), "the legacy request gets a task");
+        assertNeq(legacy_owned, r.body.result.task.taskId,
+            "a request of a session that may not access the task of the key gets a task of its own");
+        assertEq(2, h.countSessionTasks(session, "owned-l"), "it created a task in the session");
+    }
+
+    #! a task that waited for input runs again with the tool of its caller, which is not registered
+    resumeUserToolTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> created = post(to, "tools/call", {"name": "mine"}, "alice");
+        assertEq(200, created.status, "alice calls her own tool");
+        string task_id = created.body.result.task.taskId;
+        waitFor(h.waiting, task_id);
+
+        hash<auto> r = post(to, "tasks/update", {"taskId": task_id, "inputResponses": {"ok": {"action": "accept"}}},
+            "alice");
+        assertEq(200, r.status, "the input is taken");
+        assertNothing(r.body.error, "the tool of the task is found");
+        waitFor(h.done, task_id);
+        r = post(to, "tasks/get", {"taskId": task_id}, "alice");
+        assertEq("completed", r.body.result.status, "the task completed");
+        assertEq("accept for alice", r.body.result.result.content[0].text, "the tool got the input");
+
+        # bob has no tool with the name
+        r = post(to, "tools/call", {"name": "mine"}, "bob");
+        assertTrue(r.body.result.isError, "another caller does not have the tool");
+        assertRegex("MCP-SERVER-ARG-ERROR.*Tool \\\\?\"mine\\\\?\" is unknown", r.body.result.content[0].text,
+            "the error names the unknown tool");
+    }
+
+    #! the Mcp-Param-* headers of a call of a caller's own tool are checked against its schema
+    userToolHeaderTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> args = {"region": "us-west1"};
+        hash<auto> ok = post(to, "tools/call", {"name": "routed_mine", "arguments": args}, "alice", NOTHING,
+            {"Mcp-Param-Region": "us-west1"});
+        assertEq(200, ok.status, "a mirrored parameter is accepted");
+        assertEq("done by alice", ok.body.result.content[0].text, "the caller's tool ran");
+
+        hash<auto> missing = post(to, "tools/call", {"name": "routed_mine", "arguments": args}, "alice");
+        assertEq(400, missing.status, "a missing Mcp-Param-* header is rejected");
+        assertEq(McpClient::MCP_Err_HeaderMismatch, missing.body.error.code, "the error is HeaderMismatch");
+
+        hash<auto> bad = post(to, "tools/call", {"name": "routed_mine", "arguments": args}, "alice", NOTHING,
+            {"Mcp-Param-Region": "eu-central1"});
+        assertEq(400, bad.status, "a mismatched Mcp-Param-* header is rejected");
+        assertEq(McpClient::MCP_Err_HeaderMismatch, bad.body.error.code, "the error is HeaderMismatch");
+    }
+
+    #! a lookup that raises before the call is accepted does not reject the call: the call reports the error, as
+    #! without the check of the headers
+    headerLookupRaisesTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> r = post(to, "tools/call", {"name": "starting"}, "alice");
+        assertEq(200, r.status, "the call is answered with JSON-RPC");
+        assertEq(1, r.body.id, "the answer has the ID of the request");
+        assertTrue(r.body.result.isError, "the call reports the error of the lookup");
+        assertRegex("TEST-TOOLS-STARTING", r.body.result.content[0].text, "the answer has the error of the lookup");
+        assertEq(2, h.lookups.starting, "the call looked the tool up again");
+    }
+
+    #! the check of the headers hands the tool that it found on to the call
+    lookupCountTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        string task_id = post(to, "tools/call", {"name": "who"}, "alice").body.result.task.taskId;
+        waitFor(h.done, task_id);
+        assertEq(1, h.lookups.who, "a call that creates a task looks its tool up once");
+
+        hash<auto> args = {"region": "us-west1"};
+        hash<auto> r = post(to, "tools/call", {"name": "routed_mine", "arguments": args}, "alice", NOTHING,
+            {"Mcp-Param-Region": "us-west1"});
+        assertEq("done by alice", r.body.result.content[0].text, "the caller's tool ran");
+        # the first lookup of the call is the one of the header check, and the call that runs looks its tool up
+        assertEq(2, h.lookups.routed_mine, "a call that runs looks its tool up twice, as before");
+    }
+
+    #! a request whose lookup of the key gives no task gets a task of its own, also when the task of the key is
+    #! found under the lock that stores a task
+    refusedKeyTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> op = {"clientOperationId": "refuse-m"};
+        string first = post(to, "tools/call", {"name": "who"}, "alice", op).body.result.task.taskId;
+        waitFor(h.done, first);
+        string second = post(to, "tools/call", {"name": "who"}, "alice", op).body.result.task.taskId;
+        assertNeq(first, second, "a modern request gets a task of its own");
+        assertEq(2, h.countModernTasks("refuse-m"), "it created a task");
+        waitFor(h.done, second);
+
+        string session = legacyPost(to, "initialize", initParams("legacy"), NOTHING, "alice").session;
+        hash<auto> params = {"name": "legacy_who", "task": {}, "_meta": {"clientOperationId": "refuse-l"}};
+        string legacy_first = legacyPost(to, "tools/call", params, session, "alice", 31).body.result.task.taskId;
+        string legacy_second = legacyPost(to, "tools/call", params, session, "alice", 32).body.result.task.taskId;
+        assertTrue(legacy_second.val(), "the second request of the session gets a task");
+        assertNeq(legacy_first, legacy_second, "a request of a session gets a task of its own");
+        assertEq(2, h.countSessionTasks(session, "refuse-l"), "it created a task in the session");
+    }
+
+    #! a request that initialize() handles in its own thread does not get the session that initialize() created
+    nestedInitTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> r = legacyPost(to, "initialize", initParams("nested"), NOTHING, "alice");
+        assertEq(200, r.status, "the initialize succeeded");
+        assertEq(h.session_ids[0], r.session, "the initialize gets its session");
+        assertEq(200, h.nested_response.code, "the request inside it succeeded");
+        assertNothing(h.nested_response.hdr{McpClient::McpSessionHeader},
+            "the request inside it gets no session ID");
+    }
+
+    #! a reimplementation of createTask() makes the tasks of a session
+    createTaskTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        string session = legacyPost(to, "initialize", initParams("legacy"), NOTHING, "alice").session;
+        hash<auto> params = {"name": "legacy_who", "task": {}, "_meta": {"clientOperationId": "create-l"}};
+        string task_id = legacyPost(to, "tools/call", params, session, "alice", 41).body.result.task.taskId;
+        assertTrue(task_id.val(), "the request gets a task");
+        assertEq(1, h.create_task_calls, "the task was created with createTask()");
+        assertEq(task_id, legacyPost(to, "tools/call", params, session, "alice", 42).body.result.task.taskId,
+            "the next request with the key gets the task");
+        assertEq(1, h.create_task_calls, "the task of the key is found before a task is created");
+    }
+
+    #! when a task expires, its key is kept if it names a newer task, which a request that could not access the
+    #! expired task stored
+    expiredKeyTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> op = {"clientOperationId": "expire-m"};
+        string old = post(to, "tools/call", {"name": "who"}, "alice", op).body.result.task.taskId;
+        waitFor(h.done, old);
+        hash<auto> deny = {"X-Test-Deny-Task": old};
+        string newer = post(to, "tools/call", {"name": "who"}, "alice", op, deny).body.result.task.taskId;
+        assertNeq(old, newer, "a request that may not access the task of the key gets a task of its own");
+        waitFor(h.done, newer);
+        h.expireModernTask(old);
+        assertEq(1, h.cleanupExpiredModernTasks(), "the older task expired");
+        assertEq(newer, post(to, "tools/call", {"name": "who"}, "alice", op, deny).body.result.task.taskId,
+            "the key still names the newer modern task");
+        assertEq(1, h.countModernTasks("expire-m"), "no task was created");
+
+        string session = legacyPost(to, "initialize", initParams("legacy"), NOTHING, "alice").session;
+        hash<auto> params = {"name": "legacy_who", "task": {}, "_meta": {"clientOperationId": "expire-l"}};
+        string legacy_old = legacyPost(to, "tools/call", params, session, "alice", 51).body.result.task.taskId;
+        waitFor(h.session_done, legacy_old);
+        deny = {"X-Test-Deny-Task": legacy_old};
+        string legacy_newer = legacyPost(to, "tools/call", params, session, "alice", 52, deny).body.result.task
+            .taskId;
+        assertNeq(legacy_old, legacy_newer, "a request of a session that may not access the task gets its own");
+        waitFor(h.session_done, legacy_newer);
+        h.expireSessionTask(session, legacy_old);
+        assertEq(1, h.cleanupSessionTasks(session), "the older task of the session expired");
+        assertEq(legacy_newer, legacyPost(to, "tools/call", params, session, "alice", 53, deny).body.result.task
+            .taskId, "the key still names the newer task of the session");
+        assertEq(1, h.countSessionTasks(session, "expire-l"), "no task was created in the session");
+    }
+
+    private static hash<auto> initParams(string name) {
+        return {
+            "protocolVersion": LegacyVersion,
+            "capabilities": {},
+            "clientInfo": {"name": name, "version": "1.0"},
+        };
+    }
+
+    private waitFor(Queue q, string task_id) {
+        while (True) {
+            # a timeout fails the test with QUEUE-TIMEOUT
+            if (q.get(30000) == task_id) {
+                return;
+            }
+        }
+    }
+
+    private string startServer(McpServerHandler h) {
+        HttpServer http(<HttpServerOptionInfo>{"logger": logger});
+        servers += http;
+        http.setHandler("mcp", "", MimeTypeJson, h);
+        http.setDefaultHandler("mcp", h);
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        return sprintf("http://localhost:%d", port);
+    }
+
+    #! sends a modern request
+    private hash<auto> post(string to, string method, *hash<auto> params, *string user, *hash<auto> meta,
+            *hash<auto> headers) {
+        hash<auto> p = (params ?? {}) + {"_meta": BaseMeta + (meta ?? {})};
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: method,
+        };
+        if (*string name = McpClient::mcp_name_header_value(method, p)) {
+            hdr{McpClient::McpNameHeader} = McpClient::mcp_encode_header_value(name);
+        }
+        return send(to, {"jsonrpc": "2.0", "method": method, "params": p, "id": 1}, hdr + (headers ?? {}), user);
+    }
+
+    #! sends a request of a legacy protocol version
+    private hash<auto> legacyPost(string to, string method, *hash<auto> params, *string session, *string user,
+            auto id = 1, *hash<auto> headers) {
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+        };
+        if (session) {
+            hdr{McpClient::McpSessionHeader} = session;
+        }
+        return send(to, {"jsonrpc": "2.0", "method": method, "params": params ?? {}, "id": id}, hdr + (headers ?? {}),
+            user);
+    }
+
+    #! sends a legacy request on the given connection
+    private hash<auto> sendOn(HTTPClient hc, hash<auto> req, *string session, *string user) {
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+        };
+        if (session) {
+            hdr{McpClient::McpSessionHeader} = session;
+        }
+        return sendWith(hc, req, hdr, user);
+    }
+
+    private hash<auto> send(string to, hash<auto> req, hash<auto> hdr, *string user) {
+        HTTPClient hc({"url": to});
+        on_exit hc.disconnect();
+        return sendWith(hc, req, hdr, user);
+    }
+
+    private hash<auto> sendWith(HTTPClient hc, hash<auto> req, hash<auto> hdr, *string user) {
+        if (user) {
+            hdr."X-Test-User" = user;
+        }
+        hash<auto> resp;
+        try {
+            resp = hc.send(make_json(req), "POST", "/", hdr, False);
+        } catch (hash<ExceptionInfo> ex) {
+            resp = ex.arg;
+        }
+        auto body = resp.body;
+        return {
+            "status": resp.status_code,
+            "session": resp."mcp-session-id",
+            # a body that is not JSON (an HTTP error of the handler) is returned as it is
+            "body": body.typeCode() == NT_STRING && body.val() && resp."content-type" =~ /json/
+                ? parse_json(body)
+                : body,
+        };
+    }
+}

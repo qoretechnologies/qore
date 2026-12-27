@@ -212,6 +212,9 @@ module McpServerHandler {
     survive without a session, while requests on earlier protocol versions use the
     session-scoped store and require a session.
 
+    A call with an idempotency key (\c _meta.clientOperationId) creates its task once: a later call of the same
+    caller with the key gets that task, also when the two calls arrive at the same time.
+
     @subsection mcpserverhandler_task_owner Task Owners, Session Owners and Task IDs
     Every task belongs to the caller that created it: when a task is created, the handler records the owner identity
     of the request (@ref McpServerHandler::McpServerHandler::getTaskOwner() "getTaskOwner()") as the
@@ -425,6 +428,13 @@ hash<auto> sub myTool(*hash<auto> args) {
     @subsection McpServerHandler_1_5 McpServerHandler v1.5
     - JSON requests are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
       returns; a deeper one is an error of the client
+    - requests at the same time do not get the session ID of each other's \c initialize, two calls with the same
+      idempotency key at the same time create one task, and a task that waited for input finds its tool with the
+      same lookup as its first run (\c findToolForCall(), which the validation of \c Mcp-Param-* headers uses as
+      well) (<a href="https://github.com/qoretechnologies/qore/issues/10176">issue 10176</a>)
+    - when a task with an idempotency key expires, the key is kept if it names a newer task, which a request that
+      could not access the expired task created, so that a later call with the key gets that task
+      (<a href="https://github.com/qoretechnologies/qore/issues/10176">issue 10176</a>)
 
     @subsection McpServerHandler_1_4 McpServerHandler v1.4
     - added per-caller (default 25) and total (default 100) stored task limits for modern MCP tasks so one caller
