@@ -1,0 +1,393 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# test-platform: macos - the qschema CLI and in-process alignment drive the SQLite3 driver and schema DDL
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires Util
+%requires FsUtil
+%requires Schema
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+
+%try-module sqlite3
+%define NO_SQLITE3
+%endtry
+
+%try-module yaml
+%define NO_YAML
+%endtry
+
+%exec-class QschemaUpgradeSummaryTest
+
+#! Tests the qschema align summary and the qschema diff migration listing after an upgrade (qore#9427)
+/** @c qschema @c align used to report the legacy \c num_changes value, which counts unchanged objects and verified
+    reference data as changes, and to tag every change set with "(schema created)".  It now reports the corrected
+    \c changes_made count and tags a creation as "(schema created)" but an upgrade as "(upgraded from <version>)".  @c
+    qschema @c diff now also lists the migrations an upgrade would run.
+
+    The tests also cover a migration-only upgrade, which advances the version through a \c post_align migration while
+    making no counted DDL or reference-data change (\c changes_made is \c 0): the alignment info reports it with
+    \c schema_updated and @c qschema @c align reports it as "schema upgraded from <old> to <new>" rather than "schema
+    is up to date".  A repeat alignment and a downgrade refused because \c --force was not set are both reported as
+    "schema is up to date" (\c schema_updated is @ref False "False" for both).
+*/
+class QschemaUpgradeSummaryTest inherits QUnit::Test {
+    private {
+        #! v1.0.0 of the schema
+        const SchemaV1 = "schema:
+  name: Shop
+  version: \"1.0.0\"
+  version_table: shop_version
+  version_column: version
+  version_where:
+    name: Shop
+
+tables:
+  shop_version:
+    columns:
+      name: {type: varchar, size: 80, notnull: true}
+      version: {type: varchar, size: 80}
+    primary_key: {name: pk_shop_version, columns: [name]}
+  shop_item:
+    columns:
+      id: {type: int, notnull: true}
+      name: {type: varchar, size: 80}
+    primary_key: {name: pk_shop_item, columns: [id]}
+
+reference_data:
+  normal:
+    shop_version:
+      columns: [name, version]
+      rows:
+        - [Shop, \"1.0.0\"]
+";
+
+        #! v1.1.0 of the schema: adds a nullable column and a migration
+        const SchemaV2 = "schema:
+  name: Shop
+  version: \"1.1.0\"
+  version_table: shop_version
+  version_column: version
+  version_where:
+    name: Shop
+
+tables:
+  shop_version:
+    columns:
+      name: {type: varchar, size: 80, notnull: true}
+      version: {type: varchar, size: 80}
+    primary_key: {name: pk_shop_version, columns: [name]}
+  shop_item:
+    columns:
+      id: {type: int, notnull: true}
+      name: {type: varchar, size: 80}
+      descr: {type: varchar, size: 240}
+    primary_key: {name: pk_shop_item, columns: [id]}
+
+reference_data:
+  normal:
+    shop_version:
+      columns: [name, version]
+      rows:
+        - [Shop, \"1.1.0\"]
+
+migrations:
+  - version: \"1.1.0\"
+    description: \"backfill the descr column\"
+    post_align:
+      - action: update
+        table: shop_item
+        set: {name: unused}
+        where: {id: -1}
+";
+
+        #! v1.0.0 of the migration-only schema; seeds a shop_item row that the v1.1.0 migration updates
+        const SchemaV1Mig = "schema:
+  name: Shop
+  version: \"1.0.0\"
+  version_table: shop_version
+  version_column: version
+  version_where:
+    name: Shop
+
+tables:
+  shop_version:
+    columns:
+      name: {type: varchar, size: 80, notnull: true}
+      version: {type: varchar, size: 80}
+    primary_key: {name: pk_shop_version, columns: [name]}
+  shop_item:
+    columns:
+      id: {type: int, notnull: true}
+      name: {type: varchar, size: 80}
+    primary_key: {name: pk_shop_item, columns: [id]}
+
+reference_data:
+  normal:
+    shop_version:
+      columns: [name, version]
+      rows:
+        - [Shop, \"1.0.0\"]
+    shop_item:
+      columns: [id, name]
+      rows:
+        - [1, old]
+";
+
+        #! v1.1.0 of the migration-only schema: no DDL change, only a post_align migration that updates the seeded row
+        /** the shop_item table is unchanged and is intentionally not in the reference data, so the migration's update
+            is not overwritten by reference-data management (which runs after post_align migrations); the only counted
+            work is zero, so changes_made is 0 even though the version advances
+        */
+        const SchemaV2Mig = "schema:
+  name: Shop
+  version: \"1.1.0\"
+  version_table: shop_version
+  version_column: version
+  version_where:
+    name: Shop
+
+tables:
+  shop_version:
+    columns:
+      name: {type: varchar, size: 80, notnull: true}
+      version: {type: varchar, size: 80}
+    primary_key: {name: pk_shop_version, columns: [name]}
+  shop_item:
+    columns:
+      id: {type: int, notnull: true}
+      name: {type: varchar, size: 80}
+    primary_key: {name: pk_shop_item, columns: [id]}
+
+reference_data:
+  normal:
+    shop_version:
+      columns: [name, version]
+      rows:
+        - [Shop, \"1.1.0\"]
+
+migrations:
+  - version: \"1.1.0\"
+    description: \"backfill the item name\"
+    post_align:
+      - action: update
+        table: shop_item
+        set: {name: migrated}
+        where: {id: 1}
+";
+
+        FsUtil::TmpDir tmp_dir("qschema-upgrade-summary-");
+        string v1_path;
+        string v2_path;
+        string v1mig_path;
+        string v2mig_path;
+        string qschema_path;
+    }
+
+    constructor() : Test("QschemaUpgradeSummaryTest", "1.0", \ARGV) {
+        v1_path = tmp_dir.path + "/shop-1.ysm";
+        v2_path = tmp_dir.path + "/shop-2.ysm";
+        v1mig_path = tmp_dir.path + "/shop-mig-1.ysm";
+        v2mig_path = tmp_dir.path + "/shop-mig-2.ysm";
+        writeFile(v1_path, SchemaV1);
+        writeFile(v2_path, SchemaV2);
+        writeFile(v1mig_path, SchemaV1Mig);
+        writeFile(v2mig_path, SchemaV2Mig);
+        qschema_path = normalize_dir(get_script_dir() + "/../../../../bin") + "/qschema";
+
+        addTestCase("a fresh install is tagged as a schema creation", \freshCreateTest());
+        addTestCase("an upgrade is tagged as upgraded, not created", \upgradeClassificationTest());
+        addTestCase("the change count excludes unchanged objects", \upgradeChangeCountTest());
+        addTestCase("diff lists the migrations an upgrade would run", \diffMigrationsTest());
+        addTestCase("a migration-only upgrade is reported as upgraded, not up to date", \migrationOnlyUpgradeTest());
+        addTestCase("a repeat alignment reports no change", \repeatAlignTest());
+        addTestCase("a refused downgrade reports up to date, not downgraded", \refusedDowngradeTest());
+        set_return_value(main());
+    }
+
+    #! a first install reports "(schema created)"
+    freshCreateTest() {
+        checkModules();
+        string db = newDb("fresh");
+        string out = runQschema(("align", conn(db), v1_path));
+        assertRegex("schema created", out);
+    }
+
+    #! an upgrade reports "(upgraded from 1.0.0)" and never "(schema created)"
+    upgradeClassificationTest() {
+        checkModules();
+        string db = newDb("upgrade");
+        runQschema(("align", conn(db), v1_path));
+        string out = runQschema(("align", conn(db), v2_path));
+        assertRegex("upgraded from 1.0.0", out);
+        assertFalse(out =~ /schema created/, out);
+    }
+
+    #! the upgrade summary counts the one added column, not the unchanged objects or the verified version row
+    upgradeChangeCountTest() {
+        checkModules();
+        string db = newDb("count");
+        runQschema(("align", conn(db), v1_path));
+        string out = runQschema(("align", conn(db), v2_path));
+        # the only change is the added column; unchanged objects and the verified version row are not counted
+        assertRegex("1 change made", out);
+        assertFalse(out =~ /changes made/, out);
+    }
+
+    #! diff before an upgrade lists the DDL and the migration the upgrade would run
+    diffMigrationsTest() {
+        checkModules();
+        string db = newDb("diff");
+        runQschema(("align", conn(db), v1_path));
+        string out = runQschema(("diff", conn(db), v2_path));
+        assertRegex("Migrations to run", out);
+        assertRegex("1.1.0", out);
+        assertRegex("backfill the descr column", out);
+    }
+
+    #! a migration-only upgrade advances the version with no counted change and is reported as upgraded, not up to date
+    migrationOnlyUpgradeTest() {
+        checkModules();
+        # in-process: the alignment info of the migration-only upgrade
+        Datasource ds("sqlite3:@:memory:");
+        on_exit ds.rollback();
+        alignInProc(ds, v1mig_path);
+        hash<Schema::SchemaAlignmentInfo> info = alignInProc(ds, v2mig_path);
+        assertTrue(info.schema_updated, "migration-only upgrade: schema_updated is True");
+        assertFalse(info.schema_created, "migration-only upgrade: schema_created is False (not a creation)");
+        assertEq("1.0.0", info.from_version, "migration-only upgrade: from_version is the prior stored version");
+        assertEq(0, info.changes_made, "migration-only upgrade: no counted DDL or reference-data change");
+        assertEq("1.1.0", storedVersion(ds), "migration-only upgrade: the stored version advanced to 1.1.0");
+        assertEq("migrated", itemName(ds, 1), "migration-only upgrade: the post_align migration updated the row");
+
+        # CLI: the same upgrade is reported as "schema upgraded ...", never "schema is up to date"
+        string db = newDb("migration-only");
+        runQschema(("align", conn(db), v1mig_path));
+        string out = runQschema(("align", conn(db), v2mig_path));
+        assertRegex("upgraded", out);
+        assertFalse(out =~ /up to date/, out);
+    }
+
+    #! a second alignment of an already-applied migration-only upgrade makes no change and reports it
+    repeatAlignTest() {
+        checkModules();
+        # in-process: the migration-only upgrade is applied once, then re-aligned
+        Datasource ds("sqlite3:@:memory:");
+        on_exit ds.rollback();
+        alignInProc(ds, v1mig_path);
+        alignInProc(ds, v2mig_path);
+        hash<Schema::SchemaAlignmentInfo> info = alignInProc(ds, v2mig_path);
+        assertFalse(info.schema_updated, "repeat align: schema_updated is False (nothing to do)");
+        assertFalse(info.schema_created, "repeat align: schema_created is False");
+        assertEq(0, info.changes_made, "repeat align: no changes");
+        # the migration did not run again
+        assertEq("migrated", itemName(ds, 1), "repeat align: the already-migrated row is unchanged");
+
+        # CLI: the second alignment of the same version reports "schema is up to date"
+        string db = newDb("repeat");
+        runQschema(("align", conn(db), v1mig_path));
+        runQschema(("align", conn(db), v2mig_path));
+        string out = runQschema(("align", conn(db), v2mig_path));
+        assertRegex("schema is up to date", out);
+    }
+
+    #! a downgrade refused because --force is not set changes nothing and is reported as up to date, not downgraded
+    refusedDowngradeTest() {
+        checkModules();
+        # in-process: the stored version is newer than the template target; without force the alignment is refused
+        Datasource ds("sqlite3:@:memory:");
+        on_exit ds.rollback();
+        alignInProc(ds, v2mig_path);                                      # install at 1.1.0
+        hash<Schema::SchemaAlignmentInfo> info = alignInProc(ds, v1mig_path);  # target 1.0.0, no force
+        assertEq("1.1.0", storedVersion(ds), "refused downgrade: the stored version is unchanged");
+        assertFalse(info.schema_updated, "refused downgrade: schema_updated is False");
+        assertFalse(info.schema_created, "refused downgrade: schema_created is False");
+        # from_version is the stored (newer) version and so differs from the target: the report must rely on
+        # schema_updated, not on from_version != target, which would misclassify this as a downgrade
+        assertEq("1.1.0", info.from_version, "refused downgrade: from_version is the stored version, not the target");
+
+        # CLI: the refused downgrade reports "schema is up to date", never "downgraded"
+        string db = newDb("downgrade");
+        runQschema(("align", conn(db), v2mig_path));
+        string out = runQschema(("align", conn(db), v1mig_path));
+        assertRegex("schema is up to date", out);
+        assertFalse(out =~ /downgraded/, out);
+    }
+
+    #! Aligns the schema at the given path against the datasource in this process and returns the alignment info
+    private hash<Schema::SchemaAlignmentInfo> alignInProc(Datasource ds, string path, bool force = False) {
+        hash<Schema::SchemaAlignmentInfo> info = (new Schema::DataSchema(ds, path)).alignWithInfo(force, -1, False);
+        ds.commit();
+        return info;
+    }
+
+    #! Returns the schema version stored in the shop_version table
+    private *string storedVersion(Datasource ds) {
+        return (new SqlUtil::Table(ds, "shop_version")).selectRow({"where": {"name": "Shop"}}).version;
+    }
+
+    #! Returns the name of the shop_item row with the given id, or @ref nothing if it does not exist
+    private *string itemName(Datasource ds, softint id) {
+        return (new SqlUtil::Table(ds, "shop_item")).selectRow({"where": {"id": id}}).name;
+    }
+
+    private checkModules() {
+%ifdef NO_SQLITE3
+        testSkip("sqlite3 module unavailable");
+%endif
+%ifdef NO_YAML
+        testSkip("yaml module unavailable");
+%endif
+    }
+
+    #! Returns a connection string for a fresh SQLite database file of the given name
+    private string conn(string db) {
+        return "sqlite3:@" + db;
+    }
+
+    #! Returns the path of a new SQLite database file under the test's temporary directory
+    private string newDb(string name) {
+        return tmp_dir.path + "/" + name + ".db";
+    }
+
+    private writeFile(string path, string contents) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(contents);
+    }
+
+    #! Runs qschema with the given arguments (color disabled) and returns its combined output
+    private string runQschema(list<string> args) {
+        string cmd;
+        # the library path is set again because a shell can remove it from its environment (macOS)
+        foreach string var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") {
+            if (ENV{var}) { # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                cmd += sprintf("%s=%s ", var, shellQuote(ENV{var}));
+            }
+        }
+        string module_dir = get_script_dir() + "/../../../../qlib"
+            + (ENV.QORE_MODULE_DIR ? PathSep + ENV.QORE_MODULE_DIR : "");
+        cmd += sprintf("QORE_MODULE_DIR=%s %s %s -C", shellQuote(module_dir),
+            shellQuote(TestInterpreter::qore_interpreter()), shellQuote(qschema_path));
+        foreach string arg in (args) {
+            cmd += " " + shellQuote(arg);
+        }
+        cmd += " 2>&1";
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, out);
+        return out;
+    }
+
+    private string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

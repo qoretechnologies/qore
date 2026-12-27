@@ -46,7 +46,7 @@ module Schema {
     # EMBEDDED_LOGIC: the Program that the module creates to run the script of a migration step (MigrationExecutor);
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC,DATABASE";
-    version = "1.19.0";
+    version = "1.20.0";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -925,18 +925,25 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @section schema_qschema_commands Commands
 
     @par align — Create or upgrade a database schema
+    The number of changes made excludes objects left unchanged and reference data only verified, and a creation is
+    distinguished from an upgrade (qore#9427).
     @code
-    # Create schema from scratch or upgrade to the target version
+    # Create schema from scratch
     $ qschema align mydb schema.ysm
     Aligning MyApp v2.0.0 to pgsql...
     12 changes made (schema created)
+
+    # Upgrade an existing schema to the target version
+    $ qschema align mydb schema.ysm
+    Aligning MyApp v2.0.0 to pgsql...
+    2 changes made (upgraded from 1.0.0)
 
     # Upgrade with verbose output showing each change
     $ qschema align mydb schema.ysm -v
     Aligning MyApp v2.0.0 to pgsql...
     *** creating table users...
     *** creating sequence seq_users...
-    12 changes made
+    12 changes made (schema created)
 
     # Force re-alignment even when versions match
     $ qschema align mydb schema.ysm --force
@@ -960,6 +967,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @endcode
 
     @par diff — Compare schema definition to database
+    The DDL changes are listed, and, before an upgrade, the migrations that the upgrade would run (qore#9427).
     @code
     $ qschema diff mydb schema.ysm
     Comparing MyApp v2.0.0 vs pgsql
@@ -969,11 +977,14 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
       - 1 removal
       = 5 unchanged
 
+    Migrations to run:
+      → 2.0.0: Backfill status column
+
     SQL:
       ALTER TABLE users ADD COLUMN email VARCHAR(500);
       DROP INDEX idx_old_name;
 
-    Total: 3 changes needed
+    Total: 3 changes needed, 1 migration
 
     # Verbose: show per-object change details
     $ qschema diff mydb schema.ysm -v
@@ -1149,6 +1160,15 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 */
 /** @page schema_relnotes Schema Module Release History
 
+
+    @section schema_v1_20_0 Schema Module v1.20.0
+    - @ref Schema::SchemaAlignmentInfo "SchemaAlignmentInfo" carries the new keys \c changes_made (the number of
+      changes actually made, excluding unchanged objects and verified reference data), \c schema_created (set only on
+      a first-time creation), \c schema_updated (set only when an existing schema was actually updated, so a
+      migration-only upgrade that makes no counted change is still reported as an upgrade) and \c from_version (the
+      version upgraded from); @c qschema @c align now reports the corrected change count and distinguishes a creation
+      and an upgrade from a no-op, and @c qschema @c diff lists the migrations an upgrade would run
+      (<a href="https://github.com/qoretechnologies/qore/issues/9427">issue 9427</a>)
 
     @section schema_v1_19_0 Schema Module v1.19.0
     - the \c populate expression of a column can have at most 128 levels
@@ -1669,14 +1689,67 @@ public namespace Schema {
 
     #! Provides information on schema changes
     public hashdecl SchemaAlignmentInfo {
-        #! Set to True if only creations / additions were made
+        #! Set to @ref True "True" if only additive actions (create / add / insert) were made
+        /** @note this flag is @ref True "True" for a purely additive upgrade as well as for a first-time schema
+            creation, so it does not reliably indicate that the schema was created; use \c schema_created to tell
+            whether the schema was actually created.  This key keeps its original meaning for backwards compatibility.
+        */
         bool created;
-        #! The total number of changes made
+        #! The total number of actions reported, including objects left unchanged and reference data only verified
+        /** @note this count includes objects reported as \c "unchanged" or \c "not found" and reference data rows
+            reported as \c "verified" or \c "unchanged"; for the number of changes actually made, use \c changes_made.
+            This key keeps its original meaning and value for backwards compatibility.
+        */
         int num_changes;
         #! Change map; action code -> count
         *hash<string, int> change_map;
         #! Summary map for data changes; upsert action code -> count
         *hash<string, int> data_change_map;
+        #! The number of changes actually made, excluding unchanged objects and verified reference data
+        /** Counts DDL objects created, added, altered, renamed or dropped, plus reference data rows inserted, updated
+            or deleted.  Objects reported as \c "unchanged" or \c "not found", and reference data rows reported as
+            \c "verified" (an unconditional upsert that cannot tell whether the row changed) or \c "unchanged", are
+            not counted.  This reflects what the alignment actually did and is the count that command-line tools
+            report as the number of changes made (unlike \c num_changes, which includes unchanged objects).
+
+            @since Schema 1.20.0
+        */
+        int changes_made;
+        #! Set to @ref True "True" only if the schema did not exist before and was created by this alignment
+        /** Unlike \c created, which is @ref True "True" whenever only additive actions were performed (including a
+            purely additive upgrade of an existing schema), this flag is @ref True "True" only for a first-time schema
+            installation, so it distinguishes a schema creation from an upgrade, downgrade or re-alignment.
+
+            @since Schema 1.20.0
+        */
+        bool schema_created;
+        #! The schema version stored in the database before this alignment, if any
+        /** Set to the version the schema was upgraded or downgraded from; @ref nothing when the schema was created
+            (there was no prior version) or when no version string was stored (for example a non-versioned schema or
+            a corrupt or missing version row).
+
+            @since Schema 1.20.0
+        */
+        *string from_version;
+        #! Set to @ref True "True" only when this alignment actually updated an existing schema
+        /** @ref True "True" when an existing schema was updated by this alignment (an upgrade or downgrade of the
+            stored version, a forced re-check, or a migration was applied), and @ref False "False" for a first-time
+            creation (use \c schema_created for that), a no-op re-alignment of a schema already at its target version,
+            or a downgrade refused because the \c force option was not set.  Because a migration-only upgrade can
+            advance the version while making no counted DDL or reference-data change (\c changes_made is \c 0), this
+            flag is what distinguishes such an upgrade from a no-op; it is also @ref False "False" on a refused
+            downgrade, for which \c from_version differs from the target version even though nothing changed.
+
+            @note These distinctions between an update, a no-op re-alignment and a refused downgrade apply to a
+            schema that tracks a stored version (@ref Schema::AbstractVersionedSchema "AbstractVersionedSchema" and
+            subclasses such as @ref Schema::DataSchema "DataSchema").  For a schema without a tracked version, whose
+            alignment body always runs, this flag is @ref True "True" on any re-alignment of an existing schema and
+            so distinguishes an update from a first-time creation rather than from a no-op, and \c from_version is
+            @ref nothing; use \c changes_made to tell whether such an alignment made any change.
+
+            @since Schema 1.20.0
+        */
+        bool schema_updated;
     }
 
     #! Schema option hash definitions
