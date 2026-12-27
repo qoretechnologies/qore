@@ -35,6 +35,8 @@ class CatalogOwnerRollbackTest inherits QUnit::Test {
         addTestCase("a registration that belongs to no module stays", \unownedTest());
         addTestCase("registrations for later are removed with their module only", \lazyTest());
         addTestCase("a scheme and a capability follow the actions that are left", \schemeTest());
+        addTestCase("the actions of another app with the same scheme stay", \sharedSchemeTest());
+        addTestCase("the failures that were reported stay after a failed load", \failureTest());
         addTestCase("another module can register the app of a failed module", \registerAfterFailureTest());
         addTestCase("the external I/O of an app counts for the modules that are left", \externalIoTest());
         addTestCase("the action of the module that is left works, and the app can be registered again",
@@ -199,6 +201,61 @@ class CatalogOwnerRollbackTest inherits QUnit::Test {
         assertTrue(DataProviderActionCatalog::getApp(app).supports_apis);
     }
 
+    sharedSchemeTest() {
+        string app = newName("App");
+        string other = newName("App");
+        string dynamic = newName("App");
+        string scheme = app.lwr();
+        string first = makeModule(sub () {
+            regApp(app, {"scheme": scheme});
+            regAction(app, "first");
+        });
+        assertNothing(loadModule(first));
+        string second = makeModule(sub () {
+            regApp(other, {"scheme": scheme});
+            regAction(other, "second");
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(second));
+        assertNothing(DataProviderActionCatalog::getApp(other));
+        assertEq((app + "/first",), schemeActions(scheme));
+
+        # the same for an app that is deregistered
+        regApp(dynamic, {"scheme": scheme, "dynamic": True});
+        regAction(dynamic, "own");
+        assertEq(sort((app + "/first", dynamic + "/own")), schemeActions(scheme));
+        DataProviderActionCatalog::deregisterDynamicApp(dynamic);
+        assertEq((app + "/first",), schemeActions(scheme));
+    }
+
+    failureTest() {
+        string app = newName("App");
+        string first = makeModule(sub () {
+            regApp(app);
+            regAction(app, "first");
+            reportFailure(app, "first-failed");
+            reportFailure(app, "shared");
+        });
+        assertNothing(loadModule(first));
+        assertEq(("first-failed", "shared"), failures(app));
+        string second = makeModule(sub () {
+            DataProviderActionCatalog::registerPendingAppAction(app, "pending", sub () {
+                regAction(app, "pending");
+            });
+            DataProviderActionCatalog::registerPendingAppAction(app, "shared", sub () {
+                regAction(app, "shared");
+            });
+            reportFailure(app, "pending");
+            reportFailure(app, "second-failed");
+            throw "INIT-FAILED", "after the registrations";
+        });
+        assertEq("INIT-FAILED", loadModule(second));
+        # a module reports a failure before it raises the exception that ends its load: what was reported stays until
+        # the action is registered (see DataProviderActionCatalog::reportInitializationFailure())
+        assertEq(("first-failed", "pending", "second-failed", "shared"), failures(app));
+        assertEq(("first",), actions(app));
+    }
+
     registerAfterFailureTest() {
         string app = newName("App");
         string first = makeModule(sub () {
@@ -301,6 +358,16 @@ class CatalogOwnerRollbackTest inherits QUnit::Test {
         assertEq((first,), owners(app));
         assertEq((), actions(app));
         assertTrue(DataProviderActionCatalog::getApp(app).disable_generic_api_call);
+
+        # the option concerns the app that has it only, not another one with the same scheme
+        string one = newName("App");
+        string two = newName("App");
+        regApp(one, {"scheme": "rest"});
+        regApp(two, {"scheme": "rest"});
+        list<string> expected = sort((one + "/" + generic, two + "/" + generic));
+        assertEq(expected, (select schemeActions("rest"), inlist($1, expected)));
+        regApp(one, {"scheme": "rest", "disable_generic_api_call": True});
+        assertEq((two + "/" + generic,), (select schemeActions("rest"), inlist($1, expected)));
     }
 
     dynamicTest() {
@@ -398,6 +465,25 @@ class CatalogOwnerRollbackTest inherits QUnit::Test {
     #! returns the names of the actions of an app, sorted
     private list<string> actions(string app) {
         return sort(map $1.action, DataProviderActionCatalog::getActions(app) ?? ());
+    }
+
+    #! returns the actions with a connection scheme as "app/action", sorted
+    private list<string> schemeActions(string scheme) {
+        return sort(map $1.app + "/" + $1.action, DataProviderActionCatalog::getActionsForScheme(scheme) ?? ());
+    }
+
+    #! reports that an action could not be initialized
+    private reportFailure(string app, string action) {
+        try {
+            throw "ACTION-FAILED", "reported by the test";
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportInitializationFailure("action", app, action, ex);
+        }
+    }
+
+    #! returns the names of the actions of an app with an initialization failure, sorted
+    private list<string> failures(string app) {
+        return sort(map $1.action, DataProviderActionCatalog::getInitializationFailures((app,)));
     }
 
     #! returns the names of the modules that registered an app, sorted

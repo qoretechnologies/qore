@@ -2832,7 +2832,9 @@ class MyProvider {
         initialization exception. Deferred catalog initialization records failures automatically.
 
         A later successful registration of the same application or action clears the matching failure. Until then,
-        the failure remains available across repeated discovery attempts through @ref getInitializationFailures().
+        the failure remains available across repeated discovery attempts through @ref getInitializationFailures().  It
+        also stays if the load of the module that reported it fails and is rolled back, unless the rollback removes the
+        application, or the registered action, that it concerns.
 
         @param kind initialization unit; must be \c app or \c action
         @param app exact technical application identifier
@@ -9221,12 +9223,14 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         if (app_contributors{name}{path}) {
             return;
         }
-        app_contributors{name}{path} = True;
         # the closure is for this registration of the app only, not for a later one of the same name
         int serial = app_serials{name};
         ImplicitModuleTransaction::add(sub () {
             DataProviderActionCatalog::rollbackContributor(name, serial, path);
         });
+        # after the closure is added, so that no module is recorded without its rollback; if the closure cannot be
+        # added, the app stays registered without this contributor
+        app_contributors{name}{path} = True;
     }
 
     #! Records that a module contributes an action to an app (see addContributor()); the catalog lock is held
@@ -9305,11 +9309,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         foreach string action in (keys initactionmap{name}) {
             if ((initactionmap{name}{action}.module_context ?? "") == path) {
                 DataProviderActionCatalog::removePendingAction(name, action);
-                remove expected_initialization_map{name}{action};
+                # a failure that is kept for the action stays (see reportInitializationFailure())
+                DataProviderActionCatalog::clearSuccessfulInitializationState(name, action, True);
             }
         }
-        if (exists expected_initialization_map{name} && !expected_initialization_map{name}) {
-            remove expected_initialization_map{name};
+        # the pending registrations of the module that ran already and failed: the actions are not expected any more,
+        # unless another module registered them for later again; the failures stay (see reportInitializationFailure())
+        foreach string action in (keys expected_initialization_map{name}) {
+            if (path != "" && action != "" && initialization_failure_map{name}{action}.module_context === path
+                && !app_actionmap{name}{action} && !initactionmap{name}{action}) {
+                DataProviderActionCatalog::clearSuccessfulInitializationState(name, action, True);
+            }
         }
         if (lazyactionmap{name}) {
             DataProviderActionCatalog::keepUntilUnlocked(lazyactionmap{name});
@@ -9336,15 +9346,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         DataProviderActionCatalog::keepUntilUnlocked(remove completed_registrations{app}{action});
         DataProviderActionCatalog::keepUntilUnlocked(remove resolved_output_type_callbacks{app}{action});
         remove resolve_output_types{app}{action};
+        if (!resolve_output_types{app}) {
+            remove resolve_output_types{app};
+        }
         remove lazy_action_regs{app}{action};
+        if (!lazy_action_regs{app}) {
+            remove lazy_action_regs{app};
+        }
         remove actionmodmap{app}{action};
         remove unowned_actions{app}{action};
         DataProviderActionCatalog::clearSuccessfulInitializationState(app, action);
-        *string scheme = appcache{app}.scheme;
-        if (scheme && smap{scheme}) {
-            DataProviderActionCatalog::keepUntilUnlocked(smap{scheme});
-            smap{scheme} = map $1, smap{scheme}, $1.app != app || $1.action != action;
-        }
+        DataProviderActionCatalog::removeSchemeActions(appcache{app}.scheme, app, action);
         # if no remaining action of the app has the same action code, the app does not have the capability any more
         if (*string cap_flag = ActionCodeFlagMap{info.action_code}) {
             if (!(map True, app_actionmap{app}.iterator(), $1.action_code == info.action_code)) {
@@ -9405,11 +9417,24 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             return;
         }
 
-        if (app.scheme) {
-            DataProviderActionCatalog::keepUntilUnlocked(remove smap{app.scheme});
-        }
+        DataProviderActionCatalog::removeSchemeActions(app.scheme, name);
 
         return True;
+    }
+
+    #! Removes one action of an app, or all of them, from the actions of a scheme; the catalog lock is held
+    /** Other apps can have the same scheme: their actions stay
+    */
+    private:internal static removeSchemeActions(*string scheme, string app, *string action) {
+        if (!scheme || !smap{scheme}) {
+            return;
+        }
+        # the list replaced is released when lck is released (see keepUntilUnlocked())
+        DataProviderActionCatalog::keepUntilUnlocked(smap{scheme});
+        smap{scheme} = map $1, smap{scheme}, $1.app != app || (exists action && $1.action != action);
+        if (!smap{scheme}) {
+            remove smap{scheme};
+        }
     }
 
     #! Returns the module that a pending app is attributed to (qore#8245)
