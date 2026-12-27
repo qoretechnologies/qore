@@ -26,6 +26,7 @@
     "Hyderabad",
     "Iceland",
     "Illinois",
+    "India",
     "Iowa",
     "Ireland",
     "Israel",
@@ -220,6 +221,8 @@
     "Jina Embeddings V5 Omni Small",
     "Jina Embeddings V5 Text Nano",
     "Jina Embeddings V5 Text Small",
+    "Jina Embeddings V5.1 Omni Nano",
+    "Jina Embeddings V5.1 Omni Small",
     "Jina Reranker M0",
     "Jina Reranker V1 Base En",
     "Jina Reranker V1 Tiny En",
@@ -289,6 +292,7 @@
     "Site Administrator Explorer"
   ],
   "named_variants_and_algorithms": [
+    "Adam",
     "Agent Builder V1",
     "CPU Basic",
     "CPU Performance",
