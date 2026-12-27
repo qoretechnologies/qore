@@ -60,6 +60,8 @@ class ConcurrentHandler inherits McpServerHandler {
         *hash<auto> nested_response;
         #! the number of calls of createTask()
         int create_task_calls = 0;
+        #! the IDs of the tasks of sessions that have their result
+        Queue session_done();
     }
 
     private {
@@ -131,9 +133,11 @@ class ConcurrentHandler inherits McpServerHandler {
         return schema;
     }
 
-    #! a request with the test header may not access any task, as with an owner check of an application
+    #! a request with the test header may not access any task, or the task that it names, as with an owner check of
+    #! an application
     bool isTaskOwner(hash<auto> cx, hash<McpTaskInfo> task) {
-        if (http_get_field(cx.hdr ?? {}, "x-test-not-owner") == "yes") {
+        if (http_get_field(cx.hdr ?? {}, "x-test-not-owner") == "yes"
+            || http_get_field(cx.hdr ?? {}, "x-test-deny-task") == task.taskId) {
             return False;
         }
         return McpServerHandler::isTaskOwner(cx, task);
@@ -185,6 +189,28 @@ class ConcurrentHandler inherits McpServerHandler {
             ++create_task_calls;
         }
         return McpServerHandler::createTask(sessionId, method, params, ttl, requestId, clientOperationId, owner);
+    }
+
+    #! makes a modern task expired
+    expireModernTask(string task_id) {
+        AutoWriteLock al(rwl);
+        mtasks{task_id}.lastUpdatedAt = 2000-01-01;
+    }
+
+    #! makes a task of a session expired
+    expireSessionTask(string session, string task_id) {
+        AutoWriteLock al(rwl);
+        smap{session}.tasks{task_id}.lastUpdatedAt = 2000-01-01;
+    }
+
+    #! removes the expired tasks of a session
+    int cleanupSessionTasks(string session) {
+        return cleanupExpiredTasks(session);
+    }
+
+    private setTaskResult(string sessionId, string taskId, *hash<auto> result, *hash<auto> error) {
+        McpServerHandler::setTaskResult(sessionId, taskId, result, error);
+        session_done.push(taskId);
     }
 
     private setModernTaskResult(string taskId, string status, *hash<auto> result, *hash<auto> error_info) {
@@ -243,6 +269,7 @@ public class McpConcurrentRequestsTest inherits QUnit::Test {
         addTestCase("a task that the key lookup refuses is not given to the request", \refusedKeyTest());
         addTestCase("a request handled inside initialize() gets no session of the outer one", \nestedInitTest());
         addTestCase("a task of a session is created with createTask()", \createTaskTest());
+        addTestCase("an expired task does not take the key of a newer task", \expiredKeyTest());
         set_return_value(main());
     }
 
@@ -522,6 +549,40 @@ public class McpConcurrentRequestsTest inherits QUnit::Test {
         assertEq(task_id, legacyPost(to, "tools/call", params, session, "alice", 42).body.result.task.taskId,
             "the next request with the key gets the task");
         assertEq(1, h.create_task_calls, "the task of the key is found before a task is created");
+    }
+
+    #! when a task expires, its key is kept if it names a newer task, which a request that could not access the
+    #! expired task stored
+    expiredKeyTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> op = {"clientOperationId": "expire-m"};
+        string old = post(to, "tools/call", {"name": "who"}, "alice", op).body.result.task.taskId;
+        waitFor(h.done, old);
+        hash<auto> deny = {"X-Test-Deny-Task": old};
+        string newer = post(to, "tools/call", {"name": "who"}, "alice", op, deny).body.result.task.taskId;
+        assertNeq(old, newer, "a request that may not access the task of the key gets a task of its own");
+        waitFor(h.done, newer);
+        h.expireModernTask(old);
+        assertEq(1, h.cleanupExpiredModernTasks(), "the older task expired");
+        assertEq(newer, post(to, "tools/call", {"name": "who"}, "alice", op, deny).body.result.task.taskId,
+            "the key still names the newer modern task");
+        assertEq(1, h.countModernTasks("expire-m"), "no task was created");
+
+        string session = legacyPost(to, "initialize", initParams("legacy"), NOTHING, "alice").session;
+        hash<auto> params = {"name": "legacy_who", "task": {}, "_meta": {"clientOperationId": "expire-l"}};
+        string legacy_old = legacyPost(to, "tools/call", params, session, "alice", 51).body.result.task.taskId;
+        waitFor(h.session_done, legacy_old);
+        deny = {"X-Test-Deny-Task": legacy_old};
+        string legacy_newer = legacyPost(to, "tools/call", params, session, "alice", 52, deny).body.result.task
+            .taskId;
+        assertNeq(legacy_old, legacy_newer, "a request of a session that may not access the task gets its own");
+        waitFor(h.session_done, legacy_newer);
+        h.expireSessionTask(session, legacy_old);
+        assertEq(1, h.cleanupSessionTasks(session), "the older task of the session expired");
+        assertEq(legacy_newer, legacyPost(to, "tools/call", params, session, "alice", 53, deny).body.result.task
+            .taskId, "the key still names the newer task of the session");
+        assertEq(1, h.countSessionTasks(session, "expire-l"), "no task was created in the session");
     }
 
     private static hash<auto> initParams(string name) {

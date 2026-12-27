@@ -441,6 +441,9 @@ hash<auto> sub myTool(*hash<auto> args) {
       idempotency key at the same time create one task, and a task that waited for input finds its tool with the
       same lookup as its first run (\c findToolForCall(), which the validation of \c Mcp-Param-* headers uses as
       well) (<a href="https://github.com/qoretechnologies/qore/issues/10176">issue 10176</a>)
+    - when a task with an idempotency key expires, the key is kept if it names a newer task, which a request that
+      could not access the expired task created, so that a later call with the key gets that task
+      (<a href="https://github.com/qoretechnologies/qore/issues/10176">issue 10176</a>)
 
     @subsection McpServerHandler_1_3 McpServerHandler v1.3
     - the server-sent event connections and subscription streams, and the types of the generated tool schemas, are

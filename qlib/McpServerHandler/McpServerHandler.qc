@@ -4581,8 +4581,13 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         foreach string tid in (expired) {
             hash<McpTaskInfo> task = smap{sessionId}.tasks{tid};
             remove smap{sessionId}.tasks{tid};
+            # the key is removed only if it names this task: a request that could not access this task can have
+            # stored a newer task with the key (qore#10176)
             if (task.clientOperationId.val()) {
-                remove smap{sessionId}.taskOperationIds{getOperationKey(task.owner, task.clientOperationId)};
+                string key = getOperationKey(task.owner, task.clientOperationId);
+                if (smap{sessionId}.taskOperationIds{key} == tid) {
+                    remove smap{sessionId}.taskOperationIds{key};
+                }
             }
         }
         return expired.size();
@@ -6632,8 +6637,13 @@ hash<auto> sub myTool(*hash<auto> args) {
             }
         }
         foreach string tid in (expired) {
+            # the key is removed only if it names this task: a request that could not access this task can have
+            # stored a newer task with the key (qore#10176)
             if (mtasks{tid}.clientOperationId.val()) {
-                remove mtask_operation_ids{getOperationKey(mtasks{tid}.owner, mtasks{tid}.clientOperationId)};
+                string key = getOperationKey(mtasks{tid}.owner, mtasks{tid}.clientOperationId);
+                if (mtask_operation_ids{key} == tid) {
+                    remove mtask_operation_ids{key};
+                }
             }
             remove mtasks{tid};
         }
