@@ -257,6 +257,7 @@ resp = rc.restGet("/api/data");
       <a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
     - a signed request that is sent again has only its new signature
       (<a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
+    - the error of a refused sign-in or credential request does not include the body of that request
     - added @ref RestClientIo::RestClientIo::isTokenErrorResponse() "RestClientIo::isTokenErrorResponse()", with which
       a subclass tells which responses report a rejected token
       (<a href="https://github.com/qoretechnologies/qore/issues/9997">issue 9997</a>)
@@ -4670,10 +4671,27 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             @return the response
 
+            @note an error of the request does not include its body
+
             @since RestClientIo 1.0
         */
         private hash<RestClient::RestResponseInfo> restDoCredentialRequest(string method, string path, auto body,
                 *hash<auto> hdr) {
+            # the argument of an error response has the body of the request
+            on_error {
+                *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    if (ex.arg.typeCode() != NT_HASH || !exists ex.arg.request_body) {
+                        return NOTHING;
+                    }
+                    auto arg = ex.arg;
+                    remove arg.request_body;
+                    return ex + {"arg": arg};
+                });
+                if (exists safe) {
+                    set_masked_chain(safe.next);
+                    rethrow safe.err, safe.desc, safe.arg;
+                }
+            }
             # Internal credential fetches must never inherit outer per-call options
             pushActiveCallOptions(NOTHING);
             on_exit popActiveCallOptions();

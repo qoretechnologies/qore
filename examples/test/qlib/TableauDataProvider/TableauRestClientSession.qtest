@@ -34,6 +34,10 @@ class SessionPeer inherits AbstractHttpRequestHandler {
         int first_session = 2;
         #! the answer to the sign-in requests from the second one on: "refused" or "empty"
         *string sign_in_answer;
+        #! the first sign-in request is refused too
+        bool refuse_first = False;
+        #! the answers to sign-in requests wait until this is zero
+        *Counter hold_sign_in;
         #! with this number, the requests with the first session wait for each other
         *Counter together;
         #! a request for "late" waits until this is zero
@@ -53,6 +57,9 @@ class SessionPeer inherits AbstractHttpRequestHandler {
         *string session = hdr."x-tableau-auth";
         bool accepted = session =~ /^session-/ && session.substr(8).toInt() >= first_session;
         *Counter wait_for;
+        if (path =~ /\/auth\/signin$/ && hold_sign_in) {
+            hold_sign_in.waitForZero(20s);
+        }
         {
             AutoLock al(m);
             requests += {
@@ -62,7 +69,7 @@ class SessionPeer inherits AbstractHttpRequestHandler {
                 "text": sprintf("%y", hdr),
             };
             if (path =~ /\/auth\/signin$/) {
-                if (++sign_ins > 1 && sign_in_answer) {
+                if ((++sign_ins > 1 || refuse_first) && sign_in_answer) {
                     return sign_in_answer == "refused"
                         ? makeResponse(401, "{\"error\":{\"code\":\"401001\"}}", {"Content-Type": MimeTypeJson})
                         : makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
@@ -107,6 +114,37 @@ class SessionPeer inherits AbstractHttpRequestHandler {
         AutoLock al(m);
         return map regex_subst($1.request, " /api/3.27/", " ")
             + ($1.session ? " " + regex_subst($1.session, "^session-", "") : ""), requests;
+    }
+}
+
+#! Keeps all log messages
+class KeepingLogger inherits Logger {
+    public {
+        list<string> messages = ();
+    }
+
+    private {
+        Mutex keep_lock();
+    }
+
+    constructor() : Logger("keep", LoggerLevel::getLevelAll()) {
+    }
+
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        keep(message, args);
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        keep(message, args);
+    }
+
+    logArgs(string level, string message, *softlist<auto> args) {
+        keep(message, args);
+    }
+
+    private keep(string message, *softlist<auto> args) {
+        AutoLock al(keep_lock);
+        messages += vsprintf(message, args);
     }
 }
 
@@ -219,6 +257,7 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
             addTestCase(way + ": a request that a redirect repeats", \repeatedTest(), way);
             addTestCase(way + ": a target that refuses the new session too", \refusedAgainTest(), way);
             addTestCase(way + ": a sign-in that is refused", \signInRefusedTest(), way);
+            addTestCase(way + ": the error of a sign-in", \signInErrorTest(), way);
             addTestCase(way + ": error responses that are returned", \passthruTest(), way);
             addTestCase(way + ": requests without the session of the client", \otherRequestTest(), way);
             addTestCase(way + ": a request made while another client makes one", \nestedTest(), way);
@@ -419,6 +458,73 @@ public class TableauRestClientSessionTest inherits QUnit::Test {
                 assertEq((SignIn, "GET sites/site-1/next 3"), peer.getLines(), label + ": signs in");
             }
         }
+    }
+
+    signInErrorTest(string way) {
+        foreach string failure in ("refused", "renewal refused", "connection", "timeout") {
+            string label = way + ", " + failure;
+            reset();
+            peer.sign_in_answer = "refused";
+            peer.refuse_first = failure == "refused";
+            KeepingLogger logger();
+            hash<auto> opts = failure == "connection" ? {"url": "http://127.0.0.1:1/api/3.27"} : {};
+            object rc = getClient(way, opts);
+            rc.setLogger(logger);
+            if (failure == "timeout") {
+                peer.hold_sign_in = new Counter(1);
+                rc.setTimeout(200ms);
+            }
+            *hash<ExceptionInfo> error;
+            try {
+                request(rc, way, "POST", "result", {"a": 1});
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            if (peer.hold_sign_in) {
+                peer.hold_sign_in.dec();
+            }
+            assertTrue(exists error, label + ": an error");
+            if (failure =~ /refused/) {
+                assertEq(401, error.arg.status_code, label);
+            }
+            # the whole error with its argument, chained exceptions and call stack, and each value by itself
+            assertEq(False, sprintf("%y", error) =~ /made-up-secret/, label + ": the error");
+            assertEq((), findSecret(error, "error"), label + ": the values of the error");
+            assertEq((), (map $1, logger.messages, $1 =~ /made-up-secret/), label + ": the log");
+        }
+
+        # the error of any other request has its body as before
+        if (way == "io") {
+            reset();
+            peer.first_session = 100;
+            hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
+            assertEq({"a": 1}, parse_json(ex.arg.request_body), "the body of another request");
+        }
+    }
+
+    #! Returns the places in a value that have the token secret, also as binary data
+    private static list<string> findSecret(auto v, string place) {
+        switch (v.typeCode()) {
+            case NT_HASH: {
+                list<string> rv = ();
+                foreach hash<auto> i in (v.pairIterator()) {
+                    rv += findSecret(i.value, place + "." + i.key);
+                }
+                return rv;
+            }
+            case NT_LIST: {
+                list<string> rv = ();
+                foreach auto i in (v) {
+                    rv += findSecret(i, place + "[]");
+                }
+                return rv;
+            }
+            case NT_BINARY:
+                return v.toHex() =~ /6d6164652d75702d736563726574/ ? (place,) : ();
+            case NT_STRING:
+                return v =~ /made-up-secret/ ? (place,) : ();
+        }
+        return ();
     }
 
     passthruTest(string way) {
