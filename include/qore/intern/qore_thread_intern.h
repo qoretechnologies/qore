@@ -1422,13 +1422,39 @@ struct QoreCallerCode {
     //! declares functional domains but is not that module's own code (runtime_runs_library_own_code())
     const QoreProgram* pgm;
     //! the functional domains that the module of \a pgm declared when the decision was taken; the only domains that the
-    //! relief lifts for the code; read only with a Program (qore_relieve_module_declared_domains())
+    //! relief lifts for the code; read only with a Program (qore_relieve_module_declared_domains()); in a call, a check
+    //! can have set WRITTEN in it, so read it with getDomains()
     int64 dom;
-    //! true if the code calls with a call expression of its own: the frame of the called code took the location of the
-    //! expression (QoreRcCallSiteHelper), which a call that builtin code makes, for a name given as a value for
-    //! example (call_function(), call_object_method(), create_object()), does not have; set only by a call
-    //! (CodeEvaluationHelper), any other decision leaves it false (fails closed; see qore_relieve_written_call())
-    bool written = false;
+
+    //! the bit of \a dom that means that the code calls with a call expression of its own (see setWritten())
+    /** The bit of a parse option that is no functional domain, so that no module declares it.  A member of its own
+        would make the stack frame of every call larger (qore/stack/recursion-frame-budget.qtest)
+    */
+    static constexpr int64 WRITTEN = PO_BROKEN_LIST_RANGE;
+    static_assert(!(WRITTEN & QDOM_ALL));
+
+    //! records that the code calls with a call expression of its own
+    /** The frame of the called code took the location of the expression (QoreRcCallSiteHelper), which a call that
+        builtin code makes, for a name given as a value for example (call_function(), call_object_method(),
+        create_object()), does not have.  Only a call sets it, when it gives its code to a check
+        (CodeEvaluationHelper::getCallerCode()), after the capture has set \a dom; without it, and in any other
+        decision, the call is not a written one (fails closed; see qore_relieve_written_call())
+    */
+    DLLLOCAL void setWritten() {
+        dom |= WRITTEN;
+    }
+
+    //! returns true if the code calls with a call expression of its own (see setWritten()); only with a Program
+    DLLLOCAL bool isWritten() const {
+        assert(pgm);
+        return dom & WRITTEN;
+    }
+
+    //! returns the functional domains in \a dom; only with a Program
+    DLLLOCAL int64 getDomains() const {
+        assert(pgm);
+        return dom & ~WRITTEN;
+    }
 
     //! no code: no Program and no domains
     DLLLOCAL QoreCallerCode() : pgm(nullptr), dom(0) {

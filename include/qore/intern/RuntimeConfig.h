@@ -192,7 +192,7 @@ public:
     of the reference's call, otherwise the call is checked against its caller, the stricter check
 
     @param written set to false if a call of a reference is pending: the call that takes it is not one that names the
-    called code (see QoreCallerCode::written)
+    called code (see QoreCallerCode::setWritten())
 
     @return the effective parse options of the context that created the call reference, or nullptr if the call is not
     the reference's call

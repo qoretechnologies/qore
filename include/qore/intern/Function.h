@@ -1487,7 +1487,7 @@ protected:
     //! foreign call reference call frame, whose predecessor old_foreign_call_ref_frame then holds
     bool call_ref_foreign = false;
     //! true if the frame took the location of a call expression that names the called code (see
-    //! QoreCallerCode::written); set with loc and call_ref_po
+    //! QoreCallerCode::setWritten()); set with loc and call_ref_po
     bool call_site_taken = false;
     //! QCEF_DEFER_DOMAIN_PO and the QRFV_* filter of the variants that the call can select (see
     //! QoreFunction::runtimeFindVariant()); with QCEF_DEFER_DOMAIN_PO, the switch of the runtime parse options to
@@ -1578,6 +1578,17 @@ protected:
     bool dbg_no_exception_on_entry = false;
     bool dbg_runtime_chosen_variant = false;
 #endif
+
+    //! returns the code making the call for a check of the called variant's functional domains
+    /** The code is marked as making a written call here (see QoreCallerCode::setWritten()), not when it is captured, so
+        that a call without such a check does no work for it; only after the capture
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE const QoreCallerCode* getCallerCode() {
+        if (call_site_taken) {
+            caller_code.setWritten();
+        }
+        return &caller_code;
+    }
 
     //! @param td the current thread's data, or nullptr if the caller does not have it
     DLLLOCAL void init(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant, bool is_copy,

@@ -4441,7 +4441,8 @@ namespace {
 //! Only external/native callbacks use this scope; Qore entries clear policy in their existing CEH flags store.
 /** It also hides the location of the call expression that calls the callback: a callback implemented by a module
     creates no frame of a Qore call that takes it, so the first call of the native code, such as the construction of an
-    object, would take it and count as a call that the code calling the callback wrote (see QoreCallerCode::written).
+    object, would take it and count as a call that the code calling the callback wrote (see
+    QoreCallerCode::setWritten()).
 */
 class NativeCallbackPolicyScope {
 public:
