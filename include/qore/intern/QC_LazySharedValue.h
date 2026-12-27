@@ -37,6 +37,7 @@
 #include <qore/QoreCondition.h>
 
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <string>
@@ -78,6 +79,18 @@ struct QoreLazySharedEntry {
     QoreValue value;
     //! the key of the entry of a LazySharedMap (UTF-8), for the removal of a failed build
     std::string key;
+};
+
+//! A failed build of a process-shared value: its exception is raised again, without another build, for the code that a
+//! sandbox governs until the pause ends (qore#7002)
+struct QoreLazySharedFailure {
+    //! the error code and the description of the exception
+    std::string err;
+    std::string desc;
+    //! when the pause ends
+    std::chrono::steady_clock::time_point until;
+    //! the length of the pause; it doubles with every failure that follows until the value is built
+    std::chrono::milliseconds pause{0};
 };
 
 //! The private data shared by LazySharedValue and LazySharedMap: the builder, its trusted build capability, the lock
@@ -192,6 +205,36 @@ protected:
 
     //! Called with the lock held when the build of \a entry failed, before the waiters are woken
     DLLLOCAL virtual void buildFailed(const std::shared_ptr<QoreLazySharedEntry>& entry) = 0;
+
+private:
+    //! the pause after the first failure of a build, and the longest one
+    static constexpr std::chrono::milliseconds MIN_PAUSE{1000};
+    static constexpr std::chrono::milliseconds MAX_PAUSE{10000};
+    //! the most failures kept: the callers of a map can give any key
+    static constexpr size_t MAX_FAILURES = 256;
+    //! the most bytes kept of a key (of a longer one, its digest is kept), an error code and a description: the memory
+    //! belongs to no sandbox
+    static constexpr size_t MAX_FAILURE_KEY = 64;
+    static constexpr size_t MAX_FAILURE_ERR = 128;
+    static constexpr size_t MAX_FAILURE_DESC = 1024;
+
+    //! the last failed builds of values that are not built, by the key that getFailureKey() gives (empty
+    //! for a LazySharedValue), only for a process-shared object (qore#7002)
+    std::map<std::string, QoreLazySharedFailure> failures;
+
+    //! Returns the key itself, or the digest of a long one; false if there is none, and nothing is kept for the key
+    DLLLOCAL static bool getFailureKey(const std::string& key, std::string& rv);
+
+    //! Removes the failure of a key whose value is built; the lock is held
+    DLLLOCAL void removeFailure(const std::string& key);
+
+    //! Keeps the failure of the build of the key, unless it can be one of the calling code only; the lock is held
+    DLLLOCAL void keepFailure(const std::string& key, ExceptionSink* xsink);
+
+    //! Raises the exception of the failed build of the key again if its pause has not ended; the lock is held
+    /** @return true if the exception was raised
+    */
+    DLLLOCAL bool raiseKeptFailure(const std::string& key, ExceptionSink* xsink) const;
 };
 
 //! The private data of a LazySharedValue

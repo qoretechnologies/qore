@@ -6065,6 +6065,10 @@ static QoreListNode* qore_call_private_data_visitor(Visitor visitor, Holder* pd,
     return values;
 }
 
+//! the walks of the thread that its cancellation or an interrupt or a limit of its code stopped
+/** see qore_value_check_stops() */
+static thread_local constinit unsigned qore_value_check_stop_count = 0;
+
 #ifdef DEBUG
 //! the try-lock of the next publication walk of the thread that reports busy (1 for the first), 0 for none (tests,
 //! qore#6945)
@@ -6547,6 +6551,12 @@ public:
         return !unmarkable;
     }
 
+    //! the state of the calling code stopped the walk
+    void setStopped() {
+        stopped_by_limit = true;
+        ++qore_value_check_stop_count;
+    }
+
     //! Counts a step of the walk, a value visited or a hop of a chain of references, and applies the checkpoint every
     //! 4096 steps; returns false if the walk is refused (bound or stop)
     bool countStep() {
@@ -6560,7 +6570,7 @@ public:
             }
             if (shared_count) {
                 if (qore_check_cancel(nullptr, "registered object check")) {
-                    stopped_by_limit = true;
+                    setStopped();
                     return fail("a value whose check the limits of the sandbox of the calling code stopped");
                 }
             } else {
@@ -6570,13 +6580,13 @@ public:
 #ifdef DEBUG
                 // a test stops the check here, as a limit of the sandbox would
                 if (qore_dbg_registered_change_check_stop_take()) {
-                    stopped_by_limit = true;
+                    setStopped();
                     return fail("a value whose check was stopped at a checkpoint (debug test)");
                 }
 #endif
                 if (publication && !pub_governed ? qore_check_cancel_no_limits("publication check")
                         : qore_check_cancel(nullptr, publication ? "publication check" : "registration check")) {
-                    stopped_by_limit = true;
+                    setStopped();
                     return fail("a value whose check the cancellation or an interrupt of the thread, or a limit of "
                         "the sandbox of the calling code, stopped");
                 }
@@ -8583,6 +8593,7 @@ private:
         }
         if (governed ? qore_check_cancel(nullptr, "registered object marking")
                 : qore_check_cancel_no_limits("registered object marking")) {
+            ++qore_value_check_stop_count;
             setFailure(QRMR_CANCELLED, nullptr);
             return true;
         }
@@ -9791,6 +9802,10 @@ int qore_process_wide_registration_decision(const QoreValue* values, size_t coun
 
 bool qore_provenance_refuses_host_publication(const QoreSandboxContext& ctx) {
     return qore_provenance_names_sandbox(ctx) && !qore_provenance_is_trusted_sandbox(ctx);
+}
+
+unsigned qore_value_check_stops() {
+    return qore_value_check_stop_count;
 }
 
 bool qore_sandbox_value_is_detached(const QoreValue v, std::string* desc, bool deep, bool governed,

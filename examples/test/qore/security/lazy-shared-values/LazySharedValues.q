@@ -106,6 +106,23 @@ bool sub restricted_self() {
     return SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
 }
 
+string sub failing_value() {
+    return try_it(auto sub () { return LazySharedProbe::Probe::getFailing().obj.name; });
+}
+
+string sub published_value(string kind) {
+    return try_it(auto sub () { return LazySharedProbe::Probe::getPublished(kind).obj.name; });
+}
+
+string sub failure_desc(string key) {
+    try {
+        LazySharedProbe::Probe::get(key);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.desc;
+    }
+    return \"no exception\";
+}
+
 string sub get_limited(string key) {
     return try_it(auto sub () { return LazySharedProbe::Probe::getLimited(key).obj.name; });
 }
@@ -283,14 +300,93 @@ printf("the values for an unrestricted caller: tenant: %s; restricted: %s\n",
     printf("race: builds: %d, results: %y\n", LazySharedProbe::Probe::builds("race"), sort(results));
 }
 
+# the error of a call of the host, or "built"
+string sub try_host(code c, *softlist<auto> args) {
+    try {
+        call_function_args(c, args);
+        return "built";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # 5: failures leave no entry
 {
     int before = LazySharedProbe::Probe::size();
     string first = tenant.callFunction("get_key", "fail-once");
     int after_failure = LazySharedProbe::Probe::size() - before;
-    string second = tenant.callFunction("get_key", "fail-once");
-    printf("a build that fails: %s, new entries: %d; the next caller: %s, new entries: %d\n", first, after_failure,
-        second, LazySharedProbe::Probe::size() - before);
+    # the host builds the value again at once
+    string second = LazySharedProbe::Probe::get("fail-once").obj.name;
+    printf("a build that fails: %s, new entries: %d; the host is the next caller: %y, new entries: %d; then the "
+        "tenant: %s\n", first, after_failure, second, LazySharedProbe::Probe::size() - before,
+        tenant.callFunction("get_key", "fail-once"));
+}
+# a build that keeps failing is not run again at once for the code of a sandbox, always for the host (qore#7002)
+{
+    int before = LazySharedProbe::Probe::size();
+    # the host's builds all run; the pause that they cause is then the longest one, 10 s
+    list<string> host = map try_host(\LazySharedProbe::Probe::get(), "fails"), xrange(6);
+    list<string> host_value = map try_host(\LazySharedProbe::Probe::getFailing()), xrange(6);
+    printf("a build that keeps failing: host: %d of 6 calls got the error, builds: %d, of the value: %d\n",
+        (select host, $1 == "BUILD-FAILED").size(), LazySharedProbe::Probe::builds("fails"),
+        LazySharedProbe::Probe::builds("failing value"));
+    list<string> errs = map tenant.callFunction("get_key", "fails"), xrange(3);
+    list<string> value_errs = map tenant.callFunction("failing_value"), xrange(3);
+    printf("the tenant in the pause: %y, builds: %d; of the value: %y, builds: %d; new entries: %d\n", errs,
+        LazySharedProbe::Probe::builds("fails"), value_errs, LazySharedProbe::Probe::builds("failing value"),
+        LazySharedProbe::Probe::size() - before);
+    printf("the description: %y\n", tenant.callFunction("failure_desc", "fails")
+        =~ /^build 6 fails; the build failed before; .* tried again after a pause of at most 10 seconds$/);
+    # a restricted Program that no sandbox governs is host code
+    printf("restricted code without a sandbox: %s, builds: %d\n", restricted.callFunction("get_key", "fails"),
+        LazySharedProbe::Probe::builds("fails"));
+    # after the pause the tenant's call builds the value
+    int limit = 600;
+    while (LazySharedProbe::Probe::builds("fails") == 7 && limit--) {
+        usleep(100ms);
+        tenant.callFunction("get_key", "fails");
+    }
+    printf("the tenant after the pause: builds: %d\n", LazySharedProbe::Probe::builds("fails"));
+    LazySharedProbe::Probe::endFailures();
+    # the host's build publishes the value for all, also for a tenant whose pause has not ended
+    printf("the host builds it: %y, %y; then the tenant: %s, %s\n", LazySharedProbe::Probe::get("fails").obj.name,
+        LazySharedProbe::Probe::getFailing().obj.name, tenant.callFunction("get_key", "fails"),
+        tenant.callFunction("failing_value"));
+    # an error of the calling code is not kept for others
+    errs = map tenant.callFunction("get_key", "fails-for-caller"), xrange(3);
+    printf("an error that the caller's state causes: %y, builds: %d\n", errs,
+        LazySharedProbe::Probe::builds("fails-for-caller"));
+    errs = map tenant.callFunction("get_key", "no-thread"), xrange(3);
+    printf("a thread that is refused: %y, builds: %d\n", errs, LazySharedProbe::Probe::builds("no-thread"));
+    # a limit of the calling code that stops the check of the value gives the error of a value that is refused
+    errs = map tenant.callFunction("get_key", "check-stopped"), xrange(2);
+    printf("a check that the caller's state stops: %y, builds: %d\n", errs,
+        LazySharedProbe::Probe::builds("check-stopped"));
+    # the same in the walks of the publication of the value
+    LazySharedProbe::Probe::setPublicationClasses();
+    foreach string kind in ("check", "marks") {
+        # the first caller has a thread of its own, which can end cancelled
+        string first = "none";
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            first = tenant.callFunction("published_value", kind);
+        }();
+        done.waitForZero();
+        printf("a publication that the caller's state stops (%s): %s; the next caller: %s, builds: %d\n", kind, first,
+            tenant.callFunction("published_value", kind), LazySharedProbe::Probe::builds("published " + kind));
+    }
+}
+# what is kept of a failure is limited, whatever the caller gives as the key
+{
+    string long_key = "long-" + strmul("x", 100000);
+    string first = tenant.callFunction("failure_desc", long_key + "1");
+    string second = tenant.callFunction("failure_desc", long_key + "1");
+    printf("a long key that fails: the whole description: %y; in the pause: a short one: %y, with the same start: %y, "
+        "builds: %d\n", first.size() > 100000, second.size() < 1200, second.substr(0, 500) == first.substr(0, 500),
+        LazySharedProbe::Probe::longBuilds());
+    tenant.callFunction("failure_desc", long_key + "2");
+    printf("another long key with the same start: builds: %d\n", LazySharedProbe::Probe::longBuilds());
 }
 {
     int before = LazySharedProbe::Probe::size();

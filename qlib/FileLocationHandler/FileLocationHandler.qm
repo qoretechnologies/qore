@@ -38,7 +38,7 @@
 %requires FtpClientIo >= 1.1
 
 module FileLocationHandler {
-    version = "3.20";
+    version = "3.21";
     desc = "user module for reading and writing file data based on URL-like location strings";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -178,6 +178,19 @@ FileLocationHandler::writeFileToLocation("conn://prod-s3/reports/2026-08.csv", t
     @ref FileLocationHandler::FileLocationHandler::registerHandler() "FileLocationHandler::registerHandler()" or
     @ref FileLocationHandler::FileLocationHandler::tryRegisterHandler() "FileLocationHandler::tryRegisterHandler()" in
     its \c init code to register a handler for a new scheme.
+
+    The modules are loaded when a handler is first looked up, each module once in the process:
+    - a module that is found in the module path is loaded as trusted code, whatever restrictions the code has that needs
+      a handler first, so that the handlers that it registers do not depend on that code
+    - a module that is given by a path outside of the module path is not library code: it is loaded by the first code
+      that needs a handler and that neither a sandbox nor parse options restrict; its handlers are not known before
+    - other threads that look up a handler wait until the modules are loaded
+    - a module that cannot be loaded is reported once on \c stderr, by the first caller that has terminal I/O and is not
+      restricted, and is not loaded again
+    - that a module is not loaded for restricted code is reported once, too, with the last part of the module's path
+      only and without the error, as an error can name other paths
+    - if the code that needs the modules is interrupted, or reaches a limit of its sandbox or of its stack during the
+      load, its call ends with that error, and the next caller loads the modules that are missing
 
     @section filelocationhandler_encoding_errors Text That Is Not Valid in Its Encoding
 
@@ -709,6 +722,12 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
     @since %FileLocationHandler 3.10
 */
 /** @page filelocationhandler_relnotes Release Notes
+
+    @section filelocationhandler_v3_21 FileLocationHandler v3.21
+    - the handler modules of \c QORE_FILE_LOCATION_HANDLERS no longer depend on the code that needs a handler first: its
+      sandbox, a limit that it reaches or a lookup in another thread during the load no longer leave a scheme unknown for
+      the rest of the process (see @ref filelocationhandler_env)
+      (<a href="https://github.com/qoretechnologies/qore/issues/7002">issue 7002</a>)
 
     @section filelocationhandler_v3_20 FileLocationHandler v3.20
     - \c ftps locations take the \c ssl_ca_file and \c ssl_ca_cert_data options: the server is verified against these CA

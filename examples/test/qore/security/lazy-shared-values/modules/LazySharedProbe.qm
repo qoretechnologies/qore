@@ -38,7 +38,8 @@ public class Probe {
     public {
         #! the keys that the builder knows
         const Keys = ("tenant", "restricted", "trusted", "deputy", "hidden", "module-thread", "race", "fail-once",
-            "self", "tenant-object", "cycA", "cycB");
+            "self", "tenant-object", "cycA", "cycB", "fails", "fails-for-caller", "no-thread",
+            "check-stopped");
 
         #! the limit in ms of each wait of the test, after which it fails instead of hanging
         const WaitTimeout = 120000;
@@ -48,16 +49,27 @@ public class Probe {
         static LazySharedMap values(\Probe::build());
         static LazySharedMap limited(\Probe::build(), 1);
         static LazySharedValue single(\Probe::buildSingle());
+        #! a value whose build fails until the test ends that
+        static LazySharedValue failing(\Probe::buildFailing());
+        #! values with publication classes, whose first build is stopped in the walk of the check or of the marks
+        static hash<string, LazySharedValue> published = {
+            "check": new LazySharedValue(hash<auto> sub () { return Probe::buildPublished("check"); }),
+            "marks": new LazySharedValue(hash<auto> sub () { return Probe::buildPublished("marks"); }),
+        };
         #! the values of the plain lazy pattern that LazySharedMap replaces
         static hash<string, hash<auto>> legacy;
         static Mutex legacy_lck();
         #! the number of builds of each key
         static hash<string, int> builds;
         static Mutex builds_lck();
+        #! the number of builds of the keys that start with "long-"
+        static int long_builds = 0;
         #! the race build: started, then released
         static Counter race_started(1);
         static Counter race_release(1);
         static bool failed_once;
+        #! the builds of the key "fails" and of the value of getFailing() fail until this is False (qore#7002)
+        static bool fails = True;
         #! the cycle: the build of cycA started, then released
         static Counter cyc_a_started(1);
         static Counter cyc_a_release(1);
@@ -137,6 +149,24 @@ public class Probe {
         return single.get();
     }
 
+    static hash<auto> getFailing() {
+        return failing.get();
+    }
+
+    #! sets the publication classes of the values of getPublished()
+    static setPublicationClasses() {
+        map $1.setPublicationClasses(("LazySharedProbe::Built",)), published.iterator();
+    }
+
+    static hash<auto> getPublished(string kind) {
+        return published{kind}.get();
+    }
+
+    #! ends the failures of the builds of the key "fails" and of getFailing()
+    static endFailures() {
+        fails = False;
+    }
+
     static bool isSingleBuilt() {
         return single.isBuilt();
     }
@@ -155,6 +185,10 @@ public class Probe {
 
     static int builds(string key) {
         return builds{key} ?? 0;
+    }
+
+    static int longBuilds() {
+        return long_builds;
     }
 
     static waitRaceStarted() {
@@ -177,8 +211,59 @@ public class Probe {
         tenant_object = o;
     }
 
+    #! the build of the value of getFailing()
+    private:internal static hash<auto> buildFailing() {
+        {
+            AutoLock al(builds_lck);
+            ++builds."failing value";
+        }
+        if (fails) {
+            throw "BUILD-FAILED", "the build of the value fails";
+        }
+        return {"obj": new Built("failing value")};
+    }
+
+    #! the build of a value of getPublished(): the value is good, but the state of the first caller stops its
+    #! publication
+    private:internal static hash<auto> buildPublished(string kind) {
+        int count;
+        {
+            AutoLock al(builds_lck);
+            count = builds{"published " + kind} = (builds{"published " + kind} ?? 0) + 1;
+        }
+        if (count == 1) {
+            if (kind == "check") {
+                # the first walk is that of the check of the value, the second one that of the publication
+                # debug-builtin-guard: LazySharedValues.q ends without library debugging
+                call_function("dbg_registered_change_check_stop", 1);
+            } else {
+                # after the walk that checks the publication and before the one that marks the value
+                # debug-builtin-guard: LazySharedValues.q ends without library debugging
+                call_function("dbg_registration_mark_hook", sub () {
+                    # by another thread, as a thread cannot cancel itself; the wait goes on in the cancelled thread
+                    int tid = gettid();
+                    Counter cancelled(1);
+                    background sub () {
+                        on_exit cancelled.dec();
+                        cancel_thread(tid, "the test cancels the thread");
+                    }();
+                    defer_thread_cancel(sub () { cancelled.waitForZero(); });
+                });
+            }
+        }
+        return {"obj": new Built("published " + kind), "values": range(5000)};
+    }
+
     #! builds the value of a key from the module's own data; raises an exception for a key that it does not know
     private:internal static hash<auto> build(string key) {
+        # any caller can make up a key that is as long as it likes: the build of one always fails
+        if (key =~ /^long-/) {
+            {
+                AutoLock al(builds_lck);
+                ++long_builds;
+            }
+            throw "UNKNOWN-KEY", sprintf("no value for key %y", key);
+        }
         if (!inlist(key, Keys)) {
             throw "UNKNOWN-KEY", sprintf("no value for key %y", key);
         }
@@ -197,6 +282,27 @@ public class Probe {
                     throw "BUILD-FAILED", "the first build fails";
                 }
                 break;
+            case "fails":
+                if (fails) {
+                    throw "BUILD-FAILED", sprintf("build %d fails", Probe::builds(key));
+                }
+                break;
+            case "fails-for-caller":
+                # an error that the state of the calling code can cause
+                throw "SANDBOX-TIMEOUT", "the time limit ran out in the build";
+            case "no-thread":
+                # also the error of the thread limit of the calling code's sandbox
+                throw "THREAD-CREATION-FAILURE", "no thread for the build";
+            case "check-stopped": {
+                # more values than the check of the value visits between two looks at the limits of the calling code
+                hash<auto> rv = {"obj": new Built(key), "values": range(5000)};
+                if (builds{key} == 1) {
+                    # the next check of a value in this thread, that of this value, is stopped as by a limit
+                    # debug-builtin-guard: LazySharedValues.q ends without library debugging
+                    call_function("dbg_registered_change_check_stop", 0);
+                }
+                return rv;
+            }
             case "self":
                 return values.get("self");
             case "tenant-object":

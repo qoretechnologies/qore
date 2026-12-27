@@ -22,7 +22,20 @@ the values for an unrestricted caller: tenant: obj shared: True, built as truste
 the other first callers wait: [True, True]
 a caller with a timeout while another builds: SHARED-INIT-TIMEOUT
 race: builds: 1, results: ["\"race\"", "\"race\"", "\"race\""]
-a build that fails: BUILD-FAILED, new entries: 0; the next caller: "fail-once", new entries: 1
+a build that fails: BUILD-FAILED, new entries: 0; the host is the next caller: "fail-once", new entries: 1; then the tenant: "fail-once"
+a build that keeps failing: host: 6 of 6 calls got the error, builds: 6, of the value: 6
+the tenant in the pause: ["BUILD-FAILED", "BUILD-FAILED", "BUILD-FAILED"], builds: 6; of the value: ["BUILD-FAILED", "BUILD-FAILED", "BUILD-FAILED"], builds: 6; new entries: 0
+the description: True
+restricted code without a sandbox: BUILD-FAILED, builds: 7
+the tenant after the pause: builds: 8
+the host builds it: "fails", "failing value"; then the tenant: "fails", "failing value"
+an error that the caller's state causes: ["SANDBOX-TIMEOUT", "SANDBOX-TIMEOUT", "SANDBOX-TIMEOUT"], builds: 3
+a thread that is refused: ["THREAD-CREATION-FAILURE", "THREAD-CREATION-FAILURE", "THREAD-CREATION-FAILURE"], builds: 3
+a check that the caller's state stops: ["SHARED-INIT-ERROR", "\"check-stopped\""], builds: 2
+a publication that the caller's state stops (check): SANDBOX-REGISTRATION-ERROR; the next caller: "published check", builds: 2
+a publication that the caller's state stops (marks): SANDBOX-REGISTRATION-ERROR; the next caller: "published marks", builds: 2
+a long key that fails: the whole description: True; in the pause: a short one: True, with the same start: True, builds: 1
+another long key with the same start: builds: 2
 tenant asks for 50 unknown keys: errors: ["UNKNOWN-KEY"], new entries: 0
 a builder that needs its own value: SHARED-INIT-ERROR, built: False
 a builder that returns an object that the tenant created: SHARED-INIT-ERROR, built: False

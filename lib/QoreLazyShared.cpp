@@ -40,6 +40,8 @@
 
 #include <unistd.h>
 
+#include <openssl/evp.h>
+
 #include <chrono>
 #include <condition_variable>
 #include <map>
@@ -446,6 +448,159 @@ void QoreLazySharedBase::cleanup(ExceptionSink* xsink) {
     }
 }
 
+//! returns true for an exception that the state of the calling code can cause: its interrupts and limits, its waits
+/** The errors of DataProviderActionCatalog::TransientFailures (qlib/DataProvider/DataProviderActionCatalog.qc), and
+    those of an allocation or a thread, which can also be refused by a limit of the caller's sandbox
+*/
+static bool lazy_shared_failure_of_caller(const std::string& err) {
+    static constexpr const char* errs[] = {
+        "PROGRAM-INTERRUPTED", "THREAD-CANCELLED", "SANDBOX-TIMEOUT", "SANDBOX-MEMORY-LIMIT", "SANDBOX-ERROR",
+        "STACK-LIMIT-EXCEEDED", "PARSE-STACK-LIMIT-EXCEEDED", "INVALID-FUNCTION-ACCESS", "SHARED-INIT-CYCLE",
+        "CIRCULAR-MODULE-DEPENDENCY", "SANDBOX-REGISTRATION-BUSY", "OUT-OF-MEMORY", "MEMORY-ALLOCATION-ERROR",
+        "THREAD-CREATION-FAILURE",
+    };
+    for (const char* e : errs) {
+        if (err == e) {
+            return true;
+        }
+    }
+    return false;
+}
+
+//! removes the end of a text that is longer than the limit, but no part of a UTF-8 character
+static void lazy_shared_cut_text(std::string& str, size_t max) {
+    if (str.size() <= max) {
+        return;
+    }
+    while (max && (static_cast<unsigned char>(str[max]) & 0xc0) == 0x80) {
+        --max;
+    }
+    str.resize(max);
+    str += "...";
+    str.shrink_to_fit();
+}
+
+bool QoreLazySharedBase::getFailureKey(const std::string& key, std::string& rv) {
+    if (key.size() <= MAX_FAILURE_KEY) {
+        rv = key;
+        return true;
+    }
+    // longer than any key that is kept as it is, so it can be the entry of no other key
+    static constexpr const char hex[] = "0123456789abcdef";
+    unsigned char md[EVP_MAX_MD_SIZE];
+    unsigned md_len = 0;
+    if (!EVP_Digest(key.data(), key.size(), md, &md_len, EVP_sha256(), nullptr)) {
+        return false;
+    }
+    rv = "sha256:";
+    for (unsigned i = 0; i < md_len; ++i) {
+        rv += hex[md[i] >> 4];
+        rv += hex[md[i] & 0xf];
+    }
+    return true;
+}
+
+void QoreLazySharedBase::removeFailure(const std::string& key) {
+    if (failures.empty()) {
+        return;
+    }
+    try {
+        std::string fkey;
+        if (getFailureKey(key, fkey)) {
+            failures.erase(fkey);
+        }
+    } catch (std::bad_alloc&) {
+        // the failure is only read for a value that is not built
+    }
+}
+
+void QoreLazySharedBase::keepFailure(const std::string& key, ExceptionSink* xsink) {
+    // no exception: the builder ended its thread
+    const QoreValue err = xsink->getExceptionErr();
+    const QoreValue desc = xsink->getExceptionDesc();
+    if (err.getType() != NT_STRING) {
+        return;
+    }
+    try {
+        const QoreStringNode* e = err.get<const QoreStringNode>();
+        std::string err_str(e->c_str(), e->size());
+        if (lazy_shared_failure_of_caller(err_str)) {
+            return;
+        }
+        lazy_shared_cut_text(err_str, MAX_FAILURE_ERR);
+        std::string desc_str;
+        if (desc.getType() == NT_STRING) {
+            const QoreStringNode* d = desc.get<const QoreStringNode>();
+            TempEncodingHelper utf8(d, QCS_UTF8, nullptr);
+            if (utf8) {
+                desc_str.assign(utf8->c_str(), utf8->size());
+                lazy_shared_cut_text(desc_str, MAX_FAILURE_DESC);
+            }
+        }
+        std::string fkey;
+        if (!getFailureKey(key, fkey)) {
+            return;
+        }
+        const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+        auto i = failures.find(fkey);
+        if (i == failures.end()) {
+            // the pause of these ended so long ago that the next failure of the key is a first one again
+            for (auto j = failures.begin(), end = failures.end(); j != end;) {
+                j = now - j->second.until >= MAX_PAUSE ? failures.erase(j) : std::next(j);
+            }
+            if (failures.size() >= MAX_FAILURES) {
+                // the one whose pause ends first
+                auto oldest = failures.begin();
+                for (auto j = failures.begin(), end = failures.end(); j != end; ++j) {
+                    if (j->second.until < oldest->second.until) {
+                        oldest = j;
+                    }
+                }
+                failures.erase(oldest);
+            }
+            i = failures.emplace(std::move(fkey), QoreLazySharedFailure()).first;
+        }
+        QoreLazySharedFailure& f = i->second;
+        f.pause = f.pause.count() ? std::min(f.pause * 2, MAX_PAUSE) : MIN_PAUSE;
+        f.until = now + f.pause;
+        f.err.swap(err_str);
+        f.desc.swap(desc_str);
+    } catch (std::bad_alloc&) {
+        // the failure is not kept: the next caller builds the value again
+    }
+}
+
+bool QoreLazySharedBase::raiseKeptFailure(const std::string& key, ExceptionSink* xsink) const {
+    if (failures.empty()) {
+        return false;
+    }
+    std::string fkey;
+    try {
+        if (!getFailureKey(key, fkey)) {
+            return false;
+        }
+    } catch (std::bad_alloc&) {
+        return false;
+    }
+    auto i = failures.find(fkey);
+    if (i == failures.end()) {
+        return false;
+    }
+    const QoreLazySharedFailure& f = i->second;
+    const std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now();
+    if (now >= f.until) {
+        return false;
+    }
+    SimpleRefHolder<QoreStringNode> desc(new QoreStringNode(QCS_UTF8));
+    desc->concat(f.desc.c_str(), f.desc.size());
+    // neither when the build failed nor when the pause ends, which would tell when another caller asked for the value
+    desc->sprintf("%sthe build failed before; for code that a sandbox governs it is tried again after a pause of at "
+        "most %lld seconds", f.desc.empty() ? "" : "; ",
+        static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(MAX_PAUSE).count()));
+    xsink->raiseException(f.err.c_str(), desc.release());
+    return true;
+}
+
 // process-wide registry getter (qore#8245)
 int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazySharedEntry>& entry,
         const QoreListNode* args, int64 timeout_ms, const char* what, QoreValue& rv, ExceptionSink* xsink) {
@@ -467,6 +622,16 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
         }
         // no build, or one of another process (a fork during a build): this thread builds the value
         if (!builder_tid || entry->builder_pid != pid) {
+            // a build that failed is not started again at once for the code of a sandbox, which could otherwise have
+            // library code build a value that cannot be built as often as it calls; the host always builds it
+            // (qore#7002)
+            if (build_cap && !failures.empty() && qore_caller_is_sandboxed()
+                && raiseKeptFailure(entry->key, xsink)) {
+                // the entry that a map made for this call is removed as after a failed build, unless a thread waits
+                // for a build of the parent process, whose threads this process does not have
+                buildFailed(entry);
+                return -1;
+            }
             break;
         }
         // the wait would close a cycle of waits, also through the waits for module loads (qore#8919): raised instead
@@ -518,6 +683,9 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     // and restrictions, whoever calls get(), and its value crosses no trust boundary
     ResolvedCallReferenceNode* call = build_cap && !qore_trusted_build_hides_nothing() ? build_cap : builder;
     ValueHolder value(xsink);
+    // an error that the state of the calling code causes is not kept for others: if that state stops a walk of the
+    // builder or of the checks below, the error is that of a value that is refused
+    const unsigned check_stops = qore_value_check_stops();
     {
         // the build of a value that code which a trusted (governed) sandbox governs created is detached from that
         // sandbox (qore#7745): the builder still runs governed by it (it runs its creator's code), but what it creates
@@ -556,12 +724,16 @@ int QoreLazySharedBase::getIntern(SafeLocker& sl, const std::shared_ptr<QoreLazy
     entry->builder_tid.store(0, std::memory_order_release);
     if (*xsink) {
         // nothing is published: the waiters build the value again, or fail on their own
+        if (build_cap && qore_value_check_stops() == check_stops) {
+            keepFailure(entry->key, xsink);
+        }
         buildFailed(entry);
         cond.broadcast();
         return -1;
     }
     entry->value = value.release();
     entry->built = true;
+    removeFailure(entry->key);
     cond.broadcast();
     rv = entry->value.refSelf();
     return 1;

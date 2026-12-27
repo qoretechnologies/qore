@@ -1,0 +1,205 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class FileLocationHandlerEnvModulesTest
+
+#! Tests the load of the handler modules of the QORE_FILE_LOCATION_HANDLERS environment variable
+/** The variable is read in a child process, which gets it when it starts: ENV is a copy of the environment of the
+    process when it started
+*/
+public class FileLocationHandlerEnvModulesTest inherits QUnit::Test {
+    constructor() : Test("FileLocationHandler environment handler modules", "1.0") {
+        addTestCase("another thread waits for the load", \hostTest());
+        addTestCase("restricted code needs a module of the module path first", \governedTest());
+        addTestCase("restricted code needs a module given by its path first", \otherModuleTest());
+        addTestCase("the first caller reaches its time limit", \timeTest());
+        addTestCase("the first caller has too little stack", \stackTest());
+        addTestCase("the module cannot start a thread for the first caller", \noThreadTest());
+        addTestCase("a lookup in a cycle of module loads", \cycleTest());
+        addTestCase("a module that cannot be loaded", \failingTest());
+        addTestCase("restricted code needs a module with an error first", \brokenModuleTest());
+        set_return_value(main());
+    }
+
+    #! qore#7002: another thread got the answer that the scheme is unknown while the module was loaded
+    hostTest() {
+        foreach string mod in (ModuleName, ModulePath) {
+            hash<string, string> rv = runChild("host", mod);
+            assertEq("known", rv.first, mod);
+            checkLater(rv, mod);
+        }
+    }
+
+    #! A module of the module path does not depend on the restrictions of the code that needs it first
+    governedTest() {
+        foreach string kind in ("sandbox", "no-files", "no-modules", "option-info", "option-databases",
+            "option-files", "option-modules", "option-threads") {
+            hash<string, string> rv = runChild(kind, ModuleName);
+            assertEq("known", rv.first, kind);
+            checkLater(rv, kind);
+        }
+    }
+
+    #! qore#7002: the refused load of the first caller counted as done for the whole process
+    otherModuleTest() {
+        foreach string kind in ("sandbox", "no-files", "no-modules", "option-info", "option-databases",
+            "option-files", "option-modules", "option-threads") {
+            list<string> messages = ();
+            hash<string, string> rv = runChild(kind, ModulePath, \messages);
+            assertEq("unknown", rv.first, kind);
+            checkLater(rv, kind);
+            # two sandboxed callers may need it before the host loads it, but the refusal is reported once
+            assertEq(1, messages.size(), kind);
+            assertRegex("^error loading FileLocationHandler module \"EnvHandlerModule\\.qm\": the module cannot be "
+                "loaded from the module path", messages[0] ?? "", kind);
+            assertFalse((messages[0] ?? "") =~ /\//, kind + ": the report for a sandbox names no path");
+        }
+    }
+
+    #! the error of a module names the paths of the host: only a caller without a sandbox gets it
+    brokenModuleTest() {
+        foreach string kind in ("sandbox", "no-files", "no-modules", "option-info", "option-files") {
+            list<string> messages = ();
+            hash<string, string> rv = runChild(kind, BrokenModuleName + PathSep + ModuleName, \messages);
+            assertEq("known", rv.first, kind);
+            checkLater(rv, kind);
+            string text = messages.join("\n");
+            list<string> reports = text.split("error loading FileLocationHandler module \"" + BrokenModuleName + "\": ");
+            # the text before the first report, the report for the sandbox and the one for the host
+            assertEq(3, reports.size(), kind + ": " + text);
+            assertRegex("^the module cannot be loaded", reports[1] ?? "", kind);
+            assertFalse((reports[1] ?? "") =~ /\/|ENV-BROKEN-ERROR/, kind + ": the report for a sandbox names no path");
+            assertRegex("ENV-BROKEN-ERROR", reports[2] ?? "", kind);
+            assertTrue((reports[2] ?? "").find(ModuleDir) >= 0, kind + ": the host gets the whole error");
+        }
+    }
+
+    timeTest() {
+        hash<string, string> rv = runChild("time", ModuleName);
+        assertEq("SANDBOX-TIMEOUT", rv.first);
+        checkLater(rv);
+    }
+
+    #! no thread for a moment is no error of the module: the next caller loads it
+    noThreadTest() {
+        foreach string mod in (ModuleName, ModulePath) {
+            hash<string, string> rv = runChild("no-thread", mod);
+            assertEq("THREAD-CREATION-FAILURE", rv.first, mod);
+            checkLater(rv, mod);
+        }
+    }
+
+    #! a lookup that waits for a module whose load waits for the lookup's thread goes on without the module
+    cycleTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the test waits for a module load with a debug hook of the library");
+        }
+        # a module that is not library code is loaded by the application itself here
+        foreach hash<auto> i in ({
+            "cycle": CycleModuleName,
+            "cycle-direct": ModuleDir + DirSep + CycleModuleName + ".qm",
+        }.pairIterator()) {
+            string mod = i.value;
+            hash<string, string> rv = runChild(i.key, mod);
+            assertEq("known", rv.first, mod);
+            assertEq("unknown", rv.lookup, mod);
+        }
+    }
+
+    #! qore#7002: the module was not loaded again in the process
+    stackTest() {
+        foreach string mod in (ModuleName, ModulePath) {
+            hash<string, string> rv = runChild("stack", mod);
+            assertEq("yes", rv.errors, "calls near the end of the stack end with errors");
+            assertEq("known", rv.later, mod);
+        }
+    }
+
+    failingTest() {
+        list<string> messages = ();
+        hash<string, string> rv = runChild("host", "NoSuchHandlerModule" + PathSep + ModuleName, \messages);
+        assertEq("known", rv.first, "the other modules are loaded");
+        checkLater(rv);
+        assertEq(1, (select messages, $1 =~ /^error loading FileLocationHandler module "NoSuchHandlerModule"/).size(),
+            "the error is reported once");
+    }
+
+    #! Checks the answers after the first one
+    private checkLater(hash<string, string> rv, *string label) {
+        assertEq("known", rv.later, label);
+        assertEq("known", rv.second, label);
+        assertEq("1", rv.loads, label);
+    }
+
+    private {
+        #! the directory of the module, which is not in the module path
+        const ModuleDir = realpath(get_script_dir()) + DirSep + "env-modules";
+
+        #! the module that registers the scheme "envtest", found in the module path of the child: library code
+        const ModuleName = "EnvHandlerModule";
+
+        #! a module in the module path of the child whose initialization fails
+        const BrokenModuleName = "EnvBrokenModule";
+
+        #! a module that loads a module whose initialization looks up a scheme in another thread
+        const CycleModuleName = "EnvCycleModule";
+
+        #! the same module given by its path, with its directory outside of the module path: not library code
+        const ModulePath = ModuleDir + DirSep + "EnvHandlerModule.qm";
+    }
+
+    #! Runs the child script with the given handler modules in the environment and returns its results
+    private hash<string, string> runChild(string kind, string modules, *reference<list<string>> messages) {
+        hash<string, string> env = {"QORE_FILE_LOCATION_HANDLERS": modules};
+        if (modules !~ /\//) {
+            env.QORE_MODULE_DIR = ModuleDir + PathSep + (getenv("QORE_MODULE_DIR") ?? "");
+        }
+        hash<auto> previous = map {$1: getenv($1)}, keys env;
+        on_exit {
+            foreach hash<auto> i in (previous.pairIterator()) {
+                if (exists i.value) {
+                    setenv(i.key, i.value);
+                } else {
+                    unsetenv(i.key);
+                }
+            }
+        }
+        map setenv($1.key, $1.value), env.pairIterator();
+
+        list<string> args = (TestInterpreter::qore_interpreter(),)
+            + TestInterpreter::interpreter_options(get_script_path())
+            + (get_script_dir() + DirSep + "FileLocationHandlerEnvModulesChild.q", kind);
+        string cmd = (foldl $1 + " " + $2, (map shellQuote($1), args)) + " 2>&1";
+        int rc;
+        string output = backquote(cmd, \rc);
+        assertEq(0, rc, output);
+        hash<string, string> rv = {};
+        list<string> other = ();
+        foreach string line in (output.split("\n")) {
+            if (*list<*string> m = (line =~ x/^([a-z]+)=([A-Za-z-]+|[0-9]+)$/)) {
+                rv{m[0]} = m[1];
+            } else if (line.val()) {
+                other += line;
+            }
+        }
+        if (exists messages) {
+            messages = other;
+        } else {
+            assertEq((), other, "the child prints only its results");
+        }
+        return rv;
+    }
+
+    #! Returns a string quoted for the shell
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}
