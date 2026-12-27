@@ -277,7 +277,7 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         @return @ref True if there are stream listeners or watched responses that still need notification via
         @ref notifyStreamListenersClosed(); @ref False if there were none (and response-send watches are now closed)
 
-        @since %HttpServerAsyncIo 1.14
+        @since %HttpServerAsyncIo 1.15
     */
     bool needsStreamCloseNotification() {
         # pinned for the method: see @ref httpasyncio_lock_pin

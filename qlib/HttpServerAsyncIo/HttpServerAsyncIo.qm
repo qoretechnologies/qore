@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.14";
+    version = "1.15";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -212,6 +212,11 @@ module HttpServerAsyncIo {
     background from a listener where every handshake fails.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_15 Version 1.15
+    - the end of an HTTP/2 or HTTP/3 connection without stream listeners and watched responses starts no thread to notify
+      them, so a server that is stopped keeps nothing of such a connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/10250">issue 10250</a>)
 
     @subsection httpserverasyncio_v1_14 Version 1.14
     - no error is logged if the application deletes a WebSocket connection over HTTP/1.1 while a message of its client
