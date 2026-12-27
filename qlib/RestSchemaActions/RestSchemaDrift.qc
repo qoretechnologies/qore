@@ -61,7 +61,14 @@ public const RSD_OPTION_TYPE_CHANGED = "option-type-changed";
 public const RSD_OPTION_REQUIREDNESS_CHANGED = "option-requiredness-changed";
 
 #! An option's allowed values changed
+/** The allowed values of the option itself, or of the elements of its list
+*/
 public const RSD_OPTION_VALUES_CHANGED = "option-values-changed";
+
+#! An object in an option's value has a new required member, or a member of it became required
+/** @since %RestSchemaActions 1.11
+*/
+public const RSD_OPTION_MEMBER_REQUIRED = "option-member-required";
 
 #! The request body content type changed
 public const RSD_CONTENT_TYPE_CHANGED = "content-type-changed";
@@ -147,6 +154,9 @@ public class RestSchemaDrift {
     static list<hash<RestSchemaDriftInfo>> compare(RestSchemaActionSet action_set,
             AbstractRestSchemaValidator new_schema) {
         list<hash<RestSchemaDriftInfo>> rv = ();
+        # the actions of an API share most of their types, so what one action finds equal is not compared again
+        RestSchemaRequestTypeComparison request_types();
+        RestSchemaResponseTypeComparison response_types();
         foreach string action in (action_set.getActionNames()) {
             RestSchemaActionOperation old_op = action_set.getOperationEx(action);
             hash<RestSchemaActionInfo> info = old_op.getInfo();
@@ -186,7 +196,7 @@ public class RestSchemaDrift {
                     continue;
                 }
             }
-            rv += RestSchemaDrift::compareOperation(action, old_op, new_op);
+            rv += RestSchemaDrift::compareOperation(action, old_op, new_op, request_types, response_types);
         }
         return rv;
     }
@@ -235,7 +245,8 @@ public class RestSchemaDrift {
 
     #! Compares one operation resolved against both schemas
     private static list<hash<RestSchemaDriftInfo>> compareOperation(string action,
-            RestSchemaActionOperation old_op, RestSchemaActionOperation new_op) {
+            RestSchemaActionOperation old_op, RestSchemaActionOperation new_op,
+            RestSchemaRequestTypeComparison request_types, RestSchemaResponseTypeComparison response_types) {
         list<hash<RestSchemaDriftInfo>> rv = ();
 
         *hash<string, AbstractDataField> old_fields = old_op.getRequestFields();
@@ -256,7 +267,8 @@ public class RestSchemaDrift {
                 };
                 continue;
             }
-            rv += RestSchemaDrift::compareField(action, i.key, i.value, nf, old_flat{i.key}, new_flat{i.key});
+            rv += RestSchemaDrift::compareField(action, i.key, i.value, nf, old_flat{i.key}, new_flat{i.key},
+                request_types);
         }
         foreach string name in (keys new_fields) {
             if (!exists old_fields{name}) {
@@ -278,14 +290,14 @@ public class RestSchemaDrift {
         # entry still resolves -- except where the overlay names a field that is now gone, which the
         # option-removed entries above report
         rv += RestSchemaDrift::compareRequestContentTypes(action, old_op, new_op);
-        rv += RestSchemaDrift::compareResponses(action, old_op, new_op);
+        rv += RestSchemaDrift::compareResponses(action, old_op, new_op, response_types);
         return rv;
     }
 
     #! Compares one option across schemas
     private static list<hash<RestSchemaDriftInfo>> compareField(string action, string name,
             AbstractDataField old_field, AbstractDataField new_field, *hash<RestSchemaFlatFieldInfo> old_loc,
-            *hash<RestSchemaFlatFieldInfo> new_loc) {
+            *hash<RestSchemaFlatFieldInfo> new_loc, RestSchemaRequestTypeComparison request_types) {
         list<hash<RestSchemaDriftInfo>> rv = ();
 
         if (old_loc.loc != new_loc.loc || old_loc.wire_name != new_loc.wire_name) {
@@ -330,21 +342,35 @@ public class RestSchemaDrift {
             };
         }
 
-        *list<auto> old_values = map $1.value, old_field.getAllowedValues();
-        *list<auto> new_values = map $1.value, new_field.getAllowedValues();
-        if (old_values != new_values) {
-            *list<auto> removed = map $1, old_values, !(new_values ?? ()).contains($1);
+        rv += RestSchemaDrift::compareValues(action, name, "allowed values",
+            (map $1.value, old_field.getAllowedValues()), (map $1.value, new_field.getAllowedValues()));
+
+        # values that the manifest gives for the elements are the only ones that the action offers, unless the list is
+        # open; otherwise the values that the schema allows count, which are in the type of the elements
+        bool own_values = (old_field.getElementAllowedValues() && !old_field.getElementAllowedValuesCreatable())
+            || (new_field.getElementAllowedValues() && !new_field.getElementAllowedValuesCreatable());
+        if (own_values) {
+            rv += RestSchemaDrift::compareValues(action, name, "allowed values of the list elements",
+                (map $1.value, old_field.getElementAllowedValues()),
+                (map $1.value, new_field.getElementAllowedValues()));
+        }
+
+        foreach hash<RestSchemaTypeDifference> diff
+                in (request_types.compare(name, old_field.getType(), new_field.getType())) {
+            if (diff.values) {
+                if (!own_values) {
+                    rv += RestSchemaDrift::compareValues(action, name, diff.desc, diff.old_value, diff.new_value);
+                }
+                continue;
+            }
             rv += <RestSchemaDriftInfo>{
-                "kind": RSD_OPTION_VALUES_CHANGED,
+                "kind": RSD_OPTION_MEMBER_REQUIRED,
                 "action": action,
                 "option": name,
-                "desc": sprintf("option %y allowed values changed from %y to %y", name, old_values,
-                    new_values),
-                "old_value": old_values,
-                "new_value": new_values,
-                # no list means that every value is accepted: a new list rejects requests that used to work, as a
-                # list that loses a value does; a list that gains a value or is dropped does not
-                "compatible": !new_values || (old_values && !removed),
+                "desc": diff.desc,
+                "old_value": diff.old_value,
+                "new_value": diff.new_value,
+                "compatible": diff.compatible,
             };
         }
 
@@ -358,6 +384,34 @@ public class RestSchemaDrift {
             };
         }
         return rv;
+    }
+
+    #! Compares two lists of allowed values of an option
+    /** @param action the name of the action
+        @param name the name of the option
+        @param what what the values are, for the description
+        @param old_values the values that were allowed; @ref nothing if every value was accepted
+        @param new_values the values that are allowed now; @ref nothing if every value is accepted
+
+        @return the difference, if any
+    */
+    private static list<hash<RestSchemaDriftInfo>> compareValues(string action, string name, string what,
+            *list<auto> old_values, *list<auto> new_values) {
+        if (old_values == new_values) {
+            return ();
+        }
+        *list<auto> removed = map $1, old_values, !(new_values ?? ()).contains($1);
+        return (<RestSchemaDriftInfo>{
+            "kind": RSD_OPTION_VALUES_CHANGED,
+            "action": action,
+            "option": name,
+            "desc": sprintf("option %y %s changed from %y to %y", name, what, old_values, new_values),
+            "old_value": old_values,
+            "new_value": new_values,
+            # no list means that every value is accepted: a new list rejects requests that used to work, as a
+            # list that loses a value does; a list that gains a value or is dropped does not
+            "compatible": !new_values || (old_values && !removed),
+        },);
     }
 
     #! Returns whether a call has to give the option
@@ -391,7 +445,8 @@ public class RestSchemaDrift {
 
     #! Compares the response published as the action's output
     private static list<hash<RestSchemaDriftInfo>> compareResponses(string action,
-            RestSchemaActionOperation old_op, RestSchemaActionOperation new_op) {
+            RestSchemaActionOperation old_op, RestSchemaActionOperation new_op,
+            RestSchemaResponseTypeComparison response_types) {
         list<hash<RestSchemaDriftInfo>> rv = ();
         if (old_op.getResponseCode() != new_op.getResponseCode()) {
             rv += <RestSchemaDriftInfo>{
@@ -404,29 +459,543 @@ public class RestSchemaDrift {
                 "compatible": False,
             };
         }
+        *AbstractDataProviderType old_type = old_op.getResponseType();
+        *AbstractDataProviderType new_type = new_op.getResponseType();
         # a response type need not have fields
-        *hash<string, AbstractDataField> old_fields = old_op.getResponseType()
-            ? old_op.getResponseType().getFields()
-            : NOTHING;
-        *hash<string, AbstractDataField> new_fields = new_op.getResponseType()
-            ? new_op.getResponseType().getFields()
-            : NOTHING;
-        *list<string> old_out = exists old_fields ? sort(keys old_fields) : NOTHING;
-        *list<string> new_out = exists new_fields ? sort(keys new_fields) : NOTHING;
-        if (old_out != new_out) {
-            *list<string> removed = map $1, old_out, !(new_out ?? ()).contains($1);
-            rv += <RestSchemaDriftInfo>{
-                "kind": RSD_RESPONSE_CHANGED,
-                "action": action,
-                "desc": sprintf("the output fields changed; removed: %y, added: %y", removed,
-                    (map $1, new_out, !(old_out ?? ()).contains($1))),
-                "old_value": old_out,
-                "new_value": new_out,
-                # a response that gained fields still satisfies everyone reading the old ones
-                "compatible": !removed,
-            };
+        *hash<string, AbstractDataField> old_fields = old_type ? old_type.getFields() : NOTHING;
+        *hash<string, AbstractDataField> new_fields = new_type ? new_type.getFields() : NOTHING;
+        # the names of the fields say what changed only if both outputs are objects, or if there is no other output
+        bool compare_names = RestSchemaDrift::isObjectOrNothing(old_type)
+            && RestSchemaDrift::isObjectOrNothing(new_type);
+        if (compare_names) {
+            *list<string> old_out = exists old_fields ? sort(keys old_fields) : NOTHING;
+            *list<string> new_out = exists new_fields ? sort(keys new_fields) : NOTHING;
+            if (old_out != new_out) {
+                *list<string> removed = map $1, old_out, !(new_out ?? ()).contains($1);
+                rv += <RestSchemaDriftInfo>{
+                    "kind": RSD_RESPONSE_CHANGED,
+                    "action": action,
+                    "desc": sprintf("the output fields changed; removed: %y, added: %y", removed,
+                        (map $1, new_out, !(old_out ?? ()).contains($1))),
+                    "old_value": old_out,
+                    "new_value": new_out,
+                    # a response that gained fields still satisfies everyone reading the old ones
+                    "compatible": !removed,
+                };
+            }
+        }
+        map rv += <RestSchemaDriftInfo>{
+            "kind": RSD_RESPONSE_CHANGED,
+            "action": action,
+            "desc": $1.desc,
+            "old_value": $1.old_value,
+            "new_value": $1.new_value,
+            "compatible": $1.compatible,
+        }, response_types.compare("", old_type, new_type, compare_names);
+        return rv;
+    }
+
+    #! Returns whether the output is an object, or there is none
+    private static bool isObjectOrNothing(*AbstractDataProviderType type) {
+        return AbstractDataProviderType::isNothingType(type)
+            || (!(type instanceof QoreUnionDataType) && type.getBaseTypeName() == "hash");
+    }
+}
+
+# one difference between two types; private to the module
+hashdecl RestSchemaTypeDifference {
+    # the description, or for allowed values what the values are
+    string desc;
+
+    # the values before and after
+    auto old_value;
+    auto new_value;
+
+    # whether the difference is one of allowed values, which the caller classifies
+    bool values = False;
+
+    bool compatible = False;
+}
+
+# two types at the same place in the old and in the new schema, whose contents are still to be compared
+hashdecl RestSchemaTypePair {
+    # the place, such as "filter.items[].id"
+    string path;
+
+    AbstractDataProviderType old_type;
+    AbstractDataProviderType new_type;
+
+    # what is known about the place: a combination of the TypePlace* constants
+    int place;
+}
+
+# only lists were passed on the way to the place
+const TypePlaceOnlyLists = 1;
+
+# the types are those of the elements of a list
+const TypePlaceElements = 2;
+
+# the caller has compared the names of the members of the two objects
+const TypePlaceNamesCompared = 4;
+
+# a type and its key; see RestSchemaTypeComparison::getKey()
+hashdecl RestSchemaTypeKey {
+    AbstractDataProviderType type;
+    string key;
+}
+
+# compares types of an old and a new schema, including the types of members and list elements
+/* INVARIANT: the comparison ends for types that refer to themselves, directly or through others: a pair of types is
+   queued once in a comparison (see enqueue()), and a schema has a finite number of types.
+
+   The queue gives the shortest path of each difference; a type that is used at several places of a value is reported at
+   the first one.
+
+   A pair must not be taken for another one, or the differences of one of them are lost: the key of a pair says
+   everything that decides which differences are reported for it, so the contents of both types and the place, as far as
+   the place counts.
+
+   The keys come from the addresses of objects, so the tables must keep the objects alive: the address of a deleted type
+   can be the address of another one later.
+*/
+class RestSchemaTypeComparison {
+    private {
+        # the pairs found equal, including all that they refer to, by earlier comparisons
+        hash<string, hash<RestSchemaTypePair>> equal();
+
+        # the keys of the contents of types by the hash of the type
+        hash<string, hash<RestSchemaTypeKey>> keys_by_type();
+
+        # the pairs that this comparison has seen
+        hash<string, hash<RestSchemaTypePair>> seen;
+
+        # the pairs still to be compared
+        list<hash<RestSchemaTypePair>> queue;
+
+        # the differences found
+        list<hash<RestSchemaTypeDifference>> found;
+    }
+
+    #! Returns the differences between two types
+    /** @param path the name of the place of the types
+        @param old_type the type in the old schema
+        @param new_type the type in the new schema
+        @param names_compared whether the caller compares the names of the members of the two types itself
+
+        @return the differences, in the order of the schema
+    */
+    list<hash<RestSchemaTypeDifference>> compare(string path, *AbstractDataProviderType old_type,
+            *AbstractDataProviderType new_type, bool names_compared = False) {
+        seen = {};
+        queue = ();
+        found = ();
+        on_exit {
+            seen = {};
+            queue = ();
+            found = ();
+        }
+        compareTypes(path, old_type, new_type,
+            TypePlaceOnlyLists | (names_compared ? TypePlaceNamesCompared : 0));
+        for (int i = 0; i < queue.size(); ++i) {
+            hash<RestSchemaTypePair> pair = queue[i];
+            if (isObject(pair.old_type)) {
+                compareMembers(pair);
+            } else {
+                compareTypes(pair.path + "[]", pair.old_type.getElementType(), pair.new_type.getElementType(),
+                    TypePlaceElements | (pair.place & TypePlaceOnlyLists));
+            }
+        }
+        if (!found) {
+            equal += seen;
+        }
+        return found;
+    }
+
+    # compares the types at one place, and queues the objects and lists in them
+    private abstract compareTypes(string path, *AbstractDataProviderType old_type,
+        *AbstractDataProviderType new_type, int place);
+
+    # compares the members of two objects
+    private abstract compareMembers(hash<RestSchemaTypePair> pair);
+
+    # queues two objects or two lists, unless they are known
+    /* the place must have only the parts that count for the differences in the two types
+    */
+    private enqueue(string path, AbstractDataProviderType old_type, AbstractDataProviderType new_type, int place) {
+        string key = sprintf("%s:%s:%d", getKey(old_type), getKey(new_type), place);
+        if (seen{key} || equal{key}) {
+            return;
+        }
+        hash<RestSchemaTypePair> pair = <RestSchemaTypePair>{
+            "path": path,
+            "old_type": old_type,
+            "new_type": new_type,
+            "place": place,
+        };
+        seen{key} = pair;
+        push queue, pair;
+    }
+
+    # returns a key for the contents of a type
+    /* The optional and the mandatory form of an object type are different objects that mostly have the same field
+       objects; without this a type that refers to itself through an optional member would be reported twice.
+
+       Types can share some of their field objects, such as those of a common base in "allOf", so all of them count.
+    */
+    private string getKey(AbstractDataProviderType type) {
+        string id = get_object_unique_hash(type);
+        if (*string key = keys_by_type{id}.key) {
+            return key;
+        }
+        *hash<string, AbstractDataField> fields = type.getFields();
+        string rv = id;
+        if (fields) {
+            # the length makes the end of a name certain
+            rv = SHA1(foldl $1 + $2, (map sprintf("%d:%s:%s;", $1.key.size(), $1.key,
+                get_object_unique_hash($1.value)), fields.pairIterator()));
+        }
+        keys_by_type{id} = <RestSchemaTypeKey>{"type": type, "key": rv};
+        return rv;
+    }
+
+    # returns the alternatives of a union, including those of unions in it, or the type itself
+    /* an alternative without a value is left out; AbstractDataProviderType::isMandatory() tells about it
+    */
+    private static list<AbstractDataProviderType> getAlternatives(AbstractDataProviderType type) {
+        if (!(type instanceof QoreUnionDataType)) {
+            string base = type.getBaseTypeName();
+            return base == "nothing" || base == "null" ? () : (type,);
+        }
+        list<AbstractDataProviderType> rv = ();
+        map rv += RestSchemaTypeComparison::getAlternatives($1), cast<QoreUnionDataType>(type).getUnionTypes();
+        return rv;
+    }
+
+    # returns whether the type has no members, elements or alternatives; most types of a schema are such plain ones
+    private static bool isPlain(AbstractDataProviderType type) {
+        return !(type instanceof QoreUnionDataType) && !type.getFields() && !type.getElementType();
+    }
+
+    # returns whether the type, which is not a union, is an object
+    private static bool isObject(AbstractDataProviderType type) {
+        return type.getBaseTypeName() == "hash";
+    }
+
+    # returns the name of the type without the mark of an optional one
+    private static string getPlainName(AbstractDataProviderType type) {
+        string rv = type.getName();
+        rv =~ s/^\*//;
+        return rv;
+    }
+
+    # finds the alternatives that correspond to each other
+    /* The names of alternatives without a schema of their own are not unique, and an alternative can be added before
+       others or get another name; so the best match is taken first: the same name and contents, then the same name with
+       the most members in common, then one that has all members of the other.  If as many old as new ones are left
+       then, they were replaced, and are paired in their order: the name of the union can be the same, so this is what
+       shows the difference.
+
+       @param old_types alternatives that are all objects or all lists
+       @param new_types alternatives of the same kind
+
+       @return the index in new_types by the index in old_types; those without a counterpart are missing
+    */
+    private static hash<string, int> pairAlternatives(list<AbstractDataProviderType> old_types,
+            list<AbstractDataProviderType> new_types) {
+        hash<string, int> rv();
+        if (old_types.size() == 1 && new_types.size() == 1) {
+            rv."0" = 0;
+            return rv;
+        }
+        list<hash<string, bool>> old_contents = map RestSchemaTypeComparison::getContents($1), old_types;
+        list<hash<string, bool>> new_contents = map RestSchemaTypeComparison::getContents($1), new_types;
+        # the alternatives still to be paired, by name and in the order of the schema
+        hash<string, list<int>> old_names();
+        hash<string, list<int>> new_names();
+        map old_names{RestSchemaTypeComparison::getPlainName($1)} += ($#,), old_types;
+        map new_names{RestSchemaTypeComparison::getPlainName($1)} += ($#,), new_types;
+        hash<string, bool> used();
+        foreach bool same in ((True, False)) {
+            foreach hash<auto> i in (old_names.pairIterator()) {
+                foreach int o in (i.value) {
+                    if (exists rv{o}) {
+                        continue;
+                    }
+                    *int best;
+                    int best_common = 0;
+                    foreach int n in (new_names{i.key}) {
+                        if (used{n}) {
+                            continue;
+                        }
+                        int common = (map True, keys old_contents[o], new_contents[n]{$1}).size();
+                        if (same && (common != old_contents[o].size() || common != new_contents[n].size())) {
+                            continue;
+                        }
+                        if (!exists best || common > best_common) {
+                            best = n;
+                            best_common = common;
+                        }
+                    }
+                    # alternatives that share only a name that is not unique have nothing to do with each other
+                    if (exists best && (same || best_common
+                            || (i.value.size() == 1 && new_names{i.key}.size() == 1))) {
+                        rv{o} = best;
+                        used{best} = True;
+                    }
+                }
+            }
+        }
+        foreach hash<string, bool> contents in (old_contents) {
+            int o = $#;
+            if (!contents || exists rv{o}) {
+                continue;
+            }
+            foreach hash<string, bool> other in (new_contents) {
+                int common = (map True, keys contents, other{$1}).size();
+                if (!used{$#} && common && (common == contents.size() || common == other.size())) {
+                    rv{o} = $#;
+                    used{$#} = True;
+                    break;
+                }
+            }
+        }
+        if (old_types.size() == new_types.size()) {
+            list<int> old_left = (map $#, old_types, !exists rv{$#}) ?? ();
+            list<int> new_left = (map $#, new_types, !used{$#}) ?? ();
+            map rv{$1} = new_left[$#], old_left;
         }
         return rv;
+    }
+
+    # returns what tells alternatives with the same name apart: the names of the members, or the type of the elements
+    private static hash<string, bool> getContents(AbstractDataProviderType type) {
+        if (RestSchemaTypeComparison::isObject(type)) {
+            return (map {$1: True}, keys type.getFields()) ?? {};
+        }
+        *AbstractDataProviderType element_type = type.getElementType();
+        return element_type ? {element_type.getName(): True} : {};
+    }
+
+    # returns the path of an alternative; the name is given only if there are several of its kind
+    private static string getAlternativePath(string path, AbstractDataProviderType type, int count) {
+        return count > 1 ? sprintf("%s<%s>", path, RestSchemaTypeComparison::getPlainName(type)) : path;
+    }
+
+    # returns the path of a member
+    private static string getMemberPath(string path, string name) {
+        return path.val() ? path + "." + name : name;
+    }
+}
+
+# compares what a caller gives: finds what makes the service refuse a request that it used to accept
+class RestSchemaRequestTypeComparison inherits RestSchemaTypeComparison {
+    private compareTypes(string path, *AbstractDataProviderType old_type, *AbstractDataProviderType new_type,
+            int place) {
+        if (!old_type || !new_type) {
+            return;
+        }
+        if (place == (TypePlaceOnlyLists | TypePlaceElements)) {
+            *list<auto> old_values = RestSchemaRequestTypeComparison::getValues(old_type);
+            *list<auto> new_values = RestSchemaRequestTypeComparison::getValues(new_type);
+            if (old_values != new_values) {
+                found += <RestSchemaTypeDifference>{
+                    "desc": "allowed values of the list elements",
+                    "old_value": old_values,
+                    "new_value": new_values,
+                    "values": True,
+                };
+            }
+        }
+
+        # a plain type requires no members
+        if (RestSchemaTypeComparison::isPlain(new_type)) {
+            return;
+        }
+
+        list<AbstractDataProviderType> old_alt = RestSchemaTypeComparison::getAlternatives(old_type);
+        list<AbstractDataProviderType> new_alt = RestSchemaTypeComparison::getAlternatives(new_type);
+        foreach bool objects in ((True, False)) {
+            code is_kind = bool sub (AbstractDataProviderType type) {
+                return objects ? RestSchemaTypeComparison::isObject(type) : type.getBaseTypeName() == "list";
+            };
+            list<AbstractDataProviderType> old_types = (map $1, old_alt, is_kind($1)) ?? ();
+            list<AbstractDataProviderType> new_types = (map $1, new_alt, is_kind($1)) ?? ();
+            hash<string, int> pairs = RestSchemaTypeComparison::pairAlternatives(old_types, new_types);
+            foreach hash<auto> i in (pairs.pairIterator()) {
+                AbstractDataProviderType new_kind = new_types[i.value];
+                enqueue(RestSchemaTypeComparison::getAlternativePath(path, new_kind, new_types.size()),
+                    old_types[i.key.toInt()], new_kind,
+                    objects ? 0 : place & TypePlaceOnlyLists);
+            }
+        }
+    }
+
+    private compareMembers(hash<RestSchemaTypePair> pair) {
+        hash<string, AbstractDataField> old_fields = pair.old_type.getFields() ?? {};
+        foreach hash<auto> i in (pair.new_type.getFields().pairIterator()) {
+            string path = RestSchemaTypeComparison::getMemberPath(pair.path, i.key);
+            *AbstractDataField old_field = old_fields{i.key};
+            AbstractDataProviderType type = i.value.getType();
+            if (type.isMandatory() && !(old_field && old_field.getType().isMandatory())) {
+                found += <RestSchemaTypeDifference>{
+                    "desc": sprintf("the member %y %s", path, old_field ? "is now required" : "is new and required"),
+                    "old_value": old_field ? old_field.getType().getName() : NOTHING,
+                    "new_value": type.getName(),
+                };
+            }
+            if (old_field) {
+                compareTypes(path, old_field.getType(), type, 0);
+            }
+        }
+    }
+
+    # returns the values that the schema allows, or nothing if it allows every value of the type
+    private static *list<auto> getValues(AbstractDataProviderType type) {
+        if (*list<auto> values = type.getConstraints().enum_values) {
+            return values;
+        }
+        if (!(type instanceof QoreUnionDataType)) {
+            return;
+        }
+        hash<string, bool> rv();
+        foreach AbstractDataProviderType alternative in (RestSchemaTypeComparison::getAlternatives(type)) {
+            *list<string> values = alternative.getConstraints().enum_values;
+            # one alternative that accepts every value is enough
+            if (!values) {
+                return;
+            }
+            map rv{$1} = True, values;
+        }
+        return rv ? keys rv : NOTHING;
+    }
+}
+
+# compares what a caller reads: finds values that a reader of the old output does not expect
+class RestSchemaResponseTypeComparison inherits RestSchemaTypeComparison {
+    private compareTypes(string path, *AbstractDataProviderType old_type, *AbstractDataProviderType new_type,
+            int place) {
+        bool old_none = AbstractDataProviderType::isNothingType(old_type);
+        bool new_none = AbstractDataProviderType::isNothingType(new_type);
+        if (old_none || new_none) {
+            if (old_none != new_none && !((place & TypePlaceNamesCompared)
+                    && (old_none ? new_type : old_type).getFields())) {
+                addTypeChange(path, old_none ? NOTHING : old_type, new_none ? NOTHING : new_type, old_none);
+            }
+            return;
+        }
+        # the name of a plain type says everything that is compared here, also whether there is always a value
+        if (old_type.getName() == new_type.getName() && old_type.className() == new_type.className()
+                && RestSchemaTypeComparison::isPlain(old_type) && RestSchemaTypeComparison::isPlain(new_type)) {
+            return;
+        }
+        # a type without restrictions accepts everything and promises nothing
+        bool old_any = RestSchemaResponseTypeComparison::isAnyType(old_type);
+        bool new_any = RestSchemaResponseTypeComparison::isAnyType(new_type);
+        if (old_any || new_any) {
+            if (old_any != new_any) {
+                addTypeChange(path, old_type, new_type, old_any);
+            }
+            return;
+        }
+
+        if (old_type.isMandatory() != new_type.isMandatory()) {
+            found += <RestSchemaTypeDifference>{
+                "desc": sprintf("%s %s", RestSchemaResponseTypeComparison::getPlace(path), new_type.isMandatory()
+                    ? "now always has a value"
+                    : "can now be without a value"),
+                "old_value": old_type.getName(),
+                "new_value": new_type.getName(),
+                "compatible": new_type.isMandatory(),
+            };
+        }
+
+        # every value of the new type must be one that the old type describes
+        list<AbstractDataProviderType> old_alt = RestSchemaTypeComparison::getAlternatives(old_type);
+        list<AbstractDataProviderType> new_alt = RestSchemaTypeComparison::getAlternatives(new_type);
+        hash<string, list<AbstractDataProviderType>> old_kinds();
+        hash<string, list<AbstractDataProviderType>> new_kinds();
+        map old_kinds{$1.getBaseTypeName()} += ($1,), old_alt;
+        map new_kinds{$1.getBaseTypeName()} += ($1,), new_alt;
+
+        bool changed = False;
+        bool compatible = True;
+        foreach hash<auto> i in (new_kinds.pairIterator()) {
+            *list<AbstractDataProviderType> old_types = old_kinds{i.key};
+            if (!old_types) {
+                changed = True;
+                # an integer is a number
+                if (i.key != "int" || !(old_kinds.float || old_kinds.number)) {
+                    compatible = False;
+                }
+                continue;
+            }
+            if (i.key != "hash" && i.key != "list") {
+                continue;
+            }
+            hash<string, int> pairs = RestSchemaTypeComparison::pairAlternatives(old_types, i.value);
+            foreach hash<auto> p in (pairs.pairIterator()) {
+                AbstractDataProviderType old_kind = old_types[p.key.toInt()];
+                enqueue(RestSchemaTypeComparison::getAlternativePath(path, old_kind, old_types.size()), old_kind,
+                    i.value[p.value], place & TypePlaceNamesCompared);
+            }
+            if (pairs.size() < old_types.size()) {
+                changed = True;
+            }
+            # an old object without declared members describes every object
+            if (pairs.size() < i.value.size()) {
+                changed = True;
+                if (i.key != "hash" || !(map True, old_types, !$1.getFields())) {
+                    compatible = False;
+                }
+            }
+        }
+        if (map True, keys old_kinds, !new_kinds{$1}) {
+            changed = True;
+        }
+        if (changed) {
+            addTypeChange(path, old_type, new_type, compatible);
+        }
+    }
+
+    private compareMembers(hash<RestSchemaTypePair> pair) {
+        *hash<string, AbstractDataField> new_fields = pair.new_type.getFields();
+        foreach hash<auto> i in (pair.old_type.getFields().pairIterator()) {
+            string path = RestSchemaTypeComparison::getMemberPath(pair.path, i.key);
+            if (!new_fields{i.key}) {
+                if (!(pair.place & TypePlaceNamesCompared)) {
+                    found += <RestSchemaTypeDifference>{
+                        "desc": sprintf("%s is no longer declared", RestSchemaResponseTypeComparison::getPlace(path)),
+                        "old_value": i.value.getType().getName(),
+                    };
+                }
+                continue;
+            }
+            compareTypes(path, i.value.getType(), new_fields{i.key}.getType(), 0);
+        }
+    }
+
+    # returns whether the type, or an alternative of a union, accepts every value
+    private static bool isAnyType(AbstractDataProviderType type) {
+        return (map True, RestSchemaTypeComparison::getAlternatives(type), !$1.hasType()) ? True : False;
+    }
+
+    # adds a changed type
+    private addTypeChange(string path, *AbstractDataProviderType old_type, *AbstractDataProviderType new_type,
+            bool compatible) {
+        *string old_name = old_type ? old_type.getName() : NOTHING;
+        *string new_name = new_type ? new_type.getName() : NOTHING;
+        found += <RestSchemaTypeDifference>{
+            "desc": sprintf("%s changed type from %y to %y", RestSchemaResponseTypeComparison::getPlace(path),
+                old_name, new_name),
+            "old_value": old_name,
+            "new_value": new_name,
+            "compatible": compatible,
+        };
+    }
+
+    # returns the text for a place in the output
+    private static string getPlace(string path) {
+        return path.val() ? sprintf("the output field %y", path) : "the output";
     }
 }
 }
