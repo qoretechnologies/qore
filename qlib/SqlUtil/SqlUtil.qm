@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.33";
+    version = "3.34";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+    @section sqlutilv3_34 SqlUtil v3.34
+    - divided @ref SqlUtil::AbstractTable::getAlignSqlUnlocked() "AbstractTable::getAlignSqlUnlocked()" into smaller
+      internal helper methods to stay below the AOT large-IR advisory threshold
+      (<a href="https://github.com/qoretechnologies/qore/issues/10258">issue 10258</a>)
 
     @section sqlutilv3_33 SqlUtil v3.33
     - fixed the data types of columns in a sandboxed Program that cannot use reflection
