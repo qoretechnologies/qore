@@ -1,0 +1,33 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-thread-info
+%no-database
+%requires reflection
+
+module DefaultValueOptionsModule {
+    version = "1.0";
+    desc = "exports functions for default-value-options.qtest";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public int sub module_default(int v = call_function("gettid")) {
+    return v;
+}
+
+# not exported: a restricted caller does not select this variant
+int sub module_default(string str, int v = 42) {
+    return v;
+}
+
+public int sub module_body() {
+    return call_function("gettid");
+}
+
+#! gives the function of the module's Program, not the imported one
+public Function sub module_function(string name) {
+    return Function::forName(name);
+}
