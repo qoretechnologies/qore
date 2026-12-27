@@ -27,6 +27,10 @@ class UnionListIndexTest inherits QUnit::Test {
         addTestCase("dynamic index and object member", \pathTest());
         addTestCase("nested union", \alternativesTest());
         addTestCase("replacing another alternative", \replaceTest());
+        addTestCase("hash and nested list paths", \nestedPathTest());
+        addTestCase("captured variable and rejected gap", \captureTest());
+        addTestCase("restore an object after refusal", \objectTest());
+        addTestCase("plain and multiple list alternatives", \listTypeTest());
         set_return_value(main());
     }
 
@@ -118,5 +122,57 @@ class UnionListIndexTest inherits QUnit::Test {
         obj.items = "before";
         assertThrows("RUNTIME-TYPE-ERROR", \obj.write(), "bad");
         assertEq("before", obj.items);
+    }
+
+    nestedPathTest() {
+        hash<string, IntListOrString> h();
+        h.items[0] = 3;
+        assertEq("list<int>", h.items.fullType());
+        assertEq((3,), h.items);
+        union<list<list<int>>, string> l;
+        l[0][0] = 7;
+        assertEq("list<list<int>>", l.fullType());
+        assertEq("list<int>", l[0].fullType());
+        assertEq(7, l[0][0]);
+    }
+
+    captureTest() {
+        IntListOrString l;
+        code write = sub (int i) { l[i] = 9; };
+        assertThrows("RUNTIME-TYPE-ERROR", write, 5);
+        assertEq(NOTHING, l);
+        write(0);
+        assertEq("list<int>", l.fullType());
+        assertEq(9, l[0]);
+    }
+
+    objectTest() {
+        ListMember old();
+        union<list<int>, ListMember> l = old;
+        try {
+            l[0] = "bad";
+            fail("accepted a string while replacing an object");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        assertTrue(l === old);
+        l[0] = 1;
+        assertEq((1,), l);
+    }
+
+    listTypeTest() {
+        list<int> ints = (1,);
+        union<list, string> plain;
+        plain[0] = ints;
+        assertEq("list", plain.fullType());
+        assertEq("list", plain[0].fullType());
+        # qore#10310 tracks how an empty union selects among several list types.
+        union<list<int>, list<string>> both;
+        both[0] = 1;
+        assertEq((1,), both);
+        both = ("a",);
+        both[0] = "b";
+        assertEq("list<string>", both.fullType());
+        assertEq(("b",), both);
     }
 }

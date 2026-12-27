@@ -7281,6 +7281,7 @@ void LValueHelper::rollbackVivificationTo(size_t mark) {
             }
             entry.list->resize(entry.list_size);
         } else if (entry.slot_val) {
+            // room for the save first: the entry is taken for it (qore#8081)
             reserveTemp();
             QoreValue previous = entry.previous ? entry.previous->release() : QoreValue();
             saveTemp(entry.slot_val->assignAssume(previous));
