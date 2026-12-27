@@ -14,6 +14,7 @@
 %requires QUnit
 %requires Util
 %requires FsUtil
+%requires ../../TestInterpreter.qm
 
 %exec-class LinkTargetsWholeTest
 
@@ -30,6 +31,36 @@ class LinkTargetsWholeTest inherits QUnit::Test {
         #! the longest target of a link that the system stores
         int max = PlatformOS == "Linux" ? 4095 : 1023;
     }
+
+    #! the program of a child process: it checks the link of descriptor 7 to a removed file whose name in procfs is also the
+    #! name of a file in the allowed directory, with and without free descriptors
+    const ChildCode = '%new-style
+%strict-args
+string allowed = ARGV[0];
+SandboxManager manager();
+manager.setFilesystemDefaultPolicy(False);
+manager.addFilesystemAllowedPath(allowed, QSEC_READ | QSEC_WRITE);
+Program p(PO_NEW_STYLE);
+p.setSandboxManager(manager);
+p.parse("string sub check(string path) { try { return SandboxManager::isFilesystemAccessAllowed(path, QSEC_READ) ? "
+    "\"allowed\" : \"denied\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }", "sandbox");
+string name = "/dev/fd/7";
+string free = p.callFunction("check", name);
+string file = p.callFunction("check", allowed + "/removed (deleted)");
+list<File> files = ();
+try {
+    while (True) {
+        File f();
+        f.open2("/dev/null");
+        files += f;
+    }
+} catch (hash<ExceptionInfo> ex) {
+}
+string full = p.callFunction("check", name);
+string missing = p.callFunction("check", allowed + "/missing");
+delete files;
+printf("%s %s %s %s\n", free, file, full, missing);
+';
 
     #! the code of the sandbox
     const SandboxCode = '
@@ -55,6 +86,10 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         addTestCase("the listings of Dir give the whole target", \dirTest());
         addTestCase("a policy judges the whole target of a link to nothing", \policyTest());
         addTestCase("a file created through a link is at its whole target", \createTest());
+        addTestCase("a policy follows a relative target that is long with its directory", \longRelativeTargetTest());
+        addTestCase("a policy follows a link with a long relative name", \longRelativeNameTest());
+        addTestCase("a policy follows a link after a missing directory and ..", \foldedLinkTest());
+        addTestCase("a check without free descriptors", \noDescriptorTest());
         addTestCase("a Dir object without a path has the current directory", \currentDirTest());
         set_return_value(main());
     }
@@ -213,6 +248,114 @@ list<hash<DirStatInfo>> sub list_info(string path) {
         Dir d();
         d.chdir(allowed);
         return sort(d.list());
+    }
+
+    #! Returns true if the system's realpath() resolves a name of the given length; one that does not is refused
+    private bool canResolve(int len) {
+        try {
+            return realpath(pad(dir, "allowed", len)) == allowed;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    #! Checks a name that leads to the link "second", which leads to nothing in or outside the allowed directory
+    /** @param name the name to check
+        @param len the length of the longest name that is made while the name is resolved
+    */
+    private checkSecondLink(string name, int len) {
+        string second = allowed + DirSep + "second";
+        string file = allowed + DirSep + "new";
+        string what = sprintf("%d bytes", len);
+
+        symlink(outside + DirSep + "new", second);
+        {
+            on_exit unlink(second);
+            if (canResolve(len)) {
+                assertFalse(sandbox.callFunction("may_create", name), what + ", not allowed");
+                assertThrows("FILESYSTEM-ACCESS-DENIED", sandbox.getCallReference("create_file"), name);
+            } else {
+                assertThrows("SANDBOX-PATH-ERROR", sandbox.getCallReference("may_create"), name);
+            }
+            assertFalse(is_file(outside + DirSep + "new"), what + ": no file is created");
+        }
+
+        symlink(file, second);
+        on_exit unlink(second);
+        if (canResolve(len)) {
+            assertTrue(sandbox.callFunction("may_create", name), what + ", allowed");
+            sandbox.callFunction("create_file", name);
+            on_exit unlink(file);
+            assertEq("new", File::readTextFile(file), what);
+        } else {
+            assertThrows("SANDBOX-PATH-ERROR", sandbox.getCallReference("may_create"), name);
+        }
+    }
+
+    longRelativeTargetTest() {
+        requireLongTargets();
+        # the system takes the target alone; with the directory of the link it is longer than a name can be
+        string link = allowed + DirSep + "first";
+        foreach int len in (4000, 4094, 4095, 4096, 4097, allowed.size() + 1 + max) {
+            symlink(pad(allowed, "second", len).substr(allowed.size() + 1), link);
+            on_exit unlink(link);
+            checkSecondLink(link, len);
+        }
+    }
+
+    longRelativeNameTest() {
+        requireLongTargets();
+        # the system takes the name alone; with the current directory it is longer than a name can be
+        string old = getcwd2();
+        on_exit chdir(old);
+        chdir(allowed);
+        foreach int len in (4000, 4094, 4095, 4096, 4097, allowed.size() + 1 + max) {
+            checkSecondLink(pad(allowed, "second", len).substr(allowed.size() + 1), len);
+        }
+        # nothing in the path exists, so there is no link
+        string name = pad(allowed, "missing/new", 4097).substr(allowed.size() + 1);
+        if (canResolve(4097)) {
+            assertTrue(sandbox.callFunction("may_create", name), "a missing directory");
+        }
+    }
+
+    foldedLinkTest() {
+        # the name leads to the link as soon as the missing directory is made
+        string link = allowed + DirSep + "folded";
+        foreach string name in ("missing/../folded", "missing/more/../../folded", "missing/../../allowed/folded",
+                "missing/../list/../folded") {
+            string path = allowed + DirSep + name;
+            symlink(outside + DirSep + "new", link);
+            {
+                on_exit unlink(link);
+                assertFalse(sandbox.callFunction("may_create", path), name + ", not allowed");
+                assertThrows("FILESYSTEM-ACCESS-DENIED", sandbox.getCallReference("create_file"), path);
+            }
+            symlink("missing/../new", link);
+            on_exit unlink(link);
+            assertTrue(sandbox.callFunction("may_create", path), name + ", allowed");
+        }
+        assertTrue(sandbox.callFunction("may_create", allowed + "/missing/../new"), "no link");
+        assertFalse(sandbox.callFunction("may_create", allowed + "/missing/../../new"), "no link, outside");
+        assertEq((), listAllowed(), "nothing is created");
+    }
+
+    noDescriptorTest() {
+        if (PlatformOS != "Linux" || !is_dir("/proc/self/fd")) {
+            testSkip("the links of descriptors are in procfs");
+        }
+        string child_dir = dir + DirSep + "child";
+        mkdir(child_dir);
+        string script = dir + DirSep + "child.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY);
+        f.write(ChildCode);
+        f.close();
+        string out = trim(backquote(sprintf("ulimit -n 64; cd '%s' && exec 7<>removed && rm removed && "
+            ": > 'removed (deleted)' && exec '%s' -b '%s' '%s' 2>&1", child_dir, TestInterpreter::qore_interpreter(),
+            script, child_dir)));
+        # an object that cannot be looked at is not taken for the file that has the name
+        assertEq("denied allowed SANDBOX-PATH-ERROR SANDBOX-PATH-ERROR", out);
     }
 
     currentDirTest() {
