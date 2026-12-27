@@ -688,9 +688,20 @@ private:
     QoreIRValue lowerLazyPipelineFused(const QoreValue& base_source,
         const std::vector<LazyPipelineStage>& source_stages, const LazyPipelineRoot& root, std::string& error);
 
+    //! The instantiation and the cleanups of the variables that the head of a loop declares (qore#9916)
+    class LoopHeadLocals;
+
     //! Native IR lowering for non-reference foreach over a lazy functional/streaming pipeline.
+    /** @param foreach_stmt the statement
+        @param base_source the source of the pipeline
+        @param source_stages the stages of the pipeline
+        @param head_locals releases the variables of the statement when a closure or a reference binds one of them
+        @param loop_lvars the variables of the statement that the loop itself releases otherwise, or nullptr
+        @param error the description of an error
+    */
     bool lowerForeachLazyPipelineFused(const ForEachStatement* foreach_stmt, const QoreValue& base_source,
-        const std::vector<LazyPipelineStage>& source_stages, std::string& error);
+        const std::vector<LazyPipelineStage>& source_stages, LoopHeadLocals& head_locals, const LVList* loop_lvars,
+        std::string& error);
 
     //! Fused native IR lowering for nested streaming and functional-operator chains
     QoreIRValue lowerStreamingFused(const QoreStreamingOperatorNode* op, const QoreValue& base_source,
@@ -1520,9 +1531,6 @@ private:
         //! when a ScopeExit runs them (qore#9860); otherwise nullptr
         QoreIRBasicBlock* after_scope_exit_target = nullptr;
     };
-    //! The cleanups of the variables that the head of a loop declares (qore#9916)
-    class LoopHeadLocals;
-
     //! Unified cleanup stack tracking scope exits, block-scoped locals, and ref foreach state
     /** Entries are pushed in nesting order. Reverse iteration gives correct cleanup ordering.
      *  For reference foreach, the ordering is:

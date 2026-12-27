@@ -6188,8 +6188,8 @@ static bool buildInterpreterAnalysis(const QoreIRFunction& func, ExceptionSink* 
         }
         // an on_block_exit handler owns every closure-bound local of a parent slot that is not pre-instantiated in it:
         // the variables that the handler declares (see qore_ir_scope_handler_closure_locals()), which the function
-        // has slots for as it lowers the handler inline: block locals, but also catch, foreach, for and switch
-        // variables, which have no InstantiateLocal; the handler has no body locals (qore#5653)
+        // has slots for as it lowers the handler inline: block locals and the variables of the heads of loops, but also
+        // catch variables, which have no InstantiateLocal; the handler has no body locals (qore#5653)
         if (func.parent_slot_count) {
             for (const auto& [lv, slot_id] : func.local_var_slots) {
                 if (lv && slot_id < func.parent_slot_count && lv->closureUse()
