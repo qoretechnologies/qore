@@ -742,7 +742,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
         });
     }
 
-    private int addListener(HttpServer s, *hash<auto> opts) {
+    private int startListener(HttpServer s, *hash<auto> opts) {
         int rv = s.addListener(cast<hash<HttpListenerOptionInfo>>({
             "node": "127.0.0.1",
             "service": 0,
@@ -819,7 +819,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
             delete server;
         }
         addHandlers(server);
-        port = addListener(server);
+        port = startListener(server);
         mgr = getManager();
         test();
         openAll();
@@ -1169,7 +1169,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
                 entered.push(True);
                 go.get(HangGuard);
             }));
-            port = addListener(s, i.listener.typeCode() == NT_INT
+            port = startListener(s, i.listener.typeCode() == NT_INT
                 ? {"max_connection_handler_threads": i.listener} : NOTHING);
             HttpClientIo::HttpClientConnectionManager m1 = getManager();
             on_exit delete m1;
@@ -2424,7 +2424,7 @@ AbstractHttpRequestHandler sub get(string file) { return new SandboxedHandler(fi
     private stopListenerTest() {
         int port1 = port;
         int lid1 = (map $1.id, server.getListeners().iterator(), $1.port == port1).first();
-        port = addListener(server);
+        port = startListener(server);
         HttpClientIo::HttpClientConnectionManager mgr2 = getManager();
         on_exit delete mgr2;
         hash<string, HttpClientIo::HttpClientStreamHandle> other = startRunning(Limit, mgr2) + startWaiting(2, mgr2);
@@ -2497,7 +2497,7 @@ AbstractHttpRequestHandler sub get(string file) { return new SandboxedHandler(fi
         HttpServer s(<HttpServerOptionInfo>{"logger": logger});
         on_exit s.stop();
         assertThrows("HTTPSERVER-ADDLISTENER-ERROR", sub () {
-            addListener(s, {"max_connection_handler_threads": -1});
+            startListener(s, {"max_connection_handler_threads": -1});
         });
     }
 }
