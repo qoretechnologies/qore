@@ -1,0 +1,196 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A streaming call that the server or a proxy refuses with an HTTP status and no body gives the error of the status over
+# each protocol, and HttpClientStreamHandle::readData() returns the status of a response without a body also when the
+# response ends with its headers.
+# test-platform: macos - HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) client streams over TLS
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires HttpClientIo
+%requires Connect
+%requires ../../TestCertificates.qm
+
+%exec-class ConnectRefusedCallTest
+
+#! a bound that only guards against a hang
+const HangGuard = 30s;
+
+#! answers with the status in the path and no body
+class StatusHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! lets the handler answer a request whose path starts with "/w", for each entry
+        Queue gate();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        int status = (hdr.path =~ x/s([0-9]+)/)[0].toInt();
+        if (hdr.path =~ /^\/w/) {
+            # bounded, so that the server ends if the test fails before it opens the gate
+            gate.get(HangGuard);
+        }
+        if (status >= 400) {
+            # HttpServer gives an error response of a handler a body, so this one is sent here
+            hash<auto> h = cx."header-info";
+            if (h.http3) {
+                s.submitQuicResponse(h.session_id, h.stream_id, status, {"x-test": "y"});
+            } else if (h.http2) {
+                s.submitHttp2Response(h.stream_id, status, {"x-test": "y"});
+            } else {
+                s.sendHTTPResponse(status, "Refused", "1.1", {
+                    "x-test": "y",
+                    "Content-Length": "0",
+                    "Connection": "close",
+                });
+            }
+            return <HttpResponseInfo>{"code": status, "reply_sent": True, "close": True};
+        }
+        return <HttpResponseInfo>{"code": status, "hdr": {"x-test": "y"}};
+    }
+}
+
+class ConnectRefusedCallTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        StatusHandler handler();
+        string url;
+
+        const Protocols = ("h1", "h2", "h3");
+    }
+
+    constructor() : QUnit::Test("ConnectRefusedCall", "1.0", \ARGV) {
+        foreach string protocol in (Protocols) {
+            foreach int status in (401, 404, 503) {
+                # a client streaming call over HTTP/1.1 is not checked here
+                foreach bool client_stream in (protocol == "h1" ? (False,) : (False, True)) {
+                    addTestCase(sprintf("%s: a %s call refused with %d", protocol,
+                        client_stream ? "client streaming" : "server streaming", status), \refusedTest(),
+                        (protocol, status, client_stream));
+                }
+            }
+            addTestCase(protocol + ": a call answered with 204", \noContentTest(), protocol);
+            # the server answers 204 for a 200 without a body
+            foreach int status in (201, 204, 401, 404, 503) {
+                addTestCase(sprintf("%s: readData() of a response with %d and no body", protocol, status),
+                    \readTest(), (protocol, "GET", status));
+            }
+            addTestCase(protocol + ": readData() of the response to HEAD", \readTest(), (protocol, "HEAD", 200));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("status", handler);
+        server.waitForAsyncIo();
+        url = "https://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(CertPem), "key": new SSLPrivateKey(KeyPem), "enable_h3": True}).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private ConnectClient getClient(string protocol) {
+        return new ConnectClient(url, new JsonConnectCodec(), <ConnectClientOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+        });
+    }
+
+    #! the call with the given status as service; a client streaming call has sent its messages
+    private ConnectClientStream startCall(ConnectClient client, int status, bool client_stream) {
+        string service = "s" + status;
+        if (!client_stream) {
+            return client.serverStream(service, "M", {"a": 1});
+        }
+        # the answer comes after the end of the messages, which cannot be sent on a stream that has ended
+        ConnectClientStream rv = client.clientStream("w" + service, "M");
+        rv.writesDone();
+        handler.gate.push(True);
+        return rv;
+    }
+
+    #! read() raises the error of the status, and finish() returns it, also without a read before
+    refusedTest(string protocol, int status, bool client_stream) {
+        ConnectClient client = getClient(protocol);
+        on_exit client.shutdown();
+        # the value of the module's table for the status; the row does not say which one is right (ex: for 404)
+        string code = ConnectError::errorForHttpStatus(status);
+        assertNeq(CONNECT_ERROR_INTERNAL, code);
+
+        ConnectClientStream stream = startCall(client, status, client_stream);
+        *hash<ExceptionInfo> ex;
+        auto v;
+        try {
+            v = stream.read(HangGuard);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        assertNothing(v);
+        assertEq("CONNECT-ERROR", ex.err);
+        assertEq(code, ex.arg.code);
+        assertEq(code, stream.finish().error.code);
+
+        assertEq(code, startCall(client, status, client_stream).finish().error.code, "finish() alone");
+    }
+
+    #! a 204 response is not taken for a refusal by its status
+    /** The missing end-of-stream record is reported now; the row shows that nothing changes for this response, not that
+        this is the right result for it.
+    */
+    noContentTest(string protocol) {
+        ConnectClient client = getClient(protocol);
+        on_exit client.shutdown();
+        ConnectClientStream stream = startCall(client, 204, False);
+        assertNothing(stream.read(HangGuard));
+        assertEq(CONNECT_ERROR_INTERNAL, stream.finish().error.code);
+    }
+
+    #! the status is returned once, not after the end, and the end once
+    readTest(string protocol, string method, int status) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "connect_timeout": HangGuard,
+            "request_timeout": HangGuard,
+        });
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
+        on_exit stream.cancel();
+        stream.startStreaming(method, "/s" + status);
+        list<hash<auto>> items();
+        do {
+            auto item = stream.readData(HangGuard);
+            assertEq(NT_HASH, item.typeCode(), "no data and no timeout");
+            if (item.typeCode() != NT_HASH) {
+                return;
+            }
+            push items, item;
+        } while (!items.last().end_stream && !items.last().error);
+        # the end is in the item with the status; over HTTP/1.1 it is in one of its own, and over HTTP/3 an end that
+        # arrives later gives the status again
+        if (protocol == "h1") {
+            assertEq(status, items[0].status_code);
+            assertNothing(items.last().status_code);
+        } else if (protocol == "h3" && items.size() == 2) {
+            assertEq((status, status), (map $1.status_code, items));
+        } else {
+            assertEq((status,), (map $1.status_code, items));
+        }
+        assertEq("y", items[0].headers."x-test");
+        assertNothing(items.last().error);
+        assertFalse(items[0].hasKey("body") && items[0].body.val());
+        assertThrows("HTTPCLIENT-STREAM-CLOSED", \stream.readData(), HangGuard);
+        assertEq(status, stream.getResponse().status_code);
+        assertTrue(stream.isDone());
+    }
+}
