@@ -45,8 +45,18 @@ Checked in this order; every refusal raises an exception and runs nothing:
    `qore_runtime_under_library_init_barrier()`) is active on the current thread, a context with a sandbox,
    restrictions, or an application is refused with `PERMISSION-DENIED`: the barrier stops sandbox lookups before
    the thread's inherited sandbox context, so applying such a context directly under the barrier would run work
-   without its sandbox.  A task (`AsyncIoController::submitTask()`, `ThreadPool`) or `background` thread started
-   from the build has no barrier on its own thread and applies the context normally.
+   without its sandbox.  Because `restricted()` also counts restricted functional domains of the capturing Program's
+   own parse options, even a host Program with e.g. `%no-filesystem` cannot apply its own context directly inside a
+   build; and because the refusal holds whenever a barrier is active on the thread, a closure of a restricted caller
+   invoked by a build cannot apply a context it captured itself either.  A task (`AsyncIoController::submitTask()`,
+   `ThreadPool`) or `background` thread started from the build has no barrier on its own thread and applies the
+   context normally.
+
+   Note on callbacks inside a trusted build: caller closures and methods of caller-defined classes enter their own
+   Program (restoring caller parse options and application ID) and push their provenance; module code called by a
+   closure that library code created for a sandboxed caller keeps its sandbox and recorded provenance restrictions
+   inside a build, but does not inherit the caller's parse options or application through
+   `runtime_module_call_inherits_caller_restrictions()`.
 3. If the running code has restrictions (`qore_call_context_private::hasRestrictions()`: a restricted functional
    domain in the options, the caller restrictions, the lent-to restrictions, the override's caller restrictions or
    domain values, or the override's `sandboxed` flag), a sandbox (`QoreSandboxCapture::isSandboxed()`), or runs for an

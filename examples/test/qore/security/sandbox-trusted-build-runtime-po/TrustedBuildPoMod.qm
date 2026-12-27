@@ -157,8 +157,8 @@ public class Ops {
     }
 
     #! Invokes a caller callback inside a trusted build
-    static auto callTrustedCallback(code cb) {
-        return call_function(trusted_call_cb, cb);
+    static auto callTrustedCallback(code cb, ...) {
+        return call_function_args(trusted_call_cb, (cb,) + (argv ?? ()));
     }
 
     #! Invokes a method of a caller object inside a trusted build
@@ -290,8 +290,8 @@ public class Ops {
         return q.get(15s);
     }
 
-    private:internal static auto callCallbackIntern(code cb) {
-        return cb();
+    private:internal static auto callCallbackIntern(code cb, ...) {
+        return call_function_args(cb, argv);
     }
 
     private:internal static auto callObjectMethodIntern(object obj, string method, *softlist<auto> args) {

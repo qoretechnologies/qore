@@ -3442,6 +3442,11 @@ CallContext get_call_context() {
     of the context, but not its application, as for any thread that code starts.
 
     A context only adds to the restrictions of the running code, and the call fails closed:
+    - a context that carries a sandbox, restrictions (including restricted functional domains of the capturing
+      Program's own parse options), or an application cannot be applied directly while a module initialization or
+      trusted build barrier is active on the current thread (\c PERMISSION-DENIED); this holds whenever such a
+      barrier is active, including in a closure of a restricted caller invoked by a build that attempts to apply a
+      context it captured itself (hand the context to a worker thread or task started from the build instead)
     - code that has restrictions or a sandbox of its own can only run work in a context with the same sandbox and
       application and with all of its restrictions; a context of another sandbox or application, or one with fewer
       restrictions, raises \c PERMISSION-DENIED
@@ -3463,8 +3468,9 @@ with_call_context(h.ctx, h.work);
 
     @return the value that the code returns
 
-    @throw PERMISSION-DENIED the running code has restrictions or a sandbox, and the context has another sandbox or
-    application or does not have all of its restrictions
+    @throw PERMISSION-DENIED the running code has restrictions or a sandbox and the context has another sandbox or
+    application or does not have all of its restrictions; or a module initialization or trusted build barrier is
+    active on the current thread and the context has a sandbox, restrictions, or an application
     @throw CALL-CONTEXT-ERROR the context was captured in another Program, or its application no longer exists
 
     @see @ref sandbox_call_context
