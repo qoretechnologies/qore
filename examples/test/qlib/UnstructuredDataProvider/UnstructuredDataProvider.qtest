@@ -21,6 +21,7 @@
 %requires RestSchemaActions
 %requires json
 
+%requires ../../RestActionWire.qm
 %exec-class UnstructuredDataProviderTest
 
 #! Subclasses the real UnstructuredRestClientIo and overrides partitionText
@@ -200,6 +201,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
     constructor() : Test("UnstructuredDataProvider Test", "1.0", \ARGV, MyOpts) {
         conn_name = LiveProvider::get("unstructured", "UNSTRUCTURED_CONNECTION", m_options.conn);
 
+        addTestCase("updated action fields over HTTP", \vendorWireTest());
         addTestCase("factory + app + action registered", \registrationTest());
         addTestCase("effective processing and billing of each action", \processingBillingTest());
         addTestCase("provider hierarchy", \providerHierarchyTest());
@@ -692,6 +694,14 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         assertEq(NOTHING, branches[1].getFields().url);
         assertTrue(exists branches[1].getFields().email_config);
 
+        # Workflow channels carry the same sensitive settings and belong to the chosen workflow.
+        upd = (select actions, $1.action == "update-workflow-channel")[0];
+        assertTrue(upd.options.secret.sensitive);
+        assertEq(("workflow_id",), upd.options.channel_id.depends_on);
+        cr = (select actions, $1.action == "create-workflow-channel")[0];
+        branches = cast<QoreUnionDataType>(cr.options.body.type).getUnionTypes();
+        assertTrue(branches[0].getFields().secret.getAttributes().sensitive);
+
         # the file and node of a download come from the chosen job's own output listing, so both are
         # dropdowns scoped by it rather than UUIDs to be found elsewhere
         hash<DataProviderActionInfo> dl = (select actions, $1.action == "download-job-output")[0];
@@ -833,7 +843,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
 
         # the type lists are the schema's own enums, so they must match it exactly - a value that
         # is not in the enum would be rejected by the API, and a missing one hides a real connector
-        assertEq(29, UnstructuredPlatformManifest::SourceTypeValues.size());
+        assertEq(28, UnstructuredPlatformManifest::SourceTypeValues.size());
         assertEq(31, UnstructuredPlatformManifest::DestinationTypeValues.size());
 
         # Unstructured accepts these but declares no configuration schema for them anywhere in its
@@ -841,11 +851,11 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         # still be created - its settings just have to come from Unstructured's documentation
         const hash<string, bool> UndescribedSources = {
             "airtable": True, "github": True, "gitlab": True, "local": True, "sftp": True,
-            "vastdb": True,
+            "mongodb": True, "vastdb": True,
         };
         const hash<string, bool> UndescribedDestinations = {
             "unstructured_blob_storage": True, "chroma": True, "dropbox": True, "kdbai": True,
-            "local": True, "motherduck": True, "sftp": True, "singlestore": True, "vastdb": True,
+            "local": True, "motherduck": True, "sftp": True, "singlestore": True, "gcs": True, "mongodb": True, "vastdb": True,
         };
         foreach hash<AllowedValueInfo> v in (UnstructuredPlatformManifest::SourceTypeValues) {
             auto res = cf.doRequest({"connector_type": v.value, "direction": "source"});
@@ -888,7 +898,7 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
             seen{v.value} = True;
         }
         # the union covers both enums and drops only the overlap
-        assertEq(43, all_types.size());
+        assertEq(42, all_types.size());
         map assertTrue(exists seen{$1.value}, sprintf("source %y is offered", $1.value)),
             UnstructuredPlatformManifest::SourceTypeValues;
         map assertTrue(exists seen{$1.value}, sprintf("destination %y is offered", $1.value)),
@@ -1146,5 +1156,69 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         assertEq(12, int(resp.data.revenue_growth_percent));
         assertEq(resp.data, resp.documents[0].data);
         assertTrue(resp.id.val());
+    }
+
+    private vendorWireTest() {
+        hash<auto> req = RestActionWire::record(UnstructuredPlatformSchema::getActionSet(),
+            "get-job-failed-files", {"job_id": "00000000-0000-4000-8000-000000000001", "limit": 10, "offset": 5},
+            {"failed_files": (), "limit": 10, "next_offset": 15});
+        assertRegex("limit=10", req.path);
+        assertRegex("offset=5", req.path);
+        assertEq(15, req.answer.next_offset);
+        RestSchemaActionSet actions = UnstructuredPlatformSchema::getActionSet();
+        string id = "00000000-0000-4000-8000-000000000001";
+        string channel_id = "00000000-0000-4000-8000-000000000002";
+        string created = "2026-01-01T00:00:00Z";
+        req = RestActionWire::record(actions, "get-job-file-status", {"job_id": id, "has_warnings": True},
+            {"id": id, "files": ({"record_id": id, "document": "sample.pdf", "status": "SUCCESS"},)});
+        assertRegex("has_warnings=true", req.path);
+        assertEq(id, req.answer.id);
+        assertEq("SUCCESS", req.answer.files[0].status);
+        hash<auto> event = {"id": id, "event_type": "job.completed", "payload": {}, "created_at": created};
+        req = RestActionWire::record(actions, "list-notifications", {}, {"events": (event,)});
+        assertRegex("/notifications", req.path);
+        assertEq(id, req.answer.events[0].id);
+        req = RestActionWire::record(actions, "get-unread-count", {"workflow_id": id}, {"unread_count": 2});
+        assertRegex("workflow_id=" + id, req.path);
+        assertEq(2, req.answer.unread_count);
+        req = RestActionWire::record(actions, "get-notification", {"notification_id": id}, event);
+        assertEq(id, req.answer.id);
+        req = RestActionWire::record(actions, "mark-notifications-read", {"mark_all": True}, {"marked_count": 1});
+        assertTrue(req.body.mark_all);
+        assertEq(1, req.answer.marked_count);
+        hash<auto> webhook = {"channel_type": "webhook", "url": "https://receiver.invalid/",
+            "event_types": ("job.completed",)};
+        hash<auto> item = webhook + {"id": channel_id, "enabled": True, "created_at": created, "updated_at": created};
+        req = RestActionWire::record(actions, "list-workflow-channels", {
+            "workflow_id": id, "channel_type": "webhook",
+        }, {"items": (item,)});
+        assertRegex("channel_type=webhook", req.path);
+        assertEq(channel_id, req.answer.items[0].id);
+        assertEq("webhook", req.answer.items[0].channel_type);
+        req = RestActionWire::record(actions, "create-workflow-channel", {
+            "workflow_id": id, "body": webhook,
+        }, item, NOTHING, 201);
+        assertEq("webhook", req.body.channel_type);
+        hash<auto> channel = {"workflow_id": id, "channel_id": channel_id};
+        string path = "/api/v1/workflows/" + id + "/notifications/channels/" + channel_id;
+        req = RestActionWire::record(actions, "get-workflow-channel", channel, item);
+        assertEq(path, req.path);
+        hash<auto> verification = {"code": "012345"};
+        req = RestActionWire::record(actions, "verify-workflow-channel", channel + verification, NOTHING,
+            NOTHING, 204);
+        assertEq("POST", req.method);
+        assertEq(path + "/verify", req.path);
+        assertEq(verification, req.body);
+        req = RestActionWire::record(actions, "update-workflow-channel", channel + {"enabled": False},
+            item + {"enabled": False});
+        assertEq(False, req.body.enabled);
+        assertEq("PATCH", req.method);
+        req = RestActionWire::record(actions, "delete-workflow-channel", channel, NOTHING, NOTHING, 204);
+        assertEq("DELETE", req.method);
+        assertEq(path, req.path);
+        req = RestActionWire::record(actions, "create-job", {"request_data": "{}", "input_file_ids": (id,)},
+            {"id": id, "workflow_id": id, "workflow_name": "sample", "status": "SCHEDULED", "created_at": created});
+        assertRegex("request_data", req.body);
+        assertRegex(id, req.body);
     }
 }
