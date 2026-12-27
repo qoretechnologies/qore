@@ -115,9 +115,6 @@ class HttpClientStreamListeners {
         }
         if (begun) {
             listener = resume(key, entered);
-            if (listener && entered) {
-                entered.dec();
-            }
         } else {
             listener = begin(key);
         }
@@ -127,8 +124,15 @@ class HttpClientStreamListeners {
             called = True;
             begun = False;
             try {
+                if (entered && entered.getCount()) {
+                    entered.dec();
+                }
                 current.notifyIo();
             } catch (hash<ExceptionInfo> ex) {
+                if (entered && entered.getCount()) {
+                    # Failed before ownership transferred to makeCalls(); let submitTaskIntern()'s on_exit handle it
+                    rethrow;
+                }
                 # the notifications that arrived meanwhile are not lost
                 listener = next(key, \next_ctx);
                 called = False;
@@ -168,10 +172,13 @@ class HttpClientStreamListeners {
         bool given_back = False;
         try {
             Qore::AsyncIoController::submitTask(task: sub () {
-                on_exit if (entered && entered.getCount()) {
-                    me.leave(key, True);
-                }
                 try {
+                    on_exit if (entered && entered.getCount()) {
+                        *CallContext better = me.takeBetterKept(key, ctx);
+                        if (!better || !HttpClientStreamListeners::submitTaskIntern(me, key, run, better, entered)) {
+                            me.leave(key, True);
+                        }
+                    }
                     if (ctx) {
                         # as if the kept notification had made the call: under its sandbox and in its time
                         with_call_context(ctx, run);
@@ -291,6 +298,10 @@ class HttpClientStreamListeners {
     }
 
     #! Returns the listener for a call of a stream that is already taken, or gives the stream back if it has none
+    /** When @p entered is given (a follow-up task starting), @c running{key} and @c kept{key} are left intact so a
+        better notification that arrived between submission and task start is not lost if this task's call hits its
+        limit (at most one extra call if the call succeeds).
+    */
     private synchronized *object resume(string key, *Counter entered) {
         *object listener = listeners{key};
         if (!listener) {
@@ -300,9 +311,25 @@ class HttpClientStreamListeners {
             }
             return;
         }
-        running{key} = False;
-        remove kept{key};
+        if (!entered) {
+            running{key} = False;
+            remove kept{key};
+        }
         return listener;
+    }
+
+    #! Takes a kept notification's context that arrived before a follow-up task started if it has more time left
+    #! than @p cur, keeping stream ownership for immediate resubmission
+    private synchronized *CallContext takeBetterKept(string key, *CallContext cur) {
+        if (!cur || !listeners{key} || released{key}) {
+            return;
+        }
+        *CallContext cand = kept{key};
+        if (cand && isBetterContext(cand, cur)) {
+            remove kept{key};
+            running{key} = False;
+            return cand;
+        }
     }
 
     #! Ends a call; returns the listener if it is to be called again, and gives the stream back otherwise

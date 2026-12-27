@@ -244,6 +244,14 @@ auto sub invoke_build_cb(code cb) {
     return TrustedBuildPoMod::Ops::callTrustedCallback(cb);
 }
 
+auto sub invoke_build_cb_args(code cb, ...) {
+    return call_function_args(\\TrustedBuildPoMod::Ops::callTrustedCallback(), (cb,) + (argv ?? ()));
+}
+
+code sub make_builtin_callref() {
+    return \\call_function();
+}
+
 auto sub invoke_build_obj(object obj, string method) {
     return TrustedBuildPoMod::Ops::callTrustedObjectMethod(obj, method);
 }
@@ -480,6 +488,15 @@ auto sub invoke_build_thread(code cb) {
             hash<auto> r_thr = p.callFunction("invoke_build_thread", cb);
             assertEq(NOTHING, r_thr.err, kind + ": thread wrapper succeeded");
             assertEq(baseline, r_thr.rv, kind + ": thread running caller closure matches baseline & app ID");
+
+            # 5. Builtin function call reference created by restricted caller keeps creator.po inside trusted build
+            code bcr = p.callFunction("make_builtin_callref");
+            assertThrows("INVALID-FUNCTION-ACCESS", sub () {
+                p.callFunction("invoke_build_cb_args", bcr, "getenv", "PATH");
+            }, NOTHING, kind + ": caller builtin callref refuses PO_NO_EXTERNAL_INFO inside trusted build");
+            assertThrows("INVALID-FUNCTION-ACCESS", sub () {
+                p.callFunction("invoke_build_cb_args", bcr, "stat", sample_file);
+            }, NOTHING, kind + ": caller builtin callref refuses PO_NO_FILESYSTEM inside trusted build");
         }
     }
 

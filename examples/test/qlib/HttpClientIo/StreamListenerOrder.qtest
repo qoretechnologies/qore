@@ -6,7 +6,9 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires ../../TestCertificates.qm
+%requires ../../TestInterpreter.qm
 %requires QUnit
+%requires FsUtil
 %requires HttpServerUtil
 %requires HttpServer
 %requires HttpClientIo
@@ -218,6 +220,8 @@ class StreamListenerOrderTest inherits QUnit::Test {
             addTestCase(protocol + ": a listener that is released after its call", \run(),
                 (protocol, \replaceReleaseTest()));
             addTestCase(protocol + ": the listener of a released stream", \run(), (protocol, \releaseTest()));
+            addTestCase(protocol + ": late outside notification after call end and before follow-up task start",
+                \lateOutsideNotificationBeforeTaskStartTest(), (protocol,));
         }
         addTestCase("submit failure after normal return near limit preserves pending",
             \submitFailureAfterNormalReturnKeepsPendingTest());
@@ -1874,5 +1878,266 @@ sub do_notify(object op, string sid) {
         ReadingListener late();
         register(conn, id, late);
         assertEq(0, late.calls, "the late notification leaves nothing behind");
+    }
+
+    #! Verifies that an outside notification arriving AFTER a sandboxed call ends and BEFORE its submitted follow-up
+    #! task begins running is not lost:
+    #! - row (a): during call 1 only an own notification with used-up time; outside data arrives before task starts
+    #!   -> task's expired with_call_context() fails before entry, on_exit takes the better kept context and resubmits
+    #! - row (b): during call 1 an own notification with a little time left; outside data arrives before task starts
+    #!   -> resume() keeps running/kept intact, call 2 hits its limit, and call 3 serves the outside notification
+    lateOutsideNotificationBeforeTaskStartTest(string protocol) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string child_opts = TestInterpreter::quoted_child_interpreter_options(get_script_path());
+        string script_dir = realpath(get_script_dir());
+        string qlib_dir = realpath(script_dir + "/../../../../qlib");
+        string certs_qm = realpath(script_dir + "/../../TestCertificates.qm");
+
+        TmpDir tmp("slo-late-notify-");
+        string script = tmp.path + "/late-notify.q";
+        string out_path = tmp.path + "/late-notify.out";
+        string err_path = tmp.path + "/late-notify.err";
+
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(sprintf("%%modern
+%%prepend-module-path %y
+%%requires %s
+%%requires HttpServerUtil
+%%requires HttpServer
+%%requires HttpClientIo
+%%requires Logger
+
+# Use a single AsyncIoController task worker so we can deterministically hold follow-up tasks in the queue between
+# submitRest() (after call 1 ends) and task execution start
+AsyncIoController::setMaxCallbackWorkers(1);
+
+const HangGuard = 20s;
+
+class HoldHandler inherits AbstractHttpRequestHandler {
+    public { Queue release(); }
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        release.get();
+        return makeResponse(200, 'ok');
+    }
+}
+
+class LateListener {
+    public {
+        Queue data();
+        list<auto> found();
+        int calls = 0;
+        *code<nothing(int)> hook;
+    }
+    private { Mutex m(); }
+    notifyIo() {
+        int call;
+        { AutoLock al(m); call = ++calls; }
+        while (!data.empty()) { push found, data.get(); }
+        if (hook) { hook(call); }
+    }
+}
+
+class ListAppender inherits LoggerAppenderWithLayout {
+    public { Queue errors(); }
+    constructor() : LoggerAppenderWithLayout('list', new LoggerLayoutPattern('%%m')) { open(); }
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) { errors.push(params); }
+    }
+}
+
+sub do_register(HttpClientConnection c, int sid, object listener) {
+    if (c.getProtocol() == 'h2') {
+        cast<Http2ClientConnection>(c).registerStreamListener(sid, listener);
+    } else {
+        cast<Http3ClientConnection>(c).registerStreamNotifyAndListener(sid, listener);
+    }
+}
+
+string protocol = ARGV[0];
+HttpServer server(<HttpServerOptionInfo>{});
+on_exit server.stop();
+HoldHandler handler();
+on_exit handler.release.push(True);
+server.setDefaultHandler('hold', handler);
+hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
+    'node': '127.0.0.1',
+    'service': 0,
+    'cert': new SSLCertificate(TestCertificates::CertPem),
+    'key': new SSLPrivateKey(TestCertificates::KeyPem),
+};
+int port;
+bool skip_h3 = False;
+if (protocol == 'h3') {
+    try {
+        port = server.addQuicListener(info).port;
+    } catch (hash<ExceptionInfo> ex) {
+        printf(\"SKIP_H3=%%s: %%s\\n\", ex.err, ex.desc);
+        skip_h3 = True;
+    }
+} else {
+    info.http_version = '2.0';
+    info.enable_h3 = False;
+    port = server.addListener(info).port;
+}
+if (!skip_h3) {
+server.waitForAsyncIo();
+
+ListAppender log();
+Logger logger('late', LoggerLevel::getLevelError());
+logger.addAppender(log);
+HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+    'protocol': protocol,
+    'accept_all_certs': True,
+    'logger': logger,
+});
+on_exit mgr.closeAll();
+
+HttpClientStreamHandle s = mgr.acquireStream('https://127.0.0.1:' + port);
+int id = s.submitAsync('GET', '/held').stream_id;
+HttpClientConnection conn = s.getConnection();
+on_exit { remove s; }
+
+# Row (a): own used-up time during call 1, then outside data arrives after call 1 ends and before follow-up starts
+{
+    LateListener la();
+    Counter done_a(1);
+    *bool call2_sb;
+    la.hook = sub (int call) {
+        if (call == 1) {
+            call_object_method(conn.getPollOperation(), 'onStreamData', id.toString());
+            int t0 = clock_get_monotonic_us();
+            while (clock_get_monotonic_us() - t0 < 5000000) {}
+        } else if (call == 2) {
+            call2_sb = SandboxManager::isSandboxed();
+            done_a.dec();
+        }
+    };
+    do_register(conn, id, la);
+
+    Counter w_busy(1);
+    Counter w_rel(1);
+    AsyncIoController::submitTask(task: sub () {
+        w_busy.dec();
+        w_rel.waitForZero(HangGuard);
+    });
+    if (w_busy.waitForZero(HangGuard) != 0) { throw 'FAIL', 'row_a worker busy timeout'; }
+    on_exit if (w_rel.getCount()) { w_rel.dec(); }
+
+    SandboxManager sb_a();
+    sb_a.setWallTimeLimit(400);
+    Program pa(PO_MODERN);
+    pa.setSandboxManager(sb_a);
+    pa.parse('sub call_it(code c) { c(); }', 'row_a');
+    string err_a = 'none';
+    try {
+        pa.callFunction('call_it', sub () {
+            call_object_method(conn.getPollOperation(), 'onStreamData', id.toString());
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        err_a = ex.err;
+    }
+    if (err_a != 'SANDBOX-TIMEOUT') { throw 'FAIL', sprintf('row_a expected SANDBOX-TIMEOUT, got %%y', err_a); }
+
+    # Call 1 has ended; follow-up task with expired context is still queued behind w_rel.
+    # Deliver outside untimed data now, then release the worker.
+    la.data.push(777);
+    call_object_method(conn.getPollOperation(), 'onStreamData', id.toString());
+    w_rel.dec();
+
+    if (done_a.waitForZero(HangGuard) != 0) { throw 'FAIL', 'row_a outside notification was lost'; }
+    string log_a = log.errors.get(HangGuard);
+    if (log_a !~ /SANDBOX-TIMEOUT/) { throw 'FAIL', sprintf('row_a expected SANDBOX-TIMEOUT log, got %%y', log_a); }
+    if (la.found != (777,)) { throw 'FAIL', sprintf('row_a bad found: %%y', la.found); }
+    if (la.calls != 2) { throw 'FAIL', sprintf('row_a expected 2 calls, got %%d', la.calls); }
+    if (call2_sb !== True) { throw 'FAIL', sprintf('row_a call 2 sandboxed=%%y', call2_sb); }
+    printf(\"ROW_A_OK\\n\");
+}
+
+# Row (b): own notification with a little time left during call 1, then outside data arrives after call 1 ends and
+# before follow-up starts; follow-up hits its limit in call 2 and call 3 serves the outside notification
+{
+    LateListener lb();
+    Counter done_b(1);
+    *bool call2_sb;
+    *int call2_rem;
+    *bool call3_sb;
+    lb.hook = sub (int call) {
+        if (call == 1) {
+            call_object_method(conn.getPollOperation(), 'onStreamData', id.toString());
+            throw 'CALL1-ORDINARY-ERR', 'hand off with remaining time';
+        } else if (call == 2) {
+            call2_sb = SandboxManager::isSandboxed();
+            call2_rem = get_call_context().timeLimitRemainingUs();
+            lb.data.push(888);
+            int t0 = clock_get_monotonic_us();
+            while (clock_get_monotonic_us() - t0 < 5000000) {}
+        } else if (call == 3) {
+            call3_sb = SandboxManager::isSandboxed();
+            done_b.dec();
+        }
+    };
+    do_register(conn, id, lb);
+
+    Counter w_busy(1);
+    Counter w_rel(1);
+    AsyncIoController::submitTask(task: sub () {
+        w_busy.dec();
+        w_rel.waitForZero(HangGuard);
+    });
+    if (w_busy.waitForZero(HangGuard) != 0) { throw 'FAIL', 'row_b worker busy timeout'; }
+    on_exit if (w_rel.getCount()) { w_rel.dec(); }
+
+    SandboxManager sb_b();
+    sb_b.setWallTimeLimit(600);
+    Program pb(PO_MODERN);
+    pb.setSandboxManager(sb_b);
+    pb.parse('sub call_it(code c) { c(); }', 'row_b');
+    string err_b = 'none';
+    try {
+        pb.callFunction('call_it', sub () {
+            call_object_method(conn.getPollOperation(), 'onStreamData', id.toString());
+        });
+    } catch (hash<ExceptionInfo> ex) {
+        err_b = ex.err;
+    }
+    if (err_b != 'CALL1-ORDINARY-ERR') { throw 'FAIL', sprintf('row_b expected CALL1-ORDINARY-ERR, got %%y', err_b); }
+
+    # Call 1 ended with time remaining; follow-up task is queued behind w_rel.
+    # Deliver outside untimed notification now, then release the worker.
+    call_object_method(conn.getPollOperation(), 'onStreamData', id.toString());
+    w_rel.dec();
+
+    if (done_b.waitForZero(HangGuard) != 0) { throw 'FAIL', 'row_b outside notification was lost'; }
+    string log_b = log.errors.get(HangGuard);
+    if (log_b !~ /SANDBOX-TIMEOUT/) { throw 'FAIL', sprintf('row_b expected SANDBOX-TIMEOUT log, got %%y', log_b); }
+    if (lb.found != (888,)) { throw 'FAIL', sprintf('row_b bad found: %%y', lb.found); }
+    if (lb.calls != 3) { throw 'FAIL', sprintf('row_b expected 3 calls, got %%d', lb.calls); }
+    if (call2_sb !== True) { throw 'FAIL', sprintf('row_b call 2 sandboxed=%%y', call2_sb); }
+    if (!exists call2_rem || call2_rem <= 0) { throw 'FAIL', sprintf('row_b call 2 rem=%%y', call2_rem); }
+    if (call3_sb !== True) { throw 'FAIL', sprintf('row_b call 3 sandboxed=%%y', call3_sb); }
+    printf(\"ROW_B_OK\\n\");
+}
+}
+", qlib_dir, certs_qm));
+        f.close();
+
+        string cmd = sprintf("'%s' %s '%s' '%s' > '%s' 2> '%s'",
+            replace(qore_bin, "'", "'\\''"),
+            child_opts,
+            replace(script, "'", "'\\''"),
+            protocol,
+            replace(out_path, "'", "'\\''"),
+            replace(err_path, "'", "'\\''"));
+        int rc = system(cmd);
+        string stdout_str = is_file(out_path) ? ReadOnlyFile::readTextFile(out_path) : "";
+        string stderr_str = is_file(err_path) ? ReadOnlyFile::readTextFile(err_path) : "";
+        if (stdout_str =~ /SKIP_H3=/) {
+            testSkip(trim(stdout_str));
+        }
+        assertEq(0, rc, sprintf("%s late outside notification child rc=0; stdout=%y stderr=%y",
+            protocol, stdout_str, stderr_str));
+        assertRegex("ROW_A_OK", stdout_str, protocol + ": row (a) served outside notification after expired follow-up");
+        assertRegex("ROW_B_OK", stdout_str, protocol + ": row (b) served outside notification after timed follow-up hit limit");
     }
 }
