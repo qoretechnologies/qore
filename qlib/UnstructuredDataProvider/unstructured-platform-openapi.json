@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Platform API",
-    "version": "3.1.1"
+    "version": "3.4.0"
   },
   "paths": {
     "/api/v1/destinations/": {
@@ -1024,6 +1024,195 @@
             }
           }
         }
+      },
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Create Job",
+        "description": "Create a new on-demand job using either a template (with persistent job optimization) or custom DAG.",
+        "operationId": "create_job",
+        "parameters": [
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_job",
+                "type": "object",
+                "title": "Body_create_job",
+                "required": [
+                  "request_data"
+                ],
+                "properties": {
+                  "input_files": {
+                    "title": "Input Files",
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "contentMediaType": "application/octet-stream"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "input_file_ids": {
+                    "title": "Input File IDs",
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "request_data": {
+                    "type": "string",
+                    "title": "Request Data",
+                    "contentMediaType": "application/json",
+                    "contentSchema": {
+                      "properties": {
+                        "input_files": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "additionalProperties": true,
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "title": "Input Files"
+                        },
+                        "input_file_ids": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "type": "string"
+                              },
+                              "maxItems": 10,
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Pre-uploaded playground file IDs to use as inputs for the job (max 10).",
+                          "title": "Input File Ids"
+                        },
+                        "template_id": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "title": "Template Id"
+                        },
+                        "job_nodes": {
+                          "anyOf": [
+                            {
+                              "items": {
+                                "additionalProperties": true,
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "title": "Job Nodes"
+                        },
+                        "skip_preflight": {
+                          "anyOf": [
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "default": false,
+                          "description": "Skip the job preflight check for this job. Preflight runs by default. Exception: a `template_id` job served from the prewarmed pool never runs preflight, whichever value this field holds — those pods are built before the job exists, so their preflight setting is fixed and this field cannot reach them. Nothing is lost by it: pooled pods run on first-party credentials only, so there is nothing customer-supplied for preflight to validate.",
+                          "title": "Skip Preflight"
+                        }
+                      },
+                      "title": "CreateJob",
+                      "type": "object"
+                    },
+                    "description": "JSON-encoded object. Provide either `template_id` or `job_nodes`, not both. Set `skip_preflight` to true to skip the job preflight check; preflight runs by default."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInformation"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "File or request body exceeds a named size ceiling. The JSON body includes `ceiling` (`playground`, `multimedia_input`, or `request`), `max_size` in bytes, and `size`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileTooLargeResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported media type"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/jobs/{job_id}": {
@@ -1181,8 +1370,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string",
-                  "format": "uuid"
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -1298,7 +1486,7 @@
           "jobs"
         ],
         "summary": "Get Job Failed Files",
-        "description": "Retrieve failed files for a specific job by its ID.",
+        "description": "Retrieve failed files for a specific job. Omit paging parameters for the legacy sample response. Supply limit (1-1000) or offset to page through the complete report on upgraded data planes, with pagination metadata; offset alone uses a page size of 500. Pages follow the stored report order. For a stable traversal, wait for the job and its final failure report to finish; reports can change while a job runs. Older data planes may have truncated the stored report, so pagination cannot recover entries missing from that artifact. Call this endpoint at most 60 times per minute for each job and authenticated identity.",
         "operationId": "get_job_failed_files",
         "parameters": [
           {
@@ -1309,6 +1497,41 @@
               "type": "string",
               "format": "uuid",
               "title": "Job Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "maximum": 1000,
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Offset"
             }
           },
           {
@@ -1335,6 +1558,84 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/JobFailedFiles"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/file-status": {
+      "get": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Get Job per-file processing status",
+        "description": "Retrieve the processing status of every file in a job: one entry per file, carrying its status for the whole job and the workflow step it currently sits at, plus its `notices`; `has_warnings` keeps only the files that carry one. Complements `/jobs/{job_id}/details`, which reports the same work as per-node counts, and `/jobs/{job_id}/failed-files`, which covers failures only. Call this endpoint at most 12 times per minute for each job and API key or JWT identity. For source-listed files, filter by `discovered_by_node_id`; that subset is complete when `index_finished` is true and `truncated` is false. Read the job status alongside this response because a failed source also counts as finished.",
+        "operationId": "get_job_file_status",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "has_warnings",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "true returns only files that carry a notice (non-empty `notices`), false only files that carry none. Omit for every file.",
+              "title": "Has Warnings"
+            },
+            "description": "true returns only files that carry a notice (non-empty `notices`), false only files that carry none. Omit for every file."
+          },
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobFileStatuses"
                 }
               }
             }
@@ -1768,6 +2069,331 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "List Notifications",
+        "description": "List notification events for the authenticated user.\n\nReturns persisted notification events enriched with per-user read status.\nEach notification represents a platform event (e.g., job.completed) with\nan `is_read` flag indicating whether the current user has marked it as read.\n\nOrdered by created_at DESC with cursor-based pagination.\n\nArgs:\n    workflow_id: Filter by workflow ID\n    event_types: Comma-separated event types (e.g., \"job.completed,job.failed\")\n    since: Filter events created after this ISO 8601 timestamp\n    limit: Max events to return (1-100, default 50)\n    cursor: Pagination cursor from previous response\n    unread_only: Filter to unread events only for current user",
+        "operationId": "list_notifications_api_v1_notifications_get",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "event_types",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Types"
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "name": "unread_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Unread Only"
+            }
+          },
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/unread-count": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Get Unread Count",
+        "description": "Get count of unread notification events for current user.\n\nTarget performance: <50ms p95 (SC-014).\n\nArgs:\n    workflow_id: Optional workflow filter",
+        "operationId": "get_unread_count_api_v1_notifications_unread_count_get",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnreadCountResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/mark-read": {
+      "post": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Mark Read",
+        "description": "Mark notification events as read for current user.\n\nProvide EITHER notification_ids (list of up to 100 UUIDs) OR before (timestamp).\nworkflow_id filter is only valid with 'before' mode.\n\nTarget performance: batch of 100 < 100ms (SC-015).",
+        "operationId": "mark_read_api_v1_notifications_mark_read_post",
+        "parameters": [
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MarkReadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarkReadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/notifications/{notification_id}": {
+      "get": {
+        "tags": [
+          "notifications"
+        ],
+        "summary": "Get Notification",
+        "description": "Get a single notification event by ID.",
+        "operationId": "get_notification_api_v1_notifications__notification_id__get",
+        "parameters": [
+          {
+            "name": "notification_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Notification Id"
+            }
+          },
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationResponse"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -2270,7 +2896,7 @@
           "workflows"
         ],
         "summary": "Update Workflow",
-        "description": "Update an existing workflow's name, connectors, schedule, or workflow type.",
+        "description": "Update an existing workflow's name, key, connectors, schedule, or workflow type.",
         "operationId": "update_workflow",
         "parameters": [
           {
@@ -2410,7 +3036,7 @@
           "workflows"
         ],
         "summary": "Run Workflow",
-        "description": "Run a workflow by triggering a new job if none is currently active.",
+        "description": "Run a workflow by triggering a new job if none is currently active. Accepts multipart/form-data with optional input_files.",
         "operationId": "run_workflow",
         "parameters": [
           {
@@ -2467,6 +3093,557 @@
               }
             }
           },
+          "413": {
+            "description": "File or request body exceeds a named size ceiling. The JSON body includes `ceiling` (`playground`, `multimedia_input`, or `request`), `max_size` in bytes, and `size`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileTooLargeResponse"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported media type"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflow_id}/notifications/channels": {
+      "get": {
+        "tags": [
+          "workflows",
+          "workflow-channels"
+        ],
+        "summary": "List Workflow Channels",
+        "description": "List workflow-scoped notification channels.\n\nReturns all channel configurations for the specified workflow.\nchannel_type is required - no cross-type aggregation.",
+        "operationId": "list_workflow_channels_api_v1_workflows__workflow_id__notifications_channels_get",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "channel_type",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ChannelType"
+            }
+          },
+          {
+            "name": "enabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Enabled"
+            }
+          },
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "workflows",
+          "workflow-channels"
+        ],
+        "summary": "Create Workflow Channel",
+        "description": "Create workflow-scoped notification channel.\n\nCreates a new delivery channel for receiving platform event notifications\nscoped to the specified workflow.",
+        "operationId": "create_workflow_channel_api_v1_workflows__workflow_id__notifications_channels_post",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CreateWebhookChannelRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CreateEmailChannelRequest"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "channel_type",
+                  "mapping": {
+                    "webhook": "#/components/schemas/CreateWebhookChannelRequest",
+                    "email": "#/components/schemas/CreateEmailChannelRequest"
+                  }
+                },
+                "title": "Data"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WebhookChannelResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/EmailChannelResponse"
+                    }
+                  ],
+                  "discriminator": {
+                    "propertyName": "channel_type",
+                    "mapping": {
+                      "webhook": "#/components/schemas/WebhookChannelResponse",
+                      "email": "#/components/schemas/EmailChannelResponse"
+                    }
+                  },
+                  "title": "Response Create Workflow Channel Api V1 Workflows  Workflow Id  Notifications Channels Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflow_id}/notifications/channels/{channel_id}": {
+      "get": {
+        "tags": [
+          "workflows",
+          "workflow-channels"
+        ],
+        "summary": "Get Workflow Channel",
+        "description": "Get workflow-scoped notification channel by ID.",
+        "operationId": "get_workflow_channel_api_v1_workflows__workflow_id__notifications_channels__channel_id__get",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "channel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Channel Id"
+            }
+          },
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WebhookChannelResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/EmailChannelResponse"
+                    }
+                  ],
+                  "discriminator": {
+                    "propertyName": "channel_type",
+                    "mapping": {
+                      "webhook": "#/components/schemas/WebhookChannelResponse",
+                      "email": "#/components/schemas/EmailChannelResponse"
+                    }
+                  },
+                  "title": "Response Get Workflow Channel Api V1 Workflows  Workflow Id  Notifications Channels  Channel Id  Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "workflows",
+          "workflow-channels"
+        ],
+        "summary": "Update Workflow Channel",
+        "description": "Update workflow-scoped notification channel.\n\nUpdates an existing channel. Only provided fields are updated.",
+        "operationId": "update_workflow_channel_api_v1_workflows__workflow_id__notifications_channels__channel_id__patch",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "channel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Channel Id"
+            }
+          },
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateChannelRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/WebhookChannelResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/EmailChannelResponse"
+                    }
+                  ],
+                  "discriminator": {
+                    "propertyName": "channel_type",
+                    "mapping": {
+                      "webhook": "#/components/schemas/WebhookChannelResponse",
+                      "email": "#/components/schemas/EmailChannelResponse"
+                    }
+                  },
+                  "title": "Response Update Workflow Channel Api V1 Workflows  Workflow Id  Notifications Channels  Channel Id  Patch"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "workflows",
+          "workflow-channels"
+        ],
+        "summary": "Delete Workflow Channel",
+        "description": "Delete workflow-scoped notification channel.",
+        "operationId": "delete_workflow_channel_api_v1_workflows__workflow_id__notifications_channels__channel_id__delete",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "channel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Channel Id"
+            }
+          },
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workflows/{workflow_id}/notifications/channels/{channel_id}/verify": {
+      "post": {
+        "tags": [
+          "workflows",
+          "workflow-channels"
+        ],
+        "summary": "Verify Workflow Channel",
+        "description": "Verify a workflow-scoped notification channel using a verification code.\n\nEmail channels require verification by providing the 6-digit code\nsent to the recipient email address during channel creation.",
+        "operationId": "verify_workflow_channel_api_v1_workflows__workflow_id__notifications_channels__channel_id__verify_post",
+        "parameters": [
+          {
+            "name": "workflow_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "title": "Workflow Id"
+            }
+          },
+          {
+            "name": "channel_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Channel Id"
+            }
+          },
+          {
+            "name": "unstructured-api-key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Unstructured-Api-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyChannelRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
           "422": {
             "description": "Validation Error",
             "content": {
@@ -2483,6 +3660,59 @@
   },
   "components": {
     "schemas": {
+      "ActiveJob": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Job Id",
+            "description": "Id of the other job. Follow it with GET /jobs/{id}/details to see why that one is not finished."
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "Workflow the other job belongs to. Null for an on-demand or playground job, which is submitted without one."
+          },
+          "workflow_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Name",
+            "description": "Display name of that workflow, null whenever `workflow_id` is null. Names are mutable -- key on `workflow_id`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus",
+            "description": "Lifecycle state of the other job. Only non-terminal jobs are listed here, so this is `SCHEDULED` or `IN_PROGRESS`."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "When the other job was submitted. The list is ordered oldest first."
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "created_at"
+        ],
+        "title": "ActiveJob",
+        "description": "Another non-terminal job in this workspace. From `workflow_jobs` via the same query\nthat backs the job list, never from Redis."
+      },
       "AstraDBConnectorConfig": {
         "properties": {
           "collection_name": {
@@ -2511,10 +3741,12 @@
           },
           "api_endpoint": {
             "type": "string",
+            "format": "password",
             "title": "Api Endpoint"
           },
           "token": {
             "type": "string",
+            "format": "password",
             "title": "Token"
           }
         },
@@ -2560,10 +3792,12 @@
           },
           "api_endpoint": {
             "type": "string",
+            "format": "password",
             "title": "Api Endpoint"
           },
           "token": {
             "type": "string",
+            "format": "password",
             "title": "Token"
           },
           "flatten_metadata": {
@@ -2590,7 +3824,8 @@
           "account_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2601,7 +3836,8 @@
           "account_key": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2612,7 +3848,8 @@
           "connection_string": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2623,7 +3860,8 @@
           "sas_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2649,7 +3887,8 @@
           "account_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2660,7 +3899,8 @@
           "account_key": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2671,7 +3911,8 @@
           "connection_string": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2682,7 +3923,8 @@
           "sas_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2707,7 +3949,8 @@
           "account_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2718,7 +3961,8 @@
           "account_key": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2729,7 +3973,8 @@
           "connection_string": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2740,7 +3985,8 @@
           "sas_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2771,7 +4017,8 @@
           "account_name": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2782,7 +4029,8 @@
           "account_key": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2793,7 +4041,8 @@
           "connection_string": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2804,7 +4053,8 @@
           "sas_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -2815,7 +4065,7 @@
           "recursive": {
             "type": "boolean",
             "title": "Recursive",
-            "default": true
+            "default": false
           }
         },
         "additionalProperties": true,
@@ -2824,6 +4074,48 @@
           "remote_url"
         ],
         "title": "AzureSourceConnectorConfigInput"
+      },
+      "Body_create_job": {
+        "properties": {
+          "input_files": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "contentMediaType": "application/octet-stream"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Files"
+          },
+          "input_file_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input File Ids"
+          },
+          "request_data": {
+            "type": "string",
+            "title": "Request Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "request_data"
+        ],
+        "title": "Body_create_job"
       },
       "Body_run_workflow": {
         "properties": {
@@ -2845,106 +4137,6 @@
         },
         "type": "object",
         "title": "Body_run_workflow"
-      },
-      "BoxSourceConnectorConfig": {
-        "properties": {
-          "box_app_config": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Box App Config"
-          },
-          "access_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Access Token"
-          },
-          "refresh_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Refresh Token"
-          },
-          "recursive": {
-            "type": "boolean",
-            "title": "Recursive"
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "required": [
-          "recursive"
-        ],
-        "title": "BoxSourceConnectorConfig"
-      },
-      "BoxSourceConnectorConfigInput": {
-        "properties": {
-          "box_app_config": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Box App Config"
-          },
-          "access_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Access Token"
-          },
-          "refresh_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Refresh Token"
-          },
-          "remote_url": {
-            "type": "string",
-            "pattern": "^box:\\/\\/",
-            "title": "Remote Url"
-          },
-          "recursive": {
-            "type": "boolean",
-            "title": "Recursive",
-            "default": true
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "required": [
-          "remote_url"
-        ],
-        "title": "BoxSourceConnectorConfigInput"
       },
       "ChannelListResponse": {
         "properties": {
@@ -3018,7 +4210,8 @@
           "password": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -3029,7 +4222,8 @@
           "api_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -3040,7 +4234,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -3051,7 +4246,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -3062,7 +4258,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -3082,6 +4279,11 @@
           "extract_files": {
             "type": "boolean",
             "title": "Extract Files",
+            "default": false
+          },
+          "include_attachments": {
+            "type": "boolean",
+            "title": "Include Attachments",
             "default": false
           },
           "max_num_of_spaces": {
@@ -3113,8 +4315,7 @@
           "url",
           "cloud",
           "max_num_of_spaces",
-          "max_num_of_docs_from_each_space",
-          "spaces"
+          "max_num_of_docs_from_each_space"
         ],
         "title": "ConfluenceSourceConnectorConfig"
       },
@@ -3149,7 +4350,8 @@
           "password": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -3160,7 +4362,8 @@
           "api_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -3171,7 +4374,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -3182,7 +4386,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -3193,7 +4398,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -3214,6 +4420,11 @@
           "extract_files": {
             "type": "boolean",
             "title": "Extract Files",
+            "default": false
+          },
+          "include_attachments": {
+            "type": "boolean",
+            "title": "Include Attachments",
             "default": false
           },
           "max_num_of_spaces": {
@@ -3301,6 +4512,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           }
         },
@@ -3357,6 +4569,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           }
         },
@@ -3413,6 +4626,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "collection_id": {
@@ -3474,6 +4688,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "collection_id": {
@@ -3531,16 +4746,10 @@
                 "$ref": "#/components/schemas/ElasticsearchConnectorConfigInput"
               },
               {
-                "$ref": "#/components/schemas/GCSDestinationConnectorConfigInput"
-              },
-              {
                 "$ref": "#/components/schemas/KafkaCloudDestinationConnectorConfigInput"
               },
               {
                 "$ref": "#/components/schemas/MilvusDestinationConnectorConfigInput"
-              },
-              {
-                "$ref": "#/components/schemas/MongoDBConnectorConfigInput"
               },
               {
                 "$ref": "#/components/schemas/Neo4jDestinationConnectorConfigInput"
@@ -3598,7 +4807,7 @@
               }
             ],
             "title": "Key",
-            "description": "Stable identifier for the destination connector, used for cross-environment export. If omitted, derived from `name` with a 6-hex-digit suffix. Immutable once set. 1-63 characters, lowercase alphanumeric and hyphens, no consecutive/leading/trailing hyphens.",
+            "description": "Stable identifier for the destination connector, used for cross-environment export. If omitted, derived from `name` with a 6-hex-digit suffix. Editable later through `PUT`. 1-63 characters, lowercase alphanumeric and hyphens, no consecutive/leading/trailing hyphens.",
             "examples": [
               "s3-output-destination"
             ]
@@ -3684,9 +4893,6 @@
                 "$ref": "#/components/schemas/AstraDBConnectorConfigInput"
               },
               {
-                "$ref": "#/components/schemas/BoxSourceConnectorConfigInput"
-              },
-              {
                 "$ref": "#/components/schemas/ConfluenceSourceConnectorConfigInput"
               },
               {
@@ -3702,16 +4908,10 @@
                 "$ref": "#/components/schemas/ElasticsearchConnectorConfigInput"
               },
               {
-                "$ref": "#/components/schemas/GCSSourceConnectorConfigInput"
-              },
-              {
                 "$ref": "#/components/schemas/GoogleDriveSourceConnectorConfigInput"
               },
               {
                 "$ref": "#/components/schemas/KafkaCloudSourceConnectorConfigInput"
-              },
-              {
-                "$ref": "#/components/schemas/MongoDBConnectorConfigInput"
               },
               {
                 "$ref": "#/components/schemas/OneDriveSourceConnectorConfigInput"
@@ -3750,6 +4950,9 @@
                 "$ref": "#/components/schemas/AzureSourceConnectorConfigInput"
               },
               {
+                "$ref": "#/components/schemas/GCSSourceConnectorConfigInput"
+              },
+              {
                 "additionalProperties": true,
                 "type": "object"
               }
@@ -3769,7 +4972,7 @@
               }
             ],
             "title": "Key",
-            "description": "Stable identifier for the source connector, used for cross-environment export. If omitted, derived from `name` with a 6-hex-digit suffix. Immutable once set. 1-63 characters, lowercase alphanumeric and hyphens, no consecutive/leading/trailing hyphens.",
+            "description": "Stable identifier for the source connector, used for cross-environment export. If omitted, derived from `name` with a 6-hex-digit suffix. Editable later through `PUT`. 1-63 characters, lowercase alphanumeric and hyphens, no consecutive/leading/trailing hyphens.",
             "examples": [
               "s3-invoices-source"
             ]
@@ -3822,7 +5025,7 @@
           "url": {
             "type": "string",
             "title": "Url",
-            "description": "Webhook endpoint URL (HTTPS required)"
+            "description": "Webhook endpoint URL"
           },
           "secret": {
             "anyOf": [
@@ -3880,6 +5083,52 @@
               }
             ],
             "title": "Destination Id"
+          },
+          "source_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ids",
+            "description": "Source connectors to bind, for workflows reading from more than one source. Mutually exclusive with `source_id`."
+          },
+          "destination_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Ids",
+            "description": "Destination connectors to bind, for workflows writing to more than one destination. Mutually exclusive with `destination_id`."
           },
           "workflow_type": {
             "$ref": "#/components/schemas/WorkflowType"
@@ -3945,6 +5194,19 @@
             "title": "Reprocess All",
             "default": false
           },
+          "skip_preflight": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip Preflight",
+            "description": "Skip the job preflight check for this workflow. Preflight runs by default.",
+            "default": false
+          },
           "key": {
             "anyOf": [
               {
@@ -3958,12 +5220,13 @@
               }
             ],
             "title": "Key",
-            "description": "Stable workspace level identifier for the workflow. If omitted, derived from `name`. Immutable once set. 1-63 characters, lowercase alphanumeric and hyphens, no consecutive/leading/trailing hyphens.",
+            "description": "Stable workspace level identifier for the workflow. If omitted, derived from `name`. Can be changed later, except on a template. 1-63 characters, lowercase alphanumeric and hyphens, no consecutive/leading/trailing hyphens.",
             "examples": [
               "invoice-processing-v2"
             ]
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "name",
@@ -4044,7 +5307,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -4055,7 +5319,8 @@
           "client_id": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -4066,13 +5331,29 @@
           "client_secret": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Client Secret"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes",
+            "description": "OAuth scopes the service principal requests. The Databricks SDK requests 'all-apis' when unset."
           },
           "catalog": {
             "type": "string",
@@ -4138,7 +5419,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -4149,7 +5431,8 @@
           "client_id": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -4160,13 +5443,29 @@
           "client_secret": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Client Secret"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes",
+            "description": "OAuth scopes the service principal requests. The Databricks SDK requests 'all-apis' when unset."
           },
           "catalog": {
             "type": "string",
@@ -4242,13 +5541,56 @@
             "type": "string",
             "title": "Volume Path"
           },
-          "client_secret": {
-            "type": "string",
-            "title": "Client Secret"
+          "token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
           },
           "client_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Client Id"
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes",
+            "description": "OAuth scopes the service principal requests. The Databricks SDK requests 'all-apis' when unset."
           }
         },
         "additionalProperties": true,
@@ -4257,9 +5599,7 @@
           "host",
           "catalog",
           "volume",
-          "volume_path",
-          "client_secret",
-          "client_id"
+          "volume_path"
         ],
         "title": "DatabricksVolumesConnectorConfig"
       },
@@ -4286,13 +5626,56 @@
             "type": "string",
             "title": "Volume Path"
           },
-          "client_secret": {
-            "type": "string",
-            "title": "Client Secret"
+          "token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
           },
           "client_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Client Id"
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret"
+          },
+          "scopes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scopes",
+            "description": "OAuth scopes the service principal requests. The Databricks SDK requests 'all-apis' when unset."
           }
         },
         "additionalProperties": true,
@@ -4301,9 +5684,7 @@
           "host",
           "catalog",
           "volume",
-          "volume_path",
-          "client_secret",
-          "client_id"
+          "volume_path"
         ],
         "title": "DatabricksVolumesConnectorConfigInput"
       },
@@ -4311,10 +5692,12 @@
         "properties": {
           "aws_access_key_id": {
             "type": "string",
+            "format": "password",
             "title": "Aws Access Key Id"
           },
           "aws_secret_access_key": {
             "type": "string",
+            "format": "password",
             "title": "Aws Secret Access Key"
           },
           "aws_region": {
@@ -4340,10 +5723,12 @@
         "properties": {
           "aws_access_key_id": {
             "type": "string",
+            "format": "password",
             "title": "Aws Access Key Id"
           },
           "aws_secret_access_key": {
             "type": "string",
+            "format": "password",
             "title": "Aws Secret Access Key"
           },
           "aws_region": {
@@ -4409,16 +5794,10 @@
                 "$ref": "#/components/schemas/ElasticsearchConnectorConfig"
               },
               {
-                "$ref": "#/components/schemas/GCSDestinationConnectorConfig"
-              },
-              {
                 "$ref": "#/components/schemas/KafkaCloudDestinationConnectorConfig"
               },
               {
                 "$ref": "#/components/schemas/MilvusDestinationConnectorConfig"
-              },
-              {
-                "$ref": "#/components/schemas/MongoDBConnectorConfig"
               },
               {
                 "$ref": "#/components/schemas/Neo4jDestinationConnectorConfig"
@@ -4514,7 +5893,6 @@
           "delta_table",
           "dropbox",
           "elasticsearch",
-          "gcs",
           "kafka-cloud",
           "kdbai",
           "local",
@@ -4535,20 +5913,30 @@
           "weaviate-cloud",
           "ibm_watsonx_s3",
           "s3",
-          "azure"
+          "azure",
+          "gcs"
         ],
         "title": "DestinationConnectorType"
       },
       "DropboxSourceConnectorConfig": {
         "properties": {
           "token": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Token"
           },
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -4568,7 +5956,6 @@
         "additionalProperties": true,
         "type": "object",
         "required": [
-          "token",
           "remote_url",
           "recursive"
         ],
@@ -4578,12 +5965,14 @@
         "properties": {
           "token": {
             "type": "string",
+            "format": "password",
             "title": "Token"
           },
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -4625,6 +6014,7 @@
           },
           "es_api_key": {
             "type": "string",
+            "format": "password",
             "title": "Es Api Key"
           }
         },
@@ -4652,6 +6042,7 @@
           },
           "es_api_key": {
             "type": "string",
+            "format": "password",
             "title": "Es Api Key"
           }
         },
@@ -4894,53 +6285,289 @@
           "error": {
             "type": "string",
             "title": "Error"
+          },
+          "node": {
+            "$ref": "#/components/schemas/FailedFileNode",
+            "description": "The workflow step this file failed at."
+          },
+          "page_failures": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageFailures"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which pages of the document failed and why, when the failure has page-level detail. Omitted when it does not."
+          },
+          "error_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Reason",
+            "description": "A stable, machine-readable class for why this file failed, such as `encrypted_pdf`. An open string: new values can appear, so treat unknown ones as a generic failure. Omitted when the failure has no class."
+          },
+          "retryable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retryable",
+            "description": "Whether running this file again can succeed. `false` means the file itself must change. Omitted when it is not known."
           }
         },
         "type": "object",
         "required": [
           "document",
-          "error"
+          "error",
+          "node"
         ],
         "title": "FailedFile"
       },
-      "GCSDestinationConnectorConfig": {
+      "FailedFileNode": {
         "properties": {
-          "remote_url": {
+          "id": {
             "type": "string",
-            "title": "Remote Url"
+            "title": "Id"
           },
-          "service_account_key": {
-            "type": "string",
-            "title": "Service Account Key"
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "subtype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtype"
           }
         },
-        "additionalProperties": true,
         "type": "object",
         "required": [
-          "remote_url",
-          "service_account_key"
+          "id"
         ],
-        "title": "GCSDestinationConnectorConfig"
+        "title": "FailedFileNode",
+        "description": "The workflow step that failed a file.\n\n``type`` is the stage in the ordinary sense -- ``partition``, ``chunk``,\n``embed``, ``uploader`` -- and is what to route on. ``name`` is whatever the\nuser called the node in their workflow, so it is the one to show them.\nEverything but ``id`` is optional. The identity is read from the live workflow\ntables and, when those cannot answer, from the job's own spec; a job old enough\nto predate the spec layouts leaves all three null, and a response that failed on\nan unnamed node would take the failure list away at the moment it is needed."
       },
-      "GCSDestinationConnectorConfigInput": {
+      "FileStatus": {
         "properties": {
-          "remote_url": {
+          "record_id": {
             "type": "string",
-            "pattern": "^(gs|gcs):\\/\\/",
-            "title": "Remote Url"
+            "title": "Record Id",
+            "description": "The source connector's identifier for the file. Usually a UUID derived from the path, but connector-defined: elsewhere a path or a document id."
           },
-          "service_account_key": {
+          "document": {
             "type": "string",
-            "title": "Service Account Key"
+            "title": "Document"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobRecordState"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error",
+            "description": "Failure reason from the node the file is at, if any."
+          },
+          "time_elapsed": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Elapsed",
+            "description": "Seconds across the whole workflow. Set only once the file finishes."
+          },
+          "current_node": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileStatusNode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "discovered_by_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discovered By Node Id",
+            "description": "Id of the workflow step that introduced this file. Identity only, join it against the workflow's DAG. Null when the data plane does not report it."
+          },
+          "notices": {
+            "items": {
+              "$ref": "#/components/schemas/FileStatusNotice"
+            },
+            "type": "array",
+            "title": "Notices",
+            "description": "Caveats a node reported while still succeeding, e.g. a skipped optional step. Empty when none."
           }
         },
-        "additionalProperties": true,
         "type": "object",
         "required": [
-          "remote_url",
-          "service_account_key"
+          "record_id",
+          "document",
+          "status"
         ],
-        "title": "GCSDestinationConnectorConfigInput"
+        "title": "FileStatus",
+        "description": "One file's status in a job, and where in the workflow it currently is."
+      },
+      "FileStatusNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "READY, IN_PROGRESS, SUCCESS, FAILURE or TERMINATED. Wider than the file's own status: TERMINATED under a SUCCESS file means the file was skipped."
+          },
+          "tries": {
+            "type": "integer",
+            "title": "Tries",
+            "default": 0
+          },
+          "time_elapsed": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Elapsed",
+            "description": "Seconds this file has spent at this node."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "FileStatusNode",
+        "description": "The workflow step a file currently sits at, and its state there.\n\nIdentity only: join ``id`` against the workflow's DAG for the node's name,\ntype and settings."
+      },
+      "FileStatusNotice": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id",
+            "description": "Id of the workflow step that reported it. Identity only, join it against the workflow's DAG."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "Human-readable detail. Free-form: show it to a person, never parse it."
+          },
+          "page_failures": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PageFailures"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pages this caveat covers, e.g. the pages that fell back to basic extraction, as counts and page numbers. Null when the step reported no page detail."
+          }
+        },
+        "type": "object",
+        "required": [
+          "node_id",
+          "message"
+        ],
+        "title": "FileStatusNotice",
+        "description": "A caveat a workflow step reported while still succeeding on a file."
+      },
+      "FileTooLargeResponse": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "max_size": {
+            "type": "integer",
+            "title": "Max Size"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "ceiling": {
+            "type": "string",
+            "title": "Ceiling",
+            "description": "Which ceiling fired: playground, multimedia_input, or request."
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "max_size",
+          "size",
+          "ceiling"
+        ],
+        "title": "FileTooLargeResponse",
+        "description": "413 body that names the ceiling that refused the file."
       },
       "GCSSourceConnectorConfig": {
         "properties": {
@@ -4948,13 +6575,25 @@
             "type": "string",
             "title": "Remote Url"
           },
+          "ambient_credentials": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ambient Credentials"
+          },
           "service_account_key": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/SecretReference"
               },
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -4969,7 +6608,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -4980,7 +6620,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5002,7 +6643,8 @@
           "oauth_client_secret": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5026,13 +6668,19 @@
             "pattern": "^(gs|gcs):\\/\\/",
             "title": "Remote Url"
           },
+          "ambient_credentials": {
+            "type": "boolean",
+            "title": "Ambient Credentials",
+            "default": false
+          },
           "service_account_key": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/SecretReference"
               },
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5043,12 +6691,13 @@
           "recursive": {
             "type": "boolean",
             "title": "Recursive",
-            "default": true
+            "default": false
           },
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5059,7 +6708,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5081,7 +6731,8 @@
           "oauth_client_secret": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5109,7 +6760,8 @@
                 "$ref": "#/components/schemas/SecretReference"
               },
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5123,7 +6775,8 @@
                 "$ref": "#/components/schemas/SecretReference"
               },
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5134,7 +6787,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5181,7 +6835,8 @@
                 "$ref": "#/components/schemas/SecretReference"
               },
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5195,7 +6850,8 @@
                 "$ref": "#/components/schemas/SecretReference"
               },
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5206,7 +6862,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5231,7 +6888,7 @@
           "recursive": {
             "type": "boolean",
             "title": "Recursive",
-            "default": true
+            "default": false
           }
         },
         "additionalProperties": true,
@@ -5258,14 +6915,17 @@
         "properties": {
           "iam_api_key": {
             "type": "string",
+            "format": "password",
             "title": "Iam Api Key"
           },
           "access_key_id": {
             "type": "string",
+            "format": "password",
             "title": "Access Key Id"
           },
           "secret_access_key": {
             "type": "string",
+            "format": "password",
             "title": "Secret Access Key"
           },
           "iceberg_endpoint": {
@@ -5339,14 +6999,17 @@
         "properties": {
           "iam_api_key": {
             "type": "string",
+            "format": "password",
             "title": "Iam Api Key"
           },
           "access_key_id": {
             "type": "string",
+            "format": "password",
             "title": "Access Key Id"
           },
           "secret_access_key": {
             "type": "string",
+            "format": "password",
             "title": "Secret Access Key"
           },
           "iceberg_endpoint": {
@@ -5454,7 +7117,8 @@
           "password": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5465,7 +7129,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5476,7 +7141,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5487,7 +7153,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5614,7 +7281,8 @@
           "password": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5625,7 +7293,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5636,7 +7305,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5647,7 +7317,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -5759,10 +7430,26 @@
             "type": "integer",
             "title": "Total Docs Failed",
             "default": 0
+          },
+          "total_warnings": {
+            "type": "integer",
+            "title": "Total Warnings",
+            "description": "Pieces of work the job's notices reported as not done, e.g. enrichment that did not run after its retries were exhausted (the element count the notice states, else 1 per notice). Non-zero with no failed documents makes `processing_status` COMPLETED_WITH_ERRORS. See `warning_nodes` on the response for which steps.",
+            "default": 0
           }
         },
         "type": "object",
         "title": "JobAggregations"
+      },
+      "JobCompletionIssue": {
+        "type": "string",
+        "enum": [
+          "NO_DOCUMENTS_DISCOVERED",
+          "NO_DOCUMENTS_SUCCEEDED"
+        ],
+        "title": "JobCompletionIssue",
+        "description": "Why a COMPLETED job delivered no document.\n\nRead for what a run did; the verdict only says whether anything was lost. A run whose\nsource handed back nothing finishes `processing_status: SUCCESS` with an empty\ndestination, and without this there is no statement anywhere that it moved nothing\n(Pylon 2287, PLU-622). A run that discovered documents and delivered none of them\nwithout failing any is FAILED, and carries this for the same reason: nothing else on the\nrow explains it. A run whose documents failed carries none of these; `/failed-files`\nexplains it.\n\nSo the verdict cannot be used to find these runs, and a caller that wants to know\nwhether a job delivered anything branches on this field.\n\nIts own type on its own nullable field, deliberately NOT a `JobProcessingStatus`\nmember: that enum is on the public wire and a closed generated-SDK enum breaks a\nwhole `list_jobs` page on one unrecognised value (DTPL-696, `REJECTED`).\n\nNull is \"no issue detected\", never \"checked and fine\" -- a caller must not read the\nabsence of a value as a guarantee, and a job FAILED for some other reason (a failed\ndocument, a preflight rejection) carries none of these. New members may be added; treat\nan unrecognised one as \"an issue was detected, of a kind this client does not know\".",
+        "x-speakeasy-unknown-values": "allow"
       },
       "JobDetails": {
         "properties": {
@@ -5773,7 +7460,7 @@
           },
           "processing_status": {
             "$ref": "#/components/schemas/JobProcessingStatus",
-            "description": "Authoritative processing outcome. For a just-completed job this stays IN_PROGRESS for a short settle window (until per-document counts finalize) before resolving to SUCCESS or FAILED. Poll until it leaves SCHEDULED/IN_PROGRESS; do not infer success from JobInformation.status alone."
+            "description": "Authoritative processing outcome. For a just-completed job this stays IN_PROGRESS for a short settle window (until per-document counts finalize) before resolving to SUCCESS, COMPLETED_WITH_ERRORS or FAILED. COMPLETED_WITH_ERRORS means every document finished but some carried a step's notice; see `warning_nodes`. Poll until it leaves SCHEDULED/IN_PROGRESS; do not infer success from JobInformation.status alone."
           },
           "node_stats": {
             "items": {
@@ -5792,6 +7479,14 @@
               }
             ]
           },
+          "warning_nodes": {
+            "items": {
+              "$ref": "#/components/schemas/JobNoticeNode"
+            },
+            "type": "array",
+            "title": "Warning Nodes",
+            "description": "Which steps reported notices, with how much work they reported undone (`num_notices`, counted as in `total_warnings`) and on how many documents (`num_docs`). Empty when none did. GET /jobs/{job_id}/file-status lists the notices per file."
+          },
           "message": {
             "anyOf": [
               {
@@ -5802,6 +7497,56 @@
               }
             ],
             "title": "Message"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobProgressInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this job is not finished yet: whether it has started, when its steps last moved, and what else is running in this workspace. Null means only that this server did not compute a reading, never that the job is fine. Advisory -- it is a read of per-node counters, not the clock that terminates a job."
+          },
+          "queued_behind_job_ids_snapshot": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queued Behind Job Ids Snapshot",
+            "description": "Job ids that held this workspace's concurrency slots at the instant this run was queued. Taken once and never refreshed, so the jobs named here may have finished long ago. It is not the set of jobs this run is waiting on, and it errs in both directions: runs queued ahead of this one but not yet started sit on the FIFO queue rather than in a slot, so they are absent; and the snapshot is taken at queue time whether or not the jobs it names are what kept this run waiting, since a held slot is not by itself the workspace being full at its `tenant_max_concurrent_jobs` limit. Show it as what held a slot at that moment, never as the cause of a delay or as a complete list of blockers. Null means no snapshot exists -- the run did not go through the queue, or the read failed -- which is not the same as `[]`, meaning the snapshot was taken and nothing held a slot. For what is running now, read `progress.other_active_jobs`, which is a live read."
+          },
+          "completion_issue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobCompletionIssue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a job completed without delivering a document. Not a restatement of the verdict: a run whose source handed back nothing lost nothing and reports `processing_status: SUCCESS`, so this is the only account of its empty destination. `NO_DOCUMENTS_DISCOVERED` -- the job completed without a single document being discovered at its source, so nothing was processed and nothing delivered. `NO_DOCUMENTS_SUCCEEDED` -- documents were discovered and none of them succeeded, with none recorded as failed either, so `/jobs/{job_id}/failed-files` has nothing to show. Null means no issue was detected, never that the run was checked and found fine; a job FAILED for any other reason (a failed document, a preflight rejection) carries none of these. Set only once the settle window has passed, the same window `processing_status` holds IN_PROGRESS for. New values may be added; treat an unrecognised one as an issue of a kind this client does not know."
+          },
+          "job_dag": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Dag",
+            "description": "The workflow graph this job ran: `nodes` (each with `id`, `name`, `type`, `subtype` and `settings`), `edges`, and `workflow_settings`. Captured when the job was scheduled, after any run overrides were applied, and never updated, so it is what ran even if the workflow was edited or deleted since. Secret values in settings are redacted. `workflow_settings.settings.request_source` says how the run was started (`platform-api` for the API, `transform-ui` for the console, `platform-scheduler` for a schedule). Null or empty when no graph was recorded for the job."
           }
         },
         "type": "object",
@@ -5820,6 +7565,54 @@
             },
             "type": "array",
             "title": "Failed Files"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "Failure entries available in this report, before pagination. Counts file/node pairs, not unique documents. Older data planes may have capped the artifact; this count cannot recover or detect those omitted entries. Reports refresh periodically and at finalization. Present when paging."
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit",
+            "description": "Requested page size, when paging."
+          },
+          "offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Offset",
+            "description": "Page start, when paging."
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Offset",
+            "description": "Next page start, or null at the end of the available artifact."
           }
         },
         "type": "object",
@@ -5827,6 +7620,60 @@
           "failed_files"
         ],
         "title": "JobFailedFiles"
+      },
+      "JobFileStatuses": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileStatus"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "description": "True when the data plane hit its per-job file cap, so this is a subset of the job's files rather than all of them. The cap selects files in id order, so the subset is arbitrary -- treat an absent file as unknown, not as missing.",
+            "default": false
+          },
+          "index_finished": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index Finished",
+            "description": "True once no source connector is still listing files, so no further files will arrive from one. A source whose node failed counts as finished. A listing that failed while its node is still live does not: it is retried, so a failed job can end with this false. Read the job's own status alongside it. Not a promise that this list is final: a workflow step can still introduce files afterwards, which discovered_by_node_id (on each file) tells apart from what a source listed. Null when the job cannot say, which today means a resident job, or when the data plane does not report it."
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At",
+            "description": "When the data plane produced the underlying report; it trails live execution."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "files"
+        ],
+        "title": "JobFileStatuses",
+        "description": "Every file's processing status for one job."
       },
       "JobInformation": {
         "properties": {
@@ -5846,7 +7693,12 @@
           },
           "status": {
             "$ref": "#/components/schemas/JobStatus",
-            "description": "Job lifecycle state. COMPLETED means the job finished executing; it does not indicate whether documents succeeded. For the processing outcome, read processing_status from GET /jobs/{id}/details."
+            "description": "Job lifecycle state. COMPLETED means the job finished executing; it does not indicate whether documents succeeded. For the processing outcome, read processing_status on this response where it is present, or from GET /jobs/{id}/details. Job-creation responses (POST /jobs/ and POST /workflows/{id}/run) omit it, because nothing has been processed yet."
+          },
+          "stop_requested": {
+            "type": "boolean",
+            "title": "Stop Requested",
+            "default": false
           },
           "created_at": {
             "type": "string",
@@ -5896,6 +7748,64 @@
           "job_type": {
             "$ref": "#/components/schemas/WorkflowJobType",
             "default": "ephemeral"
+          },
+          "created_by_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Sanitized failure reason, when one was recorded: a FAILED job usually has one, and a COMPLETED job in which every discovered file failed has one once its counts have settled. None otherwise."
+          },
+          "processing_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobProcessingStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Document-level outcome, as opposed to `status`, which is only a lifecycle state. FAILED here with status COMPLETED means the job ran to completion but at least one document did not survive it. Read `failed_file_count` for how many, and GET /jobs/{id}/failed-files for why. COMPLETED_WITH_ERRORS means no document failed but at least one carried a notice from a step, such as enrichment that did not run after its retries were exhausted; GET /jobs/{id}/file-status?has_warnings=true lists those documents."
+          },
+          "failed_file_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed File Count",
+            "description": "Documents that failed so far. Read it against `processing_status`, which says whether the job has reached a verdict: on a job that has not finished, 0 means none recorded yet, not that every input produced output."
+          },
+          "completion_issue": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobCompletionIssue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why a job completed without delivering a document. Nothing else on the row says it: `failed_file_count` is 0, `reason` is null and `GET /jobs/{job_id}/failed-files` is empty. A job whose source handed back nothing lost nothing and reports `processing_status: SUCCESS`, so this is the only account of its empty destination; a job that discovered documents and delivered none is FAILED with nothing else to explain it. `NO_DOCUMENTS_DISCOVERED` -- the job completed without a single document being discovered at its source. `NO_DOCUMENTS_SUCCEEDED` -- documents were discovered and none succeeded, with none recorded as failed either. Null means no issue was detected, never that the run was checked and found fine; a job FAILED for any other reason carries none of these. Same value `GET /jobs/{job_id}/details` returns. New values may be added; treat an unrecognised one as an issue of a kind this client does not know."
           }
         },
         "type": "object",
@@ -5910,6 +7820,18 @@
       },
       "JobNodeDetails": {
         "properties": {
+          "node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Id",
+            "description": "Id of this step in the workflow DAG. This is the key `progress.slowest_node_id` names -- join on it rather than on `node_name`, which is mutable. A saved workflow's node id is a UUID; a custom DAG's is whatever its author called it. Null on the standalone job shape, whose spec does not guarantee a node id."
+          },
           "node_name": {
             "anyOf": [
               {
@@ -5958,6 +7880,66 @@
           "failure": {
             "type": "integer",
             "title": "Failure"
+          },
+          "failure_category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreflightFailureCategory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why this node failed its preflight check. Set only on a `REJECTED` job, and only on the node that failed -- a node that passed is null. Route on this rather than `failure_reason`, and treat an unrecognised value as `UNKNOWN`."
+          },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason",
+            "description": "Human-readable detail, forwarded from the provider. Free-form and unstable: it changes with third-party error text, so show it to a person and never parse it."
+          },
+          "node_phase": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobNodePhase"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The node's Kubernetes workload state, independent of document counts. Null means no lifecycle snapshot has ever been received for this node -- an older data plane, or the producer turned off -- and never that the node is idle. A job that has ended drops the phases that promise its workload is still coming up (`PENDING_CREATE`, `SCHEDULING`, `STARTING`, `RUNNING`), but a job that ended badly keeps a blocked phase (`UNSCHEDULABLE`, `UNSTARTABLE`, `CRASH_LOOPING`): it says how the run ended. Treat an unrecognised value as `UNKNOWN`."
+          },
+          "node_phase_observed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Phase Observed At",
+            "description": "When the data plane observed the phase. Trails live cluster state."
+          },
+          "last_change_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Change At",
+            "description": "When this step last reported new counts. Null when it has not reported at all. Source steps never report, so they are listed here with this field null rather than being left out. Stager steps are not DAG nodes and are never listed. It means this step's counters changed, not that a document finished: a document moving from ready to in progress moves this too."
           }
         },
         "type": "object",
@@ -5968,6 +7950,61 @@
           "failure"
         ],
         "title": "JobNodeDetails"
+      },
+      "JobNodePhase": {
+        "type": "string",
+        "enum": [
+          "PENDING_CREATE",
+          "IDLE_ZERO",
+          "SCHEDULING",
+          "UNSCHEDULABLE",
+          "STARTING",
+          "RUNNING",
+          "UNSTARTABLE",
+          "CRASH_LOOPING",
+          "UNKNOWN"
+        ],
+        "title": "JobNodePhase",
+        "description": "Runtime state of a DAG node's Kubernetes workload. NOT document counts.\n\nAn unrecognised value reads as UNKNOWN."
+      },
+      "JobNoticeNode": {
+        "properties": {
+          "node_id": {
+            "type": "string",
+            "title": "Node Id",
+            "description": "Id of the workflow node that reported them. Join it against the job's DAG."
+          },
+          "node_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Node Name",
+            "description": "That node's name."
+          },
+          "num_notices": {
+            "type": "integer",
+            "title": "Num Notices",
+            "description": "How much work the node reported undone (see `total_warnings`).",
+            "default": 0
+          },
+          "num_docs": {
+            "type": "integer",
+            "title": "Num Docs",
+            "description": "How many files carried at least one of them.",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "node_id"
+        ],
+        "title": "JobNoticeNode",
+        "description": "One workflow node's share of the plugin notices a job's files carried."
       },
       "JobProcessingStatus": {
         "type": "string",
@@ -5981,6 +8018,163 @@
           "REJECTED"
         ],
         "title": "JobProcessingStatus"
+      },
+      "JobProgressInfo": {
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/JobProgressState",
+            "description": "What this job is doing right now, in one value. Route on this rather than on `message`, and treat an unrecognised value as `unknown`. It is a read of per-node counters, so it is advisory: it is not the clock that terminates a job, and `unknown` never means the job is fine."
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "title": "As Of",
+            "description": "When this progress read was computed. Every age in this object is measured from here, not from when you received the response."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "The measurement stated for a person. One or more sentences -- the step the job is sitting in, a pending stop, cancelling as an option and the other jobs running in this workspace are each appended when they apply. Free-form and unstable: the wording changes between releases, so display it and never parse it."
+          },
+          "last_node_change_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Node Change At",
+            "description": "The most recent time any step reported new counts. Null when no step has reported at all -- read `nodes_observed` to tell that case apart. It means the counters changed, not that a document finished: a document moving from ready to in progress moves this too."
+          },
+          "seconds_since_node_change": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds Since Node Change",
+            "description": "Seconds between `last_node_change_at` and `as_of`. Null when no step has reported, and null when that timestamp is in the future -- these are pod clocks, so a negative age is reported as unmeasurable rather than as 0. A step grinding one large document holds its counts constant while perfectly healthy, so a large value is a measurement, not a verdict that the job is broken."
+          },
+          "seconds_without_report": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds Without Report",
+            "description": "How long this job has gone with no step reporting any work, in seconds. Measured from submission while it is waiting to start, and from when it started running once it is running. Null once `nodes_observed` is above 0 -- read `seconds_since_node_change` from that point on."
+          },
+          "nodes_observed": {
+            "type": "integer",
+            "title": "Nodes Observed",
+            "description": "How many steps have reported counts. 0 means none has yet. Source and stager steps never report, so a job wedged fetching its source reports 0 here instead of naming the step it is stuck in.",
+            "default": 0
+          },
+          "slowest_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slowest Node Id",
+            "description": "The step with work still outstanding whose counts are oldest -- where the job currently sits. Null when no step has outstanding work. This says where the job is, not that this step is at fault."
+          },
+          "slowest_node_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slowest Node Name",
+            "description": "Display name of `slowest_node_id`, null whenever that is null. Names are mutable -- key on `slowest_node_id`, which every entry in `node_stats` carries as its own `node_id`."
+          },
+          "outstanding_docs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outstanding Docs",
+            "description": "Documents still ready or in progress at `slowest_node_id`, null whenever that is null. This is the number `message` states, carried as an integer so it never has to be parsed back out of the prose."
+          },
+          "other_active_jobs": {
+            "items": {
+              "$ref": "#/components/schemas/ActiveJob"
+            },
+            "type": "array",
+            "title": "Other Active Jobs",
+            "description": "Other `SCHEDULED` or `IN_PROGRESS` jobs in this workspace, oldest first. The list is capped, so read `other_active_jobs_total` for how many there really are. These jobs share the workspace; none of them is asserted to be blocking this one. Empty whenever `state` is `not_applicable`, where the workspace is not measured at all."
+          },
+          "other_active_jobs_total": {
+            "type": "integer",
+            "title": "Other Active Jobs Total",
+            "description": "Uncapped number of other non-terminal jobs in this workspace. It can exceed the length of `other_active_jobs`; quote this number, not the list length. Reads 0 whenever `state` is `not_applicable`, which means not measured rather than none running -- ask `GET /jobs/` if you need the workspace count beside a finished job.",
+            "default": 0
+          },
+          "stop_requested_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Requested At",
+            "description": "When a stop was requested for this job, null if none was. A job with this set is already cancelling, so do not cancel it again."
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "as_of",
+          "message"
+        ],
+        "title": "JobProgressInfo",
+        "description": "Why this job is not finished yet, as of `as_of`. Advisory: a heuristic read of\nper-node counters, not a contract, and not the clock that terminates a job."
+      },
+      "JobProgressState": {
+        "type": "string",
+        "enum": [
+          "not_applicable",
+          "starting",
+          "waiting_to_start",
+          "progressing",
+          "no_recent_progress",
+          "unknown"
+        ],
+        "title": "JobProgressState",
+        "description": "Why a job is not finished yet. Lives here, not beside the classifier that\nproduces it: models must not import from services, and this enum is part of the\nresponse contract."
+      },
+      "JobRecordState": {
+        "type": "string",
+        "enum": [
+          "READY",
+          "IN_PROGRESS",
+          "SUCCESS",
+          "FAILURE"
+        ],
+        "title": "JobRecordState",
+        "description": "A record's status across the whole workflow.\n\nNarrower than a node's status: a record is never TERMINATED, because a file\nskipped at every node by incremental dedup still counts as processed."
       },
       "JobStatus": {
         "type": "string",
@@ -6021,10 +8215,12 @@
           },
           "kafka_api_key": {
             "type": "string",
+            "format": "password",
             "title": "Kafka Api Key"
           },
           "secret": {
             "type": "string",
+            "format": "password",
             "title": "Secret"
           },
           "batch_size": {
@@ -6073,10 +8269,12 @@
           },
           "kafka_api_key": {
             "type": "string",
+            "format": "password",
             "title": "Kafka Api Key"
           },
           "secret": {
             "type": "string",
+            "format": "password",
             "title": "Secret"
           },
           "batch_size": {
@@ -6123,10 +8321,12 @@
           },
           "kafka_api_key": {
             "type": "string",
+            "format": "password",
             "title": "Kafka Api Key"
           },
           "secret": {
             "type": "string",
+            "format": "password",
             "title": "Secret"
           },
           "num_messages_to_consume": {
@@ -6175,10 +8375,12 @@
           },
           "kafka_api_key": {
             "type": "string",
+            "format": "password",
             "title": "Kafka Api Key"
           },
           "secret": {
             "type": "string",
+            "format": "password",
             "title": "Secret"
           },
           "num_messages_to_consume": {
@@ -6197,6 +8399,77 @@
           "secret"
         ],
         "title": "KafkaCloudSourceConnectorConfigInput"
+      },
+      "MarkReadRequest": {
+        "properties": {
+          "notification_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notification Ids",
+            "description": "Specific notification IDs to mark as read (max 100)"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before",
+            "description": "Mark all notifications created before this ISO 8601 timestamp as read"
+          },
+          "mark_all": {
+            "type": "boolean",
+            "title": "Mark All",
+            "description": "Mark all unread notifications as read (can combine with workflow_id)",
+            "default": false
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "Filter by workflow (only valid with 'before' or 'mark_all')"
+          }
+        },
+        "type": "object",
+        "title": "MarkReadRequest",
+        "description": "Request to mark notifications as read.\n\nProvide ONE of: notification_ids, before, or mark_all (mutually exclusive).\nworkflow_id is valid with 'before' or 'mark_all'."
+      },
+      "MarkReadResponse": {
+        "properties": {
+          "marked_count": {
+            "type": "integer",
+            "title": "Marked Count",
+            "description": "Number of events newly marked as read"
+          }
+        },
+        "type": "object",
+        "required": [
+          "marked_count"
+        ],
+        "title": "MarkReadResponse",
+        "description": "Response for mark-as-read operation."
       },
       "MilvusDestinationConnectorConfig": {
         "properties": {
@@ -6218,7 +8491,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6229,7 +8503,8 @@
           "password": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6287,7 +8562,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6298,7 +8574,8 @@
           "password": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6354,55 +8631,6 @@
         ],
         "title": "MilvusDestinationConnectorConfigInput"
       },
-      "MongoDBConnectorConfig": {
-        "properties": {
-          "database": {
-            "type": "string",
-            "title": "Database"
-          },
-          "collection": {
-            "type": "string",
-            "title": "Collection"
-          },
-          "uri": {
-            "type": "string",
-            "title": "Uri"
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "required": [
-          "database",
-          "collection",
-          "uri"
-        ],
-        "title": "MongoDBConnectorConfig"
-      },
-      "MongoDBConnectorConfigInput": {
-        "properties": {
-          "database": {
-            "type": "string",
-            "title": "Database"
-          },
-          "collection": {
-            "type": "string",
-            "title": "Collection"
-          },
-          "uri": {
-            "type": "string",
-            "pattern": "^mongodb(?:\\+srv)?:\\/\\/(?:([^:@/\\s]+)(?::([^@/\\s]*))?@)?([^/\\s:,]+)(?::(\\d+))?(?:,([^/\\s:,]+)(?::(\\d+))?)*(?:\\/([^/\\s?]*))?(?:\\?([^/\\s]*))?$",
-            "title": "Uri"
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "required": [
-          "database",
-          "collection",
-          "uri"
-        ],
-        "title": "MongoDBConnectorConfigInput"
-      },
       "Neo4jDestinationConnectorConfig": {
         "properties": {
           "uri": {
@@ -6419,6 +8647,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "batch_size": {
@@ -6453,6 +8682,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "batch_size": {
@@ -6476,7 +8706,6 @@
         "properties": {
           "node_id": {
             "type": "string",
-            "format": "uuid",
             "title": "Node Id"
           },
           "file_id": {
@@ -6507,12 +8736,101 @@
           "job.scheduled",
           "job.in_progress",
           "job.progress",
+          "job.first_file_failed",
           "job.completed",
           "job.stopped",
-          "job.failed"
+          "job.failed",
+          "job.node.finished",
+          "source.index.ready",
+          "source.index.failed"
         ],
         "title": "NotificationEventType",
-        "description": "Webhook event types derived from internal JOB_STATUSCHANGED_V1 statuses."
+        "description": "Webhook event types a notification channel can subscribe to.\n\nThe job lifecycle types are derived from JOB_STATUSCHANGED_V1 statuses; the rest\narrive decided on PLATFORM_EVENTS_V1 (see notification/event_registry.py)."
+      },
+      "NotificationListResponse": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/NotificationResponse"
+            },
+            "type": "array",
+            "title": "Events",
+            "description": "List of notification events"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor",
+            "description": "Cursor for next page (null if no more)"
+          }
+        },
+        "type": "object",
+        "required": [
+          "events"
+        ],
+        "title": "NotificationListResponse",
+        "description": "Paginated notification list response."
+      },
+      "NotificationResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "Notification event UUID"
+          },
+          "event_type": {
+            "type": "string",
+            "title": "Event Type",
+            "description": "Event type (e.g., job.completed)"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id",
+            "description": "Workflow scope (null = account-level)"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload",
+            "description": "Event payload data"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "Event creation timestamp"
+          },
+          "is_read": {
+            "type": "boolean",
+            "title": "Is Read",
+            "description": "Read status for current user",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "event_type",
+          "payload",
+          "created_at"
+        ],
+        "title": "NotificationResponse",
+        "description": "Single notification event."
       },
       "OneDriveDestinationConnectorConfig": {
         "properties": {
@@ -6543,7 +8861,8 @@
           "client_cred": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6554,7 +8873,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6565,7 +8885,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6616,7 +8937,8 @@
           "client_cred": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6627,7 +8949,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6638,7 +8961,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6690,7 +9014,8 @@
           "client_cred": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6701,7 +9026,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6712,7 +9038,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6768,7 +9095,8 @@
           "client_cred": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6779,7 +9107,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6790,7 +9119,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6849,7 +9179,8 @@
           "client_cred": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6860,7 +9191,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6871,7 +9203,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6942,7 +9275,8 @@
           "client_cred": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6953,7 +9287,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -6964,7 +9299,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7003,6 +9339,80 @@
         ],
         "title": "OutlookSourceConnectorConfigInput"
       },
+      "PageFailureReason": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "count"
+        ],
+        "title": "PageFailureReason",
+        "description": "A sanitized per-reason count within a page_failures envelope."
+      },
+      "PageFailures": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "page_index_base": {
+            "type": "integer",
+            "title": "Page Index Base"
+          },
+          "failed_page_indices": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Failed Page Indices"
+          },
+          "failed_page_count": {
+            "type": "integer",
+            "title": "Failed Page Count"
+          },
+          "total_pages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Pages"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/PageFailureReason"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "page_index_base",
+          "failed_page_indices",
+          "failed_page_count"
+        ],
+        "title": "PageFailures",
+        "description": "Per-page detail: which pages a failure or caveat covers.\n\nServed back unchanged from the data plane's artifact; field order is the wire order."
+      },
       "PineconeDestinationConnectorConfig": {
         "properties": {
           "index_name": {
@@ -7011,6 +9421,7 @@
           },
           "api_key": {
             "type": "string",
+            "format": "password",
             "title": "Api Key"
           },
           "namespace": {
@@ -7040,6 +9451,7 @@
           },
           "api_key": {
             "type": "string",
+            "format": "password",
             "title": "Api Key"
           },
           "namespace": {
@@ -7082,6 +9494,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "table_name": {
@@ -7126,6 +9539,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "table_name": {
@@ -7170,6 +9584,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "table_name": {
@@ -7233,6 +9648,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "table_name": {
@@ -7276,6 +9692,20 @@
         ],
         "title": "PostgresSourceConnectorConfigInput"
       },
+      "PreflightFailureCategory": {
+        "type": "string",
+        "enum": [
+          "AUTH_INVALID_CREDENTIAL",
+          "AUTH_PERMISSION_DENIED",
+          "AUTH_NETWORK_UNREACHABLE",
+          "AUTH_PROVIDER_UNAVAILABLE",
+          "PROVIDER_RATE_LIMITED",
+          "CONFIG_INVALID",
+          "UNKNOWN"
+        ],
+        "title": "PreflightFailureCategory",
+        "description": "Stable, machine-routable category for a per-node check failure.\n\nThis enum is the contract customers route on. Shared with the existing\nconnection-check path. ``UNKNOWN`` is the forward-compatible default (no\ncategory supplied, or an unrecognized value)."
+      },
       "QdrantCloudDestinationConnectorConfig": {
         "properties": {
           "url": {
@@ -7284,6 +9714,7 @@
           },
           "api_key": {
             "type": "string",
+            "format": "password",
             "title": "Api Key"
           },
           "collection_name": {
@@ -7313,6 +9744,7 @@
           },
           "api_key": {
             "type": "string",
+            "format": "password",
             "title": "Api Key"
           },
           "collection_name": {
@@ -7338,11 +9770,25 @@
       "RedisDestinationConnectorConfig": {
         "properties": {
           "host": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Host"
           },
           "port": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Port"
           },
           "username": {
@@ -7359,7 +9805,8 @@
           "password": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7370,7 +9817,8 @@
           "uri": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7394,8 +9842,6 @@
         "additionalProperties": true,
         "type": "object",
         "required": [
-          "host",
-          "port",
           "database",
           "ssl",
           "batch_size"
@@ -7405,7 +9851,14 @@
       "RedisDestinationConnectorConfigInput": {
         "properties": {
           "host": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Host"
           },
           "port": {
@@ -7428,7 +9881,8 @@
           "password": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7439,7 +9893,8 @@
           "uri": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7467,9 +9922,6 @@
         },
         "additionalProperties": true,
         "type": "object",
-        "required": [
-          "host"
-        ],
         "title": "RedisDestinationConnectorConfigInput"
       },
       "S3DestinationConnectorConfig": {
@@ -7496,7 +9948,8 @@
           "key": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7507,7 +9960,8 @@
           "secret": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7518,7 +9972,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7588,7 +10043,8 @@
           "key": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7599,7 +10055,8 @@
           "secret": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7610,7 +10067,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7683,7 +10141,8 @@
           "key": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7694,7 +10153,8 @@
           "secret": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7705,7 +10165,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7780,7 +10241,8 @@
           "key": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7791,7 +10253,8 @@
           "secret": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7802,7 +10265,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7846,7 +10310,7 @@
           "recursive": {
             "type": "boolean",
             "title": "Recursive",
-            "default": true
+            "default": false
           }
         },
         "additionalProperties": true,
@@ -7864,10 +10328,12 @@
           },
           "consumer_key": {
             "type": "string",
+            "format": "password",
             "title": "Consumer Key"
           },
           "private_key": {
             "type": "string",
+            "format": "password",
             "title": "Private Key"
           },
           "categories": {
@@ -7896,10 +10362,12 @@
           },
           "consumer_key": {
             "type": "string",
+            "format": "password",
             "title": "Consumer Key"
           },
           "private_key": {
             "type": "string",
+            "format": "password",
             "title": "Private Key"
           },
           "categories": {
@@ -7940,7 +10408,14 @@
       "SharePointSourceConnectorConfig": {
         "properties": {
           "site": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Site"
           },
           "tenant": {
@@ -7977,7 +10452,8 @@
           "client_cred": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7988,7 +10464,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -7999,7 +10476,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -8021,12 +10499,51 @@
               }
             ],
             "title": "Path"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
+          },
+          "channels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channels"
+          },
+          "extensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extensions",
+            "description": "Only index files with one of these extensions (e.g. pdf, docx, mp4). Case-insensitive; a leading dot is optional. Leave empty to index every file."
           }
         },
         "additionalProperties": true,
         "type": "object",
         "required": [
-          "site",
           "tenant",
           "recursive"
         ],
@@ -8035,8 +10552,15 @@
       "SharePointSourceConnectorConfigInput": {
         "properties": {
           "site": {
-            "type": "string",
-            "pattern": "^https:\\/\\/[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)+(\\/(sites|teams)\\/[a-zA-Z0-9-_]+)?$",
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^https:\\/\\/[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)+(\\/(sites|teams)\\/[a-zA-Z0-9-_]+)?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Site"
           },
           "tenant": {
@@ -8073,7 +10597,8 @@
           "client_cred": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -8084,7 +10609,8 @@
           "oauth_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -8095,7 +10621,8 @@
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -8118,12 +10645,52 @@
               }
             ],
             "title": "Path"
+          },
+          "team_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Team Id"
+          },
+          "channels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channels"
+          },
+          "extensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extensions",
+            "description": "Only index files with one of these extensions (e.g. pdf, docx, mp4). Case-insensitive; a leading dot is optional. Leave empty to index every file."
           }
         },
         "additionalProperties": true,
         "type": "object",
         "required": [
-          "site",
           "tenant"
         ],
         "title": "SharePointSourceConnectorConfigInput"
@@ -8132,12 +10699,14 @@
         "properties": {
           "token": {
             "type": "string",
+            "format": "password",
             "title": "Token"
           },
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -8188,12 +10757,14 @@
         "properties": {
           "token": {
             "type": "string",
+            "format": "password",
             "title": "Token"
           },
           "refresh_token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "format": "password"
               },
               {
                 "type": "null"
@@ -8256,6 +10827,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "host": {
@@ -8329,6 +10901,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "host": {
@@ -8402,6 +10975,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "host": {
@@ -8482,6 +11056,7 @@
           },
           "password": {
             "type": "string",
+            "format": "password",
             "title": "Password"
           },
           "host": {
@@ -8582,9 +11157,6 @@
                 "$ref": "#/components/schemas/AstraDBConnectorConfig"
               },
               {
-                "$ref": "#/components/schemas/BoxSourceConnectorConfig"
-              },
-              {
                 "$ref": "#/components/schemas/ConfluenceSourceConnectorConfig"
               },
               {
@@ -8600,16 +11172,10 @@
                 "$ref": "#/components/schemas/ElasticsearchConnectorConfig"
               },
               {
-                "$ref": "#/components/schemas/GCSSourceConnectorConfig"
-              },
-              {
                 "$ref": "#/components/schemas/GoogleDriveSourceConnectorConfig"
               },
               {
                 "$ref": "#/components/schemas/KafkaCloudSourceConnectorConfig"
-              },
-              {
-                "$ref": "#/components/schemas/MongoDBConnectorConfig"
               },
               {
                 "$ref": "#/components/schemas/OneDriveSourceConnectorConfig"
@@ -8646,6 +11212,9 @@
               },
               {
                 "$ref": "#/components/schemas/AzureSourceConnectorConfig"
+              },
+              {
+                "$ref": "#/components/schemas/GCSSourceConnectorConfig"
               },
               {
                 "additionalProperties": true,
@@ -8698,7 +11267,6 @@
         "enum": [
           "airtable",
           "astradb",
-          "box",
           "confluence",
           "couchbase",
           "databricks_volumes",
@@ -8706,7 +11274,6 @@
           "elasticsearch",
           "github",
           "gitlab",
-          "gcs",
           "google_drive",
           "kafka-cloud",
           "local",
@@ -8724,7 +11291,8 @@
           "jira",
           "zendesk",
           "s3",
-          "azure"
+          "azure",
+          "gcs"
         ],
         "title": "SourceConnectorType"
       },
@@ -8852,12 +11420,76 @@
             "title": "Host"
           },
           "user": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "User"
           },
           "password": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Password"
+          },
+          "token_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Url",
+            "description": "The identity provider's OAuth 2.0 token endpoint (https), for client credentials."
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id",
+            "description": "OAuth client ID, for client credentials."
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret",
+            "description": "OAuth client secret, for client credentials."
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope",
+            "description": "OAuth scope to request, for client credentials."
           },
           "database": {
             "anyOf": [
@@ -8875,6 +11507,18 @@
             "minimum": 1,
             "title": "Dbs Port",
             "default": 1025
+          },
+          "use_signed_in_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Signed In User",
+            "description": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential."
           },
           "table_name": {
             "type": "string",
@@ -8903,9 +11547,7 @@
         "additionalProperties": true,
         "type": "object",
         "required": [
-          "host",
-          "user",
-          "password"
+          "host"
         ],
         "title": "TeradataDestinationConnectorConfig"
       },
@@ -8916,12 +11558,76 @@
             "title": "Host"
           },
           "user": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "User"
           },
           "password": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Password"
+          },
+          "token_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Url",
+            "description": "The identity provider's OAuth 2.0 token endpoint (https), for client credentials."
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id",
+            "description": "OAuth client ID, for client credentials."
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret",
+            "description": "OAuth client secret, for client credentials."
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope",
+            "description": "OAuth scope to request, for client credentials."
           },
           "database": {
             "anyOf": [
@@ -8939,6 +11645,18 @@
             "minimum": 1,
             "title": "Dbs Port",
             "default": 1025
+          },
+          "use_signed_in_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Signed In User",
+            "description": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential."
           },
           "table_name": {
             "type": "string",
@@ -8962,14 +11680,24 @@
             ],
             "title": "Record Id Key",
             "default": "record_id"
+          },
+          "metadata_as_json": {
+            "type": "boolean",
+            "title": "Metadata As Json",
+            "description": "Write element metadata as one JSON value in the table's `metadata` column. Required for the table the connector creates, which has a single `metadata` column; leave false only for a table with one column per metadata field. Resend it on every update that sends a config: one that omits it sets it back to false.",
+            "default": false
+          },
+          "skip_empty_text_elements": {
+            "type": "boolean",
+            "title": "Skip Empty Text Elements",
+            "description": "Drop elements whose text is missing or only whitespace before they are written, so the table has no empty-text rows. This also drops the Extract node's `extracted_data`, which is carried only by such a row (the `DocumentData` element), so it does not reach the table. Resend it on every update that sends a config: one that omits it sets it back to false.",
+            "default": false
           }
         },
         "additionalProperties": true,
         "type": "object",
         "required": [
-          "host",
-          "user",
-          "password"
+          "host"
         ],
         "title": "TeradataDestinationConnectorConfigInput"
       },
@@ -8980,12 +11708,76 @@
             "title": "Host"
           },
           "user": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "User"
           },
           "password": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Password"
+          },
+          "token_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Url",
+            "description": "The identity provider's OAuth 2.0 token endpoint (https), for client credentials."
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id",
+            "description": "OAuth client ID, for client credentials."
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret",
+            "description": "OAuth client secret, for client credentials."
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope",
+            "description": "OAuth scope to request, for client credentials."
           },
           "database": {
             "anyOf": [
@@ -9003,6 +11795,18 @@
             "minimum": 1,
             "title": "Dbs Port",
             "default": 1025
+          },
+          "use_signed_in_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Signed In User",
+            "description": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential."
           },
           "id_column": {
             "type": "string",
@@ -9038,8 +11842,6 @@
         "type": "object",
         "required": [
           "host",
-          "user",
-          "password",
           "table_name"
         ],
         "title": "TeradataSourceConnectorConfig"
@@ -9051,12 +11853,76 @@
             "title": "Host"
           },
           "user": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "User"
           },
           "password": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Password"
+          },
+          "token_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Url",
+            "description": "The identity provider's OAuth 2.0 token endpoint (https), for client credentials."
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id",
+            "description": "OAuth client ID, for client credentials."
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret",
+            "description": "OAuth client secret, for client credentials."
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope",
+            "description": "OAuth scope to request, for client credentials."
           },
           "database": {
             "anyOf": [
@@ -9074,6 +11940,18 @@
             "minimum": 1,
             "title": "Dbs Port",
             "default": 1025
+          },
+          "use_signed_in_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Use Signed In User",
+            "description": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential."
           },
           "id_column": {
             "type": "string",
@@ -9109,11 +11987,24 @@
         "type": "object",
         "required": [
           "host",
-          "user",
-          "password",
           "table_name"
         ],
         "title": "TeradataSourceConnectorConfigInput"
+      },
+      "UnreadCountResponse": {
+        "properties": {
+          "unread_count": {
+            "type": "integer",
+            "title": "Unread Count",
+            "description": "Number of unread events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "unread_count"
+        ],
+        "title": "UnreadCountResponse",
+        "description": "Response for unread count query."
       },
       "UpdateChannelRequest": {
         "properties": {
@@ -9179,7 +12070,7 @@
               }
             ],
             "title": "Url",
-            "description": "Webhook endpoint URL (HTTPS required)"
+            "description": "Webhook endpoint URL"
           },
           "secret": {
             "anyOf": [
@@ -9211,6 +12102,33 @@
       },
       "UpdateDestinationConnector": {
         "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "New display name for the connector. Omit to leave unchanged. Renaming does not change the connector's `key`."
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9](-?[a-z0-9])*$",
+            "title": "Key",
+            "description": "New key for the connector, unique across sources and destinations in the workspace. Omit to leave unchanged. Requests that address the connector by its old key return 404 after a change; the connector's `id` never changes."
+          },
           "config": {
             "anyOf": [
               {
@@ -9232,16 +12150,10 @@
                 "$ref": "#/components/schemas/ElasticsearchConnectorConfigInput"
               },
               {
-                "$ref": "#/components/schemas/GCSDestinationConnectorConfigInput"
-              },
-              {
                 "$ref": "#/components/schemas/KafkaCloudDestinationConnectorConfigInput"
               },
               {
                 "$ref": "#/components/schemas/MilvusDestinationConnectorConfigInput"
-              },
-              {
-                "$ref": "#/components/schemas/MongoDBConnectorConfigInput"
               },
               {
                 "$ref": "#/components/schemas/Neo4jDestinationConnectorConfigInput"
@@ -9288,20 +12200,45 @@
           }
         },
         "type": "object",
+        "title": "UpdateDestinationConnector",
         "required": [
           "config"
-        ],
-        "title": "UpdateDestinationConnector"
+        ]
       },
       "UpdateSourceConnector": {
         "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "New display name for the connector. Omit to leave unchanged. Renaming does not change the connector's `key`."
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9](-?[a-z0-9])*$",
+            "title": "Key",
+            "description": "New key for the connector, unique across sources and destinations in the workspace. Omit to leave unchanged. Requests that address the connector by its old key return 404 after a change; the connector's `id` never changes."
+          },
           "config": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/AstraDBConnectorConfigInput"
-              },
-              {
-                "$ref": "#/components/schemas/BoxSourceConnectorConfigInput"
               },
               {
                 "$ref": "#/components/schemas/ConfluenceSourceConnectorConfigInput"
@@ -9319,16 +12256,10 @@
                 "$ref": "#/components/schemas/ElasticsearchConnectorConfigInput"
               },
               {
-                "$ref": "#/components/schemas/GCSSourceConnectorConfigInput"
-              },
-              {
                 "$ref": "#/components/schemas/GoogleDriveSourceConnectorConfigInput"
               },
               {
                 "$ref": "#/components/schemas/KafkaCloudSourceConnectorConfigInput"
-              },
-              {
-                "$ref": "#/components/schemas/MongoDBConnectorConfigInput"
               },
               {
                 "$ref": "#/components/schemas/OneDriveSourceConnectorConfigInput"
@@ -9367,6 +12298,9 @@
                 "$ref": "#/components/schemas/AzureSourceConnectorConfigInput"
               },
               {
+                "$ref": "#/components/schemas/GCSSourceConnectorConfigInput"
+              },
+              {
                 "additionalProperties": true,
                 "type": "object"
               }
@@ -9375,10 +12309,10 @@
           }
         },
         "type": "object",
+        "title": "UpdateSourceConnector",
         "required": [
           "config"
-        ],
-        "title": "UpdateSourceConnector"
+        ]
       },
       "UpdateWorkflow": {
         "properties": {
@@ -9422,6 +12356,52 @@
               }
             ],
             "title": "Destination Id"
+          },
+          "source_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Ids",
+            "description": "Source connectors to bind, replacing the workflow's current sources. Mutually exclusive with `source_id`."
+          },
+          "destination_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    {
+                      "type": "string"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Ids",
+            "description": "Destination connectors to bind, replacing the workflow's current destinations. Mutually exclusive with `destination_id`."
           },
           "workflow_type": {
             "anyOf": [
@@ -9493,6 +12473,36 @@
             ],
             "title": "Reprocess All"
           },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9](-?[a-z0-9])*$",
+            "title": "Key",
+            "description": "New workspace level identifier for the workflow. Omit or send null to leave it unchanged. A template's key cannot change. 1-63 characters, lowercase alphanumeric and hyphens, no consecutive/leading/trailing hyphens, not UUID-shaped. Requests that address the workflow by its old key return 404 after a rename, and importing an artifact that still carries the old key creates a new workflow.",
+            "examples": [
+              "invoice-processing-v3"
+            ]
+          },
+          "skip_preflight": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skip Preflight",
+            "description": "Skip the job preflight check for this workflow. Omit to leave the current value unchanged."
+          },
           "state": {
             "anyOf": [
               {
@@ -9504,6 +12514,7 @@
             ]
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "title": "UpdateWorkflow"
       },
@@ -9573,6 +12584,7 @@
           },
           "api_key": {
             "type": "string",
+            "format": "password",
             "title": "Api Key"
           },
           "collection": {
@@ -9603,6 +12615,7 @@
           },
           "api_key": {
             "type": "string",
+            "format": "password",
             "title": "Api Key"
           },
           "collection": {
@@ -9693,6 +12706,44 @@
         "title": "WebhookChannelResponse",
         "description": "Response for webhook notification channel."
       },
+      "WorkflowEditLockResponse": {
+        "properties": {
+          "locked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked By",
+            "description": "Email of the user editing the workflow, when known."
+          },
+          "locked_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Locked At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "held_by_you": {
+            "type": "boolean",
+            "title": "Held By You"
+          }
+        },
+        "type": "object",
+        "required": [
+          "locked_by",
+          "locked_at",
+          "expires_at",
+          "held_by_you"
+        ],
+        "title": "WorkflowEditLockResponse"
+      },
       "WorkflowInformation": {
         "properties": {
           "id": {
@@ -9782,6 +12833,22 @@
             "type": "boolean",
             "title": "Reprocess All",
             "default": false
+          },
+          "skip_preflight": {
+            "type": "boolean",
+            "title": "Skip Preflight",
+            "default": false
+          },
+          "edit_lock": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowEditLockResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set while someone is editing the workflow in the console. Updates and deletes by other users answer 423 until they save or the lock expires."
           }
         },
         "type": "object",
@@ -9845,6 +12912,7 @@
             "title": "Settings"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "name",
@@ -9908,6 +12976,7 @@
           },
           "api_token": {
             "type": "string",
+            "format": "password",
             "title": "Api Token"
           },
           "item_type": {
@@ -9956,6 +13025,7 @@
           },
           "api_token": {
             "type": "string",
+            "format": "password",
             "title": "Api Token"
           },
           "item_type": {

@@ -86,12 +86,12 @@ public class LlamaParseSchema {
         #! Where the vendored schema came from
         const Provenance = <LlamaParseSchemaProvenanceInfo>{
             "source_url": "https://api.cloud.llamaindex.ai/api/openapi.json",
-            "source_sha256": "8f4828c36c9ef45a66021af9417774882833b6abaa81966585937234448f2f3b",
-            "source_size": 686329,
-            "imported": 2026-09-06,
-            "source_paths": 145,
-            "source_operations": 201,
-            "source_schemas": 406,
+            "source_sha256": "5878a3c9fad2b4521149a539fc7992c291b259c5b25c007bfe7539b3bf8c4dcb",
+            "source_size": 791818,
+            "imported": 2026-12-27,
+            "source_paths": 162,
+            "source_operations": 223,
+            "source_schemas": 466,
             "source_webhooks": 0,
             "document_version": "0.1.0",
         };
