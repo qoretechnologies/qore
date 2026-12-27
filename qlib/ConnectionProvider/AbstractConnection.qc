@@ -5775,10 +5775,13 @@ scheme://user:pass@hostname:port/path
         }
     }
 
-    #! The members that deserializeMembers() assigns itself
+    #! The members that are never taken from serialized data
+    /** deserializeMembers() assigns them or leaves them without a value
+    */
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
         "creator_proof", "creator_program_id", "creator_target", "creator_may_load_classes",
-        "creator_lent_restrictions", "own_safe_url", "creator_may_receive");
+        "creator_lent_restrictions", "own_safe_url", "creator_may_receive", "redaction_cache_lock", "redaction_cache",
+        "credential_redaction_cache", "logger");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
     const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);
