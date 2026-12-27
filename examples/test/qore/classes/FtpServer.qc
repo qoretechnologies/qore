@@ -134,6 +134,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         *code command_hook;
         #! if True, SIZE in ASCII mode (transfer_type != "I") is refused with 550 like stock pyftpdlib (qore#9356)
         bool refuse_size_in_ascii = False;
+        #! called when the control connection of a client has ended (see setSessionEndHook())
+        *code<nothing()> session_end_hook;
         #! optional override reply for SIZE as {"code": int, "msg": string} (qore#9356)
         *hash<auto> size_reply_override;
 
@@ -246,6 +248,11 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         refuse_size_in_ascii = v;
     }
 
+    #! Calls the given code when the control connection of a client has ended
+    setSessionEndHook(*code<nothing()> session_end_hook) {
+        self.session_end_hook = session_end_hook;
+    }
+
     #! Overrides every SIZE response with the given code and message (qore#9356)
     setSizeReply(int code, string msg) {
         size_reply_override = {"code": code, "msg": msg};
@@ -341,6 +348,9 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
     private connectionThread(Socket ns) {
         on_exit cnt.dec();
+        on_exit if (session_end_hook) {
+            session_end_hook();
+        }
 
         #! True once PROT P has been negotiated, so data connections must be TLS too
         bool prot_p;

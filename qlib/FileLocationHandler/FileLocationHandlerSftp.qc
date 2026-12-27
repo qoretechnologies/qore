@@ -189,10 +189,11 @@ class FileLocationHandlerSftp inherits AbstractFileLocationHandler {
         object sftp = getSftpClient(scheme, location, opts, \file);
 
         StreamPipe pipe(sync_close: False);
-
-        # run the I/O operation in the background
+        # the thread refers to the output stream only: with the pipe, it would keep the input stream too, and the
+        # transfer would not end when the reader drops the stream before its end (qore#10323)
+        PipeOutputStream os = pipe.getOutputStream();
+        # the file is transferred in the background and written to the pipe as it is received
         background sub () {
-            PipeOutputStream os = pipe.getOutputStream();
             try {
                 sftp.get(file, os);
                 os.close();
