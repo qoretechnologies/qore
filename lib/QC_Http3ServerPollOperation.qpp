@@ -208,6 +208,9 @@ Http3ServerPollOperationPriv::~Http3ServerPollOperationPriv() {
 }
 
 void Http3ServerPollOperationPriv::cleanup(ExceptionSink* xsink) {
+    // the operation can be deleted without an abort(): what its inner operations end is released once the lock of the
+    // socket is free (qore#9742)
+    QuicReleaseScope release_scope;
     if (read_op) {
         read_op->abort(xsink);
         read_op->deref(xsink);
@@ -1038,6 +1041,9 @@ void Http3ServerPollOperationPriv::continueReading(ExceptionSink* xsink) {
 }
 
 void Http3ServerPollOperationPriv::shutdown(int64_t session_id, ExceptionSink* xsink) {
+    // what an abort of the inner operations ends is released once the abort has ended for other threads that call
+    // abort() or shutdown() too, and the locks are free (qore#9742)
+    QuicReleaseScope release_scope;
     // the shutdown notice and the aborts of the inner operations wait for the I/O thread, which takes op_lock when it
     // continues the operation: they are made without op_lock (qore#8496)
     ReferenceHolder<SocketQuicServerPollOperation> r(xsink);
