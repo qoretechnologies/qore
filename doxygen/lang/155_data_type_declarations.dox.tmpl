@@ -1475,6 +1475,12 @@ int i = 0;
 reference<int> r = \i;
     @endcode
 
+    A local variable of this type has the type of the lvalue when the code that reads it is parsed only if it is
+    bound on every path to the read; elsewhere it has the reference type itself.  The body of a \c for statement runs
+    before the iterator expression does, and a \c continue statement in the body of a \c do statement runs the
+    condition before the rest of the body, so a variable bound only there is not bound at these reads.  Bind the
+    variable where it is declared, as in the example above.
+
     <hr>
     @section int_or_nothing_type *int
 

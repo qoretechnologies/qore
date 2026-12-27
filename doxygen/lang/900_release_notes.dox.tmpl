@@ -164,6 +164,11 @@
     removed connection-level options remain accepted and are ignored with a warning (see @ref restclientdataprovider_v2_9
     and @ref restclientio_v1_15; <a href="https://github.com/qoretechnologies/qore/issues/9097">issue 9097</a>).
 
+    @par A Local Reference Variable Declared Without a Value
+    A local variable of type \c reference<T> that is declared without a value can be refused when it is parsed where a
+    loop can read it before it is bound, as it has the type \c T only once it is bound on every path; bind it where it
+    is declared (see @ref reference_complex_type).
+
     @par A \%try-module Block Ends in the File That Opens It
     An included file's \c %%endtry no longer closes a block of the including file; it is an error (see @ref endtry,
     <a href="https://github.com/qoretechnologies/qore/issues/9990">issue 9990</a>).
