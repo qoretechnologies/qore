@@ -271,6 +271,30 @@ hashdecl ListSerializationInfo {
     \c OBJECT-ALREADY-DELETED when it is used.  The destructor of an object that the default value of a hashdecl
     member made is run when the data are released.
 
+    @anchor serializable_object_classes
+    Deserialization refuses data with an object of a class in a denied functional domain, or of an abstract class
+    (since %Qore 3.0).  A class is in a denied functional domain if the parse options of the %Program of the calling
+    code deny the domain of the class (for example of the @ref Qore::HTTPClient "HTTPClient" class with
+    @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") or a domain of each of its public constructors; it raises
+    \c CREATE-OBJECT-ERROR.  An abstract class raises \c ABSTRACT-CLASS-ERROR, also if it was not abstract when the data
+    was written; an object of a subclass that implements all the abstract methods is deserialized as any other object.
+    - every object in the data counts, wherever it is in the value; the classes are checked before the first object is
+      created, but after the modules that the data name have been loaded, as the classes can come from them
+    - only the code that makes the call counts: trusted code, also the code of a module, that deserializes for a
+      restricted caller gets the classes that its own %Program allows, while @ref create_object() in the code of a
+      module also applies the restrictions of a sandboxed caller.  Such code must therefore not deserialize data that
+      its restricted caller gives it.  A call through a @ref call_reference "call reference" is also checked with the
+      parse options of the code that created the reference.  If the code that makes the call cannot be determined, the
+      rule of @ref create_object() applies to the class
+    - the APIs for trusted code, @ref Qore::Serializable::deserializeTrusted(binary, *int)
+      "Serializable::deserializeTrusted()" and @ref Qore::Program::deserialize() "Program::deserialize()", make the same
+      checks, but do not apply the restrictions of the target %Program; if the code that makes the call cannot be
+      determined, they check the parse options of the %Program where the call is made
+    - a class is also refused if the domains of the constructors refuse one of its base classes.  Private constructors
+      do not count, also not one of a base class that a subclass calls, and a class that has only private constructors
+      is not refused for them, as no constructor is called; sandboxed code does not get an object with the
+      non-public state of a class that trusted code declared (see @ref serializable_sandboxed_code)
+
     @anchor serializable_data_only
     With the @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" flag, serialization serializes only data: an object anywhere in
     the value, also a live @ref weak_assignment_operator "weak reference" to an object or an object reachable only
@@ -544,9 +568,11 @@ auto val = Serializable::deserialize(stream);
 
     @return the value represented by the serialization stream
 
+    @throw ABSTRACT-CLASS-ERROR the data has an object of an abstract class
     @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
     a call of it for code restricted from external information, which cannot be made in the call (see
-    @ref sandbox_lent_program_callables)
+    @ref sandbox_lent_program_callables), or an object of a class in a denied functional domain (see
+    @ref serializable_object_classes "classes of deserialized objects")
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl, or a hash key in the data has a NUL character, which a hash key
     cannot hold, or a string in the data has a character encoding that %Qore does not know (see
@@ -571,9 +597,11 @@ auto val = Serializable::deserialize(bin);    @endcode
 
     @return the value represented by the data
 
+    @throw ABSTRACT-CLASS-ERROR the data has an object of an abstract class
     @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
     a call of it for code restricted from external information, which cannot be made in the call (see
-    @ref sandbox_lent_program_callables)
+    @ref sandbox_lent_program_callables), or an object of a class in a denied functional domain (see
+    @ref serializable_object_classes "classes of deserialized objects")
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl, or a hash key in the data has a NUL character, which a hash key
     cannot hold, or a string in the data has a character encoding that %Qore does not know (see
@@ -599,9 +627,11 @@ auto val = Serializable::deserialize(bin);
 
     @return the value represented by the data
 
+    @throw ABSTRACT-CLASS-ERROR the data has an object of an abstract class
     @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
     a call of it for code restricted from external information, which cannot be made in the call (see
-    @ref sandbox_lent_program_callables)
+    @ref sandbox_lent_program_callables), or an object of a class in a denied functional domain (see
+    @ref serializable_object_classes "classes of deserialized objects")
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl, or a hash key in the data has a NUL character, which a hash key
     cannot hold, or a string in the data has a character encoding that %Qore does not know (see
@@ -629,9 +659,11 @@ auto val = Serializable::deserialize(h);
 
     @return the value represented by the data
 
+    @throw ABSTRACT-CLASS-ERROR the data has an object of an abstract class
     @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
     a call of it for code restricted from external information, which cannot be made in the call (see
-    @ref sandbox_lent_program_callables)
+    @ref sandbox_lent_program_callables), or an object of a class in a denied functional domain (see
+    @ref serializable_object_classes "classes of deserialized objects")
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw HASH-KEY-ERROR a name in the data of an object that the object uses as a hash key, such as a column
@@ -853,9 +885,11 @@ auto val = Serializable::deserializeTrusted(bin);
 
     @return the value represented by the data
 
+    @throw ABSTRACT-CLASS-ERROR the data has an object of an abstract class
     @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
     a call of it for code restricted from external information, which cannot be made in the call (see
-    @ref sandbox_lent_program_callables)
+    @ref sandbox_lent_program_callables), or an object of a class in a denied functional domain (see
+    @ref serializable_object_classes "classes of deserialized objects")
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
@@ -892,9 +926,11 @@ auto val = Serializable::deserializeTrusted(str);
 
     @return the value represented by the data
 
+    @throw ABSTRACT-CLASS-ERROR the data has an object of an abstract class
     @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
     a call of it for code restricted from external information, which cannot be made in the call (see
-    @ref sandbox_lent_program_callables)
+    @ref sandbox_lent_program_callables), or an object of a class in a denied functional domain (see
+    @ref serializable_object_classes "classes of deserialized objects")
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
@@ -931,9 +967,11 @@ auto val = Serializable::deserializeTrusted(stream);
 
     @return the value represented by the data
 
+    @throw ABSTRACT-CLASS-ERROR the data has an object of an abstract class
     @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
     a call of it for code restricted from external information, which cannot be made in the call (see
-    @ref sandbox_lent_program_callables)
+    @ref sandbox_lent_program_callables), or an object of a class in a denied functional domain (see
+    @ref serializable_object_classes "classes of deserialized objects")
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the
@@ -970,9 +1008,11 @@ auto val = Serializable::deserializeTrusted(h);
 
     @return the value represented by the data
 
+    @throw ABSTRACT-CLASS-ERROR the data has an object of an abstract class
     @throw CREATE-OBJECT-ERROR the data has an object of a class of a %Program that answers for the host %Program in
     a call of it for code restricted from external information, which cannot be made in the call (see
-    @ref sandbox_lent_program_callables)
+    @ref sandbox_lent_program_callables), or an object of a class in a denied functional domain (see
+    @ref serializable_object_classes "classes of deserialized objects")
     @throw DESERIALIZATION-ERROR the data cannot be deserialized due to an error in the serialization format or a
     reference to an unknown class or @ref hashdecl
     @throw RUNTIME-TYPE-ERROR an element of a typed list or a value of a typed hash in the data does not have the

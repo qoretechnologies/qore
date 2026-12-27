@@ -1,0 +1,148 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class AbstractClassDeserializationTest
+
+#! Verifies that data with an object of a class that is abstract in the reading Program are refused
+class AbstractClassDeserializationTest inherits QUnit::Test {
+    public {
+        #! the Program that writes the data: "Shape" is not abstract
+        const WriterSource = "%modern
+class Shape inherits Serializable {
+    public {
+        int sides = 4;
+    }
+    int area() {
+        return 16;
+    }
+}
+
+class Square inherits Shape {
+    int area() {
+        return 25;
+    }
+}
+
+object sub make_shape() {
+    return new Shape();
+}
+
+object sub make_square() {
+    return new Square();
+}
+";
+
+        #! the Program that reads the data: "Shape" is abstract, and "Square" implements its method
+        const ReaderSource = "%modern
+class Shape inherits Serializable {
+    public {
+        int sides = 4;
+    }
+    abstract int area();
+}
+
+class Square inherits Shape {
+    int area() {
+        return 36;
+    }
+}
+
+auto sub read_binary(binary data) {
+    return Serializable::deserialize(data);
+}
+
+auto sub read_stream(binary data) {
+    return Serializable::deserialize(new BinaryInputStream(data));
+}
+
+auto sub read_hash(hash<SerializationInfo> data) {
+    return Serializable::deserialize(data);
+}
+
+auto sub read_trusted(binary data) {
+    return Serializable::deserializeTrusted(data);
+}
+";
+    }
+
+    private {
+        Program writer(PO_NEW_STYLE);
+        Program reader(PO_NEW_STYLE);
+    }
+
+    constructor() : Test("Abstract class deserialization", "1.0", \ARGV) {
+        writer.parse(WriterSource, "writer");
+        reader.parse(ReaderSource, "reader");
+
+        addTestCase("an object of an abstract class is refused", \refusedTest());
+        addTestCase("an object of an implementing subclass is read", \implementedTest());
+        addTestCase("an object of a class that is not abstract is read", \writerTest());
+        set_return_value(main());
+    }
+
+    #! Returns calls that deserialize the value in the given Program in each way
+    private hash<string, code> getReaders(Program p, auto value) {
+        binary data = Serializable::serialize(value);
+        hash<SerializationInfo> info = Serializable::serializeToData(value);
+        return {
+            "Program::deserialize(binary)": auto sub () { return p.deserialize(data); },
+            "Program::deserialize(hash)": auto sub () { return p.deserialize(info); },
+            "Serializable::deserialize(binary)": auto sub () { return p.callFunction("read_binary", data); },
+            "Serializable::deserialize(InputStream)": auto sub () { return p.callFunction("read_stream", data); },
+            "Serializable::deserialize(hash)": auto sub () { return p.callFunction("read_hash", info); },
+            "Serializable::deserializeTrusted(binary)": auto sub () { return p.callFunction("read_trusted", data); },
+        };
+    }
+
+    private checkRefused(auto value, string label) {
+        foreach hash<auto> i in (getReaders(reader, value).pairIterator()) {
+            string desc = label + ": " + i.key;
+            code read = i.value;
+            try {
+                read();
+                fail(desc);
+            } catch (hash<ExceptionInfo> ex) {
+                # as for "new" and create_object()
+                assertEq("ABSTRACT-CLASS-ERROR", ex.err, desc);
+                assertRegex("Shape.*area", ex.desc, desc);
+            }
+        }
+    }
+
+    refusedTest() {
+        object shape = writer.callFunction("make_shape");
+        object square = writer.callFunction("make_square");
+        checkRefused(shape, "object");
+        checkRefused((square, shape), "list");
+        checkRefused({"first": square, "second": {"shape": shape}}, "hash");
+    }
+
+    implementedTest() {
+        object square = writer.callFunction("make_square");
+        square.sides = 5;
+        foreach hash<auto> i in (getReaders(reader, square).pairIterator()) {
+            code read = i.value;
+            object o = read();
+            assertEq("Square", o.className(), i.key);
+            assertEq(5, o.sides, i.key);
+            # the method of the class of the reading Program
+            assertEq(36, o.area(), i.key);
+        }
+    }
+
+    writerTest() {
+        object shape = writer.callFunction("make_shape");
+        shape.sides = 6;
+        object o = writer.deserialize(Serializable::serialize(shape));
+        assertEq("Shape", o.className());
+        assertEq(6, o.sides);
+        assertEq(16, o.area());
+    }
+}

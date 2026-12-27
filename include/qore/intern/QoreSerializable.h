@@ -385,6 +385,12 @@ public:
     //! module's, and the Programs of the thread's stack, such as the application's that it runs for), whose classes
     //! the names of the data must not name in the target Program as classes of sandboxed code (qore#7146)
     std::vector<QoreProgram*> caller_pgms;
+    //! the Program of the code that made the call, whose parse options decide which classes the objects of the data can
+    //! have; nullptr if it is not known, which is so only for the APIs that check it as create_object() does
+    const QoreProgram* calling_pgm = nullptr;
+    //! the current Program when the call was made, before a target Program was entered, whose parse options are asked
+    //! too: for a call through a call reference, it is the Program of the code that made the reference
+    const QoreProgram* current_pgm = nullptr;
     //! false if the data was read from a stream: no code of the program can reach it
     bool program_data = true;
 

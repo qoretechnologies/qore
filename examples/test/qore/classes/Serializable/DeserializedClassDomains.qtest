@@ -1,0 +1,427 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires DataProvider
+
+%exec-class DeserializedClassDomainsTest
+
+#! a class of the host that only its own code can construct, with non-public state
+class HostSealed inherits Serializable {
+    public {
+        string pub = "PUB";
+    }
+    private {
+        string priv = "PRIV-STATE";
+    }
+
+    private constructor() {
+    }
+
+    static HostSealed make() {
+        return new HostSealed();
+    }
+
+    string getPriv() {
+        return priv;
+    }
+}
+
+#! a class of the host that only its own code can construct, without non-public state
+class HostSealedPublic inherits Serializable {
+    public {
+        string pub = "PUB";
+    }
+
+    private constructor() {
+    }
+
+    static HostSealedPublic make() {
+        return new HostSealedPublic();
+    }
+}
+
+#! a class of the host with a functional domain on each constructor, not on the class
+class HostNetOnly inherits Serializable {
+    public {
+        int i = 1;
+    }
+
+    constructor() [dom=NETWORK] {
+    }
+
+    constructor(int i) [dom=NETWORK] {
+        self.i = i;
+    }
+}
+
+#! no constructor of its own
+class HostNetOnlySub inherits HostNetOnly {
+}
+
+#! a constructor of its own without a functional domain, which calls one of the base class
+class HostNetOnlyOwn inherits HostNetOnly {
+    constructor() : HostNetOnly(3) {
+    }
+}
+
+#! one constructor is in no functional domain
+class HostNetOrNot inherits Serializable {
+    public {
+        int i = 1;
+    }
+
+    constructor() [dom=NETWORK] {
+    }
+
+    constructor(int i) {
+        self.i = i;
+    }
+}
+
+#! the constructor without a functional domain is private
+class HostNetOrPrivate inherits Serializable {
+    public {
+        int i = 1;
+    }
+
+    constructor() [dom=NETWORK] {
+    }
+
+    private constructor(int i) {
+        self.i = i;
+    }
+}
+
+#! functions of the host that deserialize for their caller
+string sub host_read_own_type() {
+    AbstractDataProviderType type = Serializable::deserialize(DeserializedClassDomainsTest::type_data);
+    return type.getName() + ":" + type.acceptsValue(5);
+}
+
+#! as host_read_own_type(), with the API for trusted code, which a sandboxed caller needs for non-public state
+string sub host_read_trusted_type() {
+    AbstractDataProviderType type = Serializable::deserializeTrusted(DeserializedClassDomainsTest::type_data);
+    return type.getName() + ":" + type.acceptsValue(5);
+}
+
+#! Verifies that code cannot deserialize objects of classes in a functional domain that it is denied
+/** The Program of the code that calls Serializable::deserialize() decides, not the code further down the call stack.
+    The clients are never connected.
+*/
+class DeserializedClassDomainsTest inherits QUnit::Test {
+    public {
+        #! the data of a data type, which holds an object of the reflection class Type
+        /** Made before any sandboxed code runs: the type has non-public state, which is not serialized for such code
+        */
+        static binary type_data;
+
+        const Code = "%modern
+class Local inherits Serializable {
+    public {
+        int i = 1;
+    }
+}
+
+auto sub read(auto data) {
+    return Serializable::deserialize(data);
+}
+
+string sub read_stream(binary data) {
+    return Serializable::deserialize(new BinaryInputStream(data)).className();
+}
+
+string sub read_ref(auto data) {
+    code c = \\Serializable::deserialize();
+    return c(data).className();
+}
+
+int sub read_own() {
+    Local l();
+    l.i = 7;
+    return Serializable::deserialize(Serializable::serialize(l)).i;
+}
+
+sub create(string cls) {
+    create_object(cls);
+}
+
+string sub host_own_type() {
+    return host_read_own_type();
+}
+
+string sub host_trusted_type() {
+    return host_read_trusted_type();
+}
+
+auto sub read_trusted(binary data) {
+    return Serializable::deserializeTrusted(data);
+}
+
+auto sub read_into(Program p, auto data) {
+    return p.deserialize(data);
+}
+
+code sub get_reader() {
+    return \\Serializable::deserialize();
+}
+
+code sub get_trusted_reader() {
+    return \\Serializable::deserializeTrusted();
+}
+";
+
+        #! a module whose code deserializes for its caller
+        const ModuleCode = "%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"test\";
+    author = \"test\";
+    url = \"http://qore.org\";
+    license = \"MIT\";
+}
+
+public string sub %s_read(auto data) {
+    return Serializable::deserialize(data).className();
+}
+
+public sub %s_create(string cls) {
+    create_object(cls);
+}
+";
+    }
+
+    private {
+        TmpDir tmp("qore-deserialized-class-domains-");
+    }
+
+    constructor() : Test("Deserialized class domains", "1.0", \ARGV) {
+        type_data = Serializable::serialize(AbstractDataProviderType::get(IntType));
+
+        addTestCase("a class of a denied domain is refused", \deniedTest());
+        addTestCase("allowed classes are read", \allowedTest());
+        addTestCase("a reflection object is refused without reflection", \reflectionTest());
+        addTestCase("trusted code reads into a restricted Program", \hostTest());
+        addTestCase("trusted code reads for a restricted caller", \callerTest());
+        addTestCase("module code of a restricted Program", \moduleTest());
+        addTestCase("the APIs for trusted code", \trustedApiTest());
+        addTestCase("call references", \callReferenceTest());
+        addTestCase("functional domains of constructors", \constructorDomainTest());
+        addTestCase("a private constructor", \privateConstructorTest());
+        set_return_value(main());
+    }
+
+    private static Program makeProgram(int po = 0, string prefix = "") {
+        Program p(PO_NEW_STYLE | po);
+        p.importFunction("host_read_own_type");
+        p.importFunction("host_read_trusted_type");
+        p.parse(prefix + Code, "code");
+        return p;
+    }
+
+    #! Returns a Program with the classes of the host whose constructors have functional domains
+    private static Program makeConstructorProgram(int po = 0) {
+        Program p(PO_NEW_STYLE | po);
+        map p.importClass($1), ("HostNetOnly", "HostNetOnlySub", "HostNetOnlyOwn", "HostNetOrNot", "HostNetOrPrivate");
+        p.importFunction("host_read_own_type");
+        p.importFunction("host_read_trusted_type");
+        p.parse(Code, "code");
+        return p;
+    }
+
+    #! Returns the error code of a call, or nothing if it raised no exception
+    private static *string getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return NOTHING;
+    }
+
+    deniedTest() {
+        Program p = makeProgram(PO_NO_NETWORK);
+        HTTPClient client();
+        # the class as the Program's code creates it by name
+        assertEq("CREATE-OBJECT-ERROR", getError(sub () { p.callFunction("create", "HTTPClient"); }));
+
+        hash<auto> values = {
+            "object": client,
+            "list": (1, client),
+            "nested": {"a": ({"b": client},)},
+            # the first object is allowed
+            "second object": (new TimeZone("Europe/Prague"), client),
+        };
+        foreach hash<auto> i in (values.pairIterator()) {
+            assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(),
+                ("read", Serializable::serialize(i.value)), i.key);
+            assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(),
+                ("read", Serializable::serializeToData(i.value)), i.key + " (hash)");
+        }
+        binary data = Serializable::serialize(client);
+        assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(), ("read_stream", data));
+        assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(), ("read_ref", data));
+    }
+
+    allowedTest() {
+        Program p = makeProgram(PO_NO_NETWORK);
+        assertEq(7, p.callFunction("read_own"));
+        assertEq("TimeZone", p.callFunction("read", Serializable::serialize(new TimeZone("Europe/Prague")))
+            .className());
+        assertEq({"a": (1, "b")}, p.callFunction("read", Serializable::serialize({"a": (1, "b")})));
+
+        # without the restriction
+        p = makeProgram();
+        binary data = Serializable::serialize(new HTTPClient());
+        assertEq("HTTPClient", p.callFunction("read", data).className());
+        assertEq("HTTPClient", p.callFunction("read_stream", data));
+        assertEq("HTTPClient", p.callFunction("read_ref", data));
+    }
+
+    reflectionTest() {
+        Program p(PO_NEW_STYLE);
+        p.loadModule("reflection");
+        p.setParseOptions(PO_NO_REFLECTION);
+        p.importFunction("host_read_own_type");
+        p.importFunction("host_read_trusted_type");
+        p.parse(Code, "code");
+        assertThrows("CREATE-OBJECT-ERROR", "Type", \p.callFunction(),
+            ("read", Serializable::serialize(new Type("int"))));
+    }
+
+    hostTest() {
+        Program p = makeProgram(PO_NO_NETWORK);
+        HTTPClient client();
+        assertEq("HTTPClient", p.deserialize(Serializable::serialize(client)).className());
+        assertEq("HTTPClient", p.deserialize(Serializable::serializeToData(client)).className());
+        # the trusted form reads in the host's own Program
+        assertEq("HTTPClient", Serializable::deserializeTrusted(Serializable::serialize(client)).className());
+    }
+
+    callerTest() {
+        # the host's function reads its own data: a data type with an object of a class that the caller cannot create
+        Program p(PO_NEW_STYLE);
+        map p.loadModule($1), ("reflection", "DataProvider");
+        p.setParseOptions(PO_NO_REFLECTION);
+        p.importFunction("host_read_own_type");
+        p.importFunction("host_read_trusted_type");
+        p.parse(Code, "code");
+        assertEq("int:5", p.callFunction("host_own_type"));
+        p.setSandboxManager(new SandboxManager());
+        assertEq("int:5", p.callFunction("host_trusted_type"));
+    }
+
+    private string writeModule(string name) {
+        string path = tmp.path + "/" + name + ".qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.printf(ModuleCode, name, name, name);
+        f.close();
+        return path;
+    }
+
+    moduleTest() {
+        binary data = Serializable::serialize(new HTTPClient());
+
+        # a module that a restricted Program loads by a path of its own has the restrictions of this Program
+        string path = writeModule("DeserializedClassDomainsRestricted");
+        Program p(PO_NEW_STYLE | PO_NO_NETWORK);
+        p.parse("%modern
+%requires " + path + "
+string sub module_read(auto data) {
+    return DeserializedClassDomainsRestricted_read(data);
+}
+
+sub module_create(string cls) {
+    DeserializedClassDomainsRestricted_create(cls);
+}
+", "restricted");
+        assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(), ("module_create", "HTTPClient"));
+        assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(), ("module_read", data));
+    }
+
+    trustedApiTest() {
+        # the parse options of the calling code count, also without a sandbox, not those of the target Program
+        Program p = makeProgram(PO_NO_NETWORK);
+        Program target = makeProgram();
+        HTTPClient client();
+        binary data = Serializable::serialize(client);
+        assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(), ("read_trusted", data));
+        assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(), ("read_into", target, data));
+        assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", \p.callFunction(),
+            ("read_into", target, Serializable::serializeToData(client)));
+        # an allowed class
+        data = Serializable::serialize(new TimeZone("Europe/Prague"));
+        assertEq("TimeZone", p.callFunction("read_trusted", data).className());
+        assertEq("TimeZone", p.callFunction("read_into", target, data).className());
+    }
+
+    callReferenceTest() {
+        # a call through a reference is checked with the restrictions of the code that created the reference
+        Program p = makeProgram(PO_NO_NETWORK);
+        Program open = makeProgram();
+        binary data = Serializable::serialize(new HTTPClient());
+        foreach string func in (("get_reader", "get_trusted_reader")) {
+            code reader = p.callFunction(func);
+            assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", reader, (data,), func);
+            assertThrows("CREATE-OBJECT-ERROR", "HTTPClient", auto sub () { return reader(data); }, NOTHING, func);
+            assertEq("TimeZone", reader(Serializable::serialize(new TimeZone("Europe/Prague"))).className(), func);
+            # a reference of code without restrictions
+            reader = open.callFunction(func);
+            assertEq("HTTPClient", reader(data).className(), func);
+        }
+    }
+
+    constructorDomainTest() {
+        Program p = makeConstructorProgram(PO_NO_NETWORK);
+        Program open = makeConstructorProgram();
+        hash<string, object> refused = {
+            "each constructor": new HostNetOnly(5),
+            "base class": new HostNetOnlySub(),
+            "base class of a class with a constructor": new HostNetOnlyOwn(),
+            "private constructor without the domain": new HostNetOrPrivate(),
+        };
+        foreach hash<auto> i in (refused.pairIterator()) {
+            binary data = Serializable::serialize(i.value);
+            assertThrows("CREATE-OBJECT-ERROR", "constructors of the 'HostNet", \p.callFunction(), ("read", data),
+                i.key);
+            assertEq(i.value.className(), open.callFunction("read", data).className(), i.key);
+            # an unrestricted host reads into the restricted Program
+            assertEq(i.value.className(), p.deserialize(data).className(), i.key);
+        }
+        # one public constructor is allowed
+        assertEq(5, p.callFunction("read", Serializable::serialize(new HostNetOrNot(5))).i);
+        # calling code that is not known: a static method called through the Program
+        assertThrows("CREATE-OBJECT-ERROR", "constructors of the 'HostNetOnly'", \p.callStaticMethod(),
+            ("Qore::Serializable", "deserialize", Serializable::serialize(new HostNetOnly(5))));
+    }
+
+    privateConstructorTest() {
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(new SandboxManager());
+        p.importClass("HostSealed");
+        p.importClass("HostSealedPublic");
+        p.importFunction("host_read_own_type");
+        p.importFunction("host_read_trusted_type");
+        p.parse(Code, "code");
+
+        # no constructor is called, so a private one does not refuse the data; the non-public state does
+        binary data = Serializable::serialize(HostSealed::make());
+        assertThrows("DESERIALIZATION-ERROR", "HostSealed.*non-public members", \p.callFunction(), ("read", data));
+        assertThrows("DESERIALIZATION-ERROR", "HostSealed.*non-public members", \p.callFunction(),
+            ("read", Serializable::serializeToData(HostSealed::make())));
+        assertEq("PRIV-STATE", Serializable::deserialize(data).getPriv());
+        assertEq("PRIV-STATE", p.deserialize(data).getPriv());
+
+        data = Serializable::serialize(HostSealedPublic::make());
+        assertEq("PUB", p.callFunction("read", data).pub);
+        assertEq("PUB", Serializable::deserialize(data).pub);
+    }
+}

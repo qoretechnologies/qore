@@ -189,7 +189,8 @@ string sub lent_connect(object client) {
         hash<SerializationInfo> data = Serializable::serializeToData(new SerializableHost());
         data._index."0"._class = "RedisDataProvider::RedisClient";
         data._index."0"._class_data = {"RedisDataProvider::RedisClient": {"host": "127.0.0.1", "port": 1}};
-        assertEq("PERMISSION-DENIED", getProgram("nonet", mode).callFunction("deserialize_redis", data),
+        # each constructor of the class is in the NETWORK domain, so the class is refused before the object is created
+        assertEq("CREATE-OBJECT-ERROR", getProgram("nonet", mode).callFunction("deserialize_redis", data),
             "nonet Redis client deserialization " + mode);
         assertEq("ok", getProgram("unrestricted", mode).callFunction("deserialize_redis", data),
             "unrestricted Redis client deserialization " + mode);
