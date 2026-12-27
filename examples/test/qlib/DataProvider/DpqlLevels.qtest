@@ -108,6 +108,9 @@ public class DpqlLevelsTest inherits QUnit::Test {
         addTestCase("the form of a chain", \chainFormTest());
         addTestCase("values of chains", \chainValueTest());
         addTestCase("levels of an expression given as a hash", \hashTest());
+        addTestCase("levels of an expression that is prepared", \prepareTest());
+        addTestCase("an expression that is an argument in many places", \sharedTest());
+        addTestCase("expressions in list arguments", \listTest());
         addTestCase("each form counts the levels of its expression", \formTest());
         addTestCase("each accessor counts the levels of its expression", \accessorTest());
         addTestCase("the levels of short forms count inside other expressions", \shortFormTest());
@@ -134,6 +137,114 @@ public class DpqlLevelsTest inherits QUnit::Test {
             "operand of a prefix operator": strmul("first ", n) + "@l",
             "operand of a prefix operator in parentheses": strmul("first (", n) + "@l" + strmul(")", n),
         };
+    }
+
+    #! Returns a chain with two arguments on each level, with the given number of levels
+    private static hash<DataProviderExpression> getNested(int n) {
+        hash<DataProviderExpression> exp = <DataProviderExpression>{
+            "exp": "-", "args": (<DataProviderFieldReference>{"field": "a"}, 1),
+        };
+        for (int i = 1; i < n; ++i) {
+            exp = <DataProviderExpression>{"exp": "-", "args": (exp, 1)};
+        }
+        return exp;
+    }
+
+    #! prepareExpression() counts the levels before it calls itself for each of them
+    prepareTest() {
+        hash<DataProviderExpression> exp = DpqlLevelsTest::getNested(Limit);
+        hash<DataProviderExpression> prepared = AbstractDataProvider::prepareExpression(exp);
+        assertEq(1000 - Limit, AbstractDataProvider::evalGenericExpression({"a": 1000}, prepared));
+        assertEq(prepared, AbstractDataProvider::prepareExpressionArg(exp));
+
+        exp = DpqlLevelsTest::getNested(Limit + 1);
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", LimitText, \AbstractDataProvider::prepareExpression(), (exp,));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", LimitText, \AbstractDataProvider::prepareExpressionArg(),
+            (exp,));
+    }
+
+    #! The same expression can be both arguments on each level, as with aliases in YAML
+    /** The number of places doubles with each level; the check must not make a list of them. With too many levels, it
+        ends at the first place that is too deep.
+    */
+    sharedTest() {
+        hash<auto> exp = {"exp": "==", "args": ({"field": "a"}, 1)};
+        for (int i = 1; i <= Limit; ++i) {
+            if (i == 8) {
+                assertFalse(DpqlParser::hasTooManyLevels(exp));
+            }
+            list<auto> args = (exp, exp);
+            exp = {"exp": "&&", "args": args};
+        }
+        assertTrue(DpqlParser::hasTooManyLevels(exp));
+        # the limit is also found if only the last or only the first argument is too deep
+        hash<auto> deep = {"exp": "!", "args": ({"field": "a"},)};
+        for (int i = 1; i < Limit; ++i) {
+            deep = {"exp": "!", "args": (deep,)};
+        }
+        assertFalse(DpqlParser::hasTooManyLevels(deep));
+        hash<auto> flat = {"exp": "!", "args": ({"field": "a"},)};
+        foreach list<auto> args in (((deep, flat), (flat, deep), (flat, deep, flat))) {
+            assertTrue(DpqlParser::hasTooManyLevels({"exp": "&&", "args": args}));
+        }
+    }
+
+    #! Expressions in a list argument count; the list has no level of its own
+    listTest() {
+        # each: the arguments that give a value a place in a list
+        hash<string, code<list<auto>(auto)>> places = {
+            "list": list<auto> sub (auto v) { return ({"field": "a"}, (v,)); },
+            "end of a list": list<auto> sub (auto v) { return ({"field": "a"}, (1, "x", NOTHING, v)); },
+            "lists beside each other": list<auto> sub (auto v) { return ((1, 2), (v,), (3,)); },
+        };
+        foreach hash<auto> i in (places.pairIterator()) {
+            code<list<auto>(auto)> c = i.value;
+            hash<auto> exp = {"exp": DP_SEARCH_OP_IN, "args": c(1)};
+            for (int n = 1; n < Limit; ++n) {
+                exp = {"exp": DP_SEARCH_OP_IN, "args": c(exp)};
+            }
+            assertFalse(DpqlParser::hasTooManyLevels(exp), i.key + ": as many as allowed");
+            assertTrue(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": c(exp)}), i.key + ": one more");
+        }
+
+        # typed expressions, with each way that calls itself for the lists or the expressions in them
+        hash<DataProviderExpression> exp = DpqlLevelsTest::getExpression(1);
+        for (int n = 1; n <= Limit; ++n) {
+            exp = <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (<DataProviderFieldReference>{"field": "a"},
+                (exp,))};
+        }
+        assertThrows("DPQL-SERIALIZE-ERROR", LimitText, \DataProvider::serializeDpqlExpression(), (exp,));
+        assertThrows("EXPRESSION-SERIALIZE-ERROR", LimitText, \DataProvider::serializeExpressionToJson(), (exp,));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", LimitText, \AbstractDataProvider::prepareExpression(), (exp,));
+
+        # a list that is given as an argument itself
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", LimitText, \AbstractDataProvider::prepareExpressionArg(),
+            ((1, exp),));
+        assertEq((1, 2), AbstractDataProvider::prepareExpressionArg((1, 2)));
+
+        # a list argument has no level, but each list in a list has one: the expression has the first level
+        list<auto> values = (1,);
+        for (int n = 1; n < Limit; ++n) {
+            list<auto> outer = (values,);
+            values = outer;
+        }
+        assertFalse(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, values)}));
+        assertTrue(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, (values,))}));
+        hash<DataProviderExpression> brackets = <DataProviderExpression>{"exp": DP_SEARCH_OP_IN,
+            "args": (<DataProviderFieldReference>{"field": "a"}, (values,))};
+        assertThrows("DPQL-SERIALIZE-ERROR", LimitText, \DataProvider::serializeDpqlExpression(), (brackets,));
+
+        # an expression in a list in a list is one level below that list
+        hash<auto> inner = {"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, 1)};
+        for (int n = 1; n < Limit - 2; ++n) {
+            inner = {"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, inner)};
+        }
+        assertFalse(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, ((inner,),))}));
+        inner = {"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, inner)};
+        assertFalse(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, (inner,))}));
+        assertTrue(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, ((inner,),))}));
+        assertFalse(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"},
+            (map $1, xrange(0, ChainSize)))}));
     }
 
     #! Returns the error of a call
@@ -427,6 +538,9 @@ public class DpqlLevelsTest inherits QUnit::Test {
         hash<string, AbstractDataField> fields = {
             "a": new QoreDataField({"name": "a", "type": AbstractDataProviderType::get(IntType)}),
         };
+        hash<auto> pushable = map {$1: {"code": True}}, keys DataProviderGenericExpressions;
+        code<*hash<DataProviderFieldReference>(hash<DataProviderFieldReference>)> ref =
+            *hash<DataProviderFieldReference> sub (hash<DataProviderFieldReference> r) { return r; };
         # each: the error and the call
         hash<string, hash<auto>> calls = {
             "text": {"err": "DPQL-SERIALIZE-ERROR", "call": sub (int n) {
@@ -453,6 +567,28 @@ public class DpqlLevelsTest inherits QUnit::Test {
             "verification for a role": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
                 AbstractDataProvider::verifyExpression(ER_All, DataProviderGenericExpressions, -1,
                     AbstractDataProviderTypeMap."any", DpqlLevelsTest::getExpression(n));
+            }},
+            "split": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                AbstractDataProvider::splitPushdownableExpression(DpqlLevelsTest::getExpression(n), pushable);
+            }},
+            "split with field names": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                AbstractDataProvider::splitPushdownableExpression(DpqlLevelsTest::getExpression(n), pushable, ref);
+            }},
+            "split of a conjunction": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                hash<DataProviderExpression> exp = DpqlLevelsTest::getExpression(1);
+                while (--n) {
+                    exp = <DataProviderExpression>{"exp": DP_OP_AND, "args": (exp, True)};
+                }
+                AbstractDataProvider::splitPushdownableExpression(exp, pushable);
+            }},
+            "what can be pushed down": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                AbstractDataProvider::expressionPushdownable(DpqlLevelsTest::getExpression(n), pushable);
+            }},
+            "translation": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                AbstractDataProvider::translateFieldReferences(DpqlLevelsTest::getExpression(n), ref);
+            }},
+            "type": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                ExpressionTypes::getType(DpqlLevelsTest::getExpression(n));
             }},
         };
         foreach hash<auto> i in (calls.pairIterator()) {

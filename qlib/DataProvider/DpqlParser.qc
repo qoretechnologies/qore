@@ -1275,30 +1275,54 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
     }
 
     #! Returns True if an expression has more levels than @ref DpqlMaxExpressionLevels
-    /** The expression is read level by level, so that this method needs no stack for the levels.
+    /** This method doesn't call itself, so that it needs no stack for the levels.
 
-        @param exp the expression: a typed one or a hash in the JSON / YAML format; any other value has no levels
+        @param exp the expression: a typed one or a hash in the JSON / YAML format, or a list, whose expressions are
+        read; any other value has no levels.  The expressions in a list argument count as well, and so does a list in a
+        list; the expressions in the values of a hash that is no expression do not
 
         @return True if there are more than @ref DpqlMaxExpressionLevels expressions inside each other
 
         @since %DataProvider 3.58
     */
     static bool hasTooManyLevels(auto exp) {
-        list<auto> nodes = DpqlParser::isExpressionHash(exp) ? (exp,) : ();
-        for (int count = 1; nodes; ++count) {
-            if (count > DpqlMaxExpressionLevels) {
+        # the values that are still to be read, and the level of each. The last one is read first, so that the lists
+        # never have more than the arguments of one expression on each level. If each level were read as a whole, they
+        # would double with each level that has the same expression twice, as aliases in YAML can give it. Such an
+        # expression is read once for each of its places: two values can't be known as the same one without comparing
+        # them
+        list<auto> nodes = ();
+        list<int> node_levels = ();
+        if (DpqlParser::isExpressionHash(exp)) {
+            push nodes, exp;
+            push node_levels, 1;
+        } else if (exp.typeCode() == NT_LIST) {
+            push nodes, exp;
+            push node_levels, 0;
+        }
+        while (nodes) {
+            auto node = pop nodes;
+            int level = pop node_levels;
+            if (level > DpqlMaxExpressionLevels) {
                 return True;
             }
-            list<auto> next_nodes = ();
-            foreach auto node in (nodes) {
-                # an argument that is not in a list is accepted in the JSON / YAML format
-                foreach auto arg in (node.args) {
+            # an argument that is not in a list is accepted in the JSON / YAML format
+            bool in_list = node.typeCode() == NT_LIST;
+            foreach auto arg in (in_list ? node : node.args) {
+                # most values in a long list are neither: only their type is read
+                int type = arg.typeCode();
+                if (type == NT_HASH) {
                     if (DpqlParser::isExpressionHash(arg)) {
-                        push next_nodes, arg;
+                        push nodes, arg;
+                        push node_levels, level + 1;
                     }
+                } else if (type == NT_LIST) {
+                    # a list argument has no level of its own; those of its expressions are below the one that has the
+                    # list. A list in a list has one, as brackets in a DPQL text have
+                    push nodes, arg;
+                    push node_levels, in_list ? level + 1 : level;
                 }
             }
-            nodes = next_nodes;
         }
         return False;
     }
@@ -3975,7 +3999,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         @since DataProvider 3.4
     */
     private *AbstractDataProviderType inferArgType(auto arg) {
-        return ExpressionTypes::getType(arg, fields, expressions);
+        return CheckedExpressionTypes::getType(arg, fields, expressions);
     }
 
     #! Infers the return type of a parsed expression node
@@ -3988,7 +4012,7 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
         example \c 1 \c + \c 2.5 gives \c float, and \c abs(\@qty) gives the type of the field \c qty
     */
     *AbstractDataProviderType inferExpressionReturnType(hash<DataProviderExpression> exp) {
-        return ExpressionTypes::getType(exp, fields, expressions);
+        return CheckedExpressionTypes::getType(exp, fields, expressions);
     }
 
     #! Parses an argument list, also collecting the start token of each argument
