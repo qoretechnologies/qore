@@ -316,6 +316,23 @@ change the classes, also not after a refused or busy commit; for a value that go
 (`created_by_sandboxed`) only the code of the creating Program (`creator_pgm_id`) sets them, so trusted code of another
 Program cannot set them first and lock the creator out.
 
+## Pause after a failed build (`lib/QoreLazyShared.cpp`)
+
+The lazy values and maps of library code are shared by the process, and a build that fails is repeated by the next
+caller. So that the code of a sandbox cannot have trusted code run such a build as often as it calls, `getIntern()`
+keeps the error code and the description of a failed process-shared build in `QoreLazySharedBase::failures`
+(`keepFailure()`) and raises them again to callers that a sandbox governs (`qore_caller_is_sandboxed()`) until the pause
+ends (`raiseKeptFailure()`): 1 second, doubled by each failure that follows, at most 10 seconds. The host always builds.
+Errors that the state of the calling code can cause (`lazy_shared_failure_of_caller()`: interrupts, limits, cycles,
+busy locks; and a check of the built value that the caller's limits stopped) are not kept, so one tenant's limit never
+pauses the others. A builder that turns such an error into one of its own hides the cause, so it lets them through.
+
+The callers of a map give the keys, and the memory of the kept failures is charged to no sandbox, so it is limited: at
+most 256 failures (the one whose pause ends first makes room), the digest of a key of more than 64 bytes, 128 bytes of
+the error code and 1024 of the description. A build that succeeds removes the failure, and a new failure removes those
+whose pause ended 10 seconds ago or earlier (until then, the next failure of the key doubles its pause). The description
+does not tell when the build failed, which would tell one tenant about the calls of another (qore#7002).
+
 ## Obligation of trusted code
 
 The freeze applies to the value given. Trusted code that attaches a child to a published, process-wide parent calls
