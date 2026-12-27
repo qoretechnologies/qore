@@ -366,9 +366,10 @@ std::vector<std::pair<const char*, QoreEnumDecl*>> EnumList::getInDeclarationOrd
     return v;
 }
 
-void EnumList::parseRemove(const char* name) {
+void EnumList::parseTake(const char* name, std::vector<QoreEnumDecl*>& removed) {
     hm_qen_t::iterator i = hm.find(name);
     if (i != hm.end()) {
-        remove(i);
+        removed.push_back(i->second);
+        hm.erase(i);
     }
 }

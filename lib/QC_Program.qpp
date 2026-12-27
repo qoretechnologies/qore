@@ -1917,6 +1917,8 @@ Program pgm();
     @ref program_creator_restrictions), or the new Program would be a child (not independent) of the Program of a
     lent call of it, which would inherit its code and data, or of any Program while the record of a lent call cannot
     be made (see @ref sandbox_lent_program_information)
+    @throw PROGRAM-ERROR the new Program would be a child (not independent) of a %Program with code that is not
+    committed yet, which it would inherit: it is refused until the code is committed or rolled back (since %Qore 3.0)
 
     @note since %Qore 3.0, if a binary module cannot copy its data in the current %Program to the new %Program, the
     constructor raises the exception of the module, and no %Program is created
@@ -1958,6 +1960,10 @@ Program::constructor(softint parse_options = PO_DEFAULT, *bool independent)
     // committed (qore#9207)
     if (parent && qore_enum_member_eval_refuses_user_code(xsink, "the creation of a child Program, which would copy "
             "the code of the parse that is not committed,")) {
+        return;
+    }
+    // nor can other code that runs before the code of the parent is committed
+    if (parent && qore_program_private::checkNewChildProgram(*parent, xsink)) {
         return;
     }
     QoreProgram* pgm = new QoreProgram(parent, po, false, nullptr, parent ? &parent_po : nullptr, xsink);
@@ -2006,6 +2012,8 @@ Program pgm(opts);
     @ref program_creator_restrictions), or the new Program would be a child (not independent) of the Program of a
     lent call of it, which would inherit its code and data, or of any Program while the record of a lent call cannot
     be made (see @ref sandbox_lent_program_information)
+    @throw PROGRAM-ERROR the new Program would be a child (not independent) of a %Program with code that is not
+    committed yet, which it would inherit: it is refused until the code is committed or rolled back (since %Qore 3.0)
 
     @note if a binary module cannot copy its data in the current %Program to the new %Program, the constructor
     raises the exception of the module, and no %Program is created
@@ -2047,6 +2055,10 @@ Program::constructor(ParseOptions[QoreParseOptionsData] parse_options, *bool ind
     // committed (qore#9207)
     if (parent && qore_enum_member_eval_refuses_user_code(xsink, "the creation of a child Program, which would copy "
             "the code of the parse that is not committed,")) {
+        return;
+    }
+    // nor can other code that runs before the code of the parent is committed
+    if (parent && qore_program_private::checkNewChildProgram(*parent, xsink)) {
         return;
     }
     QoreProgram* pgm = new QoreProgram(parent, po, false, nullptr, parent ? &parent_po : nullptr, xsink);
@@ -2141,6 +2153,9 @@ while (wh) {
     - Qore::Program::parseCommit()
     - Qore::parse()
 
+    @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
+    commit or roll back code in the same %Program; nor can code that runs while pending code of the %Program is
+    being rolled back (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has
     running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
@@ -2228,6 +2243,9 @@ pgm.parseCommit();
     - Qore::Program::parseRollback()
     - Qore::parse()
 
+    @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
+    commit or roll back code in the same %Program; nor can code that runs while pending code of the %Program is
+    being rolled back (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
     stack, or its restrictions could not be resolved (see @ref program_creator_restrictions)
@@ -2235,6 +2253,13 @@ pgm.parseCommit();
     @note A complete parse action (Program::parse() or Program::parseCommit()) can only be performed once; subsequent attempts to parse
     code into the same %Program object will fail with an exception.  If parsing fails due to a parse exception, the Program
     object is generally no longer usable and must be recreated to be used.
+
+    @note the declarations of pending code are not available to other Programs: until the code is committed,
+    importClass(), importHashDecl(), importGlobalVariable() and importFunction() do not find them,
+    and a child %Program of this %Program cannot be created.  Other threads cannot run the code of this %Program then: a
+    call raises \c PROGRAM-ERROR.  No thread can import a class, hashdecl or global variable of the pending code, and
+    a thread that does not perform the parse can import none of this %Program at all while code is pending: the import
+    raises the exception of the method called
 
     @since
     - %Qore 0.8.7 the \a source, \a offset, and \a format_label arguments were added
@@ -2289,6 +2314,9 @@ pgm.parseCommit();
     - Qore::Program::parseRollback()
     - Qore::parse()
 
+    @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
+    commit or roll back code in the same %Program; nor can code that runs while pending code of the %Program is
+    being rolled back (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program object has
     running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
@@ -2490,6 +2518,9 @@ pgm.parseCommit();
     - Qore::Program::parsePending()
     - @ref PO_ALLOW_REPARSE
 
+    @throw PARSE-ERROR code that a commit of the %Program runs before the pending code counts as committed cannot parse,
+    commit or roll back code in the same %Program; nor can code that runs while pending code of the %Program is
+    being rolled back (since %Qore 3.0)
     @throw PROGRAM-PARSE-ERROR this exception is thrown if any parse actions are started while the Program
     object has running threads
     @throw PROGRAM-ERROR code with functional-domain restrictions that this Program does not have is on the call
@@ -3003,6 +3034,8 @@ pgm.importGlobalVariable("var");
 
     @throw PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION The global variable does not exist in the source program, or the
     target variable already exists, or the variable name contains a NUL character (since %Qore 3.0)
+    @throw PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION the global variable is declared in code that
+    the source %Program has not committed yet with parseCommit() or parse() (since %Qore 3.0)
     @throw PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION the call is made in a lent call of the Program that the global
     variable is imported from: an import from it must be that Program's act, not made for the borrower of the call
     (see @ref sandbox_lent_program_information; since %Qore 3.0)
@@ -3057,6 +3090,8 @@ pgm.importGlobalVariable("var", "another_var");
 
     @throw PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION The global variable does not exist in the source program, or the
     target variable already exists
+    @throw PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION the global variable is declared in code that
+    the source %Program has not committed yet with parseCommit() or parse() (since %Qore 3.0)
     @throw PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION the call is made in a lent call of the Program that the global
     variable is imported from: an import from it must be that Program's act, not made for the borrower of the call
     (see @ref sandbox_lent_program_information; since %Qore 3.0)
@@ -3126,6 +3161,8 @@ pgm.importClass("MyNamespace::MyClass");
     @throw CLASS-IMPORT-ERROR Cannot import a class into the same Program object; class or namespace with this name already exists or the source class does not exist; injection indicated but @ref Qore::PO_ALLOW_INJECTION not set, or the class name or the name to import it as contains a NUL character (since %Qore 3.0)
     @throw CLASS-IMPORT-ERROR \a reexport is @ref True "True" and the caller is governed by a restricting sandbox (see @ref sandbox_manager_classes) or has parse options that restrict a functional domain; such code cannot re-export classes to the modules that a Program loads (see @ref sandbox_module_init); a policy barrier (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()", @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") does not hide a restricted caller, a trusted build (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") does
     @throw CLASS-IMPORT-ERROR injection relates classes that the calling %Program did not both declare, and the calling code is restricted: a sandbox that refuses uncontrolled APIs governs it (a sandbox that allows them does not restrict it; see @ref sandbox_manager_classes) or it has parse options that restrict a functional domain; a policy barrier (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()", @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") does not hide a restricted caller, a trusted build (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") does
+    @throw CLASS-IMPORT-ERROR the class is declared in code that
+    the source %Program has not committed yet with parseCommit() or parse() (since %Qore 3.0)
     @throw CLASS-IMPORT-ERROR the call is made in a lent call of the Program that the class is imported from: an
     import from it must be that Program's act, not made for the borrower of the call (see
     @ref sandbox_lent_program_information; since %Qore 3.0)
@@ -3212,6 +3249,8 @@ pgm.importHashDecl("MyNamespace::MyHash");
 
     @throw HASHDECL-IMPORT-ERROR Cannot import a hashdecl into the same Program object; conflict with an existing definition, or the hashdecl name or the name to import it as contains a NUL character (since %Qore 3.0)
     @throw HASHDECL-IMPORT-ERROR \a reexport is @ref True "True" and the caller is governed by a restricting sandbox (see @ref sandbox_manager_classes) or has parse options that restrict a functional domain; such code cannot re-export hashdecls to the modules that a Program loads (see @ref sandbox_module_init); a policy barrier (@ref Qore::SandboxManager::callWithSystemPolicy() "SandboxManager::callWithSystemPolicy()", @ref Qore::SandboxManager::createSystemPolicyCall() "SandboxManager::createSystemPolicyCall()") does not hide a restricted caller, a trusted build (@ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()") does
+    @throw HASHDECL-IMPORT-ERROR the hashdecl is declared in code that
+    the source %Program has not committed yet with parseCommit() or parse() (since %Qore 3.0)
     @throw HASHDECL-IMPORT-ERROR the call is made in a lent call of the Program that the hashdecl is imported from:
     an import from it must be that Program's act, not made for the borrower of the call (see
     @ref sandbox_lent_program_information; since %Qore 3.0)

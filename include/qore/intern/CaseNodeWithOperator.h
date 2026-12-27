@@ -140,6 +140,9 @@ public:
     //! matches when <tt>lhs_value OP val</tt> is true as the condition of an \c if statement
     DLLLOCAL virtual bool matches(QoreValue lhs_value, ExceptionSink* xsink) const;
 
+    //! as CaseNode::takeValues(), also for the comparison, which holds the value too
+    DLLLOCAL virtual void takeValues(std::vector<QoreValue>& values);
+
     //! creates and parse-initializes the comparison of the case (qore#6252)
     /** called after the case value has been parse-initialized
 

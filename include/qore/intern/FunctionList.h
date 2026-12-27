@@ -261,7 +261,8 @@ public:
 
     DLLLOCAL void del();
     DLLLOCAL int parseInit();
-    DLLLOCAL void parseRollback();
+    //! Rolls back the pending variants, and moves the entries of the functions that have no others to \a removed
+    DLLLOCAL void parseRollback(std::vector<FunctionEntry*>& removed);
     //! Removes a specific function by name (for selective rollback support)
     DLLLOCAL void parseRemove(const char* name);
     DLLLOCAL void parseCommit();

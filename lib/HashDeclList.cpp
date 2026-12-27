@@ -253,9 +253,9 @@ int HashDeclList::importSystemHashDecls(const HashDeclList& source, qore_ns_priv
 
 int HashDeclList::parseInit() {
     int err = 0;
-    for (auto& i : hm) {
-        //printd(5, "HashDeclList::parseInit() this: %p initializing %p '%s'\n", this, i->second, i->first);
-        if (typed_hash_decl_private::get(*(i.second))->parseInit() && !err) {
+    // by index: hashdecls can be appended meanwhile, which are initialized already
+    for (size_t i = 0, e = hm.size(); i < e; ++i) {
+        if (typed_hash_decl_private::get(*((hm.begin() + i)->second))->parseInit() && !err) {
             err = -1;
         }
     }
@@ -342,10 +342,11 @@ bool ConstHashDeclListIterator::isUserPublic() const {
     return typed_hash_decl_private::get(*i->second)->isUserPublic();
 }
 
-void HashDeclList::parseRemove(const char* name) {
+void HashDeclList::parseTake(const char* name, std::vector<TypedHashDecl*>& removed) {
     hm_qth_t::iterator i = hm.find(name);
     if (i != hm.end()) {
-        remove(i);
+        removed.push_back(i->second);
+        hm.erase(i);
     }
 }
 

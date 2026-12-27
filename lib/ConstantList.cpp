@@ -2258,11 +2258,9 @@ void ConstantList::parseAdd(const QoreProgramLocation* loc, const std::string& n
 
 int ConstantList::parseInit() {
     int err = 0;
-    for (cnemap_t::iterator i = cnemap.begin(), e = cnemap.end(); i != e; ++i) {
-        //printd(5, "ConstantList::parseInit() this: %p '%s' %p (class: %p '%s' ns: %p '%s')\n", this, i->first,
-        //  i->second->node, ptr.getClass(), ptr.getClass() ? ptr.getClass()->name.c_str() : "n/a", ptr.getNs(),
-        //  ptr.getNs() ? ptr.getNs()->name.c_str() : "n/a");
-        if (i->second->parseInit(ptr) && !err) {
+    // by index: constants can be appended meanwhile, which are initialized already
+    for (size_t i = 0, e = cnemap.size(); i < e; ++i) {
+        if ((cnemap.begin() + i)->second->parseInit(ptr) && !err) {
             err = -1;
         }
     }
@@ -2356,9 +2354,10 @@ QoreHashNode* ConstantList::getInfo() {
     return h.release();
 }
 
-void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {
+void ConstantList::parseTake(const char* name, std::vector<ConstantEntry*>& removed) {
     cnemap_t::iterator i = cnemap.find(name);
     if (i != cnemap.end()) {
+        removed.push_back(i->second);
         // the marking is removed with the entry, before the entry can be freed
         std::vector<const ConstantEntry*>::const_iterator ii = findInherited(i->second);
         if (ii != inherited.end()) {
@@ -2366,12 +2365,10 @@ void ConstantList::parseRemove(const char* name, ExceptionSink* xsink) {
         }
         // the key of the value in the map points into the name of the entry, which is freed with the entry: the value
         // is erased before the entry is released, so that the map never holds a key of a freed entry
-        ConstantEntry* ce = i->second;
         // the count of the initialized constants does not include the removed one any more
         if (static_cast<size_t>(i - cnemap.begin()) < runtime_init_hwm) {
             --runtime_init_hwm;
         }
         cnemap.erase(i);
-        ce->deref(xsink);
     }
 }

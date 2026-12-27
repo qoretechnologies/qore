@@ -258,8 +258,14 @@ QoreListNode* FunctionList::getList() {
 
 int FunctionList::parseInit() {
     int err = 0;
-    for (fl_map_t::iterator i = begin(), e = end(); i != e; ++i) {
-        if (i->second->parseInit() && !err) {
+    // a copy of the entries: functions can be added meanwhile, which are initialized already
+    std::vector<FunctionEntry*> entries;
+    entries.reserve(size());
+    for (auto& i : *this) {
+        entries.push_back(i.second);
+    }
+    for (FunctionEntry* entry : entries) {
+        if (entry->parseInit() && !err) {
             err = -1;
         }
     }
@@ -272,10 +278,10 @@ void FunctionList::parseCommit() {
         i->second->parseCommit();
 }
 
-void FunctionList::parseRollback() {
+void FunctionList::parseRollback(std::vector<FunctionEntry*>& removed) {
     for (fl_map_t::iterator i = begin(), e = end(); i != e;) {
         if (i->second->parseRollback()) {
-            i->second->deref();
+            removed.push_back(i->second);
             erase(i++);
             continue;
         }

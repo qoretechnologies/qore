@@ -193,9 +193,10 @@ public:
     DLLLOCAL void parseResolveClassMembers();
     DLLLOCAL int parseInit();
     DLLLOCAL void parseResolveAbstract();
-    DLLLOCAL void parseRollback(ExceptionSink* xsink);
-    //! Removes a specific class by name (for selective rollback support)
-    DLLLOCAL void parseRemove(const char* name, ExceptionSink* xsink);
+    //! Resets the parse state of the classes; those with pending changes are added to \a changed instead
+    DLLLOCAL void parseRollback(std::vector<QoreClass*>& changed);
+    //! Takes a class out of the list, if the list has it, and adds its entry with its references to \a removed
+    DLLLOCAL void parseTake(const char* name, std::vector<cl_rec_t>& removed);
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
     DLLLOCAL void reset();

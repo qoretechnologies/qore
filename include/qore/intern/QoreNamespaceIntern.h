@@ -48,6 +48,7 @@
 
 #include <functional>
 
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <set>
@@ -413,6 +414,57 @@ public:
 
 private:
     std::vector<QoreEnumDecl*> entries;
+};
+
+//! The declarations that the rollback of a parse takes out of the namespaces of a Program
+/** No value is released while the namespaces are gone through: the declarations are moved here first, then
+    releaseValues() is called without the lock of the namespaces, and deleteEntries() deletes the declarations, which
+    exist until all the values are released.
+*/
+class QoreRollbackRemoval {
+public:
+    ExceptionSink* const xsink;
+    std::vector<Var*> vars;
+    std::vector<FunctionEntry*> functions;
+    std::vector<cl_rec_t> classes;
+    //! the classes that stay in their lists but are not committed (of an AOT object that a compile loaded)
+    std::vector<QoreClass*> changed_classes;
+    std::vector<ConstantEntry*> constants;
+    std::vector<TypedHashDecl*> hashdecls;
+    std::vector<QoreEnumDecl*> enums;
+    std::vector<TypedefEntry*> typedefs;
+    std::vector<QoreNamespace*> namespaces;
+
+    //! @param pgm the Program that is rolled back
+    //! @param xsink for the exceptions that the release of the values raises
+    DLLLOCAL QoreRollbackRemoval(QoreProgram* pgm, ExceptionSink* xsink) : xsink(xsink), pgm(pgm), released(xsink) {
+    }
+
+    //! Releases and deletes what is left, if the rollback ends with a C++ exception
+    /** releaseValues() can run here and can allocate memory: if that fails, the process ends, as an exception cannot
+        leave the destructor
+    */
+    DLLLOCAL ~QoreRollbackRemoval() {
+        releaseValues();
+        deleteEntries();
+    }
+
+    //! Releases the values of the pending code; the declarations exist until deleteEntries() is called
+    DLLLOCAL void releaseValues();
+
+    //! Deletes the declarations; the entries of the constants are deleted with this object, after the code, which
+    //! refers to them without references (RuntimeConstantRefNode)
+    DLLLOCAL void deleteEntries();
+
+private:
+    QoreProgram* pgm;
+    //! the constants whose values are released
+    ConstantReleaseList released;
+    //! set when releaseValues() has been called
+    bool values_released = false;
+
+    QoreRollbackRemoval(const QoreRollbackRemoval&) = delete;
+    QoreRollbackRemoval& operator=(const QoreRollbackRemoval&) = delete;
 };
 
 class qore_ns_private {
@@ -1054,6 +1106,25 @@ public:
     DLLLOCAL int parseAddMethodToClass(const QoreProgramLocation* loc, const NamedScope& name,
             MethodVariantBase* qcmethod, bool static_flag);
 
+    //! Returns true if the class was declared by the code of a parse that is not committed yet
+    /** Such a declaration can still be removed, and its code may not be initialized: it is not copied into another
+        Program
+    */
+    DLLLOCAL bool isPendingClass(const char* name) const {
+        return std::find(pending_class_names.begin(), pending_class_names.end(), name) != pending_class_names.end();
+    }
+
+    //! as isPendingClass() for a hashdecl
+    DLLLOCAL bool isPendingHashDecl(const char* name) const {
+        return std::find(pending_hashdecl_names.begin(), pending_hashdecl_names.end(), name)
+            != pending_hashdecl_names.end();
+    }
+
+    //! as isPendingClass() for a global variable
+    DLLLOCAL bool isPendingGlobalVar(const char* name) const {
+        return std::find(pending_var_names.begin(), pending_var_names.end(), name) != pending_var_names.end();
+    }
+
     DLLLOCAL int checkImportFunction(const char* name, ExceptionSink* xsink) {
         //printd(5, "qore_ns_private::checkImportFunction(%s) this: %p\n", name, this);
 
@@ -1214,7 +1285,12 @@ public:
 
     //! Calls parseCheckConstantRedeclarations() in this namespace and in its subnamespaces
     DLLLOCAL int parseCheckConstantRedeclarationTree();
-    DLLLOCAL void parseRollback(ExceptionSink* xsink, bool atomic_rollback = false);
+    //! Moves what the pending parse added to the namespace and its subnamespaces to \a removed
+    /** What was committed before stays.  No value is released here; see QoreRollbackRemoval
+    */
+    DLLLOCAL void parseRollback(QoreRollbackRemoval& removed);
+    //! Deletes everything in a namespace that is deleted afterwards (QoreNamespaceList::parseRemove())
+    DLLLOCAL void parseReset(ExceptionSink* xsink);
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
 
@@ -3899,7 +3975,17 @@ public:
         }
     }
 
-    DLLLOCAL void parseRollback(ExceptionSink* xsink, bool atomic_rollback = false) {
+    //! Rolls back the pending parse: only what it added is removed
+    DLLLOCAL void parseRollback(ExceptionSink* xsink) {
+        QoreRollbackRemoval removed(getProgram(), xsink);
+        parseRollbackTake(removed);
+        // the lists and the indexes name none of the removed declarations now, and can be used and changed again
+        removed.releaseValues();
+        removed.deleteEntries();
+    }
+
+    //! Moves what the pending parse added to \a removed and rebuilds the indexes
+    DLLLOCAL void parseRollbackTake(QoreRollbackRemoval& removed) {
         // other threads can be resolving names in this Program while a parse into it is rolled back
         RuntimeNamespaceWriteGuard wg(*this);
         // roll back pending function lookup entries
@@ -3914,10 +4000,8 @@ public:
         // release the calls whose methods were to be bound after the abstract methods are resolved (qore#7411)
         parseClearDeferredMethodBinds();
 
-        // With atomic_rollback (PO_ALLOW_REPARSE), preserve committed items and only remove pending items.
-        // Without it, do a full destructive reset for backward compatibility.
         pending_root_redecls.clear();
-        qore_ns_private::parseRollback(xsink, atomic_rollback);
+        qore_ns_private::parseRollback(removed);
 
         // clear all lookup indices
         fmap.clear();
@@ -3929,10 +4013,7 @@ public:
         tdmap.clear();
         nsmap.clear();
 
-        // Only rebuild indexes for atomic rollback - with full reset, the program is unusable anyway
-        if (atomic_rollback) {
-            rebuildAllIndexes();
-        }
+        rebuildAllIndexes();
     }
 
     DLLLOCAL TypedHashDecl* parseFindHashDecl(const QoreProgramLocation* loc, const NamedScope& name);

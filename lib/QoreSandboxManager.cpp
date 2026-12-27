@@ -4992,6 +4992,21 @@ void qore_program_private::dropPendingCreatorSandbox() {
     }
 }
 
+void qore_program_private::keepPendingCreatorSandbox(QoreParseCreatorSandbox& pcs) const {
+    assert(!pcs.sm && !pcs.policy);
+    if (pending_creator_sandbox) {
+        pending_creator_sandbox->ref();
+        pcs.sm = pending_creator_sandbox;
+    }
+    if (pending_creator_policy) {
+        pending_creator_policy->ref();
+        pcs.policy = pending_creator_policy;
+    }
+    // restricted code on the call stack is sandboxed (see pendCreatorSandbox())
+    pcs.sandboxed = pcs.restricted = pending_restricted_caller;
+    pcs.mark_restricted = pending_restricted_mark;
+}
+
 int qore_program_private::commitPendingCreatorSandbox(ExceptionSink* xsink) {
     // the classes that the commit commits are decided with it (see initSandboxAccess()); set only when the commit
     // goes ahead, cleared when it ends
