@@ -4,9 +4,10 @@
 
 # weak assignments (:=) whose source is a local variable that a block exit handler uses, with the handler table
 # protocol, which large functions use (qore#9917): large functions, and each form in a function of its own, for which
-# handler-table-weak-source.qtest forces the protocol; the output must be that of the AST interpreter; the argument is
-# the number of calls of each function; from_untyped, from_parameter, from_member, from_object, from_nothing, again and
-# opaque, an assignment with @=, were right before as well
+# handler-table-weak-source.qtest forces the protocol; the output must be that of the AST interpreter; the arguments
+# are the number of calls of each function and, optionally, "large" for the large functions only; from_untyped,
+# from_parameter, from_member, from_object, from_nothing, again and opaque, an assignment with @=, were right before as
+# well
 
 %modern
 %allow-weak-references
@@ -338,6 +339,10 @@ list<code> forms = (\large_hash(), \large_list(), \to_hash(), \to_auto(), \to_so
     \literals());
 
 int rounds = (ARGV[0] ?? "2").toInt();
+# "large": only the large functions, which weak-source-native-calls.qtest calls often enough for native code
+if (ARGV[1] == "large") {
+    forms = (\large_hash(), \large_list(), \large_unchanged(), \large_read());
+}
 foreach int x in (0, 1) {
     foreach code c in (forms) {
         # each result once, with the number of calls that gave it
