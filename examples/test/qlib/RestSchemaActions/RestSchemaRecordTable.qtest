@@ -537,6 +537,7 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
         addTestCase("reading one record by ID", \readOneTest());
         addTestCase("create", \createTest());
         addTestCase("update and delete", \writeTest());
+        addTestCase("a limit or an offset is refused before a write", \writePagingTest());
         addTestCase("scope options", \scopeTest());
         addTestCase("a projection of the API's shape", \projectionTest());
         addTestCase("declaration errors", \declarationErrorTest());
@@ -1592,6 +1593,72 @@ public class RestSchemaRecordTableTest inherits QUnit::Test {
                 "exp": DP_SEARCH_OP_REGEX,
                 "args": (<DataProviderFieldReference>{"field": "note_id"}, "^n_"),
             }));
+    }
+
+    #! an update or delete changes every matching record, so that a limit or an offset is an error
+    writePagingTest() {
+        ScriptedRestClient rest;
+        RestSchemaTableDataProvider notes = table(AllNotesTable, \rest,
+            auto sub (string method, string path) {
+                if (path =~ m{/spaces/[^/]+/notes/}) {
+                    return {"note_id": "n_1", "title": "one", "space": {"key": "docs"}};
+                }
+                *list<string> m = (path =~ x/[?&]page=([0-9]+)/);
+                if (m[0].toInt() != 1) {
+                    return ();
+                }
+                return (
+                    {"note_id": "n_1", "title": "one", "space": {"key": "docs"}},
+                    {"note_id": "n_2", "title": "two", "space": {"key": "ops"}},
+                );
+            });
+        hash<DataProviderExpression> all = <DataProviderExpression>{
+            "exp": DP_SEARCH_OP_REGEX,
+            "args": (<DataProviderFieldReference>{"field": "note_id"}, "^n_"),
+        };
+        hash<DataProviderExpression> one = logic(DP_OP_AND, (eq("space.key", "docs"), eq("note_id", "n_1")));
+        rest.reset();
+        # a new option must be added here: does an update or a delete carry it out or refuse it?
+        assertEq(("columns", "limit", "max_records", "offset", "requires_result"),
+            sort(keys RestSchemaTableDataProvider::TableSearchOptions));
+        foreach hash<auto> opts in (({"limit": 0}, {"limit": 1}, {"offset": 1}, {"limit": 1, "offset": 0})) {
+            string text = "SEARCH-OPTION-ERROR.*" + opts.firstKey() + ".*max_records";
+            foreach hash<DataProviderExpression> cond in ((all, one)) {
+                assertThrows("UPDATE-RECORDS-ERROR", text, \notes.updateRecords(), ({"title": "x"}, cond, opts));
+                assertThrows("UPDATE-RECORDS-ERROR", text, \notes.updateSingleRecord(), ({"title": "x"}, cond, opts));
+                assertThrows("DELETE-RECORDS-ERROR", text, \notes.deleteRecords(), (cond, opts));
+            }
+        }
+        assertEq((), rest.paths, "no request is made");
+
+        # an option without a value is not given, and an offset of 0 leaves out no record
+        foreach hash<auto> opts in (({"limit": NOTHING}, {"offset": NOTHING}, {"limit": NOTHING, "offset": 0},
+            {"offset": 0}, {"columns": ("title",)}, {"max_records": 2}, {"requires_result": True})) {
+            assertEq(2, notes.updateRecords({"title": "x"}, all, opts));
+            assertTrue(notes.updateSingleRecord({"title": "x"}, one, opts));
+            assertEq(2, notes.deleteRecords(all, opts));
+        }
+        # searches are as before
+        assertEq(1, (map $1, notes.searchRecords(NOTHING, {"limit": 1})).size());
+
+        code options = *hash<string, hash<ActionOptionInfo>> sub (int action_code) {
+            return notes.tryGetActionOptionsWithOptions(<DataProviderActionInfo>{
+                "app": "test",
+                "action": "test",
+                "display_name": "test",
+                "short_desc": "test",
+                "desc": "test",
+                "action_code": action_code,
+                "data_dependent_options": True,
+            });
+        };
+        foreach string option in (("limit", "offset")) {
+            assertTrue(options(DPAT_FIND).hasKey(option));
+            assertFalse(options(DPAT_UPDATE).hasKey(option));
+            assertFalse(options(DPAT_DELETE).hasKey(option));
+        }
+        assertTrue(options(DPAT_UPDATE).hasKey("max_records"));
+        assertTrue(options(DPAT_DELETE).hasKey("max_records"));
     }
 
     recordTypeTest() {

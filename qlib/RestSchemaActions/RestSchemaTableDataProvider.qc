@@ -78,10 +78,16 @@ public namespace RestSchemaActions {
     matching records are <b>collected before the first write is issued</b>, rather than being written as the
     collection is walked: a paged collection that is being modified while it is read returns a different set
     of pages, and records would be skipped or repeated.
+
+    An update or delete changes every record that matches: the \c limit and \c offset options are for searches only,
+    and a write that has one of them is refused; use \c max_records to refuse a write to too many records.
 */
 public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProvider {
     public {
         #! Search options every table accepts, beyond the collection's own
+        /** \c limit and \c offset are for searches only; an update or delete refuses a \c limit, and an \c offset
+            other than 0
+        */
         const TableSearchOptions = AbstractDataProvider::GenericRecordSearchOptions{
             ("columns", "limit", "offset", "max_records", "requires_result")
         };
@@ -98,6 +104,17 @@ public class RestSchemaTableDataProvider inherits DataProvider::AbstractDataProv
             "order": True,
             "order_by": True,
             "direction": True,
+        };
+    }
+
+    private:internal {
+        # the options of TableSearchOptions that an update or a delete accepts; every other one is refused, also one
+        # that is added later: "columns" has no influence on the records that are changed; updateRecords() and
+        # deleteRecords() carry out the others
+        const MutationOptions = {
+            "columns": True,
+            "max_records": True,
+            "requires_result": True,
         };
     }
 
@@ -722,8 +739,49 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         return table.write_returns_record ? readWriteResponse(resp) : rec;
     }
 
+    #! Refuses each search option that an update or a delete does not carry out, before any request is made
+    /** An update or a delete changes every record that matches.  An option in @ref TableSearchOptions is refused
+        unless it is in @ref MutationOptions, so that an option that would select other records is never left out
+        silently.  The collection's own options are not refused, unless one has the name of a refused option.  An option
+        without a value is not given, and an offset of 0 leaves out no record
+
+        @throw SEARCH-OPTION-ERROR an option that an update or a delete does not carry out was given
+    */
+    private:internal checkMutationOptions(string what, *hash<auto> search_options) {
+        list<string> refused = getRefusedMutationOptions();
+        foreach string option in (refused) {
+            auto value = search_options{option};
+            if (value === NOTHING || value === NULL || (option == "offset" && !value)) {
+                continue;
+            }
+            throw "SEARCH-OPTION-ERROR", sprintf("%s in table %y does not support the search option %y; it would "
+                "change all matching records without regard to the option; use \"max_records\" to refuse a change of "
+                "too many records", what, table.name, option);
+        }
+    }
+
+    #! Returns the options that an update or a delete refuses
+    private:internal list<string> getRefusedMutationOptions() {
+        return keys (TableSearchOptions - keys MutationOptions);
+    }
+
+    #! Returns the options of an update action; the search options that an update refuses are not among them
+    private *hash<string, hash<ActionOptionInfo>> tryGetActionOptionsForUpdateWithOptionsImpl(
+            hash<DataProviderActionInfo> action, *hash<auto> options) {
+        return AbstractDataProvider::tryGetActionOptionsForUpdateWithOptionsImpl(action, options)
+            - getRefusedMutationOptions();
+    }
+
+    #! Returns the options of a delete action; the search options that a delete refuses are not among them
+    private *hash<string, hash<ActionOptionInfo>> tryGetActionOptionsForDeleteWithOptionsImpl(
+            hash<DataProviderActionInfo> action, *hash<auto> options) {
+        return AbstractDataProvider::tryGetActionOptionsForDeleteWithOptionsImpl(action, options)
+            - getRefusedMutationOptions();
+    }
+
     #! Updates the records matching the search criteria and returns how many were updated
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
+        checkMutationOptions("an update", search_options);
         list<hash<auto>> ids = getTargetIds(where_cond, search_options, "update");
         int rv = 0;
         foreach hash<auto> id in (ids) {
@@ -736,6 +794,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
 
     #! Updates the one record matching the search criteria
     private bool updateSingleRecordImpl(hash<auto> set, hash<auto> where_cond, *hash<auto> search_options) {
+        checkMutationOptions("an update", search_options);
         list<hash<auto>> ids = getTargetIds(where_cond, search_options, "update");
         if (ids.size() > 1) {
             throw "UPDATE-SINGLE-RECORD-ERROR", sprintf("%d records in table %y match the search criteria; "
@@ -753,6 +812,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             throw "REST-SCHEMA-RECORD-ERROR", sprintf("table %y cannot delete records; the application "
                 "exports no delete action for it", table.name);
         }
+        checkMutationOptions("a delete", search_options);
         list<hash<auto>> ids = getTargetIds(where_cond, search_options, "delete");
         int rv = 0;
         foreach hash<auto> id in (ids) {
