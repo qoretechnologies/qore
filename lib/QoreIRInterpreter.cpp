@@ -17649,6 +17649,11 @@ dispatch_folded_step_host:
                 // elements are counted from it, up or down
                 if (qore_ir_cancel_point_is_element_limit(point) && (count - limit) % 100) {
                     ++ip;
+                    if (!borrowed_temp_active && weak_load_temp_slots.empty()) {
+                        // nothing to do for the operands after the instruction, which never ends its block
+                        assert(ip < block->instructions.size());
+                        goto next_instruction;
+                    }
                     break;
                 }
                 if (qore_rt_check_cancel_every(count, point, limit, xsink)) {
