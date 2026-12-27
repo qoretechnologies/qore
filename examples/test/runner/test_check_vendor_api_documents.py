@@ -17,6 +17,8 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
+import signal
 import sys
 import tempfile
 import threading
@@ -197,10 +199,12 @@ class ReviewTest(unittest.TestCase):
         return json.loads((self.tree.root / cva.CONFIG).read_text())["reviewed"]
 
     def test_accept_then_only_new_differences_fail(self):
-        self.assertEqual(1, self.tree.run("--accept", " taken over in January ", "--owner", "part 1", drift=((), [BROKEN]))[0])
+        self.assertEqual(1, self.tree.run("--accept", " taken over in January ", "--owner", "part 1",
+                                          drift=((), [BROKEN]))[0])
         review, = self.reviews()
         self.assertEqual({"module": "DemoDataProvider", "url": URL, "sha256": sha(NEW), "differences": [BROKEN],
-                          "recorded": sha(OLD), "owner": "part 1", "reason": "taken over in January"}, {k: v for k, v in review.items() if k != "date"})
+                          "recorded": sha(OLD), "owner": "part 1", "reason": "taken over in January"},
+                         {k: v for k, v in review.items() if k != "date"})
         self.assertTrue(cva.check_date(review["date"]))
         code, out, _ = self.tree.run(drift=((), [BROKEN]))
         self.assertEqual(0, code)
@@ -560,7 +564,9 @@ class CompareTest(unittest.TestCase):
         self.assertRegex(call["entry"]["source"], r"^http://127\.0\.0\.1:\d+/document\.json$")
         self.assertEqual(NEW.decode(), call["document"])
         # no variable of the job reaches the importer
-        self.assertLessEqual(set(call["env"]), {"PATH", "HOME", "TMPDIR", "LANG", "TZ", "LC_CTYPE", "PWD", "SHLVL", "_"})
+        # the last ones are set by the shell, by Python and by macOS
+        self.assertLessEqual(set(call["env"]), {"PATH", "HOME", "TMPDIR", "LANG", "TZ", "PWD", "SHLVL", "_", "LC_CTYPE",
+                                                "__CF_USER_TEXT_ENCODING"})
         self.assertFalse(Path(call["cwd"]).exists(), "the temporary directory is removed")
 
     def test_the_entry_of_the_import_spec(self):
@@ -665,6 +671,11 @@ class CompareTest(unittest.TestCase):
             code, text = cva.run(["yes"], {"PATH": "/usr/bin:/bin"}, tmp, 60, 1 << 20)
             self.assertNotIn(code, (0, None), "the command ends with the limit, not with the time")
             self.assertEqual(1 << 20, len(text))
+            # the limits are the command's only, and it has the default signal actions
+            code, text = cva.run(["sh", "-c", "ulimit -Hf; ulimit -Hc; kill -PIPE $$; echo ignored"],
+                                 {"PATH": "/usr/bin:/bin"}, tmp, 60, 1 << 20)
+            self.assertEqual((-signal.SIGPIPE, "0"), (code, text.split()[-1]))
+            self.assertNotEqual(1 << 20, resource.getrlimit(resource.RLIMIT_FSIZE)[0])
 
     def test_text_for_the_log(self):
         self.assertEqual("a  b", cva.clean("a\r\nb"))

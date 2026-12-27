@@ -280,10 +280,21 @@ def check_installed(module, root, env):
                                .format(path.name))
 
 
+# sets the limits in the child only and then becomes the command: macOS has no prlimit program, and a preexec_fn is not
+# safe with threads.  Python ignores the two signals, and the command would inherit that
+LIMITED = """import os, resource, signal, sys
+for name in ("SIGPIPE", "SIGXFSZ"):
+    signal.signal(getattr(signal, name), signal.SIG_DFL)
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+resource.setrlimit(resource.RLIMIT_FSIZE, (int(sys.argv[1]),) * 2)
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
+
+
 def run(command, env, cwd, timeout, max_output=MAX_OUTPUT):
     """Runs a command in a process group of its own, which is ended with it; returns its exit code and output.  A file
     that it writes, its output included, cannot get larger than max_output"""
-    command = ["prlimit", "--fsize={}".format(max_output), "--core=0", "--"] + command
+    command = [sys.executable, "-I", "-c", LIMITED, str(max_output)] + command
     with tempfile.TemporaryFile() as output:
         with subprocess.Popen(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output,
                               stderr=subprocess.STDOUT, start_new_session=True) as process:
