@@ -41,7 +41,10 @@ marker: in the sources that call them (the server modules and qlib/HttpServerUti
 only by ServerFrameMarker::enter() and by the default AbstractHttpRequestHandler::saveThreadLocalData(ServerFrameMarker),
 which calls the variant without a marker; restoreThreadLocalData() is called only with the marker of the frame
 (tld_marker) in a frame method, once for each of its calls of enter(), and by the default
-AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>).  A call reference to either fails.
+AbstractHttpRequestHandler::restoreThreadLocalData(ServerFrameMarker, *hash<auto>).  A frame method of
+qlib/HttpServer.qm can also restore with HandlerCalls::restoreData(), which does nothing for a handler that is gone:
+that method has the only other call of restoreThreadLocalData(), and is itself called only with the marker of the frame
+in a frame method.  A call reference to any of them fails.
 A call by name (a string literal that is the method's name, as call_object_method() takes) is allowed only in
 HttpWebSocketPollOperation::processServerFrame(), once for each method: the bracket of a handler of another class,
 which only implements the methods and is called as before, without a marker; the names are also allowed once each in
@@ -115,6 +118,8 @@ ALLOWED_SAVES = {
 #! (source, class, method) -> number of calls of restoreThreadLocalData() allowed there besides those of the frames
 ALLOWED_RESTORES = {
     (DEFINING_SOURCE, "AbstractHttpRequestHandler", "restoreThreadLocalData"): 1,
+    # the restore for a handler that can have been deleted; its calls are checked like those of restoreThreadLocalData()
+    ("qlib/HttpServer.qm", "HandlerCalls", "restoreData"): 1,
 }
 
 #! (source, class, method, bracket method) -> number of calls by name (a string literal) allowed there: the bracket of a
@@ -131,9 +136,12 @@ ALLOWED_BY_NAME = {
 }
 
 #! a call (or a call reference) of the handler's bracket methods; group 1: a call reference, group 2: the method
-BRACKET_RE = re.compile(r"(\\\s*)?(?:\b\w+\s*(?:::|\.)\s*)*\b(saveThreadLocalData|restoreThreadLocalData)\s*\(")
+BRACKET_RE = re.compile(r"(\\\s*)?(?:\b\w+\s*(?:::|\.)\s*)*\b(saveThreadLocalData|restoreThreadLocalData|restoreData)"
+                        r"\s*\(")
 #! the first argument of a restore in a frame: the marker of the frame
 FRAME_RESTORE_ARG_RE = re.compile(r"\s*tld_marker\s*,")
+#! the first arguments of HandlerCalls::restoreData() in a frame: the handler and the marker of the frame
+FRAME_RESTORE_DATA_ARG_RE = re.compile(r"\s*\w+\s*,\s*tld_marker\s*,")
 
 #! the sources of the server modules (ServerFrameMarker::ServerModules), whose code can enter a frame
 SERVER_SOURCE_RE = re.compile(r"^qlib/(HttpServer\.qm|WebSocketHandler\.qm|HttpServerAsyncIo/)")
@@ -352,12 +360,13 @@ def find_brackets(rel, text):
             "method": method,
             "closure": closure,
             "reference": reference,
-            "frame_arg": bool(FRAME_RESTORE_ARG_RE.match(code, open_pos + 1)),
+            "frame_arg": bool((FRAME_RESTORE_DATA_ARG_RE if m.group(2) == "restoreData" else FRAME_RESTORE_ARG_RE)
+                              .match(code, open_pos + 1)),
             "by_name": False,
         })
     # a call by name: a string literal that is the name of a bracket method
     for pos, lit in strings:
-        if lit.strip() in ("saveThreadLocalData", "restoreThreadLocalData"):
+        if lit.strip() in ("saveThreadLocalData", "restoreThreadLocalData", "restoreData"):
             cls, method, closure = locate(blocks, pos)
             calls.append({
                 "line": code.count("\n", 0, pos) + 1,
@@ -402,20 +411,20 @@ def check_brackets(sources, problems):
                     saves[key] += 1
             elif c["frame_arg"] and key in EXPECTED:
                 frame_restores[key] += 1
-            elif key in ALLOWED_RESTORES:
+            elif key in ALLOWED_RESTORES and c["name"] == "restoreThreadLocalData":
                 restores[key] += 1
             else:
-                problems.append("%s: restoreThreadLocalData() in %s::%s(), not with the marker of a frame in a frame "
-                                "method" % (where, c["cls"], c["method"]))
+                problems.append("%s: %s() in %s::%s(), not with the marker of a frame in a frame method"
+                                % (where, c["name"], c["cls"], c["method"]))
     if DEFINING_SOURCE in sources:
         for key, count in sorted(ALLOWED_SAVES.items()):
             if saves[key] != count:
                 problems.append("%s: %s::%s() has %d calls of saveThreadLocalData(), expected %d"
                                 % (key[0], key[1], key[2], saves[key], count))
-        for key, count in sorted(ALLOWED_RESTORES.items()):
-            if restores[key] != count:
-                problems.append("%s: %s::%s() has %d calls of restoreThreadLocalData(), expected %d"
-                                % (key[0], key[1], key[2], restores[key], count))
+    for key, count in sorted(ALLOWED_RESTORES.items()):
+        if key[0] in sources and restores[key] != count:
+            problems.append("%s: %s::%s() has %d calls of restoreThreadLocalData(), expected %d"
+                            % (key[0], key[1], key[2], restores[key], count))
     for key, count in sorted(ALLOWED_BY_NAME.items()):
         if key[0] in sources and by_name[key] != count:
             problems.append("%s: %s::%s() has %d calls of %s() by name, expected %d"
@@ -506,10 +515,18 @@ def expected_sources(extra_method="", extra_class=""):
         src[rel] = src.get(rel, "") + frame(cls, method, calls, body)
     for (rel, fcls, fmethod, kind, cls, method), count in ALLOWED_REFERENCES.items():
         src[rel] += reference(fcls, fmethod, kind, cls, method, count)
-    src["qlib/HttpServer.qm"] += extra_class
+    src["qlib/HttpServer.qm"] += HANDLER_CALLS + extra_class
     src[DEFINING_SOURCE] = DEFINING_BRACKETS
     return src
 
+
+#! the restore for a handler that can have been deleted
+HANDLER_CALLS = """class HandlerCalls {
+    static restoreData(*AbstractHttpRequestHandler handler, ServerFrameMarker marker, *hash<auto> data) {
+        handler.restoreThreadLocalData(marker, data);
+    }
+}
+"""
 
 #! the calls of the handler's bracket methods in the defining source: the save of ServerFrameMarker::enter() and the
 #! default variants with a marker, which call the variants without one, and the names of the methods that
@@ -787,6 +804,49 @@ class ServerFrameMarkerSitesTest(unittest.TestCase):
         problems = check_sources(src)
         self.assertEqual(1, len(problems), problems)
         self.assertIn("has 0 restores with the marker of its frame, expected 1", problems[0])
+
+    def test_restore_data_restores_a_frame(self):
+        src = expected_sources()
+        src["qlib/HttpServer.qm"] = src["qlib/HttpServer.qm"].replace(
+            "on_exit h.restoreThreadLocalData(tld_marker, d0);",
+            "on_exit Priv::HandlerCalls::restoreData(h, tld_marker, d0);")
+        self.assertNotIn("h.restoreThreadLocalData(", src["qlib/HttpServer.qm"])
+        self.assertEqual([], check_sources(src))
+
+    def test_flags_restore_data_elsewhere(self):
+        for body, text in (
+            # another marker in a frame method
+            ("Priv::HandlerCalls::restoreData(h, other_marker, d0);",
+             "restoreData() in HttpServer::handleRoutedRequest(), not with the marker"),
+            # one restore too many in a frame method
+            ("Priv::HandlerCalls::restoreData(h, tld_marker, d0);",
+             "HttpServer::handleRoutedRequest() has 2 restores with the marker of its frame, expected 1"),
+            ("code c = \\Priv::HandlerCalls::restoreData();", "a call reference to restoreData()"),
+            ("code c = sub () { Priv::HandlerCalls::restoreData(h, tld_marker, d0); };", "restoreData() in a closure"),
+            ("string n = \"restoreData\";", "restoreData() called by name in HttpServer::handleRoutedRequest()"),
+        ):
+            with self.subTest(body=body):
+                problems = check_sources(expected_sources("        " + body + "\n"))
+                self.assertEqual(1, len(problems), problems)
+                self.assertIn(text, problems[0])
+        # the marker's name does not help outside the frame methods
+        problems = check_sources(expected_sources(extra_class=(
+            "class Other {\n    static run(AbstractHttpRequestHandler h, ServerFrameMarker tld_marker) {\n"
+            "        HandlerCalls::restoreData(h, tld_marker);\n"
+            "        HandlerCalls::restoreData(h, tld_marker, {});\n    }\n}\n")))
+        self.assertEqual(2, len(problems), problems)
+        for problem in problems:
+            self.assertIn("restoreData() in Other::run(), not with the marker", problem)
+
+    def test_flags_another_restore_in_restore_data(self):
+        call = "handler.restoreThreadLocalData(marker, data);"
+        for new, count in (("", 0), (call + " " + call, 2)):
+            src = expected_sources()
+            src["qlib/HttpServer.qm"] = src["qlib/HttpServer.qm"].replace(call, new)
+            problems = check_sources(src)
+            self.assertEqual(1, len(problems), problems)
+            self.assertIn("HandlerCalls::restoreData() has %d calls of restoreThreadLocalData(), expected 1" % count,
+                          problems[0])
 
     def test_flags_a_bracket_call_reference(self):
         problems = check_sources(expected_sources(
