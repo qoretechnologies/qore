@@ -85,12 +85,26 @@ class MediaServices inherits AbstractHttpRequestHandler {
 */
 class MediaPipelineExampleTest inherits QUnit::Test {
     constructor() : QUnit::Test("MediaPipelineExampleTest", "1.0", \ARGV) {
+        addTestCase("missing settings", \testMissingSettings());
         addTestCase("the image and the video", \testPipeline());
         set_return_value(main());
     }
 
     private static string quote(string s) {
         return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    testMissingSettings() {
+        TmpDir tmp();
+        int rc = system(sprintf("env -u STABILITY_AI_API_KEY BFL_API_KEY= %s %s %s > %s 2>&1",
+            quote(realpath(TestInterpreter::qore_interpreter())),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()),
+            quote(realpath(get_script_dir() + "/../../../../examples/media-pipeline-e2e.qr")),
+            quote(tmp.path + "/out")));
+        assertEq(1, rc);
+        string out = File::readTextFile(tmp.path + "/out");
+        assertRegex("- STABILITY_AI_API_KEY\n", out);
+        assertRegex("- BFL_API_KEY\n", out);
     }
 
     testPipeline() {

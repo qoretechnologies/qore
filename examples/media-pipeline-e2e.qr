@@ -31,7 +31,7 @@ class MediaPipelineE2E {
 
     constructor() {
         if (!validateEnv()) {
-            exit(0);
+            exit(1);
         }
         user_prompt = getenv("PROMPT")
             ?? "a misty fantasy forest at golden hour, painted in the style "
