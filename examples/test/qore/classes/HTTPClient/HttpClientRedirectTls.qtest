@@ -413,9 +413,8 @@ class HttpClientRedirectTlsTest inherits QUnit::Test {
         }
     }
 
-    #! A poll operation whose manager the client replaced fails its redirect to another origin with
-    #! HTTPCLIENT-SHUTDOWN, as an acquire on the replaced manager does, instead of making a manager for redirects to
-    #! other origins for the replaced manager in place of the one of the client's current manager
+    #! A poll operation whose manager the client replaced completes its redirect to another origin using an immune
+    #! stale manager without overwriting the cross-origin manager of the client's newer manager (qore#9674)
     /** The poll operation is driven on this thread, so that its redirect is processed only after the client's manager
         was replaced and a blocking request made the manager for redirects to other origins of the new one
     */
@@ -431,13 +430,13 @@ class HttpClientRedirectTlsTest inherits QUnit::Test {
         hc.setTimeout(29s);
         assertEq("B-OK", hc.get("/to-b"));
         assertEq(({"path": "target", "cert": False},), peer_b.take());
-        # the redirect of the poll operation on the replaced manager
-        assertThrows("HTTPCLIENT-SHUTDOWN", \HttpClientRedirectTlsTest::drive(), op);
-        # A received the requests of the blocking calls and the poll operation's request, whose redirect failed
+        # the redirect of the poll operation retries onto a stale manager of its own and succeeds
+        assertEq("B-OK", HttpClientRedirectTlsTest::drive(op)."response-body");
+        # A received the requests of the blocking calls and the poll operation's request; B received the redirect
         assertEq(("target", "to-b", "to-b"), sort(map $1.path, peer_a.take()), "A received the poll operation's "
             "request");
-        assertEq((), peer_b.take(), "B received no request from the poll operation");
-        # the client's redirects to other origins work as before
+        assertEq(({"path": "target", "cert": False},), peer_b.take(), "B received the poll operation's redirect");
+        # the client's redirects to other origins work as before on the newer manager
         assertEq("B-OK", hc.get("/to-b"));
         assertEq(({"path": "target", "cert": False},), peer_b.take());
     }

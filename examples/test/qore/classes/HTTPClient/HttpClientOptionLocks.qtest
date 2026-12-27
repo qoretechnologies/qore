@@ -130,7 +130,6 @@ public class HttpClientOptionLocksTest inherits QUnit::Test {
                     lock.lock();
                     bool was_open = mid_open;
                     lock.unlock();
-                    try {
                         string body = (iter++ % 2 == 0)
                             ? hc.get("/ok")
                             : hc.post("/ok", "hello", {"Content-Type": "text/plain"});
@@ -141,13 +140,6 @@ public class HttpClientOptionLocksTest inherits QUnit::Test {
                             ++ok;
                             lock.unlock();
                         }
-                    } catch (hash<ExceptionInfo> ex) {
-                        # changing timeout/connect_timeout/max_response_body_size retires the previous conn_mgr;
-                        # more than MaxShutdownRepeats consecutive retirements during one request raise HTTPCLIENT-SHUTDOWN
-                        if (ex.err != "HTTPCLIENT-SHUTDOWN") {
-                            rethrow;
-                        }
-                    }
                     if (!signaled) {
                         signaled = True;
                         ready.dec();
@@ -197,13 +189,12 @@ public class HttpClientOptionLocksTest inherits QUnit::Test {
                         }
                     } catch (hash<ExceptionInfo> ex) {
                         # when redirect_passthru is True and error_passthru is False, 302 raises
-                        # HTTP-CLIENT-RECEIVE-ERROR with status_code 302; rapid conn_mgr retirement can raise
-                        # HTTPCLIENT-SHUTDOWN
+                        # HTTP-CLIENT-RECEIVE-ERROR with status_code 302
                         if (ex.err == "HTTP-CLIENT-RECEIVE-ERROR" && ex.arg.status_code == 302) {
                             lock.lock();
                             ++ok;
                             lock.unlock();
-                        } else if (ex.err != "HTTPCLIENT-SHUTDOWN") {
+                        } else {
                             rethrow;
                         }
                     }
@@ -244,7 +235,6 @@ public class HttpClientOptionLocksTest inherits QUnit::Test {
                     lock.lock();
                     bool was_open = mid_open;
                     lock.unlock();
-                    try {
                         AbstractPollOperation op = hc.startPollSendRecv("GET", "/redir");
                         drivePoll(op);
                         hash<auto> out = op.getOutput();
@@ -256,13 +246,6 @@ public class HttpClientOptionLocksTest inherits QUnit::Test {
                             ++ok;
                             lock.unlock();
                         }
-                    } catch (hash<ExceptionInfo> ex) {
-                        # changing timeout/connect_timeout/max_response_body_size retires the previous conn_mgr;
-                        # a poll op that raced that retirement reports HTTPCLIENT-SHUTDOWN
-                        if (ex.err != "HTTPCLIENT-SHUTDOWN") {
-                            rethrow;
-                        }
-                    }
                     if (!signaled) {
                         signaled = True;
                         ready.dec();

@@ -37066,6 +37066,19 @@ static QoreValue f_dbg_http_client_idle_timeout(const QoreListNode* params, Runt
     return QoreValue();
 }
 
+DLLLOCAL int64 qore_http_client_debug_stale_conn_mgr_count(QoreObject* obj, ExceptionSink* xsink);
+
+//! Debug-only: returns the number of stale_conn_mgrs currently kept by an HTTPClient (qore#9674)
+static QoreValue f_dbg_http_client_stale_conn_mgr_count(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreObject* obj = get_param_value(params, 0).get<QoreObject>();
+    if (!obj) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_client_stale_conn_mgr_count(): expected HTTPClient");
+        return QoreValue();
+    }
+    return qore_http_client_debug_stale_conn_mgr_count(obj, xsink);
+}
+
 //! Debug-only: replaces the connection manager of the next HTTPClient request chain once, before its request with
 //! the given number of redirects followed (-1: disarms); returns the previous setting, -1 if the replacement was made
 //! (qore#9281)
@@ -62062,6 +62075,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::PollSubmit);
     } else if (!strcmp(name->c_str(), "conn-mgr-retire")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgrRetire);
+    } else if (!strcmp(name->c_str(), "conn-mgr-retire-after-first")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::ConnMgrRetireAfterFirst);
     } else if (!strcmp(name->c_str(), "stream-read-failed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::StreamReadFailed);
     } else if (!strcmp(name->c_str(), "stream-part-taken")) {
@@ -68448,6 +68463,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_http_client_idle_timeout", f_dbg_http_client_idle_timeout,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "idle_timeout_ms");
+    qns.addBuiltinVariant("dbg_http_client_stale_conn_mgr_count", f_dbg_http_client_stale_conn_mgr_count,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
+        objectTypeInfo, QORE_PARAM_NO_ARG, "client");
     qns.addBuiltinVariant("dbg_http_client_replace_manager_before_hop", f_dbg_http_client_replace_manager_before_hop,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "hop");
