@@ -401,6 +401,36 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         return flushRecordsImpl();
     }
 
+    #! Discards any pending buffered data without emitting or writing it
+    /** Called by @ref DataProviderPipeline when a pipeline aborts or fails so processors with buffered output
+        (such as bulk writers) can discard unwritten records instead of leaving them buffered.
+
+        Sets thread-local data before running and clears on exit if any is set.
+
+        @note Calls discardPendingImpl() to do the actual cleanup
+
+        @since %DataProvider 3.58
+    */
+    discardPending() {
+        *hash<auto> tld;
+        *list<string> proc_keys;
+        *hash<auto> proc_tld = thread_local_data;
+        if (proc_tld) {
+            proc_keys = keys proc_tld;
+            tld = get_all_thread_data();
+        }
+        on_exit if (proc_keys) {
+            delete_thread_data(proc_keys);
+            if (tld) {
+                save_thread_data(tld);
+            }
+        }
+        if (proc_tld) {
+            save_thread_data(proc_tld);
+        }
+        discardPendingImpl();
+    }
+
     #! Returns the processor capability bitfield
     /** @return a bitfield of DPC_* constants describing the processor's capabilities
 
@@ -1346,6 +1376,15 @@ public class AbstractDataProcessor inherits Qore::Serializable {
         if (results) {
             map enqueue($1), results;
         }
+    }
+
+    #! Discards any pending buffered data when a pipeline aborts or fails
+    /** The default implementation does nothing; subclasses that buffer output (such as bulk output operations)
+        override this method to discard unwritten data.
+
+        @since %DataProvider 3.58
+    */
+    private discardPendingImpl() {
     }
 
     #! Submits the data for processing using the closure-based API

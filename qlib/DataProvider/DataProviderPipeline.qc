@@ -1066,10 +1066,10 @@ class PipelineQueue {
             }
         }
 
-        if (!id && !queue_stop) {
+        if (!id && !queue_stop && !queue_abort && !shared.abort_flag) {
             do_flush = True;
         }
-        while (!id && gen == run_gen && !queue_stop && do_flush) {
+        while (!id && gen == run_gen && !queue_stop && !queue_abort && !shared.abort_flag && do_flush) {
             if (data_waiting) {
                 cond.broadcast();
             }
@@ -1265,7 +1265,9 @@ class PipelineQueue {
                 }
 
                 if (do_flush) {
-                    flushIntern(True);
+                    if (!queue_abort && !shared.abort_flag) {
+                        flushIntern(True);
+                    }
                     do_flush = False;
                     if (flush_waiting) {
                         flush_cond.broadcast();
@@ -2973,7 +2975,9 @@ public class DataProviderPipeline {
 
         # wait for primary queue to complete processing
         if (synchronous_processing) {
-            pmap."0".flushSynchronously();
+            if (!shared.abort_flag) {
+                pmap."0".flushSynchronously();
+            }
             synchronous_processing = False;
         } else {
             pmap."0".waitDone();
@@ -3521,6 +3525,22 @@ public class DataProviderPipeline {
         }
     }
 
+    #! Discards any pending buffered output on all pipeline processors after an abort or error
+    private:internal discardProcessorsIntern() {
+        foreach PipelineQueue q in (pmap.iterator()) {
+            foreach auto elem in (q.elems) {
+                if (elem instanceof AbstractDataProcessor) {
+                    try {
+                        elem.discardPending();
+                    } catch (hash<ExceptionInfo> ex) {
+                        logError("error discarding pending data on processor %y: %s", elem.className(),
+                            log_get_masked_exception_summary(ex));
+                    }
+                }
+            }
+        }
+    }
+
     #! Ends the current run; the lock must be held
     /** The queue threads are ended (the lock is released while they end), and the pipeline is unlocked; the threads
         that wait until the run has ended (waitRunEndIntern()) then continue
@@ -3537,6 +3557,9 @@ public class DataProviderPipeline {
             }
         }
         stopThreadsIntern();
+        if (shared.abort_flag) {
+            discardProcessorsIntern();
+        }
     }
 
     #! Waits until a run that another thread is ending has ended; the lock must be held

@@ -2409,6 +2409,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_58 DataProvider v3.58
+    - added @ref DataProvider::AbstractDataProcessor::discardPending() "AbstractDataProcessor::discardPending()" and
+      @ref DataProvider::AbstractDataProcessor::discardPendingImpl() "AbstractDataProcessor::discardPendingImpl()" and
+      updated @ref DataProvider::DataProviderPipeline "DataProviderPipeline" to skip flushing and discard pending
+      processor output when a pipeline fails or is aborted
+      (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
     - sandboxed code sets the debug collector
       (@ref DataProvider::AbstractDataProvider::setDebugCollector() "AbstractDataProvider::setDebugCollector()") and the
       checkpoint persistence

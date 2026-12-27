@@ -4596,6 +4596,9 @@
       - see @ref mailmessage_v1_5_1 for all changes
 
     - @ref mapperintro "Mapper" module
+      - fixed @ref Mapper::Mapper "Mapper" with \c output_provider_bulk losing the last block of records in a
+        @ref DataProvider::DataProviderPipeline "DataProviderPipeline" and when used as a field \c submapper
+        (see @ref mapperv1_13; <a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
       - fixed mappers with field types and definitions of their input or output in a sandboxed Program that cannot use
         reflection (see @ref mapperv1_11_1; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - the documented @ref mapperoptions "trunc_all" option is accepted; it was rejected with \c MAP-ERROR
