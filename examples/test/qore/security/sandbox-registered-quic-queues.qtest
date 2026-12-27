@@ -75,6 +75,47 @@ class PublishingValue {
     }
 }
 
+#! Reports when it is destroyed if another thread can use the session then
+class SessionUsingValue {
+    private {
+        Socket sock;
+        int session_id;
+        int stream_id;
+        Queue results;
+    }
+
+    constructor(Socket sock, int session_id, int stream_id, Queue results) {
+        self.sock = sock;
+        self.session_id = session_id;
+        self.stream_id = stream_id;
+        self.results = results;
+    }
+
+    destructor() {
+        Queue used();
+        # not a closure: it would capture the object, which is being destroyed
+        background use_session(sock, session_id, stream_id, used);
+        try {
+            results.push(used.get(10s));
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.err);
+        }
+    }
+}
+
+#! Uses a session, which takes its lock, and reports it
+/** The call takes the lock in this thread: most calls run on the I/O thread of the socket, which can be the thread that
+    runs the destructor
+*/
+nothing sub use_session(Socket s, int session_id, int stream_id, Queue used) {
+    try {
+        s.isQuicStreamComplete(session_id, stream_id);
+        used.push("used");
+    } catch (hash<ExceptionInfo> ex) {
+        used.push(sprintf("%s: %s", ex.err, ex.desc));
+    }
+}
+
 #! Registers its socket when it is destroyed, once another thread closes the socket
 class RegisteringValue {
     private {
@@ -199,11 +240,16 @@ code sub tenant_closure() {
             addTestCase(kind + ": a value of sandboxed code", \valueTest(), kind);
             addTestCase(kind + ": a Queue that is replaced", \replaceTest(), kind);
             addTestCase(kind + ": a value is released without the lock of the Queues", \releaseTest(), kind);
+            addTestCase(kind + ": a value is released without the lock of the session", \cleanupTest(), kind);
+            addTestCase(kind + ": a value is released without the lock of a socket that is closed", \closeReleaseTest(),
+                kind);
         }
         foreach string kind in ("CONNECT stream data", "CONNECT stream messages") {
             foreach string how in ("the client ends it", "the server cancels it") {
                 addTestCase(sprintf("%s, a value is released without the lock when a tunnel ends, %s", kind, how),
-                    \tunnelEndTest(), (kind, how));
+                    \tunnelEndTest(), (kind, how, False));
+                addTestCase(sprintf("%s, another thread can use the session when a tunnel ends, %s", kind, how),
+                    \tunnelEndTest(), (kind, how, True));
             }
         }
         addTestCase("a value that is released with the lock of a session registers the socket while it is closed",
@@ -328,7 +374,9 @@ code sub tenant_closure() {
     }
 
     #! only the session has the Queue when the tunnel ends
-    tunnelEndTest(string kind, string how) {
+    /** \a use: the value reports if another thread can use the session, otherwise if it can publish the socket
+    */
+    tunnelEndTest(string kind, string how, bool use) {
         if (!Option::HAVE_HTTP3) {
             testSkip("no HTTP/3 support");
         }
@@ -348,7 +396,9 @@ code sub tenant_closure() {
                 },
             };
             try {
-                new FailingQueue(k{kind}, new PublishingValue(s, released));
+                new FailingQueue(k{kind}, use
+                    ? new SessionUsingValue(s, session_id, stream_id, released)
+                    : new PublishingValue(s, released));
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "TEST-FAILED-CONSTRUCTION") {
                     rethrow;
@@ -384,7 +434,50 @@ code sub tenant_closure() {
         if (client) {
             stream.sendData(binary(), True);
         }
-        assertEq({"held": 0, "check": "checked"}, handler.results.get(HangGuard), how);
+        assertEq({"held": 0, "check": use ? "used" : "checked"}, handler.results.get(HangGuard), how);
+    }
+
+    #! the end of a stream releases its Queue once the session can be used by other threads
+    cleanupTest(string kind) {
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        Queue released();
+        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+            new FailingQueue(sub (Queue q) {
+                getKinds(){kind}.reg(s, req.session_id, q);
+            }, new SessionUsingValue(s, req.session_id, StreamId, released));
+        });
+        assertEq(0, released.size(), "the session has the Queue");
+        s.cleanupQuicStream(req.session_id, StreamId);
+        assertEq("used", released.get(HangGuard));
+    }
+
+    #! the end of a socket and its sessions releases the Queues once the socket can be used by other threads
+    closeReleaseTest(string kind) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_socket_close_io())");
+        }
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        Queue released();
+        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+            new FailingQueue(sub (Queue q) {
+                getKinds(){kind}.reg(s, req.session_id, q);
+            }, new SessionUsingValue(s, req.session_id, StreamId, released));
+        });
+        assertEq(0, released.size(), "the session has the Queue");
+        # closes on this thread, with the lock of the socket held
+        call_function("dbg_socket_close_io", s);
+        # the readers of datagrams end with the connection, the others with the session, which the operation holds too
+        if (kind == "datagrams") {
+            assertEq(1, released.size(), "released by the close");
+        }
+        delete req.op;
+        # the other thread got its answer: the socket is closed, or the session is gone
+        string result = released.get(HangGuard);
+        assertNeq("QUEUE-TIMEOUT", result);
     }
 
     #! the thread that closes a socket must not wait for the lock of a session with the lock of the sessions held
@@ -429,8 +522,8 @@ code sub tenant_closure() {
         assertTrue(exists get_app_registry(k));
     }
 
-    #! host code stores a socket and its poll operation in an object that is registered already: the store marks what the
-    #! value holds, but not the contents of a Queue, which are the data of a channel (qore#7882)
+    #! host code stores a socket and its poll operation in an object that is registered already: the store marks what
+    #! the value holds, but not the contents of a Queue, which are the data of a channel (qore#7882)
     notMarkedTest() {
         foreach hash<auto> i in (getKinds().pairIterator()) {
             PendingRequest req = pendingRequest();

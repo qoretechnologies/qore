@@ -187,7 +187,8 @@ class StreamRegistrationTest inherits QUnit::Test {
                 results.push(sprintf("%s: %s", ex.err, ex.desc));
             }
         }();
-        # the window of a stream has room for more than the first body, and no more is granted: the second body can't end
+        # the window of a stream has room for more than the first body, and no more is granted: the second body can't
+        # end
         RawHttp2Client c(ls.getPort(), True, 2 * Body);
         c.credit_data = False;
         on_exit c.close();

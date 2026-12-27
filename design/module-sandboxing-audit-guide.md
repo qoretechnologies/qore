@@ -727,11 +727,11 @@ and the values in the queues that `Socket::registerQuicDatagramQueue()`, `regist
 - the sessions are read with the lock of the socket's sessions held and without a reference to one, as the last
   reference would destroy the session, with the values in its queues, in the checking thread.  The locks of a session's
   queues are taken after it; the session's own lock is not taken, and no thread waits for it with the lock of the
-  socket's sessions held, as values are released under it.  A check that must not wait tries each lock and reports a
+  socket's sessions held, as code can run under it.  A check that must not wait tries each lock and reports a
   held one as busy: a publication that reaches the socket of a busy HTTP/3 server can get
   `SANDBOX-REGISTRATION-BUSY` and be repeated
-- a session releases a queue or a frame state that is replaced or ended after the lock of its queues
-  (`EndedConnectConsumer`, `EndedDatagramQueue`), as the destructor of a value in it can run any code
+- a session releases a queue or a frame state that is replaced or ended after its own lock and that of its queues
+  (`EndedQuicConsumer`, `QuicSessionMutex::releaseUnlocked()`), as the destructor of a value in it can run any code
 - the streams that an HTTP/2 or QUIC session sends are not given: a session accepts only streams that an I/O thread can
   read, and those of the library hold no Qore values (`qore_input_stream_holds_no_values()`, which has the list;
   `PipeInputStream` is not in it, as a session does not accept it).  A socket is refused while a session of it sends a

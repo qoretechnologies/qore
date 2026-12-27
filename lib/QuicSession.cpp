@@ -432,7 +432,7 @@ SSL_CTX* qore_socket_private::getOrCreateQuicServerSslCtx(QoreSSLCertificate* ce
 // ===== Peer Certificate =====
 
 X509* QuicSession::getPeerCertificate() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!ssl_) {
         return nullptr;
     }
@@ -440,7 +440,7 @@ X509* QuicSession::getPeerCertificate() const {
 }
 
 std::string QuicSession::getCipherName() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!ssl_ || !SSL_is_init_finished(ssl_)) {
         return std::string();
     }
@@ -450,12 +450,12 @@ std::string QuicSession::getCipherName() const {
 
 BinaryNode* QuicSession::exportKeyingMaterial(const QoreTlsExporterArgs& args, const char* mname,
         ExceptionSink* xsink) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     return qore_tls_export_keying_material(ssl_, args, mname, xsink);
 }
 
 std::string QuicSession::getCipherVersion() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!ssl_ || !SSL_is_init_finished(ssl_)) {
         return std::string();
     }
@@ -555,7 +555,7 @@ int64_t qore_quic_test_idle_close_held_client_sessions() {
         }
     }
     for (auto& session : sessions) {
-        std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+        std::lock_guard<QuicSessionMutex> lock(session->mtx_);
         session->closeIdleLocked();
     }
     return static_cast<int64_t>(sessions.size());
@@ -1328,6 +1328,8 @@ static ngtcp2_tstamp quic_test_clock_step_back_ns() {
 
 // ===== Constructor / Destructor =====
 
+constinit thread_local QuicReleaseScope* QuicReleaseScope::current = nullptr;
+
 QuicSession::QuicSession() : session_id_(next_session_id_.fetch_add(1, std::memory_order_relaxed)) {
     ngtcp2_ccerr_default(&local_ccerr_);
     // conn_ref_ is value-initialized (zero) by the brace initializer in the header
@@ -1458,12 +1460,15 @@ QuicSession::~QuicSession() {
     // Release any remaining Queue references
     if (!connect_stream_queues_.empty()) {
         for (auto& [id, e] : connect_stream_queues_) {
-            EndedConnectConsumer ended;
+            EndedQuicConsumer ended(mtx_);
             finishConnectQueueLocked(e, ended);
         }
         connect_stream_queues_.clear();
     }
-    // Drop frame-state registrations (destructor derefs each state's queue)
+    // Drop frame-state registrations; a frame state releases its Queue
+    for (auto& [id, state] : connect_stream_frame_states_) {
+        mtx_.releaseUnlocked(nullptr, std::move(state));
+    }
     connect_stream_frame_states_.clear();
 
     // Release any remaining datagram Queue references registered via registerDatagramQueue(), if markClosed() was not
@@ -1472,13 +1477,10 @@ QuicSession::~QuicSession() {
         dq.watch->remove();
     }
     datagram_queue_info_.clear();
-    if (!datagram_qqueues_.empty()) {
-        ExceptionSink xsink;
-        for (auto& [id, r] : datagram_qqueues_) {
-            r.queue->deref(&xsink);
-        }
-        datagram_qqueues_.clear();
+    for (auto& [id, r] : datagram_qqueues_) {
+        mtx_.releaseUnlocked(r.queue, nullptr);
     }
+    datagram_qqueues_.clear();
 }
 
 void QuicSession::unregisterFromDispatcher() {
@@ -1486,7 +1488,7 @@ void QuicSession::unregisterFromDispatcher() {
     // callbacks (getNewConnectionIdCallback / removeConnectionIdCallback) run
     // under mtx_ and null-check dispatcher_, so once dispatcher_ is cleared
     // below no callback can re-register a CID for this session.
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!dispatcher_) {
         return;
     }
@@ -2692,7 +2694,7 @@ int QuicSession::initServer(qore_socket_private* sock, ExceptionSink* xsink,
 // ===== HTTP/3 Setup =====
 
 int QuicSession::resetHttp3(ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (h3_conn_) {
         nghttp3_conn_del(h3_conn_);
@@ -2722,7 +2724,7 @@ int QuicSession::resetHttp3(ExceptionSink* xsink) {
 }
 
 int QuicSession::setupHttp3(ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (h3_conn_) {
         return 0;  // already set up
@@ -2895,7 +2897,7 @@ int QuicSession::setupHttp3(ExceptionSink* xsink) {
 // ===== Packet I/O =====
 
 bool QuicSession::serverHoldsSpareClientCid() {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (serverSpareClientCidsLocked() > 0) {
         return true;
     }
@@ -3180,7 +3182,7 @@ int QuicSession::readPacket(const uint8_t* data, size_t len,
 #ifdef DEBUG
     QuicClientStreamClosedGuard stream_closed_guard{dbg_stream_closed_};
 #endif
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     return readPacketLocked(data, len, path, xsink);
 }
 
@@ -3197,7 +3199,7 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
 #ifdef DEBUG
     QuicClientStreamClosedGuard stream_closed_guard{dbg_stream_closed_};
 #endif
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (!conn_) {
         xsink->raiseException("QUIC-ERROR", "QUIC connection not initialized");
@@ -3294,7 +3296,7 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
 }
 
 int QuicSession::writePackets(QuicPacketBatch& packets, ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     return writePacketsLocked(packets, xsink);
 }
 
@@ -3693,7 +3695,7 @@ ngtcp2_tstamp QuicSession::getExpiryLocked() const {
 }
 
 void QuicSession::setPeerResponseTimeout(uint64_t timeout_ns) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     peer_response_timeout_ns_ = std::min<uint64_t>(timeout_ns, local_idle_timeout_ns_);
 }
 
@@ -3704,7 +3706,7 @@ void QuicSession::notePeerResponseWaitLocked(int64_t stream_id) {
 }
 
 ngtcp2_tstamp QuicSession::getExpiry() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     ngtcp2_tstamp expiry = getExpiryLocked();
     // the datagrams kept after ENOBUFS are sent again at their time (qore#7414)
     if (!unsent_.empty() && send_backoff_.retryAt() && send_backoff_.retryAt() < expiry) {
@@ -3714,7 +3716,7 @@ ngtcp2_tstamp QuicSession::getExpiry() const {
 }
 
 ngtcp2_tstamp QuicSession::getSendRetryAt() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     return !unsent_.empty() && send_backoff_.retryAt() ? send_backoff_.retryAt() : UINT64_MAX;
 }
 
@@ -3725,14 +3727,14 @@ QuicSendResult QuicSession::sendPackets(int fd, QuicPacketBatch& batch, const st
     // thread of the session's socket
     QuicSendBackoff backoff;
     {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         backoff = send_backoff_;
     }
     QuicSendResult rc = sendQuicPacketsKeepingUnsent(fd, batch, backoff, timestamp(), addr, addrlen, local_addr,
         local_addrlen);
     // the caller reads errno after an error
     int send_errno = errno;
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     send_backoff_ = backoff;
     if (batch.size() < batch_size) {
         // a datagram was sent: the end of a series of errors (see noteSendError())
@@ -3765,7 +3767,7 @@ void QuicSession::endFailed() {
 }
 
 bool QuicSession::noteSendError(int err, bool lost) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     ngtcp2_tstamp now = nowLocked();
     if (!send_error_since_) {
         send_error_since_ = now;
@@ -3877,8 +3879,8 @@ void QuicSession::closeIdleLocked() {
     // stream data/drain waiters, datagram Queue sentinels) would keep reporting a live session forever.  That is what
     // parks an SSE producer in sendRawStringIntern() against a dead peer: its 1 MB stream buffer never drains, so
     // waitForStreamDrain() returns 1 (timed out) on every call instead of -1 (gone).  markClosed() takes
-    // datagram_mutex_, before which mtx_ (held by the caller, recursive) is already ordered on the receive path, and it
-    // releases the datagram Queues with mtx_ held, as the cancel of a stream does.
+    // datagram_mutex_, before which mtx_ (held by the caller, recursive) is already ordered on the receive path; the
+    // datagram Queues are released once mtx_ is (QuicSessionMutex::releaseUnlocked()).
     markClosed();
     // RFC 9000 Section 10.1: idle timeout is a silent close — no CONNECTION_CLOSE frame is sent.  Do NOT set
     // pending_write_ here; callers must observe isClosed() to tear the session down.
@@ -3999,13 +4001,13 @@ bool QuicSession::raiseRequestCloseError(ExceptionSink* xsink) const {
 }
 
 int QuicSession::handleExpiry(ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     return handleExpiryLocked(xsink);
 }
 
 QuicTimerWriteResult QuicSession::processTimerAndWrite(QuicPacketBatch& packets,
                                                         ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     QuicTimerWriteResult result;
 
@@ -4203,7 +4205,7 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
     }
 
     // Lock only for ngtcp2/nghttp3 API calls and state mutations
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (!h3_conn_) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "HTTP/3 layer not initialized");
@@ -4337,7 +4339,7 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
     dr.read_data = h3ReadDataCallback;
 
     // Lock only for ngtcp2/nghttp3 API calls and state mutations
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (!h3_conn_) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "HTTP/3 layer not initialized");
@@ -4430,7 +4432,7 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
         });
     }
 
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (!h3_conn_) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "HTTP/3 layer not initialized");
@@ -4574,7 +4576,7 @@ int QuicSession::submitResponse(int64_t stream_id, int status_code,
     }
 
     // Lock only for nghttp3 API calls and state mutations
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (!h3_conn_) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "HTTP/3 layer not initialized");
@@ -4709,7 +4711,7 @@ int QuicSession::submitResponseStreaming(int64_t stream_id, int status_code,
     nghttp3_data_reader dr;
     dr.read_data = h3ReadDataCallback;
 
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (!h3_conn_) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "HTTP/3 layer not initialized");
@@ -4800,7 +4802,7 @@ int QuicSession::sendOnClosedConnection(int64_t stream_id, ExceptionSink* xsink)
 
 int QuicSession::sendStreamData(int64_t stream_id, const void* data, size_t len,
                                  bool end_stream, ExceptionSink* xsink, bool ignore_limit) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     // Check locally_cancelled BEFORE peer_reset_streams_ so a peer's response to our cancelStream() does not flip
     // the error from QUIC-STREAM-CLOSED to QUIC-STREAM-RESET, and so further writes end immediately instead of
@@ -4988,7 +4990,7 @@ int QuicSession::setStreamSendLimit(int64_t stream_id, int64_t limit, ExceptionS
             (long long)limit, stream_id);
         return -1;
     }
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streaming_body_data_.find(stream_id);
     if (it == streaming_body_data_.end()) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "cannot set the send limit of stream %" PRId64 ": no streaming "
@@ -5000,7 +5002,7 @@ int QuicSession::setStreamSendLimit(int64_t stream_id, int64_t limit, ExceptionS
 }
 
 int QuicSession::sendStreamControlFrame(int64_t stream_id, const void* data, size_t len, ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     uint8_t opcode = (data && len) ? (static_cast<const uint8_t*>(data)[0] & 0x0f) : 0;
     // a close frame is staged past the limit once per stream: a close is never dropped (issue #5900); one staged
     // before, also by the application (sendStreamCloseFrame()), is not followed by another (issue #6077)
@@ -5032,7 +5034,7 @@ int QuicSession::sendStreamControlFrame(int64_t stream_id, const void* data, siz
 
 int QuicSession::sendStreamCloseFrame(int64_t stream_id, const void* data, size_t len, bool end_stream,
         ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streaming_body_data_.find(stream_id);
     if (it != streaming_body_data_.end() && it->second.close_frame_staged) {
         // a close frame was staged on the stream before: no other follows it (RFC 6455 section 5.5.1)
@@ -5062,7 +5064,7 @@ int QuicSession::sendStreamCloseFrame(int64_t stream_id, const void* data, size_
 }
 
 WebSocketCloseRecordRef QuicSession::getWebSocketCloseRecord(int64_t stream_id) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = ws_close_records_.find(stream_id);
     return it == ws_close_records_.end() ? WebSocketCloseRecordRef() : it->second;
 }
@@ -5071,7 +5073,7 @@ int QuicSession::waitForStreamDrain(int64_t stream_id, int timeout_ms) {
     (void)timeout_ms;
 
     {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         auto it = streaming_body_data_.find(stream_id);
         if (it == streaming_body_data_.end() || it->second.locally_cancelled || it->second.engine_cancelled
                 || isCancelledServerTunnelLocked(stream_id)) {
@@ -5100,7 +5102,7 @@ int QuicSession::waitForStreamDrain(int64_t stream_id, int timeout_ms) {
 }
 
 int64_t QuicSession::streamAckedBytes(int64_t stream_id) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streaming_body_data_.find(stream_id);
     // a connection that the peer closed, or that is closing, takes nothing more, and its streams are gone, as for
     // waitForStreamDrain(): their data records stay until the session is deleted, as the connection's close closes no
@@ -5120,7 +5122,7 @@ int64_t QuicSession::streamAckedBytes(int64_t stream_id) {
 }
 
 int QuicSession::streamSendFlushed(int64_t stream_id) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streaming_body_data_.find(stream_id);
     if (it == streaming_body_data_.end() || it->second.locally_cancelled
             || closed_.load(std::memory_order_acquire) || isClosed()) {
@@ -5177,7 +5179,7 @@ void QuicSession::wakeStreamDataWaiters() {
 
 void QuicSession::shutdownStreamReads() {
     {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         for (auto& [id, info] : streams_) {
             (void)id;
             info->stream_data_shutdown = true;
@@ -5191,7 +5193,7 @@ void QuicSession::shutdownStreamReads() {
 
 void QuicSession::shutdownStreamRead(int64_t stream_id) {
     {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         auto it = streams_.find(stream_id);
         if (it == streams_.end()) {
             // Stream already gone — nothing to abort; the readQuicStreamDataBlock
@@ -5274,7 +5276,7 @@ int QuicSession::submitConnectResponse(int64_t stream_id, int status_code,
     nghttp3_data_reader dr;
     dr.read_data = h3ReadDataCallback;
 
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (!h3_conn_) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "HTTP/3 layer not initialized");
@@ -5389,7 +5391,7 @@ QoreValue QuicSession::readConnectStreamData(int64_t stream_id, ExceptionSink* x
         // a client holds the data of a CONNECT stream once, in its body (issue #5821)
         std::vector<char> data;
         {
-            std::lock_guard<std::recursive_mutex> lock(mtx_);
+            std::lock_guard<QuicSessionMutex> lock(mtx_);
             auto it = streams_.find(stream_id);
             // only a CONNECT stream's data is read here; the response body of any other stream is its response's
             if (it == streams_.end() || !it->second->is_connect || it->second->body.empty()) {
@@ -5431,12 +5433,12 @@ std::string QuicSession::registerConnectStreamQueueIntern(int64_t stream_id, Que
     // the reference is the registration's once it is stored
     ReferenceHolder<Queue> queue_holder(queue, &xsink);
     // released after the locks
-    EndedConnectConsumer replaced;
-    EndedConnectConsumer ended;
+    EndedQuicConsumer replaced(mtx_);
+    EndedQuicConsumer ended(mtx_);
 
     // mtx_ first, then connect_data_mutex_ (the lock order of cleanupStream() and the callbacks): the data that a new
     // registration takes from an earlier one can be pushed here, whose stream credit is granted
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     bool already_complete = false;
     {
         auto sit = streams_.find(stream_id);
@@ -5602,7 +5604,7 @@ void QuicSession::grantConnectQueueCreditLocked(int64_t stream_id, uint64_t cred
     }
 }
 
-uint64_t QuicSession::finishConnectQueueLocked(ConnectStreamQueue& e, EndedConnectConsumer& ended) {
+uint64_t QuicSession::finishConnectQueueLocked(ConnectStreamQueue& e, EndedQuicConsumer& ended) {
     if (e.room && e.queue) {
         qore_queue_ops(e.queue).removeRoomListener(e.room.get());
     }
@@ -5616,7 +5618,7 @@ uint64_t QuicSession::finishConnectQueueLocked(ConnectStreamQueue& e, EndedConne
     return withheld;
 }
 
-void QuicSession::endConnectQueueLocked(ConnectStreamQueue& e, EndedConnectConsumer& ended) {
+void QuicSession::endConnectQueueLocked(ConnectStreamQueue& e, EndedQuicConsumer& ended) {
     if (!e.discarding && e.queue) {
         // no more of the stream's data can arrive: the data that waits is pushed without a limit, then the end
         while (!e.pending.empty()) {
@@ -5650,7 +5652,7 @@ bool QuicSession::drainConnectStreamQueues() {
         return false;
     }
     // the lock order of the callbacks: mtx_ (the connection), then connect_data_mutex_
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     std::lock_guard<std::mutex> lg(connect_data_mutex_);
     connect_queue_pending_.store(false, std::memory_order_release);
     bool credited = false;
@@ -5701,11 +5703,11 @@ bool QuicSession::drainConnectStreamQueues() {
 
 void QuicSession::deregisterConnectStreamQueue(int64_t stream_id) {
     // released after the locks
-    EndedConnectConsumer ended;
+    EndedQuicConsumer ended(mtx_);
     std::string wake_hash;
     {
         // mtx_ first, then connect_data_mutex_: the stream credit of the data that the queue had no room for is granted
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         std::lock_guard<std::mutex> lg(connect_data_mutex_);
         auto it = connect_stream_queues_.find(stream_id);
         if (it == connect_stream_queues_.end()) {
@@ -5745,8 +5747,8 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
     std::string wake_hash;
     // mtx_ first, then connect_data_mutex_: the stream credit of the data that a raw Queue registration had no room
     // for is granted here (issue #5877).  What the registration replaces is released after the locks
-    EndedConnectConsumer replaced;
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    EndedQuicConsumer replaced(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     // the record of the stream's close frame exists before the stream can carry one, so that the connection's stream
     // context gets it also if it is created after the frame state's close frame and the end of the stream (#6077)
@@ -5867,7 +5869,7 @@ void QuicSession::setStreamWebSocketMessageLimit(int64_t stream_id, size_t size)
 
 void QuicSession::deregisterConnectStreamFrameState(int64_t stream_id) {
     // released after the lock
-    EndedConnectConsumer ended;
+    EndedQuicConsumer ended(mtx_);
     std::lock_guard<std::mutex> lg(connect_data_mutex_);
     auto it = connect_stream_frame_states_.find(stream_id);
     if (it != connect_stream_frame_states_.end()) {
@@ -5976,7 +5978,7 @@ void QuicSession::markStreamComplete(int64_t stream_id) {
 }
 
 std::unique_ptr<QuicStreamInfo> QuicSession::takeCompletedStream() {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     // Skip stream IDs that were cancelled (removed from streams_) after being
     // queued in completed_streams_.  cancelStream() erases from streams_ but
     // cannot efficiently remove from the middle of the queue.
@@ -6053,7 +6055,7 @@ bool QuicSession::hasCompletedStreams() const {
     if (rv && !is_server_ && QoreHttpClientDrainDebug::get().hold.load(std::memory_order_acquire)) {
         size_t queued;
         {
-            std::lock_guard<std::recursive_mutex> lock(mtx_);
+            std::lock_guard<QuicSessionMutex> lock(mtx_);
             queued = completed_streams_.size();
         }
         QoreHttpClientDrainDebug::get().recordHeld(queued);
@@ -6064,12 +6066,12 @@ bool QuicSession::hasCompletedStreams() const {
 }
 
 void QuicSession::setHeadersOnlyMode(bool v) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     headers_only_mode_ = v;
 }
 
 void QuicSession::setStreamCreditOnConsume(int64_t stream_id) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     if (it != streams_.end()) {
         it->second->credit_on_consume = true;
@@ -6077,7 +6079,7 @@ void QuicSession::setStreamCreditOnConsume(int64_t stream_id) {
 }
 
 size_t QuicSession::creditConsumedStreamData(int64_t stream_id, size_t len) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto i = deferred_stream_credit_.find(stream_id);
     size_t take = (i == deferred_stream_credit_.end()) ? 0 : std::min(len, i->second);
 #ifdef DEBUG
@@ -6103,7 +6105,7 @@ size_t QuicSession::creditConsumedStreamData(int64_t stream_id, size_t len) {
 }
 
 void QuicSession::setStreamStreaming(int64_t stream_id) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     if (it != streams_.end()) {
         it->second->streaming = true;
@@ -6118,12 +6120,12 @@ void QuicSession::setStreamStreaming(int64_t stream_id) {
 }
 
 void QuicSession::setRecordResponseHeaderEvents(bool v) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     record_response_header_events_ = v;
 }
 
 void QuicSession::recordResponseHeaderEvent(const QuicStreamInfo& stream) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!record_response_header_events_ || is_server_) {
         return;
     }
@@ -6131,7 +6133,7 @@ void QuicSession::recordResponseHeaderEvent(const QuicStreamInfo& stream) {
 }
 
 void QuicSession::takeResponseHeaderEvents(std::vector<QuicResponseHeaderEvent>& out) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (pending_header_events_.empty()) {
         return;
     }
@@ -6143,7 +6145,7 @@ void QuicSession::takeResponseHeaderEvents(std::vector<QuicResponseHeaderEvent>&
 
 bool QuicSession::getClientStreamSendProgress(int64_t stream_id, int64_t& tx_bytes_out,
         bool& fin_written_out, int64_t& fin_written_us_out, bool erase, int64_t* rx_bytes_out) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     if (it != streams_.end() && it->second) {
         tx_bytes_out = static_cast<int64_t>(it->second->tx_bytes);
@@ -6243,7 +6245,7 @@ bool QuicSession::serveFastRoute(QuicStreamInfo& stream) {
 }
 
 std::unique_ptr<QuicStreamInfo> QuicSession::takeHeadersReadyStreamCopy() {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     for (auto& [id, info] : streams_) {
         if (info->headers_complete && !info->dispatched && !info->fast_served) {
             // Copy stream info for the caller (headers, method, path, etc.)
@@ -6265,7 +6267,7 @@ std::unique_ptr<QuicStreamInfo> QuicSession::takeHeadersReadyStreamCopy() {
 }
 
 QoreHashNode* QuicSession::getStreamTrailers(int64_t stream_id) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     if (it == streams_.end() || it->second->trailers.empty()) {
         return nullptr;
@@ -6288,7 +6290,7 @@ QoreHashNode* QuicSession::getStreamTrailers(int64_t stream_id) const {
 }
 
 bool QuicSession::isStreamComplete(int64_t stream_id) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     if (it == streams_.end()) {
         return true;  // Stream not found, treat as complete
@@ -6297,7 +6299,7 @@ bool QuicSession::isStreamComplete(int64_t stream_id) const {
 }
 
 bool QuicSession::isStreamFullyAcked(int64_t stream_id) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     return isClosedStreamLocked(stream_id);
 }
 
@@ -6330,7 +6332,7 @@ void QuicSession::releaseStream(int64_t stream_id) {
 }
 
 void QuicSession::releaseStreamIntern(int64_t stream_id, ReferenceHolder<Queue>& queue) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     // first, so that no datagram is taken for the stream after those that are kept are dropped
     application_streams_.erase(stream_id);
     releaseStreamRecords(stream_id);
@@ -6372,7 +6374,7 @@ void QuicSession::releaseStreamRecordsLocked(int64_t stream_id) {
 }
 
 void QuicSession::releaseStreamRecords(int64_t stream_id) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     releaseStreamRecordsLocked(stream_id);
 #ifdef DEBUG
     if (!is_server_) {
@@ -6382,12 +6384,12 @@ void QuicSession::releaseStreamRecords(int64_t stream_id) {
 }
 
 bool QuicSession::isBidiStreamOpen(int64_t stream_id) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     return open_bidi_streams_.count(stream_id) > 0;
 }
 
 uint64_t QuicSession::getBytesInFlight() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
         return 0;
     }
@@ -6398,7 +6400,7 @@ uint64_t QuicSession::getBytesInFlight() const {
 
 #ifdef DEBUG
 bool QuicSession::isSendIdle() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
         return true;
     }
@@ -6416,7 +6418,7 @@ bool QuicSession::isSendIdle() const {
 }
 
 bool QuicSession::getPacketCounts(uint64_t& sent, uint64_t& lost) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
         return false;
     }
@@ -6428,7 +6430,7 @@ bool QuicSession::getPacketCounts(uint64_t& sent, uint64_t& lost) const {
 }
 
 bool QuicSession::getConnectionDataLeft(uint64_t& bytes) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
         return false;
     }
@@ -6437,7 +6439,7 @@ bool QuicSession::getConnectionDataLeft(uint64_t& bytes) const {
 }
 
 bool QuicSession::isConnectionWindowUsed() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_ || ngtcp2_conn_get_max_data_left(conn_)) {
         return false;
     }
@@ -6473,8 +6475,8 @@ bool QuicSession::settleStreamCreditLocked(QuicStreamInfo& stream) {
 
 bool QuicSession::cleanupStream(int64_t stream_id) {
     // released after the lock
-    EndedDatagramQueue ended;
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    EndedQuicConsumer ended(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 #ifdef DEBUG
     // dbg_quic_wait_session() (qore#9740)
     ON_BLOCK_EXIT([] { qore_dbg_quic_notify_idle_waiters(); });
@@ -6574,7 +6576,7 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
     // release references — handler has exited.
     {
         // released after the lock
-        EndedConnectConsumer consumer;
+        EndedQuicConsumer consumer(mtx_);
         std::lock_guard<std::mutex> lg(connect_data_mutex_);
         auto qit = connect_stream_queues_.find(stream_id);
         if (qit != connect_stream_queues_.end()) {
@@ -6603,7 +6605,7 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
 
 void QuicSession::endConnectRegistrationsLocked(int64_t stream_id) {
     // released after connect_data_mutex_
-    EndedConnectConsumer ended;
+    EndedQuicConsumer ended(mtx_);
     std::lock_guard<std::mutex> lg(connect_data_mutex_);
     // Push NOTHING sentinel to registered Queue if still active, then release ref
     auto qit = connect_stream_queues_.find(stream_id);
@@ -6704,13 +6706,13 @@ void QuicSession::stopReadingStreamLocked(int64_t stream_id) {
 }
 
 bool QuicSession::isStreamBodyTooLarge(int64_t stream_id) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     return it != streams_.end() && it->second->body_too_large;
 }
 
 const char* QuicSession::getStreamBodyIncompleteReason(int64_t stream_id) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     if (it == streams_.end()) {
         // a dispatched stream stays in the map until its handler cleans it up, so a stream that is gone was reset
@@ -6739,8 +6741,8 @@ const char* QuicSession::getStreamBodyIncompleteReason(int64_t stream_id) const 
 
 int QuicSession::resetStream(int64_t stream_id) {
     // released after the lock
-    EndedDatagramQueue ended;
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    EndedQuicConsumer ended(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     printd(5, "QuicSession::resetStream() stream_id=" QLLD "\n", (int64)stream_id);
     int result = 0;
     bool tunnel = false;
@@ -6810,7 +6812,7 @@ QoreValue QuicSession::takeStreamData(int64_t stream_id, bool& complete, bool* c
     if (credit_due) {
         *credit_due = false;
     }
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     if (it == streams_.end()) {
         complete = true;  // Stream not found, treat as complete
@@ -6885,7 +6887,7 @@ QuicSession::CloseReason QuicSession::getCloseReason() const {
     if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
         return CloseReason::LocalClose;
     }
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
         // No conn — treat as a local-side teardown for caller error-code purposes.
         return CloseReason::LocalClose;
@@ -6949,11 +6951,10 @@ void QuicSession::endDatagrams() {
                 it = forgetDatagramQueue(it);
             }
         }
-        ExceptionSink xsink;
+        // after mtx_ if the caller holds it, as an idle close does (closeIdleLocked())
         for (auto& [sid, r] : ended) {
-            r.queue->deref(&xsink);
+            mtx_.releaseUnlocked(r.queue, nullptr);
         }
-        xsink.clear();
     }
 
     // Also wake controller-backed datagram read waiters.
@@ -6970,7 +6971,7 @@ void qore_quic_test_silent_server_close(bool silent) {
 #endif
 
 ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_ || ngtcp2_conn_in_draining_period(conn_) || ngtcp2_conn_in_closing_period(conn_)) {
         return 0;
     }
@@ -7001,7 +7002,7 @@ ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
 }
 
 ngtcp2_ccerr QuicSession::getCloseError() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     ngtcp2_ccerr err;
     ngtcp2_ccerr_default(&err);
     if (conn_) {
@@ -7027,7 +7028,7 @@ QoreValue QuicSession::getPeerTlsAlertArg() const {
 }
 
 std::string QuicSession::describeCloseError() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
         return std::string();
     }
@@ -7133,8 +7134,8 @@ std::string QuicSession::describeCloseError(const ngtcp2_ccerr& ccerr) {
 
 int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, ExceptionSink* xsink) {
     // released after the lock
-    EndedDatagramQueue ended;
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    EndedQuicConsumer ended(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (!conn_) {
         xsink->raiseException("QUIC-ERROR", "cancelStream() called on closed QUIC connection");
@@ -7315,7 +7316,7 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
 
 #ifdef DEBUG
 QoreHashNode* QuicSession::dbgGetStreamRecordCounts() {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(bigIntTypeInfo), nullptr);
     auto set = [&h](const char* key, size_t count) {
         h->setKeyValue(key, static_cast<int64>(count), nullptr);
@@ -7357,7 +7358,7 @@ QoreHashNode* QuicSession::dbgGetStreamRecordCounts() {
 // ===== HTTP/3 GOAWAY (Graceful Shutdown) =====
 
 int QuicSession::submitShutdownNotice(ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!h3_conn_) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "HTTP/3 layer not initialized");
         return -1;
@@ -7384,7 +7385,7 @@ int QuicSession::submitShutdownNotice(ExceptionSink* xsink) {
 }
 
 int QuicSession::submitDrainNotice(ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (drain_notice_sent_) {
         return 0;
     }
@@ -7393,17 +7394,17 @@ int QuicSession::submitDrainNotice(ExceptionSink* xsink) {
 }
 
 bool QuicSession::hasActiveApplicationStreams() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     return hasActiveApplicationStreamsLocked();
 }
 
 bool QuicSession::hasOpenRequestStreams() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     return !open_bidi_streams_.empty();
 }
 
 int QuicSession::submitShutdown(ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!h3_conn_) {
         xsink->raiseException("QUIC-HTTP3-ERROR", "HTTP/3 layer not initialized");
         return -1;
@@ -7741,7 +7742,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // transitioning to SENT before retransmission can recover data
         // lost during connection migration.
         {
-            std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+            std::lock_guard<QuicSessionMutex> lock(session->mtx_);
             session->open_bidi_streams_.erase(stream_id);
             session->stop_sending_streams_.erase(stream_id);
             session->cancelled_requests_.erase(stream_id);
@@ -7760,7 +7761,7 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // Report a watched response: ngtcp2 closes a stream without an application error only once the data
         // sent on it, including the FIN, has been acknowledged by the peer
         {
-            std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+            std::lock_guard<QuicSessionMutex> lock(session->mtx_);
             if (session->response_send_watches_.erase(stream_id)) {
                 session->response_send_results_.emplace_back(stream_id, !peer_reset);
             }
@@ -7775,14 +7776,14 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         }
 #endif
         {
-            std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+            std::lock_guard<QuicSessionMutex> lock(session->mtx_);
             session->endSendRateWaitUnlocked(stream_id);
         }
         session->responded_streams_.erase(stream_id);
         // a body that the I/O thread sends from an InputStream ends with its stream, so that it is released and
         // nothing more is sent to the closed stream (qore#7434; HTTP/2 does the same in onStreamCloseCallback())
         {
-            std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+            std::lock_guard<QuicSessionMutex> lock(session->mtx_);
             auto iit = session->stream_input_streams_.find(stream_id);
             if (iit != session->stream_input_streams_.end()) {
                 iit->second.eof = true;
@@ -7799,8 +7800,8 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // those of others are dropped when the dispatch returns, and on a client when the application releases the
         // stream
         if (session->is_server_) {
-            // released with mtx_ held, which the reader of the packets has locked
-            EndedDatagramQueue ended;
+            // released after mtx_, which the reader of the packets has locked
+            EndedQuicConsumer ended(session->mtx_);
             session->endDatagramQueue(stream_id, ended);
             auto dit = session->streams_.find(stream_id);
             if (dit == session->streams_.end() || !dit->second->dispatched) {
@@ -8290,7 +8291,7 @@ int QuicSession::dcidStatusCallback(ngtcp2_conn* /* conn */,
 // ===== Path Update Methods =====
 
 void QuicSession::updateRemoteAddr(const struct sockaddr* addr, socklen_t len) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     updateRemoteAddrLocked(addr, len);
 }
 
@@ -8310,7 +8311,7 @@ void QuicSession::updateRemoteAddrLocked(const struct sockaddr* addr, socklen_t 
 }
 
 void QuicSession::updateLocalAddr(const struct sockaddr* addr, socklen_t len) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     updateLocalAddrLocked(addr, len);
 }
 
@@ -8333,7 +8334,7 @@ int QuicSession::initiateMigration(
     const struct sockaddr* new_local, socklen_t new_local_len,
     const struct sockaddr* new_remote, socklen_t new_remote_len,
     ExceptionSink* xsink, bool* conn_id_blocked) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (!conn_) {
         xsink->raiseException("QUIC-MIGRATION-ERROR", "QUIC connection not initialized");
@@ -9040,7 +9041,7 @@ int QuicSession::h3EndStreamCallback(nghttp3_conn* /* conn */, int64_t stream_id
             // Push NOTHING sentinel to registered Queue (if any) and release reference
             {
                 // released after the lock
-                EndedConnectConsumer ended;
+                EndedQuicConsumer ended(session->mtx_);
                 std::lock_guard<std::mutex> lg(session->connect_data_mutex_);
                 auto qit = session->connect_stream_queues_.find(stream_id);
                 if (qit != session->connect_stream_queues_.end()) {
@@ -9092,7 +9093,7 @@ int QuicSession::h3DeferredConsumeCallback(nghttp3_conn* conn, int64_t stream_id
 }
 
 void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_code) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     // a reset of a tunnel that this side ended answers that: the tunnel has ended for the application, and a report
     // would leave a record of a stream whose registrations are released
     if (auto ct = cancelled_server_tunnels_.find(stream_id); ct != cancelled_server_tunnels_.end()) {
@@ -9153,7 +9154,7 @@ void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_co
 
 int QuicSession::streamOpenCallback(ngtcp2_conn* /* conn */, int64_t stream_id, void* user_data) {
     auto* session = static_cast<QuicSession*>(user_data);
-    std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+    std::lock_guard<QuicSessionMutex> lock(session->mtx_);
     session->noteBidiStreamOpenLocked(stream_id);
     return 0;
 }
@@ -9177,7 +9178,7 @@ void QuicSession::recordPeerStopSending(int64_t stream_id, uint64_t app_error_co
         recordPeerStreamReset(stream_id, app_error_code);
         return;
     }
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     if (it != streams_.end()) {
         // closed for sending without an error; the receive side and the response on it are not affected
@@ -9211,7 +9212,7 @@ int QuicSession::streamResetCallback(ngtcp2_conn* /* conn */, int64_t stream_id,
     // which ends it for its reader with the reset and releases its records
     bool reset_send = false;
     {
-        std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+        std::lock_guard<QuicSessionMutex> lock(session->mtx_);
         auto it = session->streams_.find(stream_id);
         if (it != session->streams_.end()) {
             it->second->peer_reset_received = true;
@@ -9335,7 +9336,7 @@ void QuicSession::dbgResumeHeldStreams() {
         if (!session) {
             continue;
         }
-        std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+        std::lock_guard<QuicSessionMutex> lock(session->mtx_);
         if (!session->h3_conn_) {
             continue;
         }
@@ -9361,7 +9362,7 @@ void QuicSession::dbgResumeHeldStreams() {
 
 #ifdef DEBUG
 int64_t QuicSession::dbgNsUntilExpiry() {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
         return INT64_MAX;
     }
@@ -9374,7 +9375,7 @@ int64_t QuicSession::dbgNsUntilExpiry() {
 }
 
 int64_t QuicSession::dbgStreamBodyWritten(int64_t stream_id) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto i = streaming_body_data_.find(stream_id);
     return i == streaming_body_data_.end() ? -1 : static_cast<int64_t>(i->second.written);
 }
@@ -9658,7 +9659,7 @@ int QuicSession::h3ShutdownCallback(nghttp3_conn* /* conn */, int64_t id,
 }
 
 void QuicSession::setStreamInputStream(int64_t stream_id, InputStream* is, ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (isMarkedClosed() || isClosed()) {
         xsink->raiseException("QUIC-ERROR", "QUIC session is closed");
         return;
@@ -9688,7 +9689,7 @@ bool QuicSession::hasActiveStreamInputStreams() const {
 
 void QuicSession::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms,
         bool listener_default) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     // a listener's default applies until the bounds are set for the connection itself (qore#7653)
     if (pump_bound_explicit_ || (listener_default && pump_bound_set_)) {
         return;
@@ -9863,7 +9864,7 @@ void QuicSession::dbgNoteKept() {
 }
 
 bool QuicSession::dbgHasPeerReset() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     for (const auto& i : peer_reset_streams_) {
         if (i.second != NGHTTP3_H3_NO_ERROR) {
             return true;
@@ -9874,7 +9875,7 @@ bool QuicSession::dbgHasPeerReset() const {
 #endif
 
 bool QuicSession::hasHandlerStreams() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (hasRunningDispatchLocked()) {
         return true;
     }
@@ -9887,7 +9888,7 @@ bool QuicSession::hasHandlerStreams() const {
 }
 
 void QuicSession::noteHandlerDone(int64_t stream_id) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = ws_close_records_.find(stream_id);
     if (it != ws_close_records_.end()) {
         it->second->setHandlerDone();
@@ -9904,7 +9905,7 @@ void QuicSession::noteHandlerDone(int64_t stream_id) {
 
 bool QuicSession::checkStreamSendRate(int64_t stream_id, bool waiting, int64_t min_rate, int64_t window_ms,
         bool& verdict) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     verdict = false;
     setSendRateUnlocked(min_rate, window_ms);
     if (send_rate_ended_.erase(stream_id)) {
@@ -10028,7 +10029,7 @@ int QuicSession::getInputStreamPollTimeoutMs() const {
     if (!hasActiveStreamInputStreams()) {
         return -1;
     }
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!pump_bound_set_) {
         return -1;
     }
@@ -10110,7 +10111,7 @@ void QuicSession::processStreamInputStreams(ExceptionSink* /* xsink */) {
         cleanupStreamInputStreams();
         return;
     }
-    std::unique_lock<std::recursive_mutex> lock(mtx_);
+    std::unique_lock<QuicSessionMutex> lock(mtx_);
     if (isMarkedClosed() || isClosed()) {
         lock.unlock();
         cleanupStreamInputStreams();
@@ -10253,7 +10254,7 @@ void QuicSession::cleanupStreamInputStreams() {
     // outside mtx_ (when streams_to_release leaves scope below).
     std::unordered_map<int64_t, StreamInputStreamInfo> streams_to_release;
     {
-        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
         streams_to_release.swap(stream_input_streams_);
         bound_bodies_.clear();
         has_active_input_streams_.store(false, std::memory_order_release);
@@ -10283,7 +10284,7 @@ bool QuicSession::needsTimedInputStreamPass() const {
     if (!hasActiveStreamInputStreams()) {
         return false;
     }
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     for (auto& [stream_id, info] : stream_input_streams_) {
         if (info.eof) {
             continue;
@@ -10300,7 +10301,7 @@ bool QuicSession::needsTimedInputStreamPass() const {
 }
 
 void QuicSession::getExtraFds(std::vector<std::pair<int, int>>& extra_fds) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     for (auto& [stream_id, info] : stream_input_streams_) {
         // a regular file is always ready, so waiting for it would wake the operation at once while the stream cannot
         // send; it is read when the operation runs, as a stream that is not pollable (see processStreamInputStreams())
@@ -10414,7 +10415,7 @@ int QuicSession::recvDatagramCallback(ngtcp2_conn* conn, uint32_t flags,
     // internal deque + CV path for legacy Socket::readQuicDatagram() callers.
     try {
         // the callbacks of ngtcp2 run with mtx_ held, which the state of the streams needs
-        std::lock_guard<std::recursive_mutex> lock(session->mtx_);
+        std::lock_guard<QuicSessionMutex> lock(session->mtx_);
         bool pushed_to_qqueue = false;
         bool dropped = false;
         {
@@ -10608,7 +10609,7 @@ Queue* QuicSession::endDatagramRegistration(const DatagramRegistration& r) {
     return queue;
 }
 
-void QuicSession::endDatagramQueue(int64_t stream_id, EndedDatagramQueue& ended) {
+void QuicSession::endDatagramQueue(int64_t stream_id, EndedQuicConsumer& ended) {
     std::lock_guard<std::mutex> lg(datagram_mutex_);
     auto it = datagram_qqueues_.find(stream_id);
     if (it == datagram_qqueues_.end()) {
@@ -10649,14 +10650,14 @@ void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue,
     // a Queue that is registered already is replaced
     ReferenceHolder<Queue> earlier(xsink);
     // the registration can end at once, see below
-    EndedDatagramQueue ended;
+    EndedQuicConsumer ended(mtx_);
 
     // Drain any already-buffered datagrams from the internal deque into the
     // Queue so no frame is lost in the switch; order is preserved because the
     // deque is drained front-to-back while holding datagram_mutex_, and
     // recvDatagramCallback cannot observe the Queue until after we store the
     // pointer (same lock).  mtx_, which protects the state of the stream, is locked first.
-    std::unique_lock<std::recursive_mutex> lock(mtx_);
+    std::unique_lock<QuicSessionMutex> lock(mtx_);
     std::unique_lock<std::mutex> lg(datagram_mutex_);
 #ifdef DEBUG
     qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicDatagramQueueLock);
@@ -10751,7 +10752,7 @@ Queue* QuicSession::takeDatagramRegistration(int64_t stream_id) {
 
 int QuicSession::submitDatagram(int64_t stream_id, const uint8_t* data, size_t len,
                                  ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     if (!conn_) {
         xsink->raiseException("QUIC-DATAGRAM-ERROR", "QUIC connection not initialized");
@@ -10845,7 +10846,7 @@ BinaryNode* QuicSession::takeDatagram(int64_t stream_id, ExceptionSink* xsink) {
 }
 
 size_t QuicSession::getMaxDatagramPayloadSize(int64_t stream_id) const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
         return 0;
     }
@@ -10872,7 +10873,7 @@ size_t QuicSession::getMaxDatagramPayloadSize(int64_t stream_id) const {
 }
 
 bool QuicSession::isDatagramSupported() const {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
     if (!conn_) {
         return false;
     }

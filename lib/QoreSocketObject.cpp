@@ -5128,6 +5128,8 @@ void QoreSocketObject::deref() {
 }
 
 void QoreSocketObject::closeIo(ExceptionSink* xsink) {
+    // releases what the registrations of the QUIC sessions held once the lock of the socket is free (qore#9742)
+    QuicReleaseScope release_scope;
     priv->socket->priv->prepareForClose();
     AutoLocker al(priv->m);
     // a socket with no descriptor gets none from a connection being made (ex: resolving its host) (qore#7003)
