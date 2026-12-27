@@ -134,6 +134,11 @@ const DefaultMaxDepth = QY_DEFAULT_MAX_DEPTH;
 /** @since yaml 1.4
 */
 const DefaultMaxNumberExponent = QY_DEFAULT_MAX_NUMBER_EXPONENT;
+
+//! maximum container nesting depth in a YAML document received from a peer; see @ref yaml_peer_parse_options()
+/** @since yaml 1.4
+*/
+const PeerMaxDepth = QY_PEER_MAX_DEPTH;
 ///@}
 
 /** @defgroup yaml_version_enums YAML Version Enum Values
@@ -453,7 +458,7 @@ list<auto> parse_yaml_documents(string yaml, *hash<YamlParseOptions> options) [f
     @param overrides optional overrides for individual fields in the returned options
 
     @return @ref YamlParseOptions with \c max_alias_nodes = min(@ref DefaultMaxAliasNodes, max(10000, 2 * input_bytes)),
-    \c max_alias_bytes = min(@ref DefaultMaxAliasBytes, max(1 MiB, 16 * input_bytes)), \c max_depth = 256, and
+    \c max_alias_bytes = min(@ref DefaultMaxAliasBytes, max(1 MiB, 16 * input_bytes)), \c max_depth = @ref PeerMaxDepth, and
     \c max_number_exponent = 1000, with any non-@ref nothing fields from \a overrides applied
 
     @since yaml 1.4
@@ -470,7 +475,7 @@ hash<YamlParseOptions> yaml_peer_parse_options(int input_bytes, *hash<YamlParseO
     if (max_bytes > QY_DEFAULT_MAX_ALIAS_BYTES) {
         max_bytes = QY_DEFAULT_MAX_ALIAS_BYTES;
     }
-    uint64_t max_depth = 256ULL;
+    uint64_t max_depth = QY_PEER_MAX_DEPTH;
     uint64_t max_exp = QY_PEER_MAX_NUMBER_EXPONENT;
     bool core_schema = false;
 

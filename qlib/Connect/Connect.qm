@@ -494,6 +494,8 @@ hash<string, hash<auto>> all = refl.discoverAll();
     - @ref Connect::ConnectClientStream "ConnectClientStream" now preserves the HTTP error status (raising
       \c CONNECT-ERROR) when draining the error response body encounters \c HTTPCLIENT-STREAM-CLOSED instead of
       hiding the server's HTTP error behind \c HTTPCLIENT-STREAM-CLOSED
+    - JSON messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
+      returns; a deeper one is refused
 
     @section connect_v1_16 Connect Module Version 1.16
     - the request of a server-streaming method has one message, and nothing follows the end record of any streaming

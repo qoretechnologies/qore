@@ -33,7 +33,7 @@
 %define NoXml
 %endtry
 
-%requires json
+%requires json >= 3.0
 
 %modern
 
@@ -340,6 +340,8 @@ message: "Hello, Hello, World!!"
       \c EndStreamResponse frame when the receive side fails (keeping the first error if sending also fails), and
       fixed the \c NoJson error frame format to wrap the object under the \c "error" key
       (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
+    - JSON documents of a data stream are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper one is refused
 
     @section datastreamutil_v1_10 DataStreamUtil v1.10
     - several compressed streams in one body and several YAML documents in one text are each split in one pass
@@ -553,7 +555,13 @@ public namespace DataStreamUtil {
 %ifndef NoJson
         MimeTypeJson: {
             "code": "json",
-            "in": \parse_json(),
+            "in": auto sub (auto s) {
+                if (s.typeCode() != NT_STRING) {
+                    # raises the exception of parse_json()
+                    return parse_json(s);
+                }
+                return parse_json(s, json_peer_parse_options());
+            },
         },
 %endif
 %ifndef NoXml
@@ -1738,7 +1746,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 %ifdef NoJson
             hash<auto> obj = connect_simple_json_decode(json_str);
 %else
-            hash<auto> obj = parse_json(json_str);
+            hash<auto> obj = parse_json(json_str, json_peer_parse_options());
 %endif
             # an error without a code or a message is still an error (qore#10016)
             if (!exists obj.error) {

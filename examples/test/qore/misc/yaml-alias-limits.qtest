@@ -237,17 +237,17 @@ class YamlAliasLimitsTest inherits QUnit::Test {
         hash<YamlParseOptions> small = yaml_peer_parse_options(330);
         assertEq(10000, small.max_alias_nodes);
         assertEq(1024 * 1024, small.max_alias_bytes);
-        assertEq(256, small.max_depth);
+        assertEq(224, small.max_depth);
 
         hash<YamlParseOptions> mid = yaml_peer_parse_options(100000);
         assertEq(200000, mid.max_alias_nodes);
         assertEq(1600000, mid.max_alias_bytes);
-        assertEq(256, mid.max_depth);
+        assertEq(224, mid.max_depth);
 
         hash<YamlParseOptions> huge = yaml_peer_parse_options(10 * 1024 * 1024);
         assertEq(YAML::DefaultMaxAliasNodes, huge.max_alias_nodes);
         assertEq(YAML::DefaultMaxAliasBytes, huge.max_alias_bytes);
-        assertEq(256, huge.max_depth);
+        assertEq(224, huge.max_depth);
 
         hash<YamlParseOptions> ovr = yaml_peer_parse_options(330, <YamlParseOptions>{
             "max_alias_nodes": 50,

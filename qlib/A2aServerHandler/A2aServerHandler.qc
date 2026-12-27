@@ -351,7 +351,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler, H
             # fall through to JSON-RPC dispatch for polling-based streaming
             if (b && clientAcceptsSse(hdr)) {
                 try {
-                    hash<auto> jsonrpc = parse_json(b);
+                    hash<auto> jsonrpc = parse_json(b, json_peer_parse_options());
                     string method = jsonrpc.method ?? "";
                     if (method == "message/stream" || method == "SendStreamingMessage") {
                         # Validate before committing to SSE response

@@ -28,7 +28,7 @@
 %requires qore >= 3.0
 
 # try importing JSON and YAML modules
-%requires json
+%requires json >= 3.0
 
 %requires yaml
 
@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.6";
+    version = "1.7";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,10 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_7 AsyncApi v1.7
+    - JSON messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
+      returns; a deeper one is refused
 
     @section asyncapi_1_6 AsyncApi v1.6
     - an error of the check of an alternative itself is passed on, instead of being taken as a value that does not match
@@ -407,7 +411,13 @@ const YamlSerialization = {
 const JsonSerialization = {
     "serialize": \make_json(),
     "serialize_verbose": string sub (auto val) {return make_json(val, JGF_ADD_FORMATTING);},
-    "deserialize": \parse_json(),
+    "deserialize": auto sub (auto s) {
+        if (s.typeCode() != NT_STRING) {
+            # raises the exception of parse_json()
+            return parse_json(s);
+        }
+        return parse_json(s, json_peer_parse_options());
+    },
     "module": "json",
 };
 

@@ -36,7 +36,7 @@
 %requires linenoise
 
 # JSON support for WebSocket message protocol
-%requires json
+%requires json >= 3.0
 
 # Reflection support for introspection commands
 %requires reflection
@@ -58,7 +58,7 @@ module QoreRepl {
     # its caller only as the constructor declares the domain itself; never otherwise a Program, Expression or
     # ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.5";
+    version = "1.6";
     desc = "Qore REPL (Read-Eval-Print Loop) module";
     author = "Qore Technologies, s.r.o.";
     url = "https://qoretechnologies.com";
@@ -385,6 +385,10 @@ server.waitStop();
     @endcode
 
     @section qorerepl_relnotes Release Notes
+
+    @subsection qorerepl_v1_6 v1.6
+    - JSON messages of a WebSocket client are read with at most 224 nesting levels, as \c json_peer_parse_options() of
+      the json module returns; a deeper one is an error of the client
 
     @subsection qorerepl_v1_5 v1.5
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

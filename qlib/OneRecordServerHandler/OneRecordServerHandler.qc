@@ -1159,7 +1159,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
         }
 
         try {
-            auto parsed = parse_json(body_str);
+            auto parsed = parse_json(body_str, json_peer_parse_options());
             if (parsed.typeCode() != NT_HASH) {
                 throw "ONE-RECORD-BAD-REQUEST", "request body must be a JSON object";
             }

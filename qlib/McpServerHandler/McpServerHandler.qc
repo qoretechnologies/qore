@@ -1217,7 +1217,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         }
         auto req;
         try {
-            req = parse_json(b);
+            req = parse_json(b, json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             return;
         }
@@ -1242,7 +1242,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         }
         auto msg;
         try {
-            msg = parse_json(b);
+            msg = parse_json(b, json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             return;
         }
@@ -1323,7 +1323,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         auto id;
         if (b.val()) {
             try {
-                id = parse_json(b).id;
+                id = parse_json(b, json_peer_parse_options()).id;
             } catch (hash<ExceptionInfo> ex) {
                 # leave the id unset
             }

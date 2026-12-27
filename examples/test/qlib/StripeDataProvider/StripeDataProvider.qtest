@@ -614,6 +614,15 @@ public class StripeDataProviderTest inherits QUnit::Test {
         # so is one whose body was altered after signing
         assertNothing(ep.deliver(body + " ", ep.sign(body, ts), ts));
 
+        # a delivery is read with at most 224 nesting levels; a deeper one is dropped, as is one that is no JSON text
+        foreach int levels in (224, 225) {
+            string nested = sprintf("{\"id\":\"evt_1\",\"type\":\"charge.succeeded\",\"data\":%s0%s}",
+                strmul("[", levels - 1), strmul("]", levels - 1));
+            assertEq(levels == 224 ? "evt_1" : NOTHING, ep.deliver(nested, ep.sign(nested, ts), ts).id,
+                sprintf("%d levels", levels));
+        }
+        assertNothing(ep.deliver("{", ep.sign("{", ts), ts));
+
         # a captured delivery replayed beyond the tolerance is dropped
         date old = ts - 10m;
         assertNothing(ep.deliver(body, ep.sign(body, old), old));

@@ -29,6 +29,15 @@ const Guard = 30s;
 
 const RecordLimit = 10000;
 
+#! Records that cannot be read, with the error
+const Unreadable = {
+    "too many levels": {
+        "text": "%YAML 1.2\n---\n" + strmul("[", 225) + strmul("]", 225) + "\n",
+        "err": "YAML-LIMIT-ERROR",
+    },
+    "not YAML": {"text": "%YAML 1.2\n---\na: [1, 2\n", "err": "YAML-PARSER-ERROR"},
+};
+
 class LimitedStream inherits AbstractDataStreamRequestHandler {
     public {
         #! the formats of the records that were checked
@@ -53,9 +62,16 @@ class LimitedStream inherits AbstractDataStreamRequestHandler {
         if ((record.typeCode() == NT_BINARY ? record.toString("utf8") : record) =~ /refused/) {
             throw "TEST-REFUSED", format;
         }
+        if ((record.typeCode() == NT_BINARY ? record.toString("utf8") : record) =~ /check raises/) {
+            throw "YAML-LIMIT-ERROR", "raised by checkRecord()";
+        }
     }
 
     private nothing recvDataImpl(auto data) {
+        if (data.typeCode() == NT_STRING && data == "handler raises") {
+            # an error of the server: the document that cannot be read is not the client's
+            parse_yaml("a: [1, 2");
+        }
         push items, data.typeCode() == NT_STRING ? data.size() : data;
     }
 
@@ -211,7 +227,8 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
 
     #! Sends the records in parts; returns the response
     private hash<auto> upload(HttpClientConnectionManager mgr, string url, bool connect, *string encoding,
-            list<string> records, string action = "up") {
+            list<string> records, string action = "up", bool uncompressed = False,
+            string type = "text/x-yaml;charset=utf-8") {
         hash<auto> hdr;
         if (connect) {
             hdr = {"Content-Type": ConnectStreamMimeTypeYaml, "Connect-Protocol-Version": "1"};
@@ -221,7 +238,7 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
         } else {
             hdr = {
                 "Content-Type": "application/octet-stream",
-                "DataStream-Content-Type": "text/x-yaml;charset=utf-8",
+                "DataStream-Content-Type": type,
                 "DataStream-Accept": "text/x-yaml",
             };
             if (encoding) {
@@ -232,7 +249,7 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
         stream.startStreaming("POST", "/?action=" + action, hdr, True);
         try {
             foreach string record in (records) {
-                binary data = encoding ? gzip(record) : binary(record);
+                binary data = encoding && !uncompressed ? gzip(record) : binary(record);
                 stream.sendData(connect ? connect_frame_message(data, encoding ? CONNECT_FLAG_COMPRESSED : 0) : data,
                     False);
             }
@@ -290,7 +307,48 @@ public class DataStreamRecordLimitTest inherits QUnit::Test {
             assertRegex("TEST-REFUSED", r.body, label);
             assertEq((), events.get(Guard), label);
             LimitedStream::checked.clear();
+
+            # the handler's own errors are not errors of the client, also with the code of an unreadable document
+            foreach hash<auto> i in (({"text": "check raises", "err": "raised by checkRecord\\(\\)"},
+                    {"text": "handler raises", "err": "YAML-PARSER-ERROR"})) {
+                r = upload(mgr, url, connect, encoding, (good, make_yaml(i.text)));
+                assertEq(connect ? 500 : 409, r.code, label + ": " + i.text);
+                assertRegex(i.err, r.body, label + ": " + i.text);
+                assertTrue(events.get(Guard).size() <= 1, label + ": " + i.text);
+            }
+
+            foreach hash<auto> i in (Unreadable.pairIterator()) {
+                # alone, and after a record that can be read
+                foreach list<string> records in (((i.value.text,), (good, i.value.text))) {
+                    r = upload(mgr, url, connect, encoding, records);
+                    assertEq(400, r.code, sprintf("%s: %s: record %d", label, i.key, records.size()));
+                    assertRegex(i.value.err, r.body, label + ": " + i.key);
+                    assertTrue(events.get(Guard).size() < records.size(), label + ": the handler does not get it");
+                }
+            }
+            LimitedStream::checked.clear();
         }
+
+        # records that are said to be compressed, but are not
+        hash<auto> r = upload(mgr, url, connect, "gzip", (good,), "up", True);
+        assertEq(400, r.code, "not compressed");
+        assertEq((), events.get(Guard), "not compressed");
+        LimitedStream::checked.clear();
+%ifndef NoJson
+        if (!connect) {
+            hash<auto> r1 = upload(mgr, url, False, NOTHING, ("[1, 2]",), "up", False, MimeTypeJson);
+            assertEq(200, r1.code, "JSON");
+            assertEq(((1, 2),), events.get(Guard), "JSON");
+            foreach string text in ((strmul("[", 225) + strmul("]", 225), "[1, 2")) {
+                r1 = upload(mgr, url, False, NOTHING, (text,), "up", False, MimeTypeJson);
+                assertEq(400, r1.code, "JSON: " + text.size());
+                # a body received whole is read as YAML, which includes JSON
+                assertRegex("(JSON-PARSE|YAML-LIMIT|YAML-PARSER)-ERROR", r1.body, "JSON: " + text.size());
+                assertEq((), events.get(Guard), "JSON: " + text.size());
+            }
+            LimitedStream::checked.clear();
+        }
+%endif
     }
 
     #! A body that the REST handler deserializes before the data stream request handler is created

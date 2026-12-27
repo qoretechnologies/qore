@@ -28,7 +28,7 @@
 %requires qore >= 2.0
 
 # try importing JSON and YAML modules
-%requires json
+%requires json >= 3.0
 
 %requires yaml
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.14";
+    version = "1.15";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -412,6 +412,10 @@ or a date, and a \c date-time string property of an object alternative a date
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
+    @section openapi1_15 OpenApi3 v1.15
+    - JSON message bodies are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
+      returns; a deeper one is refused
+
     @section openapi3_1_14 OpenApi3 v1.14
     - an error of the check of an alternative itself is passed on, instead of being taken as a value that does not match
 
@@ -631,7 +635,13 @@ const YamlSerialization = {
 const JsonSerialization = {
     "serialize": \make_json(),
     "serialize_verbose": string sub (auto val) {return make_json(val, JGF_ADD_FORMATTING);},
-    "deserialize": \parse_json(),
+    "deserialize": auto sub (auto s) {
+        if (s.typeCode() != NT_STRING) {
+            # raises the exception of parse_json()
+            return parse_json(s);
+        }
+        return parse_json(s, json_peer_parse_options());
+    },
     "module": "json",
 };
 

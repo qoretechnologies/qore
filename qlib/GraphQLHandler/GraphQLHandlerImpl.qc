@@ -449,7 +449,7 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
                 }
                 auto parsed;
                 try {
-                    parsed = parse_json(body.toString());
+                    parsed = parse_json(body.toString(), json_peer_parse_options());
                 } catch (hash<ExceptionInfo> ex) {
                     throw "GRAPHQL-REQUEST-ERROR", sprintf("invalid JSON request body: %s", ex.desc);
                 }
@@ -467,7 +467,7 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
                 *hash<auto> vars;
                 if (params.variables.val()) {
                     try {
-                        vars = parse_json(params.variables);
+                        vars = parse_json(params.variables, json_peer_parse_options());
                     } catch (hash<ExceptionInfo> ex) {
                         throw "GRAPHQL-REQUEST-ERROR",
                             sprintf("invalid JSON in the \"variables\" query parameter: %s", ex.desc);
@@ -476,7 +476,7 @@ public class GraphQLHandler inherits HttpServer::AbstractHttpSocketHandler {
                 *hash<auto> ext;
                 if (params.extensions.val()) {
                     try {
-                        ext = parse_json(params.extensions);
+                        ext = parse_json(params.extensions, json_peer_parse_options());
                     } catch (hash<ExceptionInfo> ex) {
                         throw "GRAPHQL-REQUEST-ERROR",
                             sprintf("invalid JSON in the \"extensions\" query parameter: %s", ex.desc);

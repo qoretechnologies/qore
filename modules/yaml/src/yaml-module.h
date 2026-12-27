@@ -73,6 +73,9 @@
 //! peer default maximum exponent magnitude for arbitrary-precision YAML numbers
 #define QY_PEER_MAX_NUMBER_EXPONENT    1000ULL
 
+//! peer default maximum nesting depth; the json module has the same limit
+#define QY_PEER_MAX_DEPTH              224ULL
+
 //! Limits for YAML parsing
 struct YamlParseLimits {
     //! maximum number of values added by aliases and merged members (0 = unlimited)

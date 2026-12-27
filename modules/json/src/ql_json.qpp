@@ -649,6 +649,20 @@ const JGF_NONE = JGF_NONE;
 const JGF_ADD_FORMATTING = JGF_ADD_FORMATTING;
 ///@}
 
+/** @defgroup json_parse_constants JSON Parsing Constants
+ */
+///@{
+namespace Qore::Json;
+
+//! Maximum nesting depth of a JSON document received from a peer; see @ref json_peer_parse_options()
+/** It is lower than the general limit of 256 levels, so that code that processes such a document by recursion, or puts
+    it in another one, has a reserve.
+
+    @since json 3.0
+*/
+const PeerMaxDepth = JSON_PEER_MAX_NESTING_DEPTH;
+///@}
+
 /** @defgroup json_functions JSON Functions
  */
 ///@{
@@ -790,6 +804,22 @@ auto parse_json(string json_str, hash<auto> options) [flags=RET_VALUE_ONLY,NAMED
         return QoreValue();
     }
     return parse_json(json_str, xsink, "parse_json()", "JSON text", max_depth);
+}
+
+//! Returns the options of @ref parse_json() for a document received from a peer, such as the body of a request
+/** @return the options with \c max_depth = @ref PeerMaxDepth
+
+    @par Example:
+    @code
+auto data = parse_json(body, json_peer_parse_options());
+    @endcode
+
+    @since json 3.0
+ */
+hash<auto> json_peer_parse_options() [flags=CONSTANT] {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("max_depth", JSON_PEER_MAX_NESTING_DEPTH, xsink);
+    return h.release();
 }
 
 //! This is a variant that is basically a noop, included for backwards-compatibility for functions that ignored type errors in the calling parameters
