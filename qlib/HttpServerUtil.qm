@@ -2219,7 +2219,7 @@ public hash<ExceptionInfo> sub http_get_client_exception_info(hash<auto> ex) {
     if (exists ex.desc) {
         rv.desc = ex.desc;
     }
-    if (ex.type.typeCode() == NT_STRING) {
+    if (http_type_code(ex.type) == NT_STRING) {
         rv.type = ex.type;
     }
     if (ex.type == "User" && exists ex.arg) {
@@ -2229,7 +2229,7 @@ public hash<ExceptionInfo> sub http_get_client_exception_info(hash<auto> ex) {
         if (http_is_exception_info(arg)) {
             # an exception given as the argument
             arg = http_get_client_exception_info(arg);
-        } else if (arg.typeCode() == NT_HASH && arg.hasKey("ex") && http_is_exception_info(arg.ex)) {
+        } else if (http_type_code(arg) == NT_HASH && arg.hasKey("ex") && http_is_exception_info(arg.ex)) {
             # an exception wrapped in the argument; the argument is copied to a hash without a type, which takes the
             # exception's information whatever the type of its "ex" member
             hash<auto> h = {} + arg;
@@ -2238,10 +2238,43 @@ public hash<ExceptionInfo> sub http_get_client_exception_info(hash<auto> ex) {
         }
         rv.arg = arg;
     }
-    if (ex.next.typeCode() == NT_HASH) {
+    if (http_type_code(ex.next) == NT_HASH) {
         rv.next = http_get_client_exception_info(ex.next);
     }
     return rv;
+}
+
+#! the type codes by the names of the types that type() gives; see http_type_code()
+const HttpTypeCodes = {
+    "nothing": NT_NOTHING,
+    "NULL": NT_NULL,
+    "integer": NT_INT,
+    "float": NT_FLOAT,
+    "number": NT_NUMBER,
+    "bool": NT_BOOLEAN,
+    "char": NT_CHAR,
+    "string": NT_STRING,
+    "date": NT_DATE,
+    "binary": NT_BINARY,
+    "buffer": NT_BUFFER,
+    "hash": NT_HASH,
+    "list": NT_LIST,
+    "object": NT_OBJECT,
+    "closure": NT_CLOSURE,
+    "call reference": NT_CALLREF,
+    # a weak reference is a value of the type of its target
+    "weak reference": NT_OBJECT,
+    "weak hash reference": NT_HASH,
+    "weak list reference": NT_LIST,
+};
+
+#! Returns the type code of a value without calling a method of the value
+/** An object can have methods with the names of the pseudo-methods \c typeCode(), \c type() and \c callp(), which are
+    then called in their place, so a decision about a value that can be an object of other code is made with this
+    function.  A value of a type that is not known here is taken for an object: it is never taken for plain data.
+*/
+int sub http_type_code(auto v) {
+    return HttpTypeCodes{type(v)} ?? NT_OBJECT;
 }
 
 #! Returns True if the value is the information of an exception, with its location or its call stack
@@ -2251,8 +2284,8 @@ public hash<ExceptionInfo> sub http_get_client_exception_info(hash<auto> ex) {
     @since %HttpServerUtil 1.6
 */
 bool sub http_is_exception_info(auto v) {
-    return v.typeCode() == NT_HASH && v.hasKey("err")
-        && ((v.hasKey("callstack") && v.callstack.typeCode() == NT_LIST)
+    return http_type_code(v) == NT_HASH && v.hasKey("err")
+        && ((v.hasKey("callstack") && http_type_code(v.callstack) == NT_LIST)
             || (v.hasKey("desc") && v.hasKey("file") && v.hasKey("line")));
 }
 
@@ -3311,7 +3344,7 @@ auto sub http_bound_log_value(auto value, reference<bool> cut) {
 # see http_bound_log_value()
 auto sub http_bound_log_value_intern(auto value, reference<int> parts, reference<int> size, reference<int> omitted,
         int depth) {
-    switch (value.typeCode()) {
+    switch (http_type_code(value)) {
         case NT_STRING:
         case NT_BINARY: {
             int len = value.size();
@@ -3365,7 +3398,7 @@ auto sub http_bound_log_value_intern(auto value, reference<int> parts, reference
                     }
                 }
             }
-            if (omitted > start && value.hasKey("query_log_mask") && value.query_log_mask.typeCode() == NT_HASH) {
+            if (omitted > start && value.hasKey("query_log_mask") && http_type_code(value.query_log_mask) == NT_HASH) {
                 rv.query_log_mask = {"mode": HttpQueryLogMasking::MaskAll};
             }
             return rv;
@@ -3510,7 +3543,7 @@ hash<auto> hdr = http_mask_host_headers({"Host": "[user:password]", "Accept": "t
     @since HttpServerUtil 1.16
 */
 public auto sub http_mask_host_headers(auto hdrs) {
-    if (hdrs.typeCode() != NT_HASH) {
+    if (http_type_code(hdrs) != NT_HASH) {
         return hdrs;
     }
     # the result is a new hash<auto>, in the order of the keys of the headers: a copy of the argument would keep its
@@ -3534,7 +3567,7 @@ auto sub http_mask_host_header_entry(string key, auto val) {
     \c "<masked>"
 */
 auto sub http_mask_host_header_any(auto val) {
-    switch (val.typeCode()) {
+    switch (http_type_code(val)) {
         case NT_STRING:
             return http_mask_host_header_value(val);
         case NT_NOTHING:
@@ -3545,7 +3578,7 @@ auto sub http_mask_host_header_any(auto val) {
             # http_mask_host_headers()): the list that a map expression returns would get the type of its elements
             # (ex: list<string>)
             list<auto> rv = ();
-            map rv[$#] = $1.typeCode() == NT_LIST ? "<masked>" : http_mask_host_header_any($1), val;
+            map rv[$#] = http_type_code($1) == NT_LIST ? "<masked>" : http_mask_host_header_any($1), val;
             return rv;
         }
     }
@@ -5061,13 +5094,13 @@ class HttpRawRequestScope {
 #! restricted code on the thread, with the server's values; the innermost last (qore#9161)
 thread_local *list<hash<auto>> http_server_contexts;
 
-#! the type codes of plain data, which holds no object or code: a value of another type is examined (qore#9161)
+#! the names of the types of plain data, which holds no object or code: a value of another type is examined (qore#9161)
 /** The server examines every value of a request context for each method of a handler of restricted code that it
     calls (AbstractStreamRequest::withholdServerValues()), so the values of plain data are told apart with one
-    expression and not examined further
+    expression and not examined further; the names are those that type() gives, which calls no method of the value
 */
-const HttpPlainDataTypes = map {$1.toString(): True}, (NT_NOTHING, NT_INT, NT_FLOAT, NT_STRING, NT_DATE,
-    NT_BOOLEAN, NT_NULL, NT_BINARY, NT_NUMBER);
+const HttpPlainDataTypes = map {$1: True}, ("nothing", "integer", "float", "string", "date", "bool", "NULL",
+    "binary", "number");
 
 #! The server's values of a request context for the trusted code of the class of a handler of restricted code
 #! (qore#9161)
@@ -5993,8 +6026,8 @@ public class AbstractStreamRequest {
             return True;
         }
         # a container is examined only if it is one: each request filters every key of its context
-        int t = value.typeCode();
-        return t == NT_OBJECT || value.callp()
+        int t = http_type_code(value);
+        return t == NT_OBJECT || t == NT_CLOSURE || t == NT_CALLREF
             || ((t == NT_HASH || t == NT_LIST) && AbstractHttpRequestHandler::holdsObjectOrCode(value));
     }
 
@@ -6017,8 +6050,8 @@ public class AbstractStreamRequest {
         @since HttpServerUtil 1.7
     */
     static bool isServerInfoValue(auto value, bool handler_state = False) {
-        int t = value.typeCode();
-        if (value.callp() || (!handler_state && t == NT_OBJECT)) {
+        int t = http_type_code(value);
+        if (t == NT_CLOSURE || t == NT_CALLREF || (!handler_state && t == NT_OBJECT)) {
             return True;
         }
         if (t != NT_HASH && t != NT_LIST) {
@@ -6051,11 +6084,11 @@ public class AbstractStreamRequest {
         # handler of restricted code that it calls for a request, so only the values that are not plain data are
         # examined further
         hash<auto> rv = cx - (handler_state ? ServerOnlyContextKeys : ServerContextKeys);
-        foreach string key in (select keys rv, !HttpPlainDataTypes{rv{$1}.typeCode()}) {
+        foreach string key in (select keys rv, !HttpPlainDataTypes{type(rv{$1})}) {
             auto v = rv{key};
-            if ((key == "header-info" || key == "peer-info") && v.typeCode() == NT_HASH) {
+            if ((key == "header-info" || key == "peer-info") && http_type_code(v) == NT_HASH) {
                 hash<auto> info = v;
-                foreach string k in (select keys v, !HttpPlainDataTypes{v{$1}.typeCode()}) {
+                foreach string k in (select keys v, !HttpPlainDataTypes{type(v{$1})}) {
                     if (AbstractStreamRequest::isServerInfoValue(v{k}, handler_state)) {
                         remove info{k};
                     }
@@ -6153,7 +6186,7 @@ public class AbstractStreamRequest {
         # the target holds the declared credentials); otherwise the context's own raw_path (qore#9161)
         *string raw_target = request_target
             ? request_target.raw_path
-            : (cx.raw_path.typeCode() == NT_STRING ? cx.raw_path : NOTHING);
+            : (http_type_code(cx.raw_path) == NT_STRING ? cx.raw_path : NOTHING);
 
         # the request context: plain data only, never the server's values (isServerValue(): an object or code;
         # qore#7303, qore#9161); the header information and the peer information are checked for the keys that are
@@ -6161,8 +6194,8 @@ public class AbstractStreamRequest {
         # only the values that are not plain data are examined further (the filter runs for each method of a handler
         # of restricted code that the server calls)
         hash<auto> rv = cx{ContextKeys} - ServerContextKeys;
-        foreach string key in (select keys rv, !HttpPlainDataTypes{rv{$1}.typeCode()}) {
-            if (!((key == "header-info" || key == "peer-info") && rv{key}.typeCode() == NT_HASH)
+        foreach string key in (select keys rv, !HttpPlainDataTypes{type(rv{$1})}) {
+            if (!((key == "header-info" || key == "peer-info") && http_type_code(rv{key}) == NT_HASH)
                     && AbstractStreamRequest::isServerValue(key, rv{key})) {
                 remove rv{key};
             }
@@ -6173,9 +6206,9 @@ public class AbstractStreamRequest {
                 rv{key} = cx{key};
             }
         }
-        if (cx."header-info".typeCode() == NT_HASH) {
+        if (http_type_code(cx."header-info") == NT_HASH) {
             hash<auto> info = cx."header-info"{HeaderInfoKeys};
-            foreach string key in (select keys info, !HttpPlainDataTypes{info{$1}.typeCode()}) {
+            foreach string key in (select keys info, !HttpPlainDataTypes{type(info{$1})}) {
                 if (AbstractStreamRequest::isServerInfoValue(info{key})) {
                     remove info{key};
                 }
@@ -6192,7 +6225,7 @@ public class AbstractStreamRequest {
         }
         if (rv."peer-info".typeCode() == NT_HASH) {
             hash<auto> peer = rv."peer-info"{PeerInfoKeys};
-            foreach string key in (select keys peer, !HttpPlainDataTypes{peer{$1}.typeCode()}) {
+            foreach string key in (select keys peer, !HttpPlainDataTypes{type(peer{$1})}) {
                 if (AbstractStreamRequest::isServerInfoValue(peer{key})) {
                     remove peer{key};
                 }
@@ -6273,7 +6306,7 @@ public class AbstractStreamRequest {
         @since HttpServerUtil 1.6
     */
     static bool holdsObject(auto v) {
-        switch (v.typeCode()) {
+        switch (http_type_code(v)) {
             case NT_OBJECT:
                 return True;
             case NT_HASH: {
@@ -10987,8 +11020,8 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @since HttpServerUtil 1.6
     */
     static bool holdsObjectOrCode(auto v) {
-        int t = v.typeCode();
-        if (t == NT_OBJECT || v.callp()) {
+        int t = http_type_code(v);
+        if (t == NT_OBJECT || t == NT_CLOSURE || t == NT_CALLREF) {
             return True;
         }
         if (t != NT_HASH && t != NT_LIST) {
@@ -10996,7 +11029,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         }
         # only the values that are not plain data are examined further: the server examines every value of a request
         # context for each method of a handler of restricted code that it calls (qore#9161)
-        foreach auto e in (select (t == NT_HASH ? v.values() : v), !HttpPlainDataTypes{$1.typeCode()}) {
+        foreach auto e in (select (t == NT_HASH ? v.values() : v), !HttpPlainDataTypes{type($1)}) {
             if (AbstractHttpRequestHandler::holdsObjectOrCode(e)) {
                 return True;
             }
@@ -11017,14 +11050,14 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         @since HttpServerUtil 1.7
     */
     static bool holdsCode(auto v) {
-        if (v.callp()) {
+        int t = http_type_code(v);
+        if (t == NT_CLOSURE || t == NT_CALLREF) {
             return True;
         }
-        int t = v.typeCode();
         if (t != NT_HASH && t != NT_LIST) {
             return False;
         }
-        foreach auto e in (select (t == NT_HASH ? v.values() : v), !HttpPlainDataTypes{$1.typeCode()}) {
+        foreach auto e in (select (t == NT_HASH ? v.values() : v), !HttpPlainDataTypes{type($1)}) {
             if (AbstractHttpRequestHandler::holdsCode(e)) {
                 return True;
             }

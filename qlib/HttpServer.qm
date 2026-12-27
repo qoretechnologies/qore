@@ -7601,7 +7601,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     h3_ok = False;
                     h3_err = ex.err;
                     h3_desc = ex.desc;
-                    if (ex.arg.typeCode() == NT_INT) {
+                    if (type(ex.arg) == "integer") {
                         h3_errno = ex.arg;
                     }
                     # If an addQuicListener() override threw after calling HttpServer::addQuicListener(), stop and
@@ -22653,7 +22653,8 @@ class HandlerSocketState {
             }
             if ((status == 204 || status == 304) && cl_keys) {
                 auto v = headers{cl_keys[0]};
-                if (v.typeCode() != NT_INT && (v.typeCode() != NT_STRING || v !~ /^0+$/) || v.toInt()) {
+                string t = type(v);
+                if (t != "integer" && (t != "string" || v !~ /^0+$/) || v.toInt()) {
                     h1Refuse(method, "a 204 or 304 response has no Content-Length but 0");
                 }
             }
@@ -22666,9 +22667,10 @@ class HandlerSocketState {
         if (cl_keys) {
             auto v = headers{cl_keys[0]};
             *int length;
-            switch (v.typeCode()) {
-                case NT_INT: length = v >= 0 ? v : NOTHING; break;
-                case NT_STRING: length = (v =~ /^[0-9]+$/) ? v.toInt() : NOTHING; break;
+            # type() calls no method of the value
+            switch (type(v)) {
+                case "integer": length = v >= 0 ? v : NOTHING; break;
+                case "string": length = (v =~ /^[0-9]+$/) ? v.toInt() : NOTHING; break;
             }
             if (!exists length) {
                 h1Refuse(method, "the Content-Length of the response is not valid");
@@ -22683,7 +22685,7 @@ class HandlerSocketState {
         }
         if (te_keys) {
             auto v = headers{te_keys[0]};
-            if (v.typeCode() != NT_STRING || v.lwr() !~ /^\s*chunked\s*$/) {
+            if (type(v) != "string" || v.lwr() !~ /^\s*chunked\s*$/) {
                 h1Refuse(method, "the Transfer-Encoding of the response is not chunked");
             }
             if (h1_http10) {
