@@ -28,7 +28,7 @@
 
 %requires Logger >= 1.12
 %requires DataProvider >= 3.14
-%requires(reexport) RestClient >= 2.44
+%requires(reexport) RestClient >= 2.46
 %requires HttpServerUtil >= 1.6
 %requires(reexport) HttpClientIo >= 1.28
 %requires(reexport) HttpClientStreamingIo >= 1.3
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.28";
+    version = "1.29";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,17 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_29 Version 1.29
+    - a request that was answered with a redirect with status 303, or with status 301 or 302 for \c POST, is not sent
+      again when the target of the redirect refuses the authentication (see @ref restclient_refused_redirects;
+      <a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
+    - a signed request that is sent again has only its new signature
+      (<a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>)
+    - the error of a refused sign-in or credential request does not include the body of that request
+    - added @ref RestClientIo::RestClientIo::isTokenErrorResponse() "RestClientIo::isTokenErrorResponse()", with which
+      a subclass tells which responses report a rejected token
+      (<a href="https://github.com/qoretechnologies/qore/issues/9997">issue 9997</a>)
 
     @subsection restclientio_v1_28 Version 1.28
     - a request header replaces all spellings of a default header, including in event streams
@@ -4660,10 +4671,27 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             @return the response
 
+            @note an error of the request does not include its body
+
             @since RestClientIo 1.0
         */
         private hash<RestClient::RestResponseInfo> restDoCredentialRequest(string method, string path, auto body,
                 *hash<auto> hdr) {
+            # the argument of an error response has the body of the request
+            on_error {
+                *hash<auto> safe = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
+                    if (ex.arg.typeCode() != NT_HASH || !exists ex.arg.request_body) {
+                        return NOTHING;
+                    }
+                    auto arg = ex.arg;
+                    remove arg.request_body;
+                    return ex + {"arg": arg};
+                });
+                if (exists safe) {
+                    set_masked_chain(safe.next);
+                    rethrow safe.err, safe.desc, safe.arg;
+                }
+            }
             # Internal credential fetches must never inherit outer per-call options
             pushActiveCallOptions(NOTHING);
             on_exit popActiveCallOptions();
@@ -4675,6 +4703,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 auto body, *hash<auto> hdr, bool raw,
                 *timeout request_timeout_ms, *int max_response_bytes,
                 *hash<RestClient::RestRequestContext> request_context, *int max_redirects) {
+            # the redirect that already answered the request, if the target of the redirect refused the authentication
+            *hash<RestClient::RefusedRedirectInfo> refused;
+            # if the errors of the request say that it was already answered
+            bool add_note = False;
             bool entered = enterRequestOptions();
             on_exit leaveRequestOptions(entered);
             *hash<auto> call_opts = getActiveCallOptions(request_context);
@@ -4700,7 +4732,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
-                    rethrow mex.err, mex.desc, mex.arg;
+                    rethrow mex.err, add_note ? RestClient::RedirectedRequest::addNote(mex.desc, refused) : mex.desc,
+                        mex.arg;
+                }
+                if (add_note) {
+                    rethrow $1.err, RestClient::RedirectedRequest::addNote($1.desc, refused), $1.arg;
                 }
             }
             ensureToken();
@@ -4711,7 +4747,6 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 : prepareRequest(method, \path, body, \hdr, request_context);
             request_context = prepared.request_context;
             *auto negotiate_context = prepared.negotiate_context;
-            bool negotiate_retry = True;
 
             log(LoggerLevel::DEBUG, "%s() %s %s%s", raw ? "restDoRawRequest" : "restDoRequest",
                 method, maskDiagnosticUrl(url), maskDiagnosticPath(path));
@@ -4746,46 +4781,46 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             hash<auto> raw_resp = mgr.request(url, method, path, hdr,
                 prepared.serialized_body, req_to, False, req_opts);
 
+            refused = RestClient::RedirectedRequest::getRefused(method, raw_resp.redirects);
+            add_note = refused && isRefusedResponse(raw_resp);
+
             # 3. If 401 and Negotiate is configured, run one SPNEGO challenge retry
-            if (raw_resp.status_code == 401 && negotiate_retry
+            if (raw_resp.status_code == 401 && (!refused || refused.repeat)
                     && tryNegotiateAuthRetry(raw_resp.headers, \hdr, \negotiate_context)) {
-                negotiate_retry = False;
-                prepared = raw
-                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
-                    : prepareRequest(method, \path, body, \hdr, request_context);
-                raw_resp = mgr.request(url, method, path, hdr,
-                    prepared.serialized_body, req_to, False, req_opts);
+                raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
+                    False, req_opts);
             }
 
             # 3b. If 401 and the client has a user name and password, answer a Basic or Digest challenge once
-            if (raw_resp.status_code == 401 && tryHttpAuthRetry(raw_resp.headers, \hdr)) {
-                prepared = raw
-                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
-                    : prepareRequest(method, \path, body, \hdr, request_context);
-                raw_resp = mgr.request(url, method, path, hdr,
-                    prepared.serialized_body, req_to, False, req_opts);
+            if (raw_resp.status_code == 401 && (!refused || refused.repeat)
+                    && tryHttpAuthRetry(raw_resp.headers, \hdr)) {
+                raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
+                    False, req_opts);
             }
 
-            # 4. If 401 and OAuth2 configured, try to refresh token and retry once
-            if (raw_resp.status_code == 401 && canRetryAuth()) {
+            # 4. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
+            if ((!refused || refused.same_origin) && canRenewToken(raw_resp, hdr)) {
                 try {
                     refreshTokenForRequest(hdr);
                 } catch () {
+                    if (raisesRenewalError()) {
+                        add_note = exists refused;
+                        rethrow;
+                    }
                     # If refresh fails, return the original 401 response
                     return buildResponse(raw_resp, prepared.error_passthru,
                         prepared.allow_any_response, method, path, hdr,
                         prepared.serialized_body, prepared.request_context);
                 }
-                # Remove the stale request header so it cannot override the refreshed default.
-                hdr -= getAuthHeaderName();
-                # Re-snapshot headers with new token
-                prepared = raw
-                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
-                    : prepareRequest(method, \path, body, \hdr, request_context);
-                raw_resp = mgr.request(url, method, path, hdr,
-                    prepared.serialized_body, req_to, False, req_opts);
+                if (!refused || refused.repeat) {
+                    # Remove the stale request header so it cannot override the refreshed default.
+                    hdr -= getAuthHeaderName();
+                    raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
+                        False, req_opts);
+                }
             }
 
+            add_note = refused && (add_note || isRefusedResponse(raw_resp));
             processFinalNegotiateResponse(raw_resp.headers, negotiate_context);
 
             # 5. Deserialize
@@ -4795,24 +4830,107 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             # 6. Body-level auth error check on 200 OK: some servers return success with an error
             # payload when the token has expired; refresh and retry once
-            if (isBodyAuthError(resp) && canRetryAuth()) {
-                try {
-                    refreshTokenForRequest(hdr);
-                } catch () {
-                    return resp;
+            if (isBodyAuthError(resp)) {
+                bool repeat = !refused || refused.repeat;
+                if ((!refused || refused.same_origin) && canRetryAuth()) {
+                    try {
+                        refreshTokenForRequest(hdr);
+                    } catch () {
+                        if (raisesRenewalError()) {
+                            add_note = exists refused;
+                            rethrow;
+                        }
+                        repeat = False;
+                        if (!refused) {
+                            return resp;
+                        }
+                    }
+                    if (repeat) {
+                        hdr -= getAuthHeaderName();
+                        add_note = exists refused;
+                        raw_resp = retryRequest(method, \path, body, \hdr, raw, \prepared, \refused, raw_resp, req_to,
+                            False, req_opts);
+                        return buildResponse(raw_resp, prepared.error_passthru,
+                            prepared.allow_any_response, method, path, hdr,
+                            prepared.serialized_body, prepared.request_context);
+                    }
                 }
-                hdr -= getAuthHeaderName();
-                prepared = raw
-                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
-                    : prepareRequest(method, \path, body, \hdr, request_context);
-                raw_resp = mgr.request(url, method, path, hdr,
-                    prepared.serialized_body, req_to, False, req_opts);
-                resp = buildResponse(raw_resp, prepared.error_passthru,
-                    prepared.allow_any_response, method, path, hdr,
-                    prepared.serialized_body, prepared.request_context);
+                if (refused && !refused.repeat && !prepared.error_passthru) {
+                    add_note = True;
+                    throw "REST-RESPONSE-ERROR", "authorization error in the response", resp;
+                }
             }
 
             return resp;
+        }
+
+        #! Sends a request again after its authentication was renewed
+        /** The original request is prepared and sent again, unless a redirect already answered it: then only the target
+            of the redirect is requested again with \c GET (see @ref restclient_refused_redirects).
+
+            @param method the method of the original request
+            @param path the path of the original request
+            @param body the body of the original request
+            @param hdr the request headers; set to those of the request that is sent
+            @param raw if the body is sent as it is
+            @param prepared the prepared request; replaced if the original request is prepared again
+            @param refused the redirect that already answered the original request, if any; set if the repeated request
+            is answered with such a redirect
+            @param response the refused response
+            @param timeout_ms the request timeout, if any
+            @param decode_text if the connection manager decodes a text body, as with the original request
+            @param req_opts the options of the request
+            @param shdr the header for the signature of a signed request
+            @param signer the callback that signs a signed request
+
+            @return the response; its redirects include those followed before if \a refused was set
+
+            @since RestClientIo 1.29
+        */
+        private hash<auto> retryRequest(string method, reference<string> path, auto body, reference<*hash<auto>> hdr,
+                bool raw, reference<hash<auto>> prepared, reference<*hash<RestClient::RefusedRedirectInfo>> refused,
+                hash<auto> response, *timeout timeout_ms, bool decode_text,
+                *hash<HttpClientIo::HttpClientRequestOptions> req_opts, *string shdr, *code signer) {
+            hash<RestClient::RestRequestContext> request_context = prepared.request_context;
+            string send_method = method;
+            string send_path;
+            *data send_body;
+            if (refused) {
+                send_method = "GET";
+                send_path = refused.path;
+                # the target of the redirect is not an operation of the schema of the original request
+                request_context.path = send_path;
+                request_context.path_is_encoded = True;
+                request_context.validator = new RestSchemaValidator::NullRestSchemaValidator();
+                remove request_context.validator_base_path;
+                hdr = RestClient::RedirectedRequest::removeBodyHeaders(hdr);
+                if (raw) {
+                    prepareRawRequest(send_method, \send_path, NOTHING, \hdr, request_context);
+                } else {
+                    prepareRequest(send_method, \send_path, NOTHING, \hdr, request_context);
+                }
+                # the default headers of the client can describe a body too
+                hdr = RestClient::RedirectedRequest::removeBodyHeaders(hdr);
+            } else {
+                prepared = raw
+                    ? prepareRawRequest(method, \path, body, \hdr, request_context)
+                    : prepareRequest(method, \path, body, \hdr, request_context);
+                send_path = path;
+                send_body = prepared.serialized_body;
+            }
+            if (signer) {
+                # the prepared headers have the signature of the refused request
+                hdr -= (select keys hdr, $1.lwr() == shdr.lwr());
+                hdr{shdr} = signer({"path": send_path, "body": send_body, "hdr": hdr});
+            }
+            hash<auto> rv = mgr.request(url, send_method, send_path, hdr, send_body, timeout_ms, decode_text,
+                req_opts);
+            if (refused) {
+                rv.redirects = response.redirects + (rv.redirects ?? ());
+            } else {
+                refused = RestClient::RedirectedRequest::getRefused(method, rv.redirects);
+            }
+            return rv;
         }
 
         #! Returns the header name used to carry authentication tokens (lowercased)
@@ -6177,6 +6295,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
         */
         hash<RestClient::RestResponseInfo> doSignedRequest(string shdr, code signer,
                 string method, string path, auto body, *hash<auto> hdr) {
+            # the redirect that already answered the request, if the target of the redirect refused the authentication
+            *hash<RestClient::RefusedRedirectInfo> refused;
+            # if the errors of the request say that it was already answered
+            bool add_note = False;
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<auto> mex = MaskingLoggerWrapper::maskHandledException($1, auto sub (hash<ExceptionInfo> ex) {
@@ -6185,7 +6307,11 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 if (exists mex) {
                     # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
                     set_masked_chain(mex.next);
-                    rethrow mex.err, mex.desc, mex.arg;
+                    rethrow mex.err, add_note ? RestClient::RedirectedRequest::addNote(mex.desc, refused) : mex.desc,
+                        mex.arg;
+                }
+                if (add_note) {
+                    rethrow $1.err, RestClient::RedirectedRequest::addNote($1.desc, refused), $1.arg;
                 }
             }
             # redact echoed credentials and the signature header even if an 8-parameter subclass buildResponse()
@@ -6206,10 +6332,10 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
             # 1. Snapshot config state and serialize body
             hash<auto> prepared = prepareRequest(method, \path, body, \hdr, request_context);
+            # the name of the signed header stays in the context of the prepared request for each attempt
+            prepared.request_context.signer_header = shdr;
             request_context = prepared.request_context;
-            request_context.signer_header = shdr;
             *auto negotiate_context = prepared.negotiate_context;
-            bool negotiate_retry = True;
 
             # 2. Call signer with request context
             auto sig = signer({"path": path, "body": prepared.serialized_body,
@@ -6223,40 +6349,40 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             hash<auto> raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
                     getCookieRequestOptions(shdr));
 
+            refused = RestClient::RedirectedRequest::getRefused(method, raw.redirects);
+            add_note = refused && isRefusedResponse(raw);
+
             # 4. If 401 and Negotiate is configured, run one SPNEGO challenge retry
-            if (raw.status_code == 401 && negotiate_retry
+            if (raw.status_code == 401 && (!refused || refused.repeat)
                     && tryNegotiateAuthRetry(raw.headers, \hdr, \negotiate_context)) {
-                negotiate_retry = False;
-                prepared = prepareRequest(method, \path, body, \hdr, request_context);
-                sig = signer({"path": path, "body": prepared.serialized_body,
-                    "hdr": hdr - shdr});
-                hdr{shdr} = sig;
-                raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions(shdr));
+                raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
+                    getCookieRequestOptions(shdr), shdr, signer);
+                request_context = prepared.request_context;
             }
 
-            # 5. If 401 and OAuth2 configured, try to refresh token and retry once
-            if (raw.status_code == 401 && canRetryAuth()) {
+            # 5. If the token was rejected and OAuth2 is configured, try to refresh token and retry once
+            if ((!refused || refused.same_origin) && canRenewToken(raw, hdr)) {
                 try {
                     refreshTokenForRequest(hdr);
                 } catch () {
+                    if (raisesRenewalError()) {
+                        add_note = exists refused;
+                        rethrow;
+                    }
                     return buildResponse(raw, prepared.error_passthru,
                         prepared.allow_any_response, method, path, hdr,
                         prepared.serialized_body, request_context);
                 }
-                # Strip stale auth header from hdr (see restDoRequest comment)
-                hdr -= getAuthHeaderName();
-                # Re-snapshot headers with new token
-                prepared = prepareRequest(method, \path, body, \hdr, request_context);
-                request_context = prepared.request_context;
-                request_context.signer_header = shdr;
-                sig = signer({"path": path, "body": prepared.serialized_body,
-                    "hdr": hdr - shdr});
-                hdr{shdr} = sig;
-                raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions(shdr));
+                if (!refused || refused.repeat) {
+                    # Strip stale auth header from hdr (see restDoRequest comment)
+                    hdr -= getAuthHeaderName();
+                    raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
+                        getCookieRequestOptions(shdr), shdr, signer);
+                    request_context = prepared.request_context;
+                }
             }
 
+            add_note = refused && (add_note || isRefusedResponse(raw));
             processFinalNegotiateResponse(raw.headers, negotiate_context);
 
             # 6. Deserialize
@@ -6265,24 +6391,36 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 prepared.serialized_body, request_context);
 
             # 7. Body-level auth error retry (see restDoRequest)
-            if (isBodyAuthError(resp) && canRetryAuth()) {
-                try {
-                    refreshTokenForRequest(hdr);
-                } catch () {
-                    return resp;
+            if (isBodyAuthError(resp)) {
+                bool repeat = !refused || refused.repeat;
+                if ((!refused || refused.same_origin) && canRetryAuth()) {
+                    try {
+                        refreshTokenForRequest(hdr);
+                    } catch () {
+                        if (raisesRenewalError()) {
+                            add_note = exists refused;
+                            rethrow;
+                        }
+                        repeat = False;
+                        if (!refused) {
+                            return resp;
+                        }
+                    }
+                    if (repeat) {
+                        hdr -= getAuthHeaderName();
+                        add_note = exists refused;
+                        raw = retryRequest(method, \path, body, \hdr, False, \prepared, \refused, raw, NOTHING, False,
+                            getCookieRequestOptions(shdr), shdr, signer);
+                        request_context = prepared.request_context;
+                        return buildResponse(raw, prepared.error_passthru,
+                            prepared.allow_any_response, method, path, hdr,
+                            prepared.serialized_body, request_context);
+                    }
                 }
-                hdr -= getAuthHeaderName();
-                prepared = prepareRequest(method, \path, body, \hdr, request_context);
-                request_context = prepared.request_context;
-                request_context.signer_header = shdr;
-                sig = signer({"path": path, "body": prepared.serialized_body,
-                    "hdr": hdr - shdr});
-                hdr{shdr} = sig;
-                raw = mgr.request(url, method, path, hdr, prepared.serialized_body, NOTHING, False,
-                    getCookieRequestOptions(shdr));
-                resp = buildResponse(raw, prepared.error_passthru,
-                    prepared.allow_any_response, method, path, hdr,
-                    prepared.serialized_body, request_context);
+                if (refused && !refused.repeat && !prepared.error_passthru) {
+                    add_note = True;
+                    throw "REST-RESPONSE-ERROR", "authorization error in the response", resp;
+                }
             }
 
             return resp;
@@ -8236,6 +8374,42 @@ rest.addSensitiveHeaders("Qorus-Token");
                 return;
             }
             getNewTokenIntern();
+        }
+
+        #! Returns @ref True if a response rejects the token of the request
+        /** The default is an answer with HTTP status code 401; subclasses for servers that report an expired token
+            in another way can override this method.
+
+            @param resp the raw response, with \c status_code, \c headers and \c body
+
+            @return @ref True if a new token should be acquired
+
+            @since RestClientIo 1.29
+        */
+        bool isTokenErrorResponse(hash<auto> resp) {
+            return resp.status_code == 401;
+        }
+
+        #! Returns True if a rejected request can be sent again with another token
+        /** @param resp the raw response
+            @param hdr the prepared headers of the rejected request, with lowercase names
+
+            @since RestClientIo 1.29
+        */
+        private bool canRenewToken(hash<auto> resp, *hash<auto> hdr) {
+            return isTokenErrorResponse(resp) && canRetryAuth();
+        }
+
+        #! Returns True if a request ends with the error of a renewal that failed, not with the refused response
+        /** @since RestClientIo 1.29
+        */
+        private bool raisesRenewalError() {
+            return False;
+        }
+
+        #! Returns True if a response refuses the authentication of the request
+        private bool isRefusedResponse(hash<auto> resp) {
+            return resp.status_code == 401 || isTokenErrorResponse(resp);
         }
 
         #! Returns True if a 401 retry is possible
@@ -11924,12 +12098,12 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                     continue;
                 }
 
-                # 401: attempt OAuth2 token refresh + retry once, but only when the
+                # the token was rejected: attempt OAuth2 token refresh + retry once, but only when the
                 # connection actually has a usable OAuth2 refresh configuration.
                 # canPingOAuth2Refresh() prevents a non-OAuth (e.g. API-key) connection
                 # from entering the OAuth2 refresh path merely because oauth2_auto_refresh
                 # defaults to True — the 401 is surfaced as a normal ping error instead.
-                if (status_code == 401 && !auth_retried
+                if (!auth_retried && rcio.isTokenErrorResponse(resp)
                         && (ping_opts.oauth2_auto_refresh ?? True)
                         && rcio.canPingOAuth2Refresh()) {
                     auth_retried = True;

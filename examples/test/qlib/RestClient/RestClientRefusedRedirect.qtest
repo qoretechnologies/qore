@@ -1,0 +1,1042 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Cross-origin redirect credential header filtering tests for HTTP/REST clients.
+
+    A request that was answered with a redirect is not sent again when the target refuses the authentication
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires json
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires DataStreamClientIo
+
+%exec-class RestClientRefusedRedirectTest
+
+#! Records the requests; "/orders" answers with a redirect, "/result" refuses the first token of the clients
+class RedirectPeer inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> requests = ();
+        # the redirects by path: {"status": ..., "location": ...}
+        hash<string, hash<auto>> redirects = {};
+        # Digest credentials are accepted instead of the token
+        bool digest = False;
+        # the challenge of a refused request
+        *string challenge;
+        # the value that the Negotiate row expects
+        *string expect;
+        # the target reports the refused token with status 200 and this body
+        *hash<auto> error_body;
+        # the target refuses all credentials
+        bool refuse_all = False;
+        bool refuse_token_requests = False;
+        int tokens = 0;
+        # the accepted response has a body of this size
+        int body_size = 0;
+        # with this number, the requests of /result wait for each other
+        *Counter together;
+    }
+
+    private {
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = cx.raw_path;
+        path =~ s/\?.*$//;
+        *Counter wait_for;
+        {
+            AutoLock al(m);
+            requests += {
+                "method": hdr.method,
+                "path": cx.raw_path,
+                "hdr": hdr,
+                "size": body.size(),
+            };
+            if (path == "/token") {
+                if (refuse_token_requests) {
+                    return makeResponse(400, "{\"error\":\"invalid_client\"}", {"Content-Type": MimeTypeJson});
+                }
+                return makeResponse(200, make_json({"access_token": "new-" + ++tokens, "token_type": "Bearer",
+                    "refresh_token": "refresh-" + tokens}), {"Content-Type": MimeTypeJson});
+            }
+            if (*hash<auto> r = redirects{path}) {
+                return makeResponse(r.status, "", {"Location": r.location});
+            }
+            bool ok = !refuse_all && (digest ? hdr.authorization =~ /^Digest /
+                : (expect ? hdr.authorization == expect : hdr.authorization =~ /^Bearer new-/));
+            if (ok) {
+                return makeResponse(200, body_size ? make_json({"text": strmul("x", body_size)}) : "{\"ok\":true}",
+                    {"Content-Type": MimeTypeJson});
+            }
+            wait_for = together;
+        }
+        if (wait_for) {
+            # both requests are refused with the old token before either client gets a new one
+            wait_for.dec();
+            wait_for.waitForZero(20s);
+        }
+        if (error_body) {
+            return makeResponse(200, make_json(error_body), {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(401, "{\"error\":\"refused\"}", {"Content-Type": MimeTypeJson}
+            + (challenge ? {"WWW-Authenticate": challenge} : {}));
+    }
+
+    clear() {
+        AutoLock al(m);
+        requests = ();
+    }
+
+    list<string> getRequests() {
+        AutoLock al(m);
+        return map $1.method + " " + $1.path, requests;
+    }
+}
+
+#! The Negotiate exchange is replaced: a challenge is answered with a fixed value
+class NegotiateRestClient inherits RestClient::RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private bool tryNegotiateAuthRetry(hash<auto> response_headers, reference<hash<auto>> hdr,
+            reference<*auto> gss_context) {
+        hdr -= ("Authorization", "authorization");
+        hdr.Authorization = "Negotiate answer";
+        return True;
+    }
+}
+
+class NegotiateRestClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool tryNegotiateAuthRetry(hash<auto> response_headers, reference<hash<auto>> hdr,
+            reference<*auto> gss_context) {
+        hdr -= ("Authorization", "authorization");
+        hdr.authorization = "Negotiate answer";
+        return True;
+    }
+}
+
+#! A client with Negotiate whose OAuth2 token enters its expiry window while a challenge is answered
+class ExpiringRestClient inherits NegotiateRestClient {
+    public {
+        #! the token is renewed before the next request
+        bool expired = False;
+        #! the URL that the client gets with a new token, if any
+        *string new_url;
+    }
+
+    constructor(hash<auto> opts) : NegotiateRestClient(opts) {
+    }
+
+    bool requiresRefresh() {
+        return expired;
+    }
+
+    private bool tryNegotiateAuthRetry(hash<auto> response_headers, reference<hash<auto>> hdr,
+            reference<*auto> gss_context) {
+        expired = True;
+        return NegotiateRestClient::tryNegotiateAuthRetry(response_headers, \hdr, \gss_context);
+    }
+
+    private hash<auto> getNewTokenIntern(*reference<hash<auto>> info) {
+        hash<auto> rv = RestClient::getNewTokenIntern(\info);
+        expired = False;
+        if (new_url) {
+            setURL(new_url);
+        }
+        return rv;
+    }
+}
+
+#! Records the request context that a response is made with
+class ContextRestClientIo inherits RestClientIo::RestClientIo {
+    public {
+        list<hash<auto>> contexts = ();
+    }
+
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private hash<RestClient::RestResponseInfo> buildResponse(hash<auto> raw, bool req_error_passthru,
+            bool req_allow_any_response, string method, string path, *hash<auto> request_headers, *data request_body,
+            *hash<RestClient::RestRequestContext> request_context, *string shdr) {
+        contexts += ({} + request_context,);
+        return RestClientIo::buildResponse(raw, req_error_passthru, req_allow_any_response, method, path,
+            request_headers, request_body, request_context, shdr);
+    }
+}
+
+class ContextDataStreamClientIo inherits DataStreamClient::DataStreamClientIo {
+    public {
+        list<hash<auto>> contexts = ();
+    }
+
+    constructor(hash<auto> opts) : DataStreamClientIo(opts) {
+    }
+
+    private hash<RestClient::RestResponseInfo> buildResponse(hash<auto> raw, bool req_error_passthru,
+            bool req_allow_any_response, string method, string path, *hash<auto> request_headers, *data request_body,
+            *hash<RestClient::RestRequestContext> request_context, *string shdr) {
+        contexts += ({} + request_context,);
+        return DataStreamClientIo::buildResponse(raw, req_error_passthru, req_allow_any_response, method, path,
+            request_headers, request_body, request_context, shdr);
+    }
+}
+
+#! Clients whose requests end with the error of a renewal that failed
+class RaisingRestClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo(opts) {
+    }
+
+    private bool raisesRenewalError() {
+        return True;
+    }
+}
+
+class RaisingDataStreamClientIo inherits DataStreamClient::DataStreamClientIo {
+    constructor(hash<auto> opts) : DataStreamClientIo(opts) {
+    }
+
+    private bool raisesRenewalError() {
+        return True;
+    }
+}
+
+#! Records what signRequest() gets, and the encoded target that it reads
+class SigningRestClient inherits RestClient::RestClient {
+    public {
+        list<hash<auto>> signed = ();
+    }
+
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    private signRequest(string method, *string path, *data body, reference<hash<auto>> hdr) {
+        signed += {
+            "method": method,
+            "path": path,
+            "size": body.size(),
+            "target": getActivePreEncodedTarget(path ?? ""),
+        };
+    }
+}
+
+#! The schema of a service that has only "POST /orders"; the client also gives it the token request, as it sets only a
+#! validator that is no null validator aside for that request
+class OrderValidator inherits RestSchemaValidator::NullRestSchemaValidator {
+    public {
+        list<string> responses = ();
+    }
+
+    private hash<RestSchemaValidator::RestRequestClientInfo> processRequestImpl(string method, string path, auto body,
+            *hash<auto> headers, *softlist<string> content_types) {
+        checkOperation(method, path);
+        return NullRestSchemaValidator::processRequestImpl(method, path, body, headers, content_types);
+    }
+
+    private hash<RestSchemaValidator::RestResponseClientInfo> parseResponseImpl(string method, string path, int code,
+            *data response_body, hash<auto> hdr) {
+        checkOperation(method, path);
+        responses += method + " " + path;
+        return NullRestSchemaValidator::parseResponseImpl(method, path, code, response_body, hdr);
+    }
+
+    private checkOperation(string method, string path) {
+        if (method != "POST" || path !~ /^\/?(orders|token\/?)$/) {
+            throw "SCHEMA-VALIDATION-ERROR", sprintf("no operation %s %s", method, path);
+        }
+    }
+}
+
+public class RestClientRefusedRedirectTest inherits QUnit::Test {
+    private {
+        const Ways = ("sync", "sync-signed", "poll", "io", "io-raw", "io-signed", "data-stream");
+        const NewToken = "POST /token";
+        const DigestChallenge = "Digest realm=\"r\", nonce=\"abc\", qop=\"auth\", algorithm=MD5";
+
+        RedirectPeer peer();
+        RedirectPeer other();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        HttpServer other_server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        string url;
+        string other_url;
+        list<hash<auto>> signed = ();
+        Mutex signed_lock();
+    }
+
+    constructor() : Test("RestClientRefusedRedirect", "1.0", \ARGV) {
+        addTestCase("the target of a 303 redirect is requested again", \seeOtherTest());
+        addTestCase("a POST that was answered with 301 or 302 is not sent again", \foundTest());
+        addTestCase("requests that a redirect repeats", \repeatedTest());
+        addTestCase("GET and HEAD requests", \getHeadTest());
+        addTestCase("PUT, PATCH and DELETE requests", \otherMethodTest());
+        addTestCase("chains of redirects", \chainTest());
+        addTestCase("a target of another origin", \foreignTest());
+        addTestCase("a target that refuses the new token too", \refusedAgainTest());
+        addTestCase("a token request that fails", \tokenErrorTest());
+        addTestCase("a client that raises the error of a token request", \renewalErrorTest());
+        addTestCase("authorization errors in the response body", \bodyErrorTest());
+        addTestCase("error responses that are returned", \passthruTest());
+        addTestCase("authentication challenges", \challengeTest());
+        addTestCase("percent-encoded targets", \encodedTargetTest());
+        addTestCase("a client that signs its requests", \signRequestTest());
+        addTestCase("the options of a call", \callOptionsTest());
+        addTestCase("default headers that the request omits", \omittedHeaderTest());
+        addTestCase("a client with a schema", \schemaTest());
+        addTestCase("the information of the request", \infoTest());
+        addTestCase("two requests at the same time", \concurrentTest());
+        addTestCase("the signature in the result", \signatureResultTest());
+        addTestCase("the result of a repeated request", \resultTest());
+        addTestCase("a token that expires while a target is requested again", \expiryTest());
+        addTestCase("a client whose URL has a path", \urlPathTest());
+        server.setDefaultHandler("peer", peer);
+        other_server.setDefaultHandler("peer", other);
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0}).port);
+        other_url = sprintf("http://127.0.0.1:%d", other_server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0}).port);
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+        other_server.stop();
+    }
+
+    private reset(hash<string, hash<auto>> redirects) {
+        foreach RedirectPeer p in ((peer, other)) {
+            p.clear();
+            p.redirects = {};
+            p.digest = p.refuse_all = p.refuse_token_requests = False;
+            remove p.expect;
+            remove p.challenge;
+            remove p.error_body;
+            remove p.together;
+            p.tokens = p.body_size = 0;
+        }
+        peer.redirects = redirects;
+        AutoLock al(signed_lock);
+        signed = ();
+    }
+
+    private hash<auto> getOptions() {
+        return {
+            "url": url,
+            "data": "json",
+            "token": "old",
+            "token_type": "Bearer",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "made-up",
+            "oauth2_token_url": url + "/token",
+            "oauth2_auto_refresh": True,
+        };
+    }
+
+    private object getClient(string way, *hash<auto> opts) {
+        opts = getOptions() + opts;
+        if (way =~ /^io/) {
+            return new RestClientIo(opts);
+        }
+        if (way == "data-stream") {
+            return new DataStreamClientIo(opts);
+        }
+        return new RestClient(opts, True);
+    }
+
+    private hash<auto> request(object rc, string way, string method, string path, *hash<auto> body, *reference info,
+            *hash<auto> hdr) {
+        code signer = string sub (hash<auto> req) {
+            AutoLock al(signed_lock);
+            signed += {"path": req.path, "size": req.body.size()};
+            return "signature-" + signed.size();
+        };
+        switch (way) {
+            case "sync": {
+                hash<auto> i = {};
+                on_exit info = i;
+                return cast<RestClient>(rc).doRequest(method, path, body, \i, True, hdr);
+            }
+            case "sync-signed": {
+                hash<auto> i = {};
+                on_exit info = i;
+                return cast<RestClient>(rc).doSignedRequest("X-Sign", signer, method, path, body, \i, True, hdr);
+            }
+            case "poll": {
+                RestRequestPollOperation op = cast<RestClient>(rc).startPollDoRequest(method, path, body, True, hdr);
+                on_exit info = op.getInfo();
+                while (*hash<SocketPollInfo> i = op.continuePoll()) {
+                    Socket::poll((i,), 20s);
+                }
+                return op.getOutput();
+            }
+            case "io-raw": {
+                hash<auto> rv = cast<RestClientIo>(rc).restDoRawRequest(method, path,
+                    body ? make_json(body) : NOTHING, {"Content-Type": MimeTypeJson} + hdr);
+                info = rv;
+                return rv;
+            }
+            case "io-signed": {
+                hash<auto> rv = cast<RestClientIo>(rc).doSignedRequest("X-Sign", signer, method, path, body, hdr);
+                info = rv;
+                return rv;
+            }
+        }
+        hash<auto> rv = rc.restDoRequest(method, path, body, hdr);
+        info = rv;
+        return rv;
+    }
+
+    private hash<ExceptionInfo> requestError(object rc, string way, string method, string path, *hash<auto> body,
+            *reference info) {
+        try {
+            request(rc, way, method, path, body, \info);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "NO-ERROR", sprintf("%s: %s %s has no error", way, method, path);
+    }
+
+    private checkNote(hash<ExceptionInfo> ex, string way, string method, int status, string host = "127.0.0.1") {
+        string note = sprintf("the %s request was already answered with status %d and a redirect to %s", method,
+            status, host);
+        assertRegex(note, ex.desc, way + ": the error says that the request was answered");
+        assertEq(NOTHING, ex.desc.find(note, ex.desc.find(note) + 1) >= 0 ? "twice" : NOTHING, way + ": once");
+        assertEq(False, ex.desc =~ /secret-query|made-up|Bearer (old|new)/, way + ": no query and no credentials");
+    }
+
+    seeOtherTest() {
+        foreach string way in (Ways) {
+            reset({"/orders": {"status": 303, "location": "/result?q=a%20b&r=1"}});
+            hash<auto> resp = request(getClient(way), way, "POST", "orders", {"a": 1});
+            assertEq({"ok": True}, resp.body, way);
+            assertEq(("POST /orders", "GET /result?q=a%20b&r=1", NewToken, "GET /result?q=a%20b&r=1"),
+                peer.getRequests(), way + ": requests");
+            hash<auto> last = peer.requests.last();
+            assertEq("Bearer new-1", last.hdr.authorization, way + ": the new token");
+            assertEq(0, last.size, way + ": no body");
+            assertEq((), (map $1, keys last.hdr, $1 =~ /^(content-|transfer-encoding)/), way + ": no body headers");
+            if (way =~ /signed/) {
+                assertEq({"path": "/result?q=a%20b&r=1", "size": 0}, signed.last(), way + ": the signed request");
+                assertEq("signature-2", last.hdr."x-sign", way + ": the new signature");
+            }
+        }
+    }
+
+    foundTest() {
+        foreach int status in (301, 302) {
+            foreach string way in (Ways) {
+                reset({"/orders": {"status": status, "location": "/result?secret-query=1"}});
+                object rc = getClient(way);
+                hash<ExceptionInfo> ex = requestError(rc, way, "POST", "orders", {"a": 1});
+                assertEq(("POST /orders", "GET /result?secret-query=1", NewToken), peer.getRequests(),
+                    sprintf("%s %d: requests", way, status));
+                assertRegex("401", ex.desc, way + ": the error of the target");
+                checkNote(ex, way, "POST", status);
+                # the new token is stored: the next request of the caller needs one request
+                peer.clear();
+                assertEq({"ok": True}, request(rc, way, "GET", "/result").body, way + ": the next request");
+                assertEq(("GET /result",), peer.getRequests(), way + ": a single request");
+            }
+        }
+    }
+
+    repeatedTest() {
+        foreach int status in (307, 308) {
+            foreach string way in (Ways) {
+                reset({"/orders": {"status": status, "location": "/result"}});
+                assertEq({"ok": True}, request(getClient(way), way, "POST", "orders", {"a": 1}).body, way);
+                assertEq(("POST /orders", "POST /result", NewToken, "POST /orders", "POST /result"),
+                    peer.getRequests(), sprintf("%s %d: requests", way, status));
+            }
+        }
+        # without a redirect
+        foreach string way in (Ways) {
+            reset({});
+            assertEq({"ok": True}, request(getClient(way), way, "POST", "result", {"a": 1}).body, way);
+            assertEq(("POST /result", NewToken, "POST /result"), peer.getRequests(), way + ": no redirect");
+            if (way =~ /signed/) {
+                assertEq("signature-2", peer.requests.last().hdr."x-sign", way + ": only the new signature");
+            }
+        }
+    }
+
+    getHeadTest() {
+        foreach string method in ("GET", "HEAD") {
+            foreach int status in (301, 303, 307) {
+                foreach string way in (Ways) {
+                    reset({"/orders": {"status": status, "location": "/result"}});
+                    request(getClient(way), way, method, "orders");
+                    assertEq((method + " /orders", method + " /result", NewToken, method + " /orders",
+                        method + " /result"), peer.getRequests(), sprintf("%s %s %d", way, method, status));
+                }
+            }
+        }
+    }
+
+    otherMethodTest() {
+        foreach string method in ("PUT", "PATCH", "DELETE") {
+            foreach string way in (Ways) {
+                reset({"/orders": {"status": 303, "location": "/result"}});
+                request(getClient(way), way, method, "orders", {"a": 1});
+                assertEq((method + " /orders", "GET /result", NewToken, "GET /result"), peer.getRequests(),
+                    sprintf("%s %s 303", way, method));
+                # 301 and 302 repeat these methods
+                reset({"/orders": {"status": 302, "location": "/result"}});
+                request(getClient(way), way, method, "orders", {"a": 1});
+                assertEq((method + " /orders", method + " /result", NewToken, method + " /orders",
+                    method + " /result"), peer.getRequests(), sprintf("%s %s 302", way, method));
+            }
+        }
+    }
+
+    chainTest() {
+        foreach string way in (Ways) {
+            reset({
+                "/orders": {"status": 307, "location": "/second"},
+                "/second": {"status": 303, "location": "/third"},
+                "/third": {"status": 302, "location": "/result"},
+            });
+            hash<auto> info = {};
+            request(getClient(way), way, "POST", "orders", {"a": 1}, \info);
+            assertEq(("POST /orders", "POST /second", "GET /third", "GET /result", NewToken, "GET /result"),
+                peer.getRequests(), way + ": 307, 303, 302");
+            assertEq((307, 303, 302), map $1.status_code, info.redirects, way + ": all redirects");
+
+            reset({
+                "/orders": {"status": 302, "location": "/second"},
+                "/second": {"status": 303, "location": "/result"},
+            });
+            hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
+            assertEq(("POST /orders", "GET /second", "GET /result", NewToken), peer.getRequests(), way + ": 302, 303");
+            checkNote(ex, way, "POST", 302);
+        }
+    }
+
+    foreignTest() {
+        foreach int status in (301, 302, 303) {
+            foreach string way in (Ways) {
+                reset({"/orders": {"status": status, "location": other_url + "/result?secret-query=1"}});
+                hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
+                assertEq(("POST /orders",), peer.getRequests(), sprintf("%s %d: no token request", way, status));
+                assertEq(("GET /result?secret-query=1",), other.getRequests(), way + ": the other server");
+                assertEq(NOTHING, other.requests[0].hdr.authorization, way + ": no credentials");
+                checkNote(ex, way, "POST", status);
+            }
+        }
+    }
+
+    refusedAgainTest() {
+        foreach string way in (Ways) {
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            peer.refuse_all = True;
+            hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
+            assertEq(("POST /orders", "GET /result", NewToken, "GET /result"), peer.getRequests(), way);
+            checkNote(ex, way, "POST", 303);
+        }
+    }
+
+    tokenErrorTest() {
+        foreach int status in (302, 303) {
+            foreach string way in (Ways) {
+                reset({"/orders": {"status": status, "location": "/result"}});
+                peer.refuse_token_requests = True;
+                hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
+                assertEq(("POST /orders", "GET /result", NewToken), peer.getRequests(), way);
+                checkNote(ex, way, "POST", status);
+            }
+        }
+    }
+
+    renewalErrorTest() {
+        foreach string way in ("io", "io-raw", "io-signed", "data-stream") {
+            foreach int status in (0, 302, 303) {
+                # a refused response, and an authorization error in the body, for which DataStreamClientIo and raw
+                # requests have no check
+                foreach bool in_body in (way =~ /^io(-signed)?$/ ? (False, True) : (False,)) {
+                    hash<auto> opts = getOptions();
+                    reset(status ? {"/orders": {"status": status, "location": "/result"}} : {});
+                    if (in_body) {
+                        opts.rest_body_auth_error_check = peer.error_body = {"code": "expired"};
+                    }
+                    peer.refuse_token_requests = True;
+                    string label = sprintf("%s, %d, %y", way, status, in_body);
+                    hash<ExceptionInfo> ex = requestError(way == "data-stream" ? new RaisingDataStreamClientIo(opts)
+                        : new RaisingRestClientIo(opts), way, "POST", status ? "orders" : "result", {"a": 1});
+                    assertRegex("token request failed with HTTP 400", ex.desc, label + ": the error of the token request");
+                    assertEq(status ? ("POST /orders", "GET /result", NewToken) : ("POST /result", NewToken),
+                        peer.getRequests(), label);
+                    if (status) {
+                        checkNote(ex, label, "POST", status);
+                    }
+                }
+            }
+        }
+    }
+
+    bodyErrorTest() {
+        # DataStreamClientIo and raw requests have no check of the response body
+        const hash<auto> Error = {"code": "expired"};
+        foreach string way in (Ways) {
+            if (way == "data-stream") {
+                continue;
+            }
+            hash<auto> opts = {"rest_body_auth_error_check": Error};
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            peer.error_body = Error;
+            assertEq({"ok": True}, request(getClient(way, opts), way, "POST", "orders", {"a": 1}).body, way);
+            assertEq(("POST /orders", "GET /result", NewToken, "GET /result"), peer.getRequests(), way + ": 303");
+
+            reset({"/orders": {"status": 302, "location": "/result"}});
+            peer.error_body = Error;
+            object rc = getClient(way, opts);
+            hash<ExceptionInfo> ex = requestError(rc, way, "POST", "orders", {"a": 1});
+            assertEq("REST-RESPONSE-ERROR", ex.err, way);
+            checkNote(ex, way, "POST", 302);
+            assertEq(("POST /orders", "GET /result", NewToken), peer.getRequests(), way + ": 302");
+            peer.clear();
+            request(rc, way, "GET", "/result");
+            assertEq(("GET /result",), peer.getRequests(), way + ": the new token is stored");
+
+            reset({"/orders": {"status": 303, "location": other_url + "/result"}});
+            other.error_body = Error;
+            ex = requestError(getClient(way, opts), way, "POST", "orders", {"a": 1});
+            checkNote(ex, way, "POST", 303);
+            assertEq(("POST /orders",), peer.getRequests(), way + ": another origin");
+        }
+    }
+
+    passthruTest() {
+        foreach string way in (Ways) {
+            hash<auto> opts = {"error_passthru": True};
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            assertEq({"ok": True}, request(getClient(way, opts), way, "POST", "orders", {"a": 1}).body, way);
+            assertEq(("POST /orders", "GET /result", NewToken, "GET /result"), peer.getRequests(), way + ": 303");
+
+            reset({"/orders": {"status": 302, "location": "/result"}});
+            hash<auto> info = {};
+            hash<auto> resp = request(getClient(way, opts), way, "POST", "orders", {"a": 1}, \info);
+            assertEq({"error": "refused"}, resp.body, way + ": the refused response");
+            assertEq((302,), map $1.status_code, info.redirects, way + ": the redirect");
+            assertEq(("POST /orders", "GET /result", NewToken), peer.getRequests(), way + ": 302");
+        }
+    }
+
+    challengeTest() {
+        hash<auto> basic = {"url": replace(url, "//", "//user:made-up@"), "data": "json"};
+        foreach string way in ("io", "io-raw") {
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            peer.digest = True;
+            peer.challenge = DigestChallenge;
+            assertEq({"ok": True}, request(new RestClientIo(basic), way, "POST", "orders", {"a": 1}).body, way);
+            assertEq(("POST /orders", "GET /result", "GET /result"), peer.getRequests(), way + ": Digest 303");
+
+            reset({"/orders": {"status": 302, "location": "/result"}});
+            peer.digest = True;
+            peer.challenge = DigestChallenge;
+            checkNote(requestError(new RestClientIo(basic), way, "POST", "orders", {"a": 1}), way, "POST", 302);
+            assertEq(("POST /orders", "GET /result"), peer.getRequests(), way + ": Digest 302");
+        }
+
+        # the challenges of another origin are not answered, and the POST is not sent again
+        foreach string scheme in ("Basic", "Digest") {
+            foreach string way in (Ways) {
+                reset({"/orders": {"status": 303, "location": other_url + "/result"}});
+                other.challenge = scheme == "Basic" ? "Basic realm=\"r\"" : DigestChallenge;
+                object rc;
+                if (way =~ /^io/) {
+                    rc = new RestClientIo(basic);
+                } else {
+                    rc = way == "data-stream" ? new DataStreamClientIo(basic) : new RestClient(basic, True);
+                }
+                checkNote(requestError(rc, way, "POST", "orders", {"a": 1}), way, "POST", 303);
+                assertEq(("POST /orders",), peer.getRequests(), sprintf("%s: %s, another origin", way, scheme));
+                assertEq(("GET /result",), other.getRequests(), way + ": one request to the other origin");
+                assertEq(NOTHING, other.requests[0].hdr.authorization, way + ": no credentials");
+            }
+        }
+
+        foreach string way in ("sync", "sync-signed", "poll", "io", "io-raw", "io-signed") {
+            hash<auto> opts = {"url": url, "data": "json"};
+            code<object()> client = object sub () {
+                return way =~ /^io/ ? new NegotiateRestClientIo(opts) : new NegotiateRestClient(opts);
+            };
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            peer.expect = "Negotiate answer";
+            assertEq({"ok": True}, request(client(), way, "POST", "orders", {"a": 1}).body, way);
+            assertEq(("POST /orders", "GET /result", "GET /result"), peer.getRequests(), way + ": Negotiate 303");
+
+            reset({"/orders": {"status": 302, "location": "/result"}});
+            peer.expect = "Negotiate answer";
+            checkNote(requestError(client(), way, "POST", "orders", {"a": 1}), way, "POST", 302);
+            assertEq(("POST /orders", "GET /result"), peer.getRequests(), way + ": Negotiate 302");
+
+            reset({"/orders": {"status": 303, "location": other_url + "/result"}});
+            checkNote(requestError(client(), way, "POST", "orders", {"a": 1}), way, "POST", 303);
+            assertEq(("GET /result",), other.getRequests(), way + ": Negotiate, another origin");
+            assertEq(NOTHING, other.requests[0].hdr.authorization, way + ": no credentials");
+        }
+    }
+
+    encodedTargetTest() {
+        # the target is requested again as the redirect gave it, also by a client that percent-encodes its paths
+        const auto Target = "/result?next=%2Fhome%3Fa&x=%20%7E~";
+        foreach string way in (Ways) {
+            foreach hash<auto> opts in ({}, {"pre_encoded_urls": True}, {"encode_chars": "="}) {
+                if (opts.encode_chars && way !~ /^(sync|poll)/) {
+                    continue;
+                }
+                string label = sprintf("%s: %y", way, opts);
+                reset({"/orders": {"status": 303, "location": Target}});
+                assertEq({"ok": True}, request(getClient(way, opts), way, "POST", "orders", {"a": 1}).body, label);
+                assertEq(("POST /orders", "GET " + Target, NewToken, "GET " + Target), peer.getRequests(), label);
+            }
+        }
+        # the poll operation of RestClient cannot request a target with a character that must be percent-encoded
+        const auto Raw = "/result?x[0]=1";
+        reset({"/orders": {"status": 303, "location": Raw}});
+        hash<ExceptionInfo> ex = requestError(getClient("poll"), "poll", "POST", "orders", {"a": 1});
+        checkNote(ex, "poll", "POST", 303);
+        assertEq("REST-RESPONSE-ERROR", ex.err, "the error of the target");
+        assertRegex("^401 ", ex.desc, "the error of the target");
+        assertEq(("POST /orders", "GET " + Raw, NewToken), peer.getRequests(), "not repeated");
+
+        assertTrue(RedirectedRequest::isEncodedTarget("/a%2Fb?c=%20~,"));
+        map assertFalse(RedirectedRequest::isEncodedTarget($1), $1), ("/a[1]", "/a b", "/a%", "/a%2", "/a#b", "/\u00e4");
+    }
+
+    signRequestTest() {
+        # the repeated request is signed as it is sent, and the path of the target is known to be encoded
+        const auto Target = "/result?next=%2Fhome";
+        reset({"/orders": {"status": 303, "location": Target}});
+        SigningRestClient rc(getOptions());
+        assertEq({"ok": True}, rc.doRequest("POST", "orders", {"a": 1}).body);
+        list<hash<auto>> requests = map $1, rc.signed, $1.path !~ /token/;
+        assertEq(2, requests.size(), "two signed requests");
+        assertEq({"method": "POST", "path": "/orders", "target": NOTHING}, requests[0]{"method", "path", "target"},
+            "the original request");
+        assertEq({"method": "GET", "path": Target, "size": 0, "target": Target}, requests[1], "the repeated request");
+        # the next request has no encoded target
+        rc.signed = ();
+        rc.doRequest("GET", "result");
+        assertEq((NOTHING,), map $1.target, rc.signed, "the next request");
+    }
+
+    omittedHeaderTest() {
+        # a default header that the request sets to NOTHING is in none of the requests that a redirect or a new token
+        # makes necessary, regardless of the letter case of its name
+        hash<auto> defaults = {"X-Omit": "default", "X-Keep": "yes"};
+        foreach string way in (Ways) {
+            foreach string name in ("X-Omit", "x-omit") {
+                foreach int status in (0, 303, 307) {
+                    reset(status ? {"/orders": {"status": status, "location": "/result"}} : {});
+                    string label = sprintf("%s %s %d", way, name, status);
+                    assertEq({"ok": True}, request(getClient(way, {"headers": defaults}), way, "POST",
+                        status ? "orders" : "result", {"a": 1}, NOTHING, {name: NOTHING}).body, label);
+                    list<string> expected = !status ? ("POST /result", NewToken, "POST /result")
+                        : (status == 303 ? ("POST /orders", "GET /result", NewToken, "GET /result")
+                            : ("POST /orders", "POST /result", NewToken, "POST /orders", "POST /result"));
+                    assertEq(expected, peer.getRequests(), label + ": requests");
+                    foreach hash<auto> req in (peer.requests) {
+                        if (req.path != "/token") {
+                            assertEq({"omitted": True, "x-keep": "yes"},
+                                {"omitted": !req.hdr.hasKey("x-omit"), "x-keep": req.hdr."x-keep"},
+                                sprintf("%s: %s %s", label, req.method, req.path));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    callOptionsTest() {
+        # the options of the call apply to the repeated request too
+        foreach string way in ("io", "data-stream") {
+            foreach int limit in (100, 10000) {
+                reset({"/orders": {"status": 303, "location": "/result"}});
+                peer.body_size = 1000;
+                RestClientIo rc = cast<RestClientIo>(getClient(way));
+                string label = sprintf("%s: limit %d", way, limit);
+                *hash<ExceptionInfo> error;
+                *hash<auto> response;
+                try {
+                    response = rc.restDoRequestWithOptions("POST", "orders", {"a": 1}, NOTHING,
+                        {"max_response_body_size": limit});
+                } catch (hash<ExceptionInfo> ex) {
+                    error = ex;
+                }
+                assertEq(("POST /orders", "GET /result", NewToken, "GET /result"), peer.getRequests(), label);
+                if (limit > peer.body_size) {
+                    assertEq(1000, response.body.text.size(), label + ": the response");
+                    assertEq(NOTHING, error, label + ": no error");
+                } else {
+                    assertEq(NOTHING, response, label + ": no response");
+                    assertRegex("already answered with status 303", error.desc, label + ": the error");
+                }
+            }
+        }
+    }
+
+    schemaTest() {
+        # the target of the redirect is not in the schema; the response is that of the original request
+        foreach string way in ("sync", "poll", "io") {
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            OrderValidator v();
+            assertEq({"ok": True}, request(getClient(way, {"validator": v}), way, "POST", "/orders", {"a": 1}).body, way);
+            assertEq(("POST /orders", "GET /result", NewToken, "GET /result"), peer.getRequests(), way);
+            assertEq("POST /orders", v.responses.last(), way + ": the response");
+        }
+    }
+
+    infoTest() {
+        foreach string way in (Ways) {
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            hash<auto> info = {};
+            request(getClient(way), way, "POST", "orders", {"a": 1}, \info);
+            assertEq((303,), map $1.status_code, info.redirects, way + ": the redirect");
+        }
+        # information that is used for a second request has the redirects of the second request only
+        reset({"/orders": {"status": 303, "location": "/result"}});
+        RestClient rc = getClient("sync");
+        hash<auto> info = {};
+        rc.doRequest("POST", "orders", {"a": 1}, \info);
+        peer.refuse_all = True;
+        peer.clear();
+        try {
+            rc.doRequest("POST", "result", {"a": 1}, \info);
+            fail("no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(False, ex.desc =~ /already answered/, "no redirect in the second request");
+        }
+        assertEq(NOTHING, info.redirects, "no redirects");
+        # also if the second request fails before it is sent
+        reset({"/orders": {"status": 303, "location": "/result"}});
+        peer.refuse_all = True;
+        rc = getClient("sync-signed");
+        info = {};
+        try {
+            rc.doRequest("POST", "orders", {"a": 1}, \info);
+            fail("no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("already answered", ex.desc, "the first request was redirected");
+        }
+        assertGt(0, info.redirects.size(), "the information has the redirect of the first request");
+        try {
+            rc.doSignedRequest("X-Sign", string sub (hash<auto> req) { throw "SIGNER-ERROR", "no signature"; },
+                "POST", "orders", {"a": 1}, \info);
+            fail("no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SIGNER-ERROR", ex.err, "the error of the signer");
+            assertRegex("^no signature", ex.desc, "the error of the signer comes first");
+            assertEq(False, ex.desc =~ /already answered/, "no redirect in the error of a request that was not sent");
+        }
+        assertEq(NOTHING, info.redirects, "no redirects of the first request");
+    }
+
+    concurrentTest() {
+        foreach string way in ("io", "io-raw", "io-signed", "data-stream") {
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            peer.together = new Counter(2);
+            object rc = getClient(way);
+            Queue q();
+            code work = sub () {
+                try {
+                    q.push(request(rc, way, "POST", "orders", {"a": 1}).body);
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push(ex.err + ": " + ex.desc);
+                }
+            };
+            background work();
+            background work();
+            list<auto> results = (q.get(60s), q.get(60s));
+            # a request whose token was replaced by the other request can be refused, but no POST is sent twice
+            assertEq(2, (map $1, peer.getRequests(), $1 == "POST /orders").size(), way + ": two POST requests");
+            assertGt(0, (map $1, results, $1 == {"ok": True}).size(), way + ": results");
+        }
+    }
+
+    #! Returns the request headers that a result or the information of a request shows
+    private static hash<auto> getShownHeaders(string way, *hash<auto> info) {
+        *hash<auto> hdr = way =~ /^(io|data)/ ? info.request_headers : info.headers;
+        return map {$1.key.lwr(): $1.value}, hdr.pairIterator();
+    }
+
+    signatureResultTest() {
+        # a successful answer
+        foreach string way in ("sync-signed", "io-signed") {
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            hash<auto> info = {};
+            assertEq({"ok": True}, request(getClient(way), way, "POST", "orders", {"a": 1}, \info).body, way);
+            # the information of the synchronous client has the headers as they were sent
+            if (way == "io-signed") {
+                assertEq("<redacted>", getShownHeaders(way, info)."x-sign", way + ": the signature");
+                assertEq(False, sprintf("%y", info) =~ /signature-/, way + ": nowhere in the result");
+            }
+
+            # an error answer that is returned
+            foreach int status in (0, 303) {
+                reset(status ? {"/orders": {"status": status, "location": "/result"}} : {});
+                peer.refuse_all = True;
+                info = {};
+                hash<auto> resp = request(getClient(way, {"error_passthru": True}), way, "POST",
+                    status ? "orders" : "result", {"a": 1}, \info);
+                assertEq({"error": "refused"}, resp.body, way + ": the error answer");
+                if (way == "io-signed") {
+                    assertEq("<redacted>", getShownHeaders(way, info)."x-sign", way + ": the signature");
+                    assertEq(False, sprintf("%y", info) =~ /signature-/, way + ": nowhere in the error answer");
+                }
+            }
+
+            # an error that is raised
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            peer.refuse_all = True;
+            hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1}, \info);
+            assertEq(False, sprintf("%y %y", ex.desc, ex.arg) =~ /signature-/, way + ": nowhere in the error");
+        }
+    }
+
+    resultTest() {
+        # a request that is repeated for its target shows the same as a request with a new token and no redirect
+        foreach string way in (Ways) {
+            foreach bool passthru in (False, True) {
+                list<hash<auto>> shown = ();
+                foreach int status in (0, 303) {
+                    reset(status ? {"/orders": {"status": status, "location": "/result"}} : {});
+                    peer.refuse_all = passthru;
+                    hash<auto> info = {};
+                    request(getClient(way, {"error_passthru": passthru}), way, status ? "POST" : "GET",
+                        status ? "orders" : "result", status ? {"a": 1} : NOTHING, \info);
+                    hash<auto> hdr = getShownHeaders(way, info);
+                    # the headers of the client that describe the body are left out of the repeated request
+                    hdr -= ("content-type", "content-encoding");
+                    shown += {
+                        "keys": (map $1, sort(keys info), $1 !~ /^(redirects|request-body|request-serialization)$/),
+                        "headers": sort(keys hdr),
+                        "redacted": sort((map $1.key, hdr.pairIterator(), $1.value == "<redacted>")),
+                    };
+                }
+                assertEq(shown[0], shown[1], sprintf("%s, error_passthru %y", way, passthru));
+            }
+        }
+        # the response is made with all that a request without a redirect has in its context
+        foreach string way in ("io", "io-raw", "io-signed", "data-stream", "options") {
+            list<hash<auto>> contexts = ();
+            foreach int status in (0, 303) {
+                reset(status ? {"/orders": {"status": status, "location": "/result"}} : {});
+                object rc = way == "data-stream" ? new ContextDataStreamClientIo(getOptions())
+                    : new ContextRestClientIo(getOptions());
+                string path = status ? "orders" : "result";
+                if (way == "options") {
+                    rc.restDoRequestWithOptions("POST", path, {"a": 1}, NOTHING,
+                        {"max_response_body_size": 10000, "sensitive_headers": ("X-Mine",)});
+                } else {
+                    request(rc, way, "POST", path, {"a": 1});
+                }
+                list<hash<auto>> l = map $1, rc.contexts, $1.path !~ /token/;
+                assertEq(1, l.size(), way + ": one response");
+                contexts += l[0];
+            }
+            assertEq((map $1.key, contexts[0].pairIterator(), exists $1.value),
+                (map $1.key, contexts[1].pairIterator(), exists $1.value), way + ": the keys of the context");
+            hash<auto> first = contexts[0] - ("path", "validator");
+            assertEq(first, contexts[1] - ("path", "validator"), way + ": the values");
+            assertEq(way == "io-signed" ? "X-Sign" : NOTHING, contexts[1].signer_header, way + ": the signed header");
+        }
+    }
+
+    expiryTest() {
+        foreach string way in ("sync", "sync-signed") {
+            # the challenge of the target is answered with the credentials that were made for it
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            peer.expect = "Negotiate answer";
+            assertEq({"ok": True}, request(new ExpiringRestClient(getOptions()), way, "POST", "orders", {"a": 1}).body,
+                way);
+            assertEq(("POST /orders", "GET /result", "GET /result"), peer.getRequests(), way + ": the challenge");
+
+            # a new token is requested only when the target refuses these too
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            assertEq({"ok": True}, request(new ExpiringRestClient(getOptions()), way, "POST", "orders", {"a": 1}).body,
+                way);
+            assertEq(("POST /orders", "GET /result", "GET /result", NewToken, "GET /result"), peer.getRequests(),
+                way + ": a new token");
+            assertEq("Bearer new-1", peer.requests.last().hdr.authorization, way + ": the new token");
+
+            # the new token comes with a URL of another origin
+            reset({"/orders": {"status": 303, "location": "/result"}});
+            ExpiringRestClient rc(getOptions());
+            rc.new_url = other_url;
+            hash<ExceptionInfo> ex = requestError(rc, way, "POST", "orders", {"a": 1});
+            checkNote(ex, way, "POST", 303);
+            assertEq(("POST /orders", "GET /result", "GET /result", NewToken), peer.getRequests(),
+                way + ": the target is not requested again");
+            assertEq((), other.getRequests(), way + ": nor from the other origin");
+            assertEq((), (map $1.path, peer.requests, $1.hdr.authorization =~ /new-/),
+                way + ": the new token is not sent to the first origin");
+
+            # without a refused target the token is renewed before the request
+            foreach string path in ("orders", "result") {
+                reset({"/orders": {"status": 303, "location": "/result"}});
+                rc = new ExpiringRestClient(getOptions());
+                rc.expired = True;
+                assertEq({"ok": True}, request(rc, way, "POST", path, {"a": 1}).body, way);
+                assertEq(path == "orders" ? (NewToken, "POST /orders", "GET /result") : (NewToken, "POST /result"),
+                    peer.getRequests(), way + ": renewed before the request");
+                assertEq("Bearer new-1", peer.requests[1].hdr.authorization, way + ": sent with the new token");
+            }
+            # also before a request that is sent again without a redirect
+            reset({});
+            assertEq({"ok": True}, request(new ExpiringRestClient(getOptions()), way, "POST", "result", {"a": 1}).body,
+                way);
+            assertEq(("POST /result", NewToken, "POST /result"), peer.getRequests(), way + ": no redirect");
+        }
+    }
+
+    urlPathTest() {
+        # the target of a redirect does not get the path of the client's URL
+        foreach string way in (Ways) {
+            hash<auto> opts = {"url": url + "/api/v1"};
+            reset({"/api/v1/orders": {"status": 303, "location": "/result?a=b%20c"}});
+            assertEq({"ok": True}, request(getClient(way, opts), way, "POST", "orders", {"a": 1}).body, way);
+            assertEq(("POST /api/v1/orders", "GET /result?a=b%20c", NewToken, "GET /result?a=b%20c"),
+                peer.getRequests(), way + ": requests");
+
+            # a target below this path
+            reset({"/api/v1/orders": {"status": 303, "location": "/api/v1/result"}});
+            assertEq({"ok": True}, request(getClient(way, opts), way, "POST", "orders", {"a": 1}).body, way);
+            assertEq(("POST /api/v1/orders", "GET /api/v1/result", NewToken, "GET /api/v1/result"),
+                peer.getRequests(), way + ": a target below the path");
+        }
+    }
+}

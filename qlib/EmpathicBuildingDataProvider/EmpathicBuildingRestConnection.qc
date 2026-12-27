@@ -24,6 +24,13 @@
 
 #! Contains all public definitions in the EmpathicBuildingDataProvider module
 public namespace EmpathicBuildingDataProvider {
+#! The synchronous REST client for the Haltian Empathic Building API
+/** Without a token, the client logs in before its first request.  When a request is rejected with HTTP status code 401,
+    the client acquires a new token with the login API, or with the refresh token if no username and password are set,
+    and sends the request again once; a token that was acquired less than a minute ago is not replaced.
+
+    @see @ref EmpathicBuildingRestClientIo for the asynchronous client
+*/
 public class EmpathicBuildingRestClient inherits RestClient::RestClient {
     public {
         #! Login URI path
@@ -130,6 +137,10 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         if (h.token && h.token != h.access_token) {
             h.access_token = h.token;
         }
+        # the answer of the login API can have no token type
+        if (!exists h.token_type || h.token_type === "") {
+            h.token_type = "Bearer";
+        }
         return RestClient::gotOAuth2LoginInfo(h, refresh);
     }
 
@@ -185,18 +196,32 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
     private hash<auto> doHaltianTokenRequest(string url, hash<auto> login, *reference<hash<auto>> info) {
         int max_redirects = enterTokenRequest();
         on_exit exitTokenRequest(max_redirects);
-        return RestClient::doRequestIntern("POST", url, login, \info).body;
+        # an authorization error of this request is an error of the login: no new token is acquired for it
+        return RestClient::doRequestIntern("POST", url, login, \info, NOTHING, NOTHING, NOTHING, NOTHING, NOTHING, True)
+            .body;
     }
 
-    #! Returns True if the request error indicates that a refresh operation should be performed
-    private bool needsRefresh(*hash<ExceptionInfo> ex, *hash<auto> info, bool decode_errors, auto body) {
-        return refresh_token.val() || (username.val() && password.val());
+    #! Returns True if the request error indicates that a new token should be acquired
+    /** A new token is acquired with the login or token refresh API of the server for a response that is an
+        authorization error, but not again for a token that was acquired less than
+        @ref RestClient::RestClient::MinimumTokenRefresh "MinimumTokenRefresh" ago
+    */
+    private bool needsRefresh(*hash<ExceptionInfo> ex, *hash<auto> info, *bool body_deserialized, auto body) {
+        if (!refresh_token.val() && !(username.val() && password.val())) {
+            return False;
+        }
+        if ((now_us() - token_timestamp) < MinimumTokenRefresh) {
+            return False;
+        }
+        *int status_code = info."response-code" ?? info."response-header".status_code;
+        return exists status_code && isAuthTokenError(status_code, info."response-headers", body_deserialized,
+            info."body-content-type", body);
     }
 
     #! Returns options to update after a login operation
     /** @since %RestClient 2.0
     */
-    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h) {
+    private *hash<auto> getUpdateOptionsAfterLogin(hash<auto> h, *bool refresh) {
         hash<auto> new_opts;
         if (h.token_type && h.token_type != token_type) {
             new_opts.token_type = h.token_type;
@@ -257,6 +282,9 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
 
         #! Serializes token acquisition
         Mutex login_lock();
+
+        #! The authorization header with the token that the current token replaced; protected by the config lock
+        *string replaced_auth;
     }
 
     #! Creates the object with the given options
@@ -361,8 +389,30 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         return canLogin();
     }
 
+    #! Sets a token for authentication
+    /** @param token_type the token type (e.g., "Bearer")
+        @param token the access token
+        @param new_refresh_token an optional refresh token
+        @param token_expiry an optional token expiry timestamp
+
+        @since %EmpathicBuildingDataProvider 1.12
+    */
+    setToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
+        {
+            AutoWriteLock al(config_lock);
+            string header = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
+            if (headers{header}.val()) {
+                replaced_auth = headers{header};
+            }
+        }
+        RestClientIo::setToken(token_type, token, new_refresh_token, token_expiry);
+    }
+
     #! Reuses a newer token or acquires one after a request is rejected
-    /** @param hdr the prepared headers of the rejected request, with lowercase names
+    /** A header that the caller set for its request is not a token of the client: that it differs from the client's does
+        not tell that the client got a new token
+
+        @param hdr the prepared headers of the rejected request, with lowercase names
     */
     private refreshTokenForRequest(*hash<auto> hdr) {
         AutoLock al(login_lock);
@@ -371,7 +421,11 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             string header = token_api_key_header_val.val() ? token_api_key_header_val : "authorization";
             # Compare with the token actually sent, not the token current when the response arrived.
             # A late rejection of an old token must not invalidate another request's retry.
-            if (headers{header}.val() && headers{header} != hdr{header}) {
+            # A request with a header of its own does not tell anything about the client's token, which is replaced
+            # unless it was acquired just before.
+            if (headers{header}.val() && headers{header} != hdr{header}
+                    && (hdr{header} === replaced_auth
+                        || (now_us() - token_timestamp) < RestClient::RestClient::MinimumTokenRefresh)) {
                 return;
             }
         }

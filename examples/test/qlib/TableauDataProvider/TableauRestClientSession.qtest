@@ -1,0 +1,673 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The session of the Tableau clients: a request that is refused is sent again with a new session, as with the tokens
+    of the other REST clients, also when a redirect already answered it (qore#10006).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires json
+%requires Logger
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Mime
+%requires RestClient
+%requires RestClientIo
+%requires TableauRestClient
+
+%exec-class TableauRestClientSessionTest
+
+#! Records the requests; accepts the sessions from a certain number on
+class SessionPeer inherits AbstractHttpRequestHandler {
+    public {
+        #! the redirects by path: {"status": ..., "location": ...}
+        hash<string, hash<auto>> redirects = {};
+        #! the redirects of requests with an accepted session
+        hash<string, hash<auto>> later_redirects = {};
+        #! the number of the first session that is accepted
+        int first_session = 2;
+        #! the answer to the sign-in requests from the second one on: "refused" or "empty"
+        *string sign_in_answer;
+        #! the first sign-in request is refused too
+        bool refuse_first = False;
+        #! the answers to sign-in requests wait until this is zero
+        *Counter hold_sign_in;
+        #! with this number, the requests with the first session wait for each other
+        *Counter together;
+        #! a request for "late" waits until this is zero
+        *Counter late;
+        #! counts the requests for "late" that arrived
+        *Counter late_arrived;
+    }
+
+    private {
+        list<hash<auto>> requests = ();
+        int sign_ins = 0;
+        Mutex m();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = cx.raw_path;
+        *string session = hdr."x-tableau-auth";
+        bool accepted = session =~ /^session-/ && session.substr(8).toInt() >= first_session;
+        *Counter wait_for;
+        if (path =~ /\/auth\/signin$/ && hold_sign_in) {
+            hold_sign_in.waitForZero(20s);
+        }
+        {
+            AutoLock al(m);
+            requests += {
+                "request": hdr.method + " " + path,
+                "session": session,
+                "size": body.size(),
+                "text": sprintf("%y", hdr),
+            };
+            if (path =~ /\/auth\/signin$/) {
+                if ((++sign_ins > 1 || refuse_first) && sign_in_answer) {
+                    return sign_in_answer == "refused"
+                        ? makeResponse(401, "{\"error\":{\"code\":\"401001\"}}", {"Content-Type": MimeTypeJson})
+                        : makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+                }
+                return makeResponse(200, make_json({"credentials": {
+                    "token": "session-" + sign_ins,
+                    "site": {"id": "site-1"},
+                }}), {"Content-Type": MimeTypeJson});
+            }
+            if (path =~ /\/late$/ && session == "session-1") {
+                late_arrived.dec();
+                wait_for = late;
+            } else if (session == "session-1" && together) {
+                together.dec();
+                wait_for = together;
+            }
+            if (*hash<auto> r = redirects{path} ?? (accepted ? later_redirects{path} : NOTHING)) {
+                return makeResponse(r.status, "", {"Location": r.location});
+            }
+        }
+        if (wait_for) {
+            wait_for.waitForZero(20s);
+        }
+        if (path =~ /serverinfo$/ || accepted) {
+            return makeResponse(200, "{\"ok\":true}", {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(401, "{\"error\":{\"code\":\"401002\"}}", {"Content-Type": MimeTypeJson});
+    }
+
+    clear() {
+        AutoLock al(m);
+        requests = ();
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    #! Returns the requests with their session numbers, without the base path of the API
+    list<string> getLines() {
+        AutoLock al(m);
+        return map regex_subst($1.request, " /api/3.27/", " ")
+            + ($1.session ? " " + regex_subst($1.session, "^session-", "") : ""), requests;
+    }
+}
+
+#! Keeps all log messages
+class KeepingLogger inherits Logger {
+    public {
+        list<string> messages = ();
+    }
+
+    private {
+        Mutex keep_lock();
+    }
+
+    constructor() : Logger("keep", LoggerLevel::getLevelAll()) {
+    }
+
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        keep(message, args);
+    }
+
+    logArgs(int level, string message, *softlist<auto> args) {
+        keep(message, args);
+    }
+
+    logArgs(string level, string message, *softlist<auto> args) {
+        keep(message, args);
+    }
+
+    private keep(string message, *softlist<auto> args) {
+        AutoLock al(keep_lock);
+        messages += vsprintf(message, args);
+    }
+}
+
+#! Makes a request with another client while a request is prepared
+class NestedRequestValidator inherits RestSchemaValidator::NullRestSchemaValidator {
+    public {
+        code<nothing()> nested;
+    }
+
+    constructor(code<nothing()> nested) {
+        self.nested = nested;
+    }
+
+    private hash<RestSchemaValidator::RestRequestClientInfo> processRequestImpl(string method, string path, auto body,
+            *hash<auto> headers, *softlist<string> content_types) {
+        if (path =~ /outer$/) {
+            nested();
+        }
+        return NullRestSchemaValidator::processRequestImpl(method, path, body, headers, content_types);
+    }
+}
+
+#! A client that gets its sessions in a way of its own
+class OwnSessionClient inherits TableauRestClient {
+    public {
+        #! the calls of the methods that provide the session
+        list<string> calls = ();
+        #! the session headers of the requests, as given to the common code
+        list<auto> sessions = ();
+    }
+
+    private {
+        int number = 0;
+    }
+
+    constructor(hash<auto> opts) : TableauRestClient(opts, True) {
+    }
+
+    private ensureAuthenticated() {
+        calls += "get";
+        if (!session_token) {
+            session_token = "session-" + ++number;
+            site_luid = "site-1";
+        }
+    }
+
+    private invalidateSession() {
+        calls += "invalidate";
+        remove session_token;
+        remove site_luid;
+    }
+
+    private hash<auto> doRequestIntern(string m, string path, auto body, *reference<hash<auto>> info,
+            softbool decode_errors = True, *hash<auto> hdr, *string assume_content_type, *string shdr,
+            *code signer, *bool no_auth_retry, *int max_response_bytes) {
+        sessions += hdr."X-Tableau-Auth";
+        return TableauRestClient::doRequestIntern(m, path, body, \info, decode_errors, hdr, assume_content_type, shdr,
+            signer, no_auth_retry, max_response_bytes);
+    }
+}
+
+#! An asynchronous client that gets its sessions in a way of its own
+class OwnSessionClientIo inherits TableauRestClientIo {
+    public {
+        #! the calls of the methods that provide the session
+        list<string> calls = ();
+    }
+
+    private {
+        int number = 1;
+    }
+
+    constructor(hash<auto> opts) : TableauRestClientIo(opts) {
+    }
+
+    private hash<auto> getSession() {
+        calls += "get";
+        return {"token": "session-" + number, "site_luid": "site-1"};
+    }
+
+    private invalidateSession(string token) {
+        calls += "invalidate";
+        if (token == "session-" + number) {
+            ++number;
+        }
+    }
+}
+
+public class TableauRestClientSessionTest inherits QUnit::Test {
+    private {
+        const Ways = ("sync", "io");
+        const SignIn = "POST auth/signin";
+        const Orders = "/api/3.27/sites/site-1/orders";
+
+        SessionPeer peer;
+        SessionPeer other;
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        HttpServer other_server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        string url;
+        string other_url;
+    }
+
+    constructor() : Test("TableauRestClientSession", "1.0", \ARGV) {
+        foreach string way in (Ways) {
+            addTestCase(way + ": a request with an expired session", \expiredTest(), way);
+            addTestCase(way + ": a request that was answered with a 303 redirect", \seeOtherTest(), way);
+            addTestCase(way + ": a POST that was answered with 301 or 302", \foundTest(), way);
+            addTestCase(way + ": a redirect to another origin", \foreignTest(), way);
+            addTestCase(way + ": a redirect to another origin after a new sign-in", \foreignAfterSignInTest(), way);
+            addTestCase(way + ": a request that a redirect repeats", \repeatedTest(), way);
+            addTestCase(way + ": a target that refuses the new session too", \refusedAgainTest(), way);
+            addTestCase(way + ": a sign-in that is refused", \signInRefusedTest(), way);
+            addTestCase(way + ": the error of a sign-in", \signInErrorTest(), way);
+            addTestCase(way + ": error responses that are returned", \passthruTest(), way);
+            addTestCase(way + ": requests without the session of the client", \otherRequestTest(), way);
+            addTestCase(way + ": a request made while another client makes one", \nestedTest(), way);
+            addTestCase(way + ": two clients with their own sessions", \nestedSessionTest(), way);
+            addTestCase(way + ": a session header of the caller", \callerHeaderTest(), way);
+            addTestCase(way + ": refused requests at the same time", \concurrentTest(), way);
+            addTestCase(way + ": a client that provides its sessions itself", \ownSessionTest(), way);
+        }
+        addTestCase("a late refusal of an old session", \lateTest());
+        url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0}).port);
+        other_url = sprintf("http://127.0.0.1:%d", other_server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0}).port);
+        reset();
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        server.stop();
+        other_server.stop();
+    }
+
+    private reset(*hash<string, hash<auto>> redirects) {
+        peer = new SessionPeer();
+        other = new SessionPeer();
+        peer.redirects = redirects ?? {};
+        server.setDefaultHandler("peer", peer);
+        other_server.setDefaultHandler("peer", other);
+    }
+
+    private object getClient(string way, *hash<auto> opts) {
+        opts = {
+            "url": url + "/api/3.27",
+            "token_name": "name",
+            "token_secret": "made-up-secret",
+        } + opts;
+        return way == "io" ? new TableauRestClientIo(opts) : new TableauRestClient(opts, True);
+    }
+
+    private hash<auto> request(object rc, string way, string method, string path, *hash<auto> body, *hash<auto> hdr) {
+        if (way == "io") {
+            return cast<TableauRestClientIo>(rc).restDoRequest(method, path, body, hdr);
+        }
+        hash<auto> info = {};
+        return cast<TableauRestClient>(rc).doRequest(method, path, body, \info, True, hdr);
+    }
+
+    private hash<ExceptionInfo> requestError(object rc, string way, string method, string path, *hash<auto> body) {
+        try {
+            request(rc, way, method, path, body);
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(False, ex.desc =~ /made-up-secret/ || sprintf("%y %y", ex.desc, ex.arg) =~ /session-[0-9]/,
+                way + ": no credentials in the error");
+            return ex;
+        }
+        throw "NO-ERROR", sprintf("%s: %s %s has no error", way, method, path);
+    }
+
+    private checkNote(hash<ExceptionInfo> ex, string way, int status) {
+        assertRegex(sprintf("the POST request was already answered with status %d and a redirect to 127.0.0.1", status),
+            ex.desc, way + ": the error says that the request was answered");
+    }
+
+    #! The new session is stored: the next request of the caller needs one request
+    private checkNextRequest(object rc, string way) {
+        peer.clear();
+        assertEq({"ok": True}, request(rc, way, "GET", "next").body, way + ": the next request");
+        assertEq(("GET sites/site-1/next 2",), peer.getLines(), way + ": a single request");
+    }
+
+    expiredTest(string way) {
+        foreach string method in ("GET", "POST") {
+            reset();
+            object rc = getClient(way);
+            *hash<auto> body = method == "POST" ? {"a": 1} : NOTHING;
+            assertEq({"ok": True}, request(rc, way, method, "result", body).body, way);
+            string line = method + " sites/site-1/result";
+            assertEq((SignIn, line + " 1", SignIn, line + " 2"), peer.getLines(), way + ": requests");
+            assertEq(method == "POST", peer.getRequests().last().size > 0, way + ": the body");
+            assertEq("site-1", rc.getSiteLuid(), way);
+            checkNextRequest(rc, way);
+        }
+    }
+
+    seeOtherTest(string way) {
+        reset({Orders: {"status": 303, "location": "/result?a=b%20c"}});
+        object rc = getClient(way);
+        assertEq({"ok": True}, request(rc, way, "POST", "orders", {"a": 1}).body, way);
+        assertEq((SignIn, "POST sites/site-1/orders 1", "GET /result?a=b%20c 1", SignIn, "GET /result?a=b%20c 2"),
+            peer.getLines(), way + ": requests");
+        assertEq(0, peer.getRequests().last().size, way + ": no body");
+        checkNextRequest(rc, way);
+    }
+
+    foundTest(string way) {
+        foreach int status in (301, 302) {
+            reset({Orders: {"status": status, "location": "/result"}});
+            object rc = getClient(way);
+            hash<ExceptionInfo> ex = requestError(rc, way, "POST", "orders", {"a": 1});
+            assertEq((SignIn, "POST sites/site-1/orders 1", "GET /result 1", SignIn), peer.getLines(),
+                sprintf("%s %d: requests", way, status));
+            assertEq(401, ex.arg.status_code, way + ": the error of the target");
+            checkNote(ex, way, status);
+            checkNextRequest(rc, way);
+        }
+    }
+
+    foreignTest(string way) {
+        foreach int status in (301, 302, 303) {
+            reset({Orders: {"status": status, "location": other_url + "/result"}});
+            hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
+            assertEq((SignIn, "POST sites/site-1/orders 1"), peer.getLines(),
+                sprintf("%s %d: no new sign-in", way, status));
+            assertEq(("GET /result",), other.getLines(), way + ": no session for the other server");
+            checkNote(ex, way, status);
+        }
+    }
+
+    foreignAfterSignInTest(string way) {
+        # the first session is refused, and the request with the second one is redirected to the other server
+        foreach hash<auto> i in (
+            {"method": "GET", "status": 302, "sent": "GET"},
+            {"method": "POST", "status": 303, "sent": "GET"},
+            {"method": "POST", "status": 307, "sent": "POST"},
+        ) {
+            string label = sprintf("%s, %s %d", way, i.method, i.status);
+            reset();
+            peer.later_redirects = {Orders: {"status": i.status, "location": other_url + "/result"}};
+            hash<ExceptionInfo> ex = requestError(getClient(way), way, i.method, "orders",
+                i.method == "POST" ? {"a": 1} : NOTHING);
+            assertEq(401, ex.arg.status_code, label);
+            string line = i.method + " sites/site-1/orders";
+            assertEq((SignIn, line + " 1", SignIn, line + " 2"), peer.getLines(), label + ": requests");
+            assertEq((i.sent + " /result",), other.getLines(), label + ": no session for the other server");
+            assertEq((), (map $1.request, other.getRequests(), $1.text =~ /session-/), label + ": in no header");
+        }
+    }
+
+    repeatedTest(string way) {
+        # to the same origin: the request itself is sent again
+        reset({Orders: {"status": 307, "location": "/result"}});
+        assertEq({"ok": True}, request(getClient(way), way, "POST", "orders", {"a": 1}).body, way);
+        assertEq((SignIn, "POST sites/site-1/orders 1", "POST /result 1", SignIn, "POST sites/site-1/orders 2",
+            "POST /result 2"), peer.getLines(), way + ": requests");
+
+        # to another origin, which gets neither the first nor the second session
+        foreach string method in ("GET", "POST") {
+            reset({Orders: {"status": 307, "location": other_url + "/result"}});
+            requestError(getClient(way), way, method, "orders", method == "POST" ? {"a": 1} : NOTHING);
+            assertEq((method + " /result", method + " /result"), other.getLines(),
+                way + ": no session for the other server");
+            assertEq((), (map $1.request, other.getRequests(), $1.text =~ /session-/), way + ": in no header");
+        }
+    }
+
+    refusedAgainTest(string way) {
+        foreach int status in (0, 303) {
+            reset(status ? {Orders: {"status": status, "location": "/result"}} : NOTHING);
+            peer.first_session = 100;
+            hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
+            assertEq(401, ex.arg.status_code, way);
+            assertEq(status
+                ? (SignIn, "POST sites/site-1/orders 1", "GET /result 1", SignIn, "GET /result 2")
+                : (SignIn, "POST sites/site-1/orders 1", SignIn, "POST sites/site-1/orders 2"),
+                peer.getLines(), way + ": one new session");
+            if (status) {
+                checkNote(ex, way, status);
+            }
+        }
+    }
+
+    signInRefusedTest(string way) {
+        foreach string answer in ("refused", "empty") {
+            foreach int status in (0, 302, 303) {
+                string label = sprintf("%s, %s, %d", way, answer, status);
+                reset(status ? {Orders: {"status": status, "location": "/result"}} : NOTHING);
+                peer.sign_in_answer = answer;
+                object rc = getClient(way);
+                hash<ExceptionInfo> ex = requestError(rc, way, "POST", "orders", {"a": 1});
+                # the error of the sign-in, not of the request
+                if (answer == "refused") {
+                    assertEq(401, ex.arg.status_code, label);
+                    auto rbody = ex.arg.deserialized_body ?? ex.arg.body;
+                    assertEq("401001", rbody.error.code, label + ": the error of the sign-in");
+                } else {
+                    assertEq("TABLEAU-ERROR", ex.err, label + ": the error of the sign-in");
+                    assertRegex("session token", ex.desc, label);
+                }
+                if (status) {
+                    checkNote(ex, label, status);
+                }
+                assertEq((SignIn, "POST sites/site-1/orders 1") + (status ? ("GET /result 1",) : ()) + (SignIn,),
+                    peer.getLines(), label + ": one try");
+                # the next request signs in again
+                remove peer.sign_in_answer;
+                peer.clear();
+                assertEq({"ok": True}, request(rc, way, "GET", "next").body, label + ": the next request");
+                assertEq((SignIn, "GET sites/site-1/next 3"), peer.getLines(), label + ": signs in");
+            }
+        }
+    }
+
+    signInErrorTest(string way) {
+        foreach string failure in ("refused", "renewal refused", "connection", "timeout") {
+            string label = way + ", " + failure;
+            reset();
+            peer.sign_in_answer = "refused";
+            peer.refuse_first = failure == "refused";
+            KeepingLogger logger();
+            hash<auto> opts = failure == "connection" ? {"url": "http://127.0.0.1:1/api/3.27"} : {};
+            object rc = getClient(way, opts);
+            rc.setLogger(logger);
+            if (failure == "timeout") {
+                peer.hold_sign_in = new Counter(1);
+                rc.setTimeout(200ms);
+            }
+            *hash<ExceptionInfo> error;
+            try {
+                request(rc, way, "POST", "result", {"a": 1});
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            if (peer.hold_sign_in) {
+                peer.hold_sign_in.dec();
+            }
+            assertTrue(exists error, label + ": an error");
+            if (failure =~ /refused/) {
+                assertEq(401, error.arg.status_code, label);
+            }
+            # the whole error with its argument, chained exceptions and call stack, and each value by itself
+            assertEq(False, sprintf("%y", error) =~ /made-up-secret/, label + ": the error");
+            assertEq((), findSecret(error, "error"), label + ": the values of the error");
+            assertEq((), (map $1, logger.messages, $1 =~ /made-up-secret/), label + ": the log");
+        }
+
+        # the error of any other request has its body as before
+        if (way == "io") {
+            reset();
+            peer.first_session = 100;
+            hash<ExceptionInfo> ex = requestError(getClient(way), way, "POST", "orders", {"a": 1});
+            assertEq({"a": 1}, parse_json(ex.arg.request_body), "the body of another request");
+        }
+    }
+
+    #! Returns the places in a value that have the token secret, also as binary data
+    private static list<string> findSecret(auto v, string place) {
+        switch (v.typeCode()) {
+            case NT_HASH: {
+                list<string> rv = ();
+                foreach hash<auto> i in (v.pairIterator()) {
+                    rv += findSecret(i.value, place + "." + i.key);
+                }
+                return rv;
+            }
+            case NT_LIST: {
+                list<string> rv = ();
+                foreach auto i in (v) {
+                    rv += findSecret(i, place + "[]");
+                }
+                return rv;
+            }
+            case NT_BINARY:
+                return v.toHex() =~ /6d6164652d75702d736563726574/ ? (place,) : ();
+            case NT_STRING:
+                return v =~ /made-up-secret/ ? (place,) : ();
+        }
+        return ();
+    }
+
+    passthruTest(string way) {
+        hash<auto> opts = {"error_passthru": True};
+        reset();
+        assertEq({"ok": True}, request(getClient(way, opts), way, "POST", "result", {"a": 1}).body, way);
+        assertEq((SignIn, "POST sites/site-1/result 1", SignIn, "POST sites/site-1/result 2"), peer.getLines(),
+            way + ": requests");
+
+        reset({Orders: {"status": 302, "location": "/result"}});
+        assertEq("401002", request(getClient(way, opts), way, "POST", "orders", {"a": 1}).body.error.code,
+            way + ": the refused response");
+        assertEq((SignIn, "POST sites/site-1/orders 1", "GET /result 1", SignIn), peer.getLines(), way + ": 302");
+    }
+
+    otherRequestTest(string way) {
+        # the paths without a session are sent as they are and are not repeated
+        reset();
+        object rc = getClient(way);
+        assertEq({"ok": True}, request(rc, way, "GET", "serverinfo").body, way);
+        assertEq(("GET serverinfo",), peer.getLines(), way + ": no sign-in");
+        # nor with the session that the client has
+        request(rc, way, "GET", "result");
+        peer.clear();
+        request(rc, way, "GET", "serverinfo");
+        plainRequest(rc, way);
+        assertEq(("GET serverinfo", "GET serverinfo"), peer.getLines(), way + ": no session");
+        peer.clear();
+        try {
+            request(rc, way, "POST", "auth/signout", NOTHING, {"X-Tableau-Auth": "session-0"});
+            fail("no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(401, ex.arg.status_code, way);
+        }
+        assertEq(("POST auth/signout 0",), peer.getLines(), way + ": sent once with the header of the caller");
+    }
+
+    #! Makes a request with a method that does not use the session
+    private plainRequest(object rc, string way) {
+        if (way == "io") {
+            cast<TableauRestClientIo>(rc).restDoRawRequest("GET", "serverinfo");
+        } else {
+            cast<TableauRestClient>(rc).doRequestWithResponseLimit("GET", "serverinfo", NOTHING, 10000);
+        }
+    }
+
+    nestedTest(string way) {
+        reset();
+        object inner = getClient(way);
+        object rc = getClient(way, {"validator": new NestedRequestValidator(nothing sub () {
+            plainRequest(inner, way);
+        })});
+        assertEq({"ok": True}, request(rc, way, "GET", "outer").body, way);
+        assertEq((), (map $1, peer.getLines(), $1 =~ /serverinfo ./), way + ": the other client sends no session");
+        assertGt(0, (map $1, peer.getLines(), $1 == "GET serverinfo").size(), way + ": it made its request");
+        assertEq("GET sites/site-1/outer 2", peer.getLines().last(), way + ": the request keeps its session");
+    }
+
+    nestedSessionTest(string way) {
+        # a request that another client makes with its own session in the meantime does not change the session of a
+        # request, also when the server refuses this session and the client signs in again
+        reset();
+        object inner = getClient(way);
+        object rc = getClient(way, {"validator": new NestedRequestValidator(nothing sub () {
+            request(inner, way, "GET", "inner");
+        })});
+        assertEq({"ok": True}, request(rc, way, "GET", "outer").body, way);
+        # the asynchronous client prepares the request again, with the validator that makes the other request
+        assertEq((SignIn, SignIn, "GET sites/site-1/inner 2", "GET sites/site-1/outer 1", SignIn)
+            + (way == "io" ? ("GET sites/site-1/inner 2",) : ()) + ("GET sites/site-1/outer 3",), peer.getLines(),
+            way + ": each client uses its session");
+    }
+
+    callerHeaderTest(string way) {
+        # the session of the client replaces such a header in each request, regardless of the letter case of its name
+        foreach string name in ("X-Tableau-Auth", "x-tableau-auth") {
+            reset();
+            hash<string, string> hdr = {name: "session-9", "X-Mine": "yes"};
+            assertEq({"ok": True}, request(getClient(way), way, "GET", "result", NOTHING, hdr).body, way);
+            assertEq((SignIn, "GET sites/site-1/result 1", SignIn, "GET sites/site-1/result 2"), peer.getLines(),
+                sprintf("%s: %s", way, name));
+        }
+    }
+
+    ownSessionTest(string way) {
+        # the overridden methods are asked for the first session and for a new one, without a sign-in
+        reset();
+        hash<auto> opts = {
+            "url": url + "/api/3.27",
+            "token_name": "name",
+            "token_secret": "made-up-secret",
+        };
+        object rc = way == "io" ? new OwnSessionClientIo(opts) : new OwnSessionClient(opts);
+        assertEq({"ok": True}, request(rc, way, "GET", "result").body, way);
+        assertEq(("GET sites/site-1/result 1", "GET sites/site-1/result 2"), peer.getLines(), way + ": requests");
+        assertEq(("get", "invalidate", "get"), rc.calls, way + ": calls");
+        if (way == "sync") {
+            assertEq(("session-1",), rc.sessions, "the session is among the headers of the request");
+        }
+    }
+
+    concurrentTest(string way) {
+        const int Requests = 5;
+        reset();
+        if (way == "io") {
+            # all requests are refused with the first session before one of them gets a new one; the synchronous
+            # client makes one request at a time
+            peer.together = new Counter(Requests);
+        }
+        object rc = getClient(way);
+        Queue q();
+        code<nothing()> work = nothing sub () {
+            try {
+                q.push(request(rc, way, "GET", "result").body);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err + ": " + ex.desc);
+            }
+        };
+        map background work(), xrange(Requests);
+        list<auto> results = map q.get(60s), xrange(Requests);
+        assertEq((), (map $1, results, $1 != {"ok": True}), way + ": results");
+        assertEq(2, (map $1, peer.getLines(), $1 == SignIn).size(), way + ": one new session for all");
+    }
+
+    lateTest() {
+        # the refusal of the first session arrives after another request got the second one
+        reset();
+        peer.late = new Counter(1);
+        peer.late_arrived = new Counter(1);
+        TableauRestClientIo rc = getClient("io");
+        Queue q();
+        background sub () {
+            try {
+                q.push(request(rc, "io", "GET", "late").body);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        peer.late_arrived.waitForZero(20s);
+        assertEq({"ok": True}, request(rc, "io", "GET", "result").body);
+        peer.late.dec();
+        assertEq({"ok": True}, q.get(60s), "the late request");
+        assertEq(2, (map $1, peer.getLines(), $1 == SignIn).size(), "the second session is kept");
+        checkNextRequest(rc, "io");
+    }
+}

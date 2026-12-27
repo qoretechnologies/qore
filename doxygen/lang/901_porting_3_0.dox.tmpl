@@ -1564,6 +1564,11 @@
     @ref Qore::HTTPClient::getURL() "getURL()" and @ref Qore::HTTPClient::getProxyURL() "getProxyURL()" encode them
     (@ref httpclient_url_userinfo "the user name and password of a URL"; <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
 
+    @par A POST Answered with a Redirect Is Not Sent Again
+    An application that relied on a second \c POST after a 301 or 302 redirect whose target refuses the token now gets
+    the error of the target (see @ref restclient_refused_redirects "Redirects Whose Target Refuses the Authentication";
+    <a href="https://github.com/qoretechnologies/qore/issues/10006">issue 10006</a>).
+
     @section porting_3_0_sql Databases and SQL
 
     @par SQLStatement Executions Start a Server Transaction

@@ -1,0 +1,804 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The Salesforce clients get a new token when the server reports an expired token, with status code 401 or with one of
+    the 403 answers that mean it (qore#9997), once for each request; any other 403 answer is raised.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires json
+%requires Logger
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClient
+%requires RestClientIo
+%requires SalesforceRestClient
+
+%exec-class SalesforceExpiredTokenTest
+
+#! The REST API versions of the server
+const Apis = ({"version": "60.0", "url": "/services/data/v60.0", "label": "Test"},);
+
+#! Accepts only the token that it issued last
+class OrgHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the answer to a request with another token
+        hash<auto> rejection;
+
+        #! no token is accepted
+        bool reject_all;
+
+        #! the token request is refused
+        bool refuse_refresh;
+
+        #! the URL of the server
+        string url;
+    }
+
+    private {
+        #! no more tokens are issued after this number, so that a client that asks for tokens without end comes to an end
+        const MaxTokens = 4;
+
+        #! the number of tokens issued
+        int tokens = 0;
+
+        #! the requests: path, authorization header and body
+        list<hash<auto>> requests = ();
+
+        #! this number of rejections waits for each other
+        int together = 0;
+
+        #! the rejection of a request to this path waits until another request was accepted
+        *string late_path;
+
+        int waiting = 0;
+        int accepted = 0;
+        Mutex m();
+        Condition cond();
+    }
+
+    #! Sets the initial state
+    reset(hash<auto> rejection) {
+        AutoLock al(m);
+        self.rejection = rejection;
+        reject_all = refuse_refresh = False;
+        remove late_path;
+        requests = ();
+        tokens = together = waiting = accepted = 0;
+    }
+
+    setTogether(int n) {
+        AutoLock al(m);
+        together = n;
+    }
+
+    setLate(string path) {
+        AutoLock al(m);
+        late_path = path;
+    }
+
+    #! Returns the authorization headers of the requests to a path in the order of their arrival
+    list<string> getTokens(string path) {
+        AutoLock al(m);
+        return map $1.authorization, requests, $1.path == path;
+    }
+
+    list<string> getBodies(string path) {
+        AutoLock al(m);
+        return map $1.body, requests, $1.path == path;
+    }
+
+    #! Returns the number of token requests
+    int getRefreshes() {
+        AutoLock al(m);
+        return (select requests, $1.path == "token").size();
+    }
+
+    #! Waits until a request to a path has arrived
+    waitForRequest(string path) {
+        AutoLock al(m);
+        waitFor(bool sub () { return (select requests, $1.path == path).size() > 0; });
+    }
+
+    private waitFor(code cond_code) {
+        int deadline = clock_get_monotonic_us() + 20000000;
+        while (!cond_code()) {
+            date remaining = microseconds(deadline - clock_get_monotonic_us());
+            if (remaining <= 0) {
+                throw "TEST-TIMEOUT", "timed out waiting for other requests";
+            }
+            cond.wait(m, remaining);
+        }
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        string path = regex_subst(hdr.path, "^/+", "");
+        AutoLock al(m);
+        requests += {
+            "path": path,
+            "authorization": hdr.authorization ?? "-",
+            "body": body ? body.toString() : "",
+        };
+        cond.broadcast();
+        if (path == "token") {
+            if (refuse_refresh || tokens == MaxTokens) {
+                return makeResponse(400, make_json({"error": "invalid_grant"}), {"Content-Type": MimeTypeJson});
+            }
+            ++tokens;
+            return makeResponse(200, make_json({
+                "access_token": "new-" + tokens,
+                "token_type": "Bearer",
+                "refresh_token": "refresh-" + tokens,
+                "instance_url": url,
+                "id": url + "/id/00Dxx0000001gPLEAY/005xx000001Sv6AAAS",
+            }), {"Content-Type": MimeTypeJson});
+        }
+        if (reject_all || hdr.authorization != "Bearer new-" + tokens) {
+            if (path == late_path) {
+                waitFor(bool sub () { return accepted > 0; });
+            } else if (together) {
+                ++waiting;
+                cond.broadcast();
+                waitFor(bool sub () { return waiting >= together; });
+            }
+            return makeResponse(rejection.code, rejection.body, {"Content-Type": rejection.type});
+        }
+        ++accepted;
+        cond.broadcast();
+        if (path == "services/data") {
+            return makeResponse(200, make_json(Apis), {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! A client whose tokens are always old enough to be renewed
+class AgedTokenClient inherits SalesforceRestClientIo {
+    constructor(hash<auto> opts) : SalesforceRestClientIo(opts) {
+    }
+
+    setToken(string token_type, string token, *string new_refresh_token, *date token_expiry) {
+        SalesforceRestClientIo::setToken(token_type, token, new_refresh_token, token_expiry);
+        AutoWriteLock al(config_lock);
+        token_timestamp = now_us() - RestClient::RestClient::MinimumTokenRefresh - 1s;
+    }
+}
+
+#! A client that sets the API in a way of its own
+class OwnApiClient inherits SalesforceRestClient {
+    public {
+        #! the number of calls
+        int calls = 0;
+        #! what to do in a call instead of using the known API versions; the keys are the numbers of the calls
+        hash<string, code> steps = {};
+    }
+
+    constructor(hash<auto> opts) : SalesforceRestClient(opts, True) {
+    }
+
+    private setApi() {
+        if (*code step = steps{++calls}) {
+            step(self);
+            return;
+        }
+        processApis(Apis);
+        setVerifyApi();
+    }
+
+    #! Requests the API versions from the server with the method of the client
+    askServer() {
+        api_hash = {};
+        SalesforceRestClient::setApi();
+    }
+
+    #! Gets a new token
+    renewToken() {
+        getNewTokenIntern();
+    }
+
+    #! The current token was issued before the minimum time between two renewals
+    ageToken() {
+        token_timestamp -= MinimumTokenRefresh * 2;
+    }
+}
+
+class SalesforceExpiredTokenTest inherits QUnit::Test {
+    private {
+        #! the answers that report an expired token
+        const Expired = {
+            "401": {"code": 401, "type": MimeTypeJson,
+                "body": "[{\"message\":\"Session expired or invalid\",\"errorCode\":\"INVALID_SESSION_ID\"}]"},
+            "403 text": {"code": 403, "type": MimeTypeText, "body": "Bad_OAuth_Token"},
+            "403 text with a line end": {"code": 403, "type": MimeTypeHtml, "body": "Bad_OAuth_Token\n"},
+            "403 JSON": {"code": 403, "type": MimeTypeJson,
+                "body": "{\"error\":\"invalid_grant\",\"error_description\":\"token validity expired\"}"},
+        };
+
+        #! the answers with another meaning
+        const Refused = {
+            "missing right": {"code": 403, "type": MimeTypeJson,
+                "body": "[{\"message\":\"insufficient access rights on object id\",\"errorCode\":"
+                    "\"INSUFFICIENT_ACCESS_OR_READONLY\"}]"},
+            "a message that quotes the text": {"code": 403, "type": MimeTypeJson,
+                "body": "[{\"message\":\"no access to 'token validity expired'\",\"errorCode\":\"INSUFFICIENT_ACCESS\"}]"},
+            "text that quotes the text": {"code": 403, "type": MimeTypeText, "body": "no: token validity expired"},
+            "text that quotes the code": {"code": 403, "type": MimeTypeText, "body": "no Bad_OAuth_Token"},
+            "request limit": {"code": 403, "type": MimeTypeJson,
+                "body": "[{\"message\":\"TotalRequests Limit exceeded.\",\"errorCode\":\"REQUEST_LIMIT_EXCEEDED\"}]"},
+            "another description": {"code": 403, "type": MimeTypeJson,
+                "body": "{\"error\":\"access_denied\",\"error_description\":\"user has no access\"}"},
+            "a description that is a list": {"code": 403, "type": MimeTypeJson,
+                "body": "{\"error_description\":[\"token validity expired\"]}"},
+            "no token": {"code": 403, "type": MimeTypeText, "body": "Missing_OAuth_Token"},
+            "broken JSON": {"code": 403, "type": MimeTypeJson, "body": "{\"error_description\":\"token"},
+            "no body": {"code": 403, "type": MimeTypeText, "body": ""},
+            "another status code": {"code": 400, "type": MimeTypeText, "body": "Bad_OAuth_Token"},
+        };
+
+        #! the path of the test requests in the API of the server
+        const Path = "services/data/v60.0/sobjects";
+
+        HttpServer server;
+        HttpServer other_server;
+        OrgHandler org();
+        OrgHandler other_org();
+        string url;
+    }
+
+    constructor() : QUnit::Test("Salesforce expired token", "1.0", \ARGV) {
+        addTestCase("an expired token is renewed", \expiredTest());
+        addTestCase("any other refusal is raised", \refusedTest());
+        addTestCase("a token is renewed once for a request", \onceTest());
+        addTestCase("a refused renewal", \refusedRenewalTest());
+        addTestCase("the number of logins", \loginCountTest());
+        addTestCase("the first request", \firstRequestTest());
+        addTestCase("a client that sets the API itself", \ownApiTest());
+        addTestCase("a login that fails", \failedLoginTest());
+        addTestCase("a login that uses another client", \otherClientTest());
+        addTestCase("a login in a login", \nestedLoginTest());
+        addTestCase("a login while another thread uses the client", \otherThreadTest());
+        addTestCase("error responses as responses", \passthruTest());
+        addTestCase("signed requests", \signedTest());
+        addTestCase("a ping", \pingTest());
+        addTestCase("requests at the same time", \togetherTest());
+        addTestCase("a late rejection", \lateTest());
+        addTestCase("a request with its own authorization header", \ownHeaderTest());
+        addTestCase("isAuthTokenError()", \methodTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = startServer(org);
+        other_server = startServer(other_org);
+        url = org.url;
+    }
+
+    globalTearDown() {
+        server.stop();
+        other_server.stop();
+    }
+
+    private static HttpServer startServer(OrgHandler handler) {
+        HttpServer rv(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelFatal())});
+        rv.setHandler("org", "", NOTHING, handler);
+        rv.setDefaultHandler("org", handler);
+        handler.url = "http://127.0.0.1:"
+            + rv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        return rv;
+    }
+
+    #! The options of a client with a token that the server does not accept
+    private hash<auto> getOptions(*hash<auto> opts) {
+        return {
+            "url": url,
+            "instance_url": url,
+            "token": "old",
+            "token_type": "Bearer",
+            "oauth2_grant_type": "authorization_code",
+            "oauth2_client_id": "made-up-id",
+            "oauth2_client_secret": "made-up-secret",
+            "oauth2_refresh_token": "refresh-0",
+            "oauth2_token_url": url + "/token",
+            "oauth2_auth_url": url + "/authorize",
+            "oauth2_auto_refresh": True,
+        } + opts;
+    }
+
+    #! Returns a client that makes its next request for the test
+    private object getClient(bool io, *hash<auto> opts) {
+        if (io) {
+            return new SalesforceRestClientIo(getOptions({"url": url + "/services/data/v60.0"} + opts));
+        }
+        # the API versions that the client would ask for before its first request
+        SalesforceRestClient rv(getOptions(opts), True);
+        rv.processApis(Apis);
+        rv.setVerifyApi();
+        return rv;
+    }
+
+    #! Makes a request and returns the body of the response
+    private static auto request(object rc, string m, *hash<auto> body, *hash<auto> hdr) {
+        return rc instanceof SalesforceRestClientIo
+            ? cast<SalesforceRestClientIo>(rc).restDoRequest(m, "sobjects", body, hdr).body
+            : cast<SalesforceRestClient>(rc).doRequest(m, "sobjects", body, NOTHING, NOTHING, hdr).body;
+    }
+
+    #! Makes a request that fails with the given status code
+    private assertFails(int code, object rc, string label, *hash<auto> hdr) {
+        try {
+            request(rc, "GET", NOTHING, hdr);
+            fail(label + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(code, ex.arg.status_code, sprintf("%s: %s: %s", label, ex.err, ex.desc));
+        }
+    }
+
+    expiredTest() {
+        foreach bool io in (False, True) {
+            foreach hash<auto> i in (Expired.pairIterator()) {
+                string label = sprintf("%s, async: %y", i.key, io);
+                org.reset(i.value);
+                object rc = getClient(io);
+                hash<auto> updates = {};
+                rc.setUpdateOptionsCode(sub (hash<auto> opts) { updates += opts; });
+                assertEq({"ok": True}, request(rc, "POST", {"a": 1}), label);
+                assertEq(("Bearer old", "Bearer new-1"), org.getTokens(Path), label);
+                # the same request is sent again
+                list<string> bodies = org.getBodies(Path);
+                assertEq({"a": 1}, parse_json(bodies[0]), label);
+                assertEq(bodies[0], bodies[1], label);
+                assertEq(1, org.getRefreshes(), label);
+                assertEq("new-1", rc.getToken(), label);
+                assertEq("new-1", updates.token, label);
+                assertEq("refresh-1", updates.oauth2_refresh_token, label);
+
+                # the new token is used from now on
+                assertEq({"ok": True}, request(rc, "GET"), label);
+                assertEq("Bearer new-1", org.getTokens(Path).last(), label);
+                assertEq(1, org.getRefreshes(), label);
+            }
+        }
+    }
+
+    refusedTest() {
+        foreach bool io in (False, True) {
+            foreach hash<auto> i in (Refused.pairIterator()) {
+                string label = sprintf("%s, async: %y", i.key, io);
+                org.reset(i.value);
+                object rc = getClient(io);
+                assertFails(i.value.code, rc, label);
+                assertEq(("Bearer old",), org.getTokens(Path), label);
+                assertEq(0, org.getRefreshes(), label);
+                assertEq("old", rc.getToken(), label);
+            }
+        }
+    }
+
+    onceTest() {
+        foreach bool io in (False, True) {
+            foreach hash<auto> i in (Expired.pairIterator()) {
+                string label = sprintf("%s, async: %y", i.key, io);
+                org.reset(i.value);
+                org.reject_all = True;
+                object rc = getClient(io);
+                assertFails(i.value.code, rc, label);
+                assertEq(("Bearer old", "Bearer new-1"), org.getTokens(Path), label);
+                assertEq(1, org.getRefreshes(), label);
+                # a token that was just issued is not renewed for the next request either
+                assertFails(i.value.code, rc, label);
+                assertEq(3, org.getTokens(Path).size(), label);
+                assertEq(1, org.getRefreshes(), label);
+            }
+        }
+    }
+
+    refusedRenewalTest() {
+        foreach bool io in (False, True) {
+            string label = sprintf("async: %y", io);
+            org.reset(Expired."403 text");
+            org.refuse_refresh = True;
+            object rc = getClient(io);
+            # the synchronous client raises the error of the token request, the asynchronous one that of the request
+            assertFails(io ? 403 : 400, rc, label);
+            assertEq(("Bearer old",), org.getTokens(Path), label);
+            assertEq(1, org.getRefreshes(), label);
+            assertEq("old", rc.getToken(), label);
+        }
+    }
+
+    #! Each new token is rejected, too: the client gives up after one login
+    loginCountTest() {
+        foreach hash<auto> i in (Expired.pairIterator()) {
+            foreach string cls in ("SalesforceRestClient", "SalesforceRestClientIo") {
+                string label = i.key + " " + cls;
+                org.reset(i.value);
+                org.reject_all = True;
+                Queue results();
+                background sub () {
+                    try {
+                        auto rc = cls == "SalesforceRestClient"
+                            ? new SalesforceRestClient(getOptions(), True)
+                            : new SalesforceRestClientIo(getOptions()).getApiClient();
+                        request(rc, "GET");
+                        results.push("no error");
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push(ex.err);
+                    }
+                }();
+                # the limit of this test case; the logins are counted in any case
+                string err;
+                try {
+                    err = results.get(30s);
+                } catch (hash<ExceptionInfo> ex) {
+                    err = "no end";
+                }
+                assertEq(1, org.getRefreshes(), label);
+                assertRegex("-ERROR$", err, label);
+            }
+        }
+    }
+
+    #! An overridden setApi() is called before the first request and after each login
+    ownApiTest() {
+        foreach hash<auto> i in (Expired.pairIterator()) {
+            org.reset(i.value);
+            OwnApiClient rc(getOptions());
+            assertEq({"ok": True}, request(rc, "GET"), i.key);
+            assertEq(("Bearer old", "Bearer new-1"), org.getTokens(Path), i.key);
+            assertEq(2, rc.calls, i.key);
+            assertEq((), org.getTokens("services/data"), i.key);
+
+            # it can use the method of the client, which gets no new token for a token that was just issued
+            org.reset(i.value);
+            org.reject_all = True;
+            OwnApiClient rc1(getOptions());
+            rc1.steps = {"1": \askServer(), "2": \askServer()};
+            assertFails(i.value.code, rc1, i.key);
+            assertEq(("Bearer old", "Bearer new-1"), org.getTokens("services/data"), i.key);
+            assertEq(2, rc1.calls, i.key);
+            assertEq(1, org.getRefreshes(), i.key);
+        }
+    }
+
+    private static askServer(OwnApiClient rc) {
+        rc.askServer();
+    }
+
+    #! After a login that ended with an error, a rejected token is replaced as usual
+    failedLoginTest() {
+        hash<string, code> failures = {
+            "TEST-ERROR": sub (OwnApiClient rc) {
+                throw "TEST-ERROR", "the API cannot be set";
+            },
+            "THREAD-CANCELLED": sub (OwnApiClient rc) {
+                int tid = gettid();
+                background cancel_thread(tid, "test");
+                # waits until the thread is cancelled
+                new Queue().get(30s);
+            },
+            "HTTP-CLIENT-RECEIVE-ERROR": \askServer(),
+        };
+        foreach hash<auto> i in (failures.pairIterator()) {
+            org.reset(Expired."403 JSON");
+            org.reject_all = i.key == "HTTP-CLIENT-RECEIVE-ERROR";
+            OwnApiClient rc(getOptions());
+            rc.steps = {"2": i.value};
+            string err;
+            try {
+                request(rc, "GET");
+                err = "no error";
+            } catch (hash<ExceptionInfo> ex) {
+                clear_thread_cancel();
+                err = ex.err;
+            }
+            assertEq(i.key, err);
+            assertEq(1, org.getRefreshes(), i.key);
+
+            org.reset(Expired."403 JSON");
+            # the client still has the old token, which the server rejects
+            rc.askServer();
+            assertEq(("Bearer old", "Bearer new-1"), org.getTokens("services/data"), i.key);
+            assertEq(1, org.getRefreshes(), i.key + ": the rejected token was replaced");
+        }
+    }
+
+    #! Another client that is used during the login gets a new token as usual; the client that logs in still does not
+    otherClientTest() {
+        org.reset(Expired."403 JSON");
+        org.reject_all = True;
+        other_org.reset(Expired."403 JSON");
+        OwnApiClient rc(getOptions());
+        auto body;
+        rc.steps = {"2": sub (OwnApiClient client) {
+            SalesforceRestClient other(getOptions({
+                "url": other_org.url,
+                "instance_url": other_org.url,
+                "oauth2_token_url": other_org.url + "/token",
+            }), True);
+            body = request(other, "GET");
+            client.askServer();
+        }};
+        assertFails(403, rc, "the client that logs in");
+        assertEq({"ok": True}, body, "the other client");
+        # the API versions are requested with the old token, in the login and once more after it
+        assertEq(("Bearer old", "Bearer new-1", "Bearer new-1"), other_org.getTokens("services/data"));
+        assertEq(("Bearer new-1",), other_org.getTokens(Path));
+        assertEq(1, other_org.getRefreshes());
+        assertEq(("Bearer new-1",), org.getTokens("services/data"));
+        assertEq(1, org.getRefreshes());
+    }
+
+    #! After an inner login the outer one goes on as before: a token that was just issued is not replaced
+    /** A token that was renewed less than a minute ago is never replaced; the outer login can take longer than that
+    */
+    nestedLoginTest() {
+        foreach bool aged in (False, True) {
+            string label = aged ? "the inner login was more than a minute ago" : "the inner login was just now";
+            org.reset(Expired."403 JSON");
+            org.reject_all = True;
+            OwnApiClient rc(getOptions());
+            rc.steps = {"2": sub (OwnApiClient client) {
+                client.renewToken();
+                if (aged) {
+                    client.ageToken();
+                }
+                client.askServer();
+            }};
+            assertFails(403, rc, label);
+            assertEq(("Bearer new-2",), org.getTokens("services/data"), label);
+            assertEq(2, org.getRefreshes(), label);
+            assertEq(3, rc.calls, label);
+        }
+    }
+
+    #! Requests of other threads during a login wait for it or use the new token; there is no second login
+    otherThreadTest() {
+        org.reset(Expired."403 JSON");
+        OwnApiClient rc(getOptions());
+        Queue asked();
+        Queue requested();
+        code run = sub (Queue q, code c) {
+            try {
+                q.push(c());
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err + ": " + ex.desc);
+            }
+        };
+        auto during;
+        rc.steps = {"2": sub (OwnApiClient client) {
+            background run(requested, auto sub () { return request(client, "GET"); });
+            background run(asked, auto sub () { client.askServer(); return "ok"; });
+            during = asked.get(30s);
+        }};
+        assertEq({"ok": True}, request(rc, "GET"), "the request that logs in");
+        assertEq("ok", during, "the API versions requested by another thread");
+        assertEq({"ok": True}, requested.get(30s), "the request of another thread");
+        assertEq(1, org.getRefreshes());
+        assertEq(("Bearer old", "Bearer new-1", "Bearer new-1"), org.getTokens(Path));
+        assertEq(("Bearer new-1",), org.getTokens("services/data"));
+    }
+
+    #! The first request of a synchronous client with a stored token asks for the API versions
+    firstRequestTest() {
+        foreach hash<auto> i in (Expired.pairIterator()) {
+            org.reset(i.value);
+            SalesforceRestClient rc(getOptions(), True);
+            assertEq({"ok": True}, request(rc, "GET"), i.key);
+            assertEq(1, org.getRefreshes(), i.key);
+            assertEq("Bearer old", org.getTokens("services/data")[0], i.key);
+            assertEq(("Bearer new-1",), org.getTokens(Path), i.key);
+
+            # a new token that is not accepted either ends the request
+            org.reset(i.value);
+            org.reject_all = True;
+            SalesforceRestClient rc1(getOptions(), True);
+            assertFails(i.value.code, rc1, i.key);
+            assertEq(1, org.getRefreshes(), i.key);
+            assertEq((), org.getTokens(Path), i.key);
+        }
+
+        # the asynchronous client asks for the API versions in getApiClient()
+        org.reset(Expired."403 JSON");
+        SalesforceRestClientIo rc(getOptions());
+        assertEq({"ok": True}, request(rc.getApiClient(), "GET"));
+        assertEq(1, org.getRefreshes());
+    }
+
+    passthruTest() {
+        foreach bool io in (False, True) {
+            string label = sprintf("async: %y", io);
+            org.reset(Expired."403 JSON");
+            object rc = getClient(io, {"error_passthru": True});
+            assertEq({"ok": True}, request(rc, "GET"), label);
+            assertEq(1, org.getRefreshes(), label);
+
+            org.reset(Refused."missing right");
+            rc = getClient(io, {"error_passthru": True});
+            assertEq("INSUFFICIENT_ACCESS_OR_READONLY", request(rc, "GET")[0].errorCode, label);
+            assertEq(0, org.getRefreshes(), label);
+        }
+    }
+
+    signedTest() {
+        code signer = string sub (hash<auto> cx) { return "signature"; };
+        org.reset(Expired."403 text");
+        SalesforceRestClientIo rc = getClient(True);
+        assertEq({"ok": True}, rc.doSignedRequest("x-signature", signer, "GET", "sobjects").body);
+        assertEq(("Bearer old", "Bearer new-1"), org.getTokens(Path));
+
+        org.reset(Expired."403 text");
+        SalesforceRestClient rc1 = getClient(False);
+        assertEq({"ok": True}, rc1.doSignedRequest("x-signature", signer, "GET", "sobjects").body);
+        assertEq(("Bearer old", "Bearer new-1"), org.getTokens(Path));
+    }
+
+    #! The ping of a connection, and the poll operation for a synchronous client
+    pingTest() {
+        foreach hash<auto> i in ((Expired + {"missing right": Refused."missing right"}).pairIterator()) {
+            foreach bool io in (False, True) {
+                string label = sprintf("%s, async: %y", i.key, io);
+                bool renew = exists Expired{i.key};
+                org.reset(i.value);
+                hash<auto> opts = getOptions({"ping_path": "/services/data", "ping_method": "GET"}) - "url";
+                SalesforceRestConnection conn("test", "test", url, {}, opts);
+                AbstractPollOperation op = io
+                    ? conn.startPollConnect()
+                    : new SalesforceRestPingPollOperation(conn, conn.get(False), conn.getRealOptions());
+                try {
+                    drive(op);
+                    assertTrue(renew, label);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertFalse(renew, sprintf("%s: %s: %s", label, ex.err, ex.desc));
+                }
+                assertEq(renew ? 1 : 0, org.getRefreshes(), label);
+            }
+        }
+    }
+
+    private drive(AbstractPollOperation op) {
+        on_exit op.abort();
+        date deadline = microseconds(clock_get_monotonic_us()) + 30s;
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> info = op.continuePoll();
+            if (info) {
+                timeout remaining = deadline - microseconds(clock_get_monotonic_us());
+                if (remaining <= 0) {
+                    throw "TEST-TIMEOUT", "the poll operation did not reach its goal";
+                }
+                Socket::poll((info,), remaining);
+            }
+        }
+    }
+
+    #! Several requests are rejected with the same token
+    togetherTest() {
+        foreach hash<auto> i in (Expired.pairIterator()) {
+            org.reset(i.value);
+            org.setTogether(4);
+            SalesforceRestClientIo rc = getClient(True);
+            Queue results();
+            for (int n = 0; n < 4; ++n) {
+                background sub () {
+                    try {
+                        results.push(request(rc, "GET"));
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+            }
+            for (int n = 0; n < 4; ++n) {
+                assertEq({"ok": True}, results.get(30s), i.key);
+            }
+            # one token request for all of them, and each is sent again once
+            assertEq(1, org.getRefreshes(), i.key);
+            assertEq((map "Bearer new-1", xrange(4)) + (map "Bearer old", xrange(4)), sort(org.getTokens(Path)), i.key);
+        }
+    }
+
+    #! The rejection of the old token arrives after another request got a new one
+    lateTest() {
+        foreach hash<auto> i in (Expired.pairIterator()) {
+            # also if the new token is already old enough to be renewed itself
+            foreach bool aged in (False, True) {
+                string label = sprintf("%s, aged: %y", i.key, aged);
+                org.reset(i.value);
+                org.setLate("services/data/v60.0/late");
+                SalesforceRestClientIo rc = aged
+                    ? new AgedTokenClient(getOptions({"url": url + "/services/data/v60.0"}))
+                    : getClient(True);
+                Queue results();
+                background sub () {
+                    try {
+                        results.push(rc.restGet("late").body);
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+                # wait for the first request before the token is renewed
+                org.waitForRequest("services/data/v60.0/late");
+                assertEq({"ok": True}, request(rc, "GET"), label);
+                assertEq({"ok": True}, results.get(30s), label);
+                assertEq(("Bearer old", "Bearer new-1"), org.getTokens("services/data/v60.0/late"), label);
+                assertEq(1, org.getRefreshes(), label);
+            }
+        }
+    }
+
+    #! The authorization header of a request is not the client's: that it differs does not mean that the token was renewed
+    ownHeaderTest() {
+        const hash<auto> Own = {"Authorization": "Bearer caller"};
+        foreach bool io in (False, True) {
+            foreach hash<auto> i in (Expired.pairIterator()) {
+                string label = sprintf("%s, async: %y", i.key, io);
+                # the client's token is old: it is renewed, and the request is sent again with it
+                org.reset(i.value);
+                object rc = getClient(io);
+                assertEq({"ok": True}, request(rc, "POST", {"a": 1}, Own), label);
+                assertEq(("Bearer caller", "Bearer new-1"), org.getTokens(Path), label);
+                assertEq(1, org.getRefreshes(), label);
+
+                # the client's token was just issued: the rejection is raised, and the request is sent once
+                assertFails(i.value.code, rc, label, Own);
+                assertEq(("Bearer caller", "Bearer new-1", "Bearer caller"), org.getTokens(Path), label);
+                assertEq(1, org.getRefreshes(), label);
+            }
+        }
+
+        # requests that are rejected together also share one new token
+        foreach hash<auto> i in (Expired.pairIterator()) {
+            org.reset(i.value);
+            org.setTogether(2);
+            SalesforceRestClientIo rc = getClient(True);
+            Queue results();
+            for (int n = 0; n < 2; ++n) {
+                background sub () {
+                    try {
+                        results.push(request(rc, "GET", NOTHING, Own));
+                    } catch (hash<ExceptionInfo> ex) {
+                        results.push(ex.err + ": " + ex.desc);
+                    }
+                }();
+            }
+            for (int n = 0; n < 2; ++n) {
+                assertEq({"ok": True}, results.get(30s), i.key);
+            }
+            assertEq(1, org.getRefreshes(), i.key);
+        }
+    }
+
+    methodTest() {
+        org.reset(Expired."401");
+        foreach object rc in ((getClient(False), getClient(True))) {
+            foreach hash<auto> i in (Expired.pairIterator()) {
+                assertTrue(rc.isAuthTokenError(i.value.code, {}, False, i.value.type, i.value.body), i.key);
+                assertTrue(rc.isAuthTokenError(i.value.code, {}, NOTHING, i.value.type, binary(i.value.body)), i.key);
+            }
+            foreach hash<auto> i in (Refused.pairIterator()) {
+                assertFalse(rc.isAuthTokenError(i.value.code, {}, False, i.value.type, i.value.body), i.key);
+            }
+            # deserialized bodies, also of an XML response
+            hash<auto> body = {"error_description": "token validity expired"};
+            assertTrue(rc.isAuthTokenError(403, {}, True, MimeTypeJson, body));
+            assertTrue(rc.isAuthTokenError(403, {}, True, MimeTypeXml, {"OAuth": body}));
+            assertFalse(rc.isAuthTokenError(403, {}, True, MimeTypeJson, (body,)));
+            assertFalse(rc.isAuthTokenError(403, {}, True, MimeTypeJson, NOTHING));
+            # an answer is read with at most Json::PeerMaxDepth nesting levels; the hash is the first one
+            foreach int levels in (Json::PeerMaxDepth, Json::PeerMaxDepth + 1) {
+                string json = sprintf("{\"error_description\":\"token validity expired\",\"a\":%s%s}",
+                    strmul("[", levels - 1), strmul("]", levels - 1));
+                assertEq(levels == Json::PeerMaxDepth, rc.isAuthTokenError(403, {}, False, MimeTypeJson, json),
+                    levels + " levels");
+            }
+        }
+    }
+}
