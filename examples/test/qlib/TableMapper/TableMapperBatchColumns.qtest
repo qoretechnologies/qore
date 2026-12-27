@@ -1,0 +1,342 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# queued rows and batches that do not have the same columns (issue #10261)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires SqlUtil
+%requires PgsqlSqlUtil
+%requires Sqlite3SqlUtil
+%requires Mapper
+%requires TableMapper
+%requires ../SqlUtil/PgsqlTestIsolation.qm
+
+%exec-class TableMapperBatchColumnsTest
+
+public class TableMapperBatchColumnsTest inherits QUnit::Test {
+    private {
+        const MyOpts = Opts + {
+            "connstr": "c,conn=s",
+        };
+
+        const OptionColumn = 22;
+
+        #! mappings by True and by the column's own name
+        const Mappings = {
+            "True": {"id": True, "n": True, "t": True, "u": True},
+            "own name": {"id": {"name": "id"}, "n": {"name": "n"}, "t": {"name": "t"}, "u": {"name": "u"}},
+        };
+
+        #! values of the column "u"; the last one is the default of the database
+        const U1 = "00000000-0000-0000-0000-000000000001";
+        const U2 = "00000000-0000-0000-0000-000000000002";
+        const U3 = "00000000-0000-0000-0000-000000000003";
+
+        hash<string, Datasource> connections;
+        *TmpDir tmp;
+    }
+
+    constructor() : Test("TableMapperBatchColumns", "1.0", \ARGV, MyOpts) {
+        foreach string db in ("pgsql", "sqlite3") {
+            addTestCase(db + ": a column in some of the batches", \columnTest(), (db,));
+            addTestCase(db + ": a column that comes and goes", \alternatingTest(), (db,));
+            addTestCase(db + ": single values that differ", \singleValueTest(), (db,));
+            addTestCase(db + ": constants and defaults of the mapper", \constantTest(), (db,));
+            addTestCase(db + ": iterators, lists and single rows", \rowTest(), (db,));
+            addTestCase(db + ": discard", \discardTest(), (db,));
+            addTestCase(db + ": many kinds of rows", \manyKindsTest(), (db,));
+        }
+        addTestCase("pgsql: an error in the rows that are written first", \errorTest());
+        set_return_value(main());
+    }
+
+    private usageIntern() {
+        TestReporter::usageIntern(OptionColumn);
+        printOption("-c,--conn=ARG", "the PostgreSQL connection string", OptionColumn);
+    }
+
+    globalSetUp() {
+        if (*string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(connstr, "TableMapperBatchColumns");
+            connections.pgsql = new Datasource(connstr);
+        }
+        tmp = new TmpDir();
+        try {
+            Datasource ds("sqlite3:@" + tmp.path + "/batch.db");
+            ds.open();
+            connections.sqlite3 = ds;
+        } catch (hash<ExceptionInfo> ex) {
+            if (m_options.verbose) {
+                printf("no SQLite connection: %s: %s\n", ex.err, ex.desc);
+            }
+        }
+        foreach hash<auto> i in (connections.pairIterator()) {
+            i.value.exec("create table batch_columns (id integer primary key, n integer, t varchar(20), u "
+                + (i.key == "pgsql" ? "uuid" : "other_type") + " default '" + U3 + "')");
+            i.value.commit();
+        }
+    }
+
+    globalTearDown() {
+        map ($1.rollback(), $1.close()), connections.iterator();
+        delete connections;
+        PgsqlRunSchema::teardown();
+        delete tmp;
+    }
+
+    tearDown() {
+        map $1.rollback(), connections.iterator();
+    }
+
+    private AbstractTable getTable(string db) {
+        *Datasource ds = connections{db};
+        if (!ds) {
+            testSkip("no connection to " + db);
+        }
+        return (new Table(ds, "batch_columns")).getTable();
+    }
+
+    private InboundTableMapper getMapper(AbstractTable t, hash<auto> mapping, *hash<auto> opts) {
+        t.del();
+        return new InboundTableMapper(t, mapping, {"insert_block": 1000} + opts);
+    }
+
+    #! returns the rows of the table as "id: n/t/u"; the last digit is given for "u"
+    private list<string> getRows(AbstractTable t) {
+        return map sprintf("%d: %s/%s/%s", $1.id, $1.n === NULL ? "-" : $1.n, $1.t === NULL ? "-" : $1.t,
+            $1.u === NULL ? "-" : $1.u.substr(-1)), t.selectRows({"orderby": "id"});
+    }
+
+    #! queues the batches with and without a flush after each one, as inserts and upserts, in blocks of several sizes
+    /** The rows expected are those of blocks of rows and a mapping by the column's own name.  Otherwise a batch without
+        "u" gives it no value on PostgreSQL, where the description of the column has no default value.
+    */
+    private checkBatches(string db, list<hash<auto>> batches, list<string> expected, hash<auto> mappings = Mappings) {
+        AbstractTable t = getTable(db);
+        foreach hash<auto> m in (mappings.pairIterator()) {
+            bool no_default = m.value.u === True;
+            foreach bool upsert in (False, True) {
+                foreach int block in (1000, 2, 1) {
+                    if (block == 1 && db == "pgsql" && (map True, batches, $1.u)) {
+                        # a row that is inserted alone cannot give a string to a column of this type
+                        continue;
+                    }
+                    foreach bool flush in (False, True) {
+                        string label = sprintf("%s: %s, block %d%s", m.key, upsert ? "upsert" : "insert", block,
+                            flush ? ", flush" : "");
+                        InboundTableMapper mapper = getMapper(t, m.value,
+                            {"insert_block": block, "upsert": upsert});
+                        on_error mapper.discard();
+                        int rows = 0;
+                        list<auto> ids = ();
+                        foreach hash<auto> batch in (batches) {
+                            rows += batch.id.size();
+                            addIds(\ids, mapper.queueData(batch));
+                            if (flush) {
+                                addIds(\ids, mapper.flush());
+                            }
+                        }
+                        addIds(\ids, mapper.flush());
+                        assertEq(db == "pgsql" && (no_default || block == 1)
+                            ? (map regex_subst($1, "3$", "-"), expected)
+                            : expected, getRows(t), label);
+                        assertEq(rows, mapper.getCount(), label + ": count");
+                        # each row is in the output once
+                        assertEq((foldl $1 + $2, (map $1.id, batches)), ids, label + ": output");
+                    }
+                }
+            }
+        }
+        t.del();
+    }
+
+    private addIds(reference<list<auto>> ids, *hash<auto> output) {
+        if (output) {
+            ids += output.id;
+            # all lists of the output have a value for each row
+            foreach hash<auto> i in (output.pairIterator()) {
+                if (i.value.typeCode() == NT_LIST) {
+                    assertEq(output.id.size(), i.value.size(), "values of " + i.key);
+                }
+            }
+        }
+    }
+
+    columnTest(string db) {
+        # a column with a type
+        checkBatches(db, ({"id": (1, 2)}, {"id": (3, 4), "n": (5, 6)}),
+            ("1: -/-/3", "2: -/-/3", "3: 5/-/3", "4: 6/-/3"));
+        checkBatches(db, ({"id": (1, 2), "n": (5, 6)}, {"id": (3, 4)}),
+            ("1: 5/-/3", "2: 6/-/3", "3: -/-/3", "4: -/-/3"));
+        # a column without a type is not in the rows of a batch that does not have it
+        checkBatches(db, ({"id": (1, 2)}, {"id": (3, 4), "u": (U1, U2)}),
+            ("1: -/-/3", "2: -/-/3", "3: -/-/1", "4: -/-/2"));
+        checkBatches(db, ({"id": (1, 2), "u": (U1, U2)}, {"id": (3, 4)}),
+            ("1: -/-/1", "2: -/-/2", "3: -/-/3", "4: -/-/3"));
+        # another order of the same columns
+        checkBatches(db, ({"id": (1, 2), "n": (3, 4), "u": (U1, U2)}, {"u": (U2, U1), "n": (5, 6), "id": (7, 8)}),
+            ("1: 3/-/1", "2: 4/-/2", "7: 5/-/2", "8: 6/-/1"));
+    }
+
+    alternatingTest(string db) {
+        list<hash<auto>> batches = ();
+        list<string> expected = ();
+        for (int i = 0; i < 12; i += 2) {
+            hash<auto!> batch = {"id": (i, i + 1)};
+            if (i % 4) {
+                batch += {"u": (U1, U2)};
+            }
+            if (i % 3) {
+                batch += {"n": (i, i + 1)};
+            }
+            push batches, batch;
+            expected += map sprintf("%d: %s/-/%s", i + $1, i % 3 ? string(i + $1) : "-",
+                i % 4 ? string($1 + 1) : "3"), (0, 1);
+        }
+        checkBatches(db, batches, expected);
+    }
+
+    singleValueTest(string db) {
+        checkBatches(db, ({"id": (1, 2), "t": "a", "u": U1}, {"id": (3, 4), "t": "b", "u": U1},
+            {"id": (5, 6), "t": ("c", NOTHING), "u": U2}, {"id": (7, 8), "t": "d", "u": (U1, U2)}),
+            ("1: -/a/1", "2: -/a/1", "3: -/b/1", "4: -/b/1", "5: -/c/2", "6: -/-/2", "7: -/d/1", "8: -/d/2"));
+    }
+
+    constantTest(string db) {
+        checkBatches(db, ({"id": (1, 2)}, {"id": (3, 4), "n": (5, 6)}, {"id": (7, 8)}),
+            ("1: 9/c/3", "2: 9/c/3", "3: 5/c/3", "4: 6/c/3", "7: 9/c/3", "8: 9/c/3"), {
+                "constant and default": {"id": True, "n": {"name": "n", "default": 9}, "t": {"constant": "c"},
+                    "u": {"name": "u"}},
+            });
+    }
+
+    rowTest(string db) {
+        AbstractTable t = getTable(db);
+        list<hash<auto>> rows = ({"id": 1}, {"id": 2, "n": 5}, {"id": 3, "u": U1}, {"id": 4});
+        foreach hash<auto> m in (Mappings.pairIterator()) {
+            foreach string how in ("iterator", "list", "rows", "rows and batches", "insertRow") {
+                InboundTableMapper mapper = getMapper(t, m.value, {"insert_block": 3});
+                on_error mapper.discard();
+                list<auto> ids = ();
+                switch (how) {
+                    case "iterator": addIds(\ids, mapper.queueData(rows.iterator())); break;
+                    case "list": addIds(\ids, mapper.queueData(rows)); break;
+                    case "rows": map addIds(\ids, mapper.queueData($1)), rows; break;
+                    case "rows and batches":
+                        addIds(\ids, mapper.queueData({"id": (1,)}));
+                        addIds(\ids, mapper.queueData(rows[1]));
+                        addIds(\ids, mapper.queueData({"id": (3,), "u": (U1,)}));
+                        addIds(\ids, mapper.queueData(rows[3]));
+                        break;
+                    case "insertRow":
+                        addIds(\ids, mapper.queueData({"id": (1,)}));
+                        addIds(\ids, mapper.flush());
+                        push ids, mapper.insertRow(rows[1]).id;
+                        addIds(\ids, mapper.queueData({"id": (3,), "u": (U1,)}));
+                        addIds(\ids, mapper.flush());
+                        push ids, mapper.insertRow(rows[3]).id;
+                        break;
+                }
+                addIds(\ids, mapper.flush());
+                string label = m.key + ", " + how;
+                assertEq((1, 2, 3, 4), ids, label);
+                assertEq(4, mapper.getCount(), label);
+                list<string> found = getRows(t);
+                # a single row has all mapped columns, so it has no value for "u" where a batch has the default (3)
+                assertEq(("- -", "5 -", "- 1", "- -"),
+                    (map replace(regex_subst($1, "^.*: (.*)/-/(.*)$", "$1 $2"), "3", "-"), found), label);
+            }
+        }
+        t.del();
+    }
+
+    discardTest(string db) {
+        AbstractTable t = getTable(db);
+        InboundTableMapper mapper = getMapper(t, Mappings."own name");
+        on_error mapper.discard();
+        *hash<auto> output = mapper.queueData({"id": (1, 2)});
+        # this writes the first two rows if rows can be queued at all
+        output = mapper.queueData({"id": (3, 4), "u": (U1, U2)});
+        if (t.hasArrayBind()) {
+            assertEq({"id": (1, 2)}, output{("id",)});
+        }
+        mapper.discard();
+        assertNothing(mapper.flush());
+        assertEq(t.hasArrayBind() ? 2 : 4, getRows(t).size());
+        # the mapper can be used with other columns afterwards
+        mapper.queueData({"id": (5, 6), "n": (1, 2)});
+        mapper.flush();
+        list<string> found = getRows(t);
+        assertEq(("5: 1/-/3", "6: 2/-/3"), found[found.size() - 2..]);
+        t.del();
+    }
+
+    #! the statements of all kinds of rows are not kept
+    manyKindsTest(string db) {
+        if (!getTable(db).hasArrayBind()) {
+            testSkip("rows are written one by one");
+        }
+        Datasource ds = connections{db};
+        hash<auto!> mapping = {"id": True};
+        string columns = "id integer";
+        for (int i = 0; i < 5; ++i) {
+            columns += sprintf(", c%d %s default '%s'", i, db == "pgsql" ? "uuid" : "other_type", U3);
+            mapping{"c" + i} = {"name": "c" + i};
+        }
+        ds.exec("create table many_kinds (" + columns + ")");
+        on_exit ds.exec("drop table many_kinds");
+        AbstractTable mt = (new Table(ds, "many_kinds")).getTable();
+        InboundTableMapper mapper(mt, mapping, {"insert_block": 1000});
+        on_error mapper.discard();
+        # each kind twice
+        map mapper.queueData(getKind($1)), xrange(0, 64);
+        mapper.flush();
+        assertEq(64, mapper.getCount());
+        foreach hash<auto> row in (mt.selectRows({"orderby": "id"})) {
+            assertEq((map (row.id & (1 << $1)) ? "1" : "3", xrange(0, 5)),
+                (map row{"c" + $1}.substr(-1), xrange(0, 5)), "row " + row.id);
+        }
+    }
+
+    private hash<auto> getKind(int i) {
+        hash<auto!> rv = {"id": (i,)};
+        map rv{"c" + $1} = (U1,), xrange(0, 5), i & (1 << $1);
+        return rv;
+    }
+
+    errorTest() {
+        AbstractTable t = getTable("pgsql");
+        Datasource ds = connections.pgsql;
+        InboundTableMapper mapper = getMapper(t, Mappings."own name");
+        on_exit mapper.discard();
+        t.insert({"id": 2});
+        ds.exec("savepoint before");
+        mapper.queueData({"id": (1, 2, 3)});
+        # the rows with ID 1 to 3 cannot be written, which this call does first
+        assertThrows("DBI:PGSQL:ERROR", "raised for the 3 row\\(s\\) queued before this call", \mapper.queueData(),
+            ({"id": (4, 5), "u": (U1, U2)},));
+        ds.exec("rollback to savepoint before");
+        # the first rows are still queued, the others are not
+        t.del();
+        assertEq((1, 2, 3), mapper.flush().id);
+        assertEq(("1: -/-/3", "2: -/-/3", "3: -/-/3"), getRows(t));
+        # an error of the rows of the call itself has no such text
+        try {
+            mapper.queueData({"id": (1,)});
+            mapper.flush();
+            fail("no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DBI:PGSQL:ERROR", ex.err);
+            assertFalse(ex.desc =~ /queued before/);
+        }
+        mapper.discard();
+        ds.rollback();
+    }
+}

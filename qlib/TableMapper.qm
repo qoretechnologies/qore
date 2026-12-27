@@ -40,7 +40,7 @@
 %requires SqlUtil >= 3.18
 
 module TableMapper {
-    version = "1.8";
+    version = "1.9";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing data mapping infrastructure to an SQL Table target";
@@ -177,6 +177,25 @@ while (*hash h = m.getData()) {
 
     @note If an error occurs flushing data, the count is reset by calling @ref Mapper::Mapper::resetCount() "Mapper::resetCount()"
 
+    @subsection tablemapper_bulk_insert_columns Rows With Different Columns
+
+    A column that is mapped from the input field with its own name (ex: <tt>{"x": {"name": "x"}}</tt>) and that a batch
+    does not have is not in the rows of the batch, so that the database gives it its default value; if that value is a
+    literal, the mapper gives it.  With any other mapping (ex: <tt>{"x": True}</tt>) such a column gets the literal
+    default value or no value.  Queued rows are written with one statement, which has the same columns for all of them;
+    therefore:
+    - when rows are queued that have other columns than the rows in the block, the rows in the block are written first,
+      also if there are fewer than \c "insert_block"; the call returns their data as for any other write.  If this
+      write fails, the error message says that it concerns the rows queued before, and the rows of the call are not
+      queued
+    - a prepared statement is kept for each of the last 16 combinations of columns; batches that alternate between
+      combinations are still written in small blocks, so it is faster to queue rows with the same columns together
+    - data returned for several writes together has a list of values for each column, with no value for the rows that
+      did not have the column
+
+    A column that has a single value for all rows of a batch has a list of values in the block if another batch has
+    another value for it.
+
     @subsection tablemapper_bulk_insert_api_examples InboundTableMapper Bulk Insert API Examples
 
     Consider the following example:
@@ -221,6 +240,11 @@ on_error table1.rollback();
 */
 /** @page tablemapperrelnotes Release Notes
 
+
+    @section tablemapperv1_9 TableMapper v1.9
+    - @ref tablemapper_bulk_insert_columns "rows with different columns" can be queued in any order: values of a
+      column that the first queued batch did not have were lost without an error, and so was a single value for a
+      whole batch that differed from the one of an earlier batch (<a href="https://github.com/qoretechnologies/qore/issues/10261">issue 10261</a>)
 
     @section tablemapperv1_8 TableMapper v1.8
     - percent signs in the names of fields and in values are given as they are in the texts of exceptions
@@ -406,6 +430,19 @@ public namespace TableMapper {
 
             # statement for inserts/upserts, of the table's connection (see above)
             Qore::SQL::AbstractSQLStatement stmt;
+
+            # the statements for blocks of rows: one for each kind of block (see getBlockKind()), as the SQL depends on
+            # the columns of the block (qore#10261); as private:internal as "stmt"
+            hash<string, AbstractSQLStatement> block_stmts;
+
+            # the upsert code for blocks of rows, one for each kind of block
+            hash<string, code<int(hash<auto>)>> block_upserts;
+
+            # the most kinds of blocks that statements or upsert code are kept for; the oldest is dropped then
+            const MaxBlockKinds = 16;
+
+            # True if a single row is known to have the columns of the block: all single rows have the same ones
+            bool hbuf_rows = False;
 
             # the target table object; private:internal, as the library prepares the SQL that the table's insert()
             # gives on the table's connection: a subclass that put a table that it was lent in place of a table of a
@@ -871,6 +908,7 @@ table_mapper.setRowCode(rowcode);
             - using a hash of lists in \a rec; note that this provides very high performance with SQL drivers that
               support Bulk DML
             - in case a hash of empty lists is passed, Qore::NOTHING is returned
+            - rows can have different columns in each call; see @ref tablemapper_bulk_insert_columns
             - 'crec' does not affect the number of output lines; in particular, if 'rec' is a batch with \c N rows of
               a column \c C and 'crec = ("C" : "mystring")' then the output will be as if there was 'N' rows with
               \c C = "mystring" on the input.
@@ -960,22 +998,21 @@ table_mapper.setRowCode(rowcode);
                 map mapFieldIntern(\dh, $1, rec, True, rec_list_size), keys mapd;
                 count += rec_list_size;
 
-                # map record data to get the keys for the buffer
-                if (!hbuf) {
-                    # copy all constant mappings to the output hash
-                    # consth, rconsth, identh and crec are removed from mapd,
-                    # so they must be re-added explicitly
-                    dh += consth;
+                # copy all constant mappings to the output hash
+                # consth, rconsth, identh and crec are removed from mapd,
+                # so they must be re-added explicitly
+                dh += consth;
 
-                    # FIXME what is not nice is that "constant" and "runtime"
-                    # has also their if-then branches in mapFieldIntern(),
-                    # but this is necessary to accomodate Mapper::mapData()
-                    # --PQ 21-Mar-2017
-                }
+                # FIXME what is not nice is that "constant" and "runtime"
+                # has also their if-then branches in mapFieldIntern(),
+                # but this is necessary to accomodate Mapper::mapData()
+                # --PQ 21-Mar-2017
+
                 # issue #1849 even with constant mappers the number of rows
                 # added to the buffer depends on the input size
-                addBatchToBatch(\hbuf, dh);
-                hbuf_size += rec_list_size;
+                *hash<auto> h = addToBlock(dh, rec_list_size, False);
+                joinOutput(\h, flushIntern(False));
+                return h;
             } # else no input, no work, not even for constant mappers
 
             return flushIntern(False);
@@ -1022,17 +1059,14 @@ on_error table_mapper.rollback();
             if (unstable_input)
                 throw "MAPPER-BATCH-ERROR", sprintf("cannot call %s::queueData() when the unstable_input option is set", self.className());
 
-            hash h;
+            *hash<auto> h;
             foreach hash<auto> row in (iter) {
                 # FIXME --PQ 21-Mar-2017
                 # for constant mappers (those containing only "constant" or
                 # "runtime" entired), we have a problem here, since
                 # the row is actually inserted multiple times into the table,
                 # but appears only once on the output!
-                *hash<auto> th = queueDataIntern(row + crec);
-                if (th) {
-                    addBatchToBatch(\h, th);
-                }
+                joinOutput(\h, queueDataIntern(row + crec));
             }
             return h;
         }
@@ -1077,15 +1111,9 @@ on_error table_mapper.rollback();
             if (unstable_input)
                 throw "MAPPER-BATCH-ERROR", sprintf("cannot call %s::queueData() when the unstable_input option is set", self.className());
 
-            hash h;
+            *hash<auto> h;
             foreach hash<auto> row in (l) {
-                *hash<auto> th = queueDataIntern(row + crec);
-                if (th) {
-                    if (h)
-                        map h.$1 += th.$1, keys th;
-                    else
-                        h = th;
-                }
+                joinOutput(\h, queueDataIntern(row + crec));
             }
             return h;
         }
@@ -1117,11 +1145,123 @@ on_error table_mapper.rollback();
             hash<auto> h = mapDataIntern(rec);
 
             # map record data to get the keys for the buffer
-            hash<auto> bh = record2Batch(h);
-            addBatchToBatch(\hbuf, bh);
-            hbuf_size += 1;
+            *hash<auto> rv = addToBlock(record2Batch(h), 1, True);
+            joinOutput(\rv, flushIntern(False));
+            return rv;
+        }
 
-            return flushIntern(False);
+        # adds rows to the block; if they do not fit in it, as they have other columns, the block is written first and
+        # the output of that write is returned (qore#10261): a column that rows do not have gets the default value of the
+        # database, so rows with other columns need another statement
+        private:internal *hash<auto> addToBlock(hash<auto> batch, int rows, bool single_row) {
+            *hash<auto> rv;
+            if (hbuf && !(single_row && hbuf_rows) && !fitInBlock(\batch, rows)) {
+                int queued = hbuf_size;
+                try {
+                    rv = flushIntern(True);
+                } catch (hash<ExceptionInfo> ex) {
+                    rethrow ex.err, sprintf("%s (raised for the %d row(s) queued before this call, which were written "
+                        "first, as the data of this call has other columns; the data of this call was not queued)",
+                        ex.desc, queued), ex.arg;
+                }
+            }
+            addBatchToBatch(\hbuf, batch);
+            hbuf_size += rows;
+            if (single_row) {
+                hbuf_rows = True;
+            }
+            return rv;
+        }
+
+        # returns True if the rows have the columns of the block; a column that has one value for all rows in the block
+        # or in the batch gets a list of values in both then, unless both have the same value
+        private:internal bool fitInBlock(reference<hash<auto>> batch, int rows) {
+            if (batch.size() != hbuf.size()) {
+                return False;
+            }
+            list<string> block_values = ();
+            list<string> batch_values = ();
+            foreach hash<auto> i in (batch.pairIterator()) {
+                if (!hbuf.hasKey(i.key)) {
+                    return False;
+                }
+                int block_type = hbuf{i.key}.typeCode();
+                int batch_type = i.value.typeCode();
+                if (block_type == NT_LIST && batch_type == NT_LIST) {
+                    continue;
+                }
+                if (block_type == batch_type && hbuf{i.key} === i.value) {
+                    continue;
+                }
+                # an insert operator is part of the SQL, so it cannot be a value in a list
+                if (block_type == NT_HASH || batch_type == NT_HASH) {
+                    return False;
+                }
+                if (block_type != NT_LIST) {
+                    push block_values, i.key;
+                }
+                if (batch_type != NT_LIST) {
+                    push batch_values, i.key;
+                }
+            }
+            foreach string k in (block_values) {
+                hbuf{k} = getColumnValues(hbuf, k, hbuf_size);
+            }
+            foreach string k in (batch_values) {
+                batch{k} = getColumnValues(batch, k, rows);
+            }
+            return True;
+        }
+
+        # returns the values of a column of a batch as a list with a value for each row
+        private:internal static list<auto> getColumnValues(hash<auto> batch, string k, int rows) {
+            auto v = batch{k};
+            return v.typeCode() == NT_LIST ? v : (map v, xrange(0, rows));
+        }
+
+        # adds the output of a write to the output of earlier writes, which can have other columns: a column that only
+        # some of the rows have has no value in the others
+        private:internal nothing joinOutput(reference<*hash<auto>> h, *hash<auto> output) {
+            if (!output) {
+                return;
+            }
+            if (!h) {
+                h = output;
+                return;
+            }
+            # output without a list is one row
+            int rows = getRecListSize(h) ?? 1;
+            int output_rows = getRecListSize(output) ?? 1;
+            foreach hash<auto> i in (output.pairIterator()) {
+                bool is_list = i.value.typeCode() == NT_LIST;
+                if (is_list && h{i.key}.typeCode() == NT_LIST) {
+                    # in place: there can be many writes in one call
+                    h{i.key} += i.value;
+                } else if (is_list || !h.hasKey(i.key) || h{i.key} !== i.value) {
+                    h{i.key} = getColumnValues(h, i.key, rows) + getColumnValues(output, i.key, output_rows);
+                }
+            }
+            foreach string k in (keys h) {
+                if (!output.hasKey(k)) {
+                    h{k} = getColumnValues(h, k, rows) + getColumnValues(output, k, output_rows);
+                }
+            }
+        }
+
+        # returns a string that is the same for blocks that the same SQL writes: the columns in their order, and for each
+        # one whether it has a list of values or one value, whose type and insert operator the SQL can depend on
+        private:internal static string getBlockKind(hash<auto> block) {
+            string kind = "";
+            foreach hash<auto> i in (block.pairIterator()) {
+                kind += sprintf("%d:%s", i.key.length(), i.key);
+                if (i.value.typeCode() == NT_LIST) {
+                    kind += i.value[0].typeCode() == NT_HASH ? sprintf("[%y]", i.value[0]."_iop") : "[]";
+                } else {
+                    kind += i.value.typeCode() == NT_HASH ? sprintf("=%y;", i.value)
+                        : sprintf("=%d;", i.value.typeCode());
+                }
+            }
+            return kind;
         }
 
         /**
@@ -1221,9 +1361,15 @@ on_error table_mapper.rollback();
             - flush()
         */
         discard() {
+            clearBlock();
+            remove rowcode;
+        }
+
+        # empties the block: the next rows give it their columns
+        private:internal nothing clearBlock() {
             delete hbuf;
             hbuf_size = NOTHING;
-            remove rowcode;
+            hbuf_rows = False;
         }
 
         /**
@@ -1242,7 +1388,7 @@ on_error table_mapper.rollback();
             }
 
             if (force_flush) {
-                if (hbuf_size === 0) return; # empty input, all flushed in prev. round
+                @assert(hbuf_size > 0);
             } else {
                 # constant mapper flushes only in the end, or
                 # too few data to flush
@@ -1262,22 +1408,26 @@ on_error table_mapper.rollback();
 
             try {
                 if (upsert) {
-                    if (!upsert_code) {
-                        if (insert_block > 1) {
-                            upsert_code = table.getBulkUpsertClosure(hbuf);
-                        } else {
-                            upsert_code = table.getUpsertClosure(hbuf);
+                    string kind = InboundTableMapper::getBlockKind(hbuf);
+                    *code<int(hash<auto>)> block_upsert = block_upserts{kind};
+                    if (!block_upsert) {
+                        block_upsert = table.getBulkUpsertClosure(hbuf);
+                        if (block_upserts.size() >= MaxBlockKinds) {
+                            remove block_upserts{block_upserts.firstKey()};
                         }
+                        block_upserts{kind} = block_upsert;
                     }
-                    upsert_code(hbuf);
+                    block_upsert(hbuf);
                 } else {
-                    # when executing for the first time on stable input data, get an SQLStatement for the SQL used to insert
-                    if (!stmt) {
+                    # update sequences to a single value for the insert
+                    if (ret_args && hbuf{ret_args[0]}.typeCode() == NT_LIST) {
+                        map hbuf.$1 = hbuf.$1[0], ret_args;
+                    }
+                    string kind = InboundTableMapper::getBlockKind(hbuf);
+                    *AbstractSQLStatement block_stmt = block_stmts{kind};
+                    # when a block of this kind is written for the first time, get an SQLStatement for its SQL
+                    if (!block_stmt) {
                         string sql;
-                        # update sequences to a single value for the insert
-                        if (ret_args && hbuf{ret_args[0]}.typeCode() == NT_LIST) {
-                            map hbuf.$1 = hbuf.$1[0], ret_args;
-                        }
                         # the sequence columns are the same in every row; the table gives the values bound for them
                         out_args = map Type::Number, ret_args;
                         # the SQL that the table gives is prepared on the connection of the same table (see
@@ -1285,13 +1435,17 @@ on_error table_mapper.rollback();
                         AbstractTable t = table;
                         rh = t.insert(hbuf, \sql, ("returning": getReturning()));
                         # create the statement for future inserts
-                        stmt = t.getDatasource().getSQLStatement();
-                        stmt.prepare(sql);
+                        block_stmt = t.getDatasource().getSQLStatement();
+                        block_stmt.prepare(sql);
+                        if (block_stmts.size() >= MaxBlockKinds) {
+                            remove block_stmts{block_stmts.firstKey()};
+                        }
+                        block_stmts{kind} = block_stmt;
                     } else {
                         # the values that the insert's SQL binds, in its order (see insertRow())
-                        stmt.execArgs(table.getInsertArgs(hbuf) + out_args);
+                        block_stmt.execArgs(table.getInsertArgs(hbuf) + out_args);
                         # get sequence values
-                        rh = stmt.getOutput();
+                        rh = block_stmt.getOutput();
                         # unwrap single-row RETURNING output (values come back as single-element lists)
                         if (rh) {
                             rh = map {$1.key: $1.value.typeCode() == NT_LIST
@@ -1310,16 +1464,7 @@ on_error table_mapper.rollback();
 
             # get return value
             hash<auto!> rv = hbuf + rh;
-            if (exists hbuf_size) {
-                # clear buffer but keep hash keys - non-const mapper
-                map hbuf.$1 = (), keys hbuf, hbuf.$1.typeCode() == NT_LIST;
-                hbuf_size = 0;
-            } else {
-                # const mapper - do not keep anything after flush()
-                # assert(force_flush);
-                delete hbuf;
-                hbuf_size = NOTHING;
-            }
+            clearBlock();
 
             # issue #1736: we need to iterate hash of lists with possible single constants in the hash as well
             if (output_log) {
