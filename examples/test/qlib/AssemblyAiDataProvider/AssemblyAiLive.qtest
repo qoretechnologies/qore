@@ -139,7 +139,7 @@ class AssemblyAiLiveTest inherits QUnit::Test {
         hash<auto> response;
         try {
             response = root.getChildProvider("transcribe").doRequest({"audio_url": url,
-                "speech_models": ("universal-3-5-pro",), "poll_interval": 1s,
+                "speech_models": ("assemblyai-stt-3-7",), "poll_interval": 1s,
                 "transcription_timeout": 2m});
             transcript_id = response.id;
         } catch (hash<ExceptionInfo> ex) {
@@ -161,7 +161,7 @@ class AssemblyAiLiveTest inherits QUnit::Test {
         foreach string name in ("transcribe-short-audio", "transcribe-live-upload", "transcribe-dictation") {
             hash<auto!> request = {"audio": file, "config": {}};
             if (name != "transcribe-dictation") {
-                request.model = "universal-3-5-pro";
+                request.model = "universal-3-6-pro";
             }
             auto result = action(name, request);
             assertTrue(result.text.val(), name);

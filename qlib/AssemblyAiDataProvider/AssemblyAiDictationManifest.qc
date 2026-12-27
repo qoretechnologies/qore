@@ -45,7 +45,11 @@ public class AssemblyAiDictationManifest {
                 "groups": ("Dictation",),
                 "fields": {
                     "audio": <RestSchemaFieldOverlayInfo>{"display_name": "Audio", "desc": "Audio bytes in WAV format, or raw 16-bit little-endian PCM with sample rate and channel configuration."},
-                    "config": <RestSchemaFieldOverlayInfo>{"default_value": {}, "preselected": True},
+                    "config": <RestSchemaFieldOverlayInfo>{"default_value": {}, "preselected": True, "fields": {
+                        "llm": <RestSchemaFieldOverlayInfo>{"short_desc": "Your own LLM Gateway request for the rewrite", "fields": {
+                            "aai_prompt": <RestSchemaFieldOverlayInfo>{"display_name": "Saved prompt", "short_desc": "The name of a prompt that is saved in your account"},
+                        }},
+                    }},
                 },
             },
         );

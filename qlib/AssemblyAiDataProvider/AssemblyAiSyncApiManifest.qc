@@ -37,14 +37,14 @@ public class AssemblyAiSyncApiManifest {
                 "action": "transcribe-short-audio",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/transcribe",
+                "path": "/v1/transcribe",
                 "operation_id": "transcribeSync",
                 "display_name": "Transcribe short audio",
                 "short_desc": "Transcribe a short WAV or PCM recording in one request",
                 "desc": "Submit 80 milliseconds to 120 seconds of audio and receive a completed transcript. For raw PCM, provide sample rate and channels in `config`.",
                 "groups": ("Transcription",),
                 "fields": {
-                    "X-AAI-Model": <RestSchemaFieldOverlayInfo>{"name": "model", "display_name": "Speech model", "default_value": "universal-3-5-pro"},
+                    "X-AAI-Model": <RestSchemaFieldOverlayInfo>{"name": "model", "display_name": "Speech model", "default_value": "universal-3-6-pro"},
                     "token": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "audio": <RestSchemaFieldOverlayInfo>{"display_name": "Audio", "desc": "Audio bytes in WAV format, or raw 16-bit little-endian PCM with sample rate and channel configuration."},
                     "config": <RestSchemaFieldOverlayInfo>{"fields": {
@@ -63,7 +63,7 @@ public class AssemblyAiSyncApiManifest {
                 "desc": "Transcribe 80 milliseconds to 120 seconds of audio. This action sends a finite recording and returns one completed transcript. Use the native client for audio produced during the upload. Configuration is sent before audio.",
                 "groups": ("Transcription",),
                 "fields": {
-                    "X-AAI-Model": <RestSchemaFieldOverlayInfo>{"name": "model", "display_name": "Speech model", "default_value": "universal-3-5-pro"},
+                    "X-AAI-Model": <RestSchemaFieldOverlayInfo>{"name": "model", "display_name": "Speech model", "default_value": "universal-3-6-pro"},
                     "token": <RestSchemaFieldOverlayInfo>{"ignore": True},
                     "audio": <RestSchemaFieldOverlayInfo>{"display_name": "Audio", "desc": "Audio bytes in WAV format, or raw 16-bit little-endian PCM with sample rate and channel configuration."},
                     "config": <RestSchemaFieldOverlayInfo>{"default_value": {}, "preselected": True},

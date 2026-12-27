@@ -2,14 +2,14 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Jina Search Foundation API",
-    "description": "\nBest-in-class embeddings, rerankers, and classifiers. Search AI for multilingual and multimodal data.\n\n## Capabilities\n\n- **Text Embeddings**: Dense vector representations for semantic search, similarity, and classification\n- **Multimodal Embeddings**: Process images, video, audio, PDFs, and text in a unified vector space\n- **Reranking**: Refine search results with precise relevance scoring\n- **Classification**: Zero-shot and few-shot text classification\n- **Multi-vector Embeddings**: Token-level embeddings for ColBERT and late interaction\n- **Batch Embeddings**: Asynchronous bulk embedding processing via JSONL input/output\n\n## Authentication\n\nInclude your API key in the `Authorization` header:\n\n```\nAuthorization: Bearer jina_YOUR_API_KEY\n```\n\nGet your API key at [jina.ai/api-dashboard/key-manager](https://jina.ai/api-dashboard/key-manager). New users receive **10M free tokens**.\n\n## Rate Limits\n\n| Tier | RPM | TPM | Concurrency |\n|------|-----|-----|-------------|\n| Free | 500 | 1M | 5 |\n| Tier 1 | 500 | 10M | 50 |\n| Tier 2 | 5,000 | 100M | 500 |\n\nRate limit headers are included in responses: `X-RateLimit-Remaining-Requests`, `X-RateLimit-Remaining-Tokens`.\n\n## Error Codes\n\nAll endpoints may return the following errors. Endpoint-specific errors are documented per operation.\n\n| Code | Status | Description |\n|------|--------|-------------|\n| `INPUT_MODEL_NOT_FOUND` | 400 | Model 'X' not found |\n| `INPUT_INVALID_LABELS` | 400 | Invalid training labels |\n| `INPUT_LABEL_LIMIT_EXCEEDED` | 400 | Label limit exceeded: {current} labels provided, maximum N allowed for your plan |\n| `INPUT_TOKEN_LIMIT_EXCEEDED` | 400 | Input text exceeds the model's maximum of {max_tokens} tokens |\n| `AUTH_MISSING_API_KEY` | 401 | Authentication required |\n| `AUTH_INVALID_API_KEY` | 401 | Invalid API key |\n| `AUTH_INVALID_FORMAT` | 401 | Invalid authorization format |\n| `AUTHZ_INSUFFICIENT_BALANCE` | 403 | Insufficient account balance |\n| `AUTHZ_RESOURCE_LIMIT_EXCEEDED` | 403 | Resource limit exceeded for your plan |\n| `RESOURCE_NOT_FOUND` | 404 | {resource_type} '{resource_id}' not found or access denied |\n| `CONFLICT_RESOURCE_BUSY` | 409 | {resource_type} '{resource_id}' is currently being modified |\n| `RATE_REQUEST_LIMIT_EXCEEDED` | 429 | Request rate limit exceeded: {current}/N requests per minute |\n| `RATE_TOKEN_LIMIT_EXCEEDED` | 429 | Token rate limit exceeded: {current:,}/{limit:,} tokens per minute |\n| `RATE_CONCURRENCY_LIMIT_EXCEEDED` | 429 | Concurrency limit exceeded: {current}/N concurrent requests |\n| `RATE_IP_LIMIT_EXCEEDED` | 429 | IP rate limit exceeded |\n| `INTERNAL_ERROR` | 500 | An unexpected error occurred |\n| `SERVICE_UNAVAILABLE` | 503 | Service temporarily unavailable |\n| `SERVICE_TIMEOUT` | 504 | Service request timed out |\n",
-    "version": "2026.07.27.1603",
-    "x-logo": {
-      "url": "https://jina.ai/Jina%20-%20Light.svg",
-      "altText": "Jina AI",
-      "href": "https://jina.ai"
-    }
+    "description": "Best-in-class embeddings, rerankers and document models for multilingual and multimodal search.\n\n## Capabilities\n\n- **Text embeddings** — dense vectors for semantic search, similarity, clustering and classification, in 100+ languages.\n- **Multimodal embeddings** — images, video, audio and PDFs embedded into the same space as text, so a query in one modality retrieves another.\n- **Reranking** — score a query against a candidate set and reorder it; more accurate than embedding similarity, and the usual second stage after it.\n- **Document OCR** — read a page image and return its content as text or markdown, with tables and layout preserved, over the OpenAI chat completions schema.\n- **Batch embeddings** — the same embedding models over JSONL, asynchronously, for workloads too large to send inline.\n\n## Authentication\n\nEvery endpoint except `GET /v1/models` requires a key:\n\n```\nAuthorization: Bearer jina_YOUR_API_KEY\n```\n\nGet one at [jina.ai/api-dashboard/key-manager](https://jina.ai/api-dashboard/key-manager).\n\n## Rate limits\n\nRequests per minute and tokens per minute. Anything over a limit answers `429`.\n\n| Endpoint | Free | Paid | Premium |\n|---|---|---|---|\n| `/v1/embeddings` | 500 RPM · 1M TPM | 500 RPM · 10M TPM | 5,000 RPM · 100M TPM |\n| `/v1/rerank` | 500 RPM · 1M TPM | 500 RPM · 10M TPM | 5,000 RPM · 100M TPM |\n| `/v1/chat/completions` | 100 RPM · 500K TPM | 100 RPM · 5M TPM | 1,000 RPM · 50M TPM |\n\n## Errors\n\nFailures carry a `detail`, a `code` from the table below and the `request_id` to quote in a support request. `/v1/chat/completions` is the exception: it answers in OpenAI's error envelope, with the same code inside it.\n\n| Code | Status | Meaning |\n|---|---|---|\n| `INPUT_INVALID_LABELS` | 400 | Invalid training labels |\n| `INPUT_LABEL_LIMIT_EXCEEDED` | 400 | Label limit exceeded: <current> labels provided, maximum <limit> allowed for your plan |\n| `INPUT_MODEL_NOT_FOUND` | 400 | Model '<model>' not found |\n| `INPUT_TOKEN_LIMIT_EXCEEDED` | 400 | Input text exceeds the model's maximum of <max_tokens> tokens |\n| `AUTH_INVALID_API_KEY` | 401 | Invalid API key |\n| `AUTH_INVALID_FORMAT` | 401 | Invalid authorization format |\n| `AUTH_MISSING_API_KEY` | 401 | Authentication required |\n| `AUTHZ_CREDIT_LIMIT_REACHED` | 402 | Credit limit reached |\n| `AUTHZ_INSUFFICIENT_BALANCE` | 402 | Insufficient account balance |\n| `AUTHZ_RESOURCE_LIMIT_EXCEEDED` | 403 | Resource limit exceeded for your plan |\n| `RESOURCE_NOT_FOUND` | 404 | <resource_type> '<resource_id>' not found or access denied |\n| `CONFLICT_RESOURCE_BUSY` | 409 | <resource_type> '<resource_id>' is currently being modified |\n| `RATE_CONCURRENCY_LIMIT_EXCEEDED` | 429 | Concurrency limit exceeded: <current>/<limit> concurrent requests |\n| `RATE_IP_LIMIT_EXCEEDED` | 429 | IP rate limit exceeded |\n| `RATE_REQUEST_LIMIT_EXCEEDED` | 429 | Request rate limit exceeded: <current>/<limit> requests per minute |\n| `RATE_TOKEN_LIMIT_EXCEEDED` | 429 | Token rate limit exceeded: <current>/<limit> tokens per minute |\n| `INTERNAL_ERROR` | 500 | An unexpected error occurred |\n| `SERVICE_UNAVAILABLE` | 503 | Service temporarily unavailable |\n| `SERVICE_TIMEOUT` | 504 | Service request timed out |",
+    "version": "2026.12.22.1811"
   },
+  "servers": [
+    {
+      "url": "https://api.jina.ai"
+    }
+  ],
   "paths": {
     "/v1/embeddings": {
       "post": {
@@ -17,7 +17,7 @@
           "Search Foundation Models"
         ],
         "summary": "Embeddings",
-        "description": "Generate embeddings for text, images, or documents.\n\nWorld-class multimodal multilingual embeddings for semantic search,\nsimilarity matching, clustering, and classification tasks.",
+        "description": "Embed text, images, audio, video or PDFs as dense vectors.\n\n`model` selects the request shape as well as the model: each one below\nlists the inputs and options it accepts.",
         "operationId": "embeddings_v1_embeddings_post",
         "requestBody": {
           "content": {
@@ -31,10 +31,10 @@
                     "$ref": "#/components/schemas/EmbeddingsV3Request"
                   },
                   {
-                    "$ref": "#/components/schemas/EmbeddingsV5Request"
+                    "$ref": "#/components/schemas/EmbeddingsV4Request"
                   },
                   {
-                    "$ref": "#/components/schemas/EmbeddingsV4Request"
+                    "$ref": "#/components/schemas/EmbeddingsV5Request"
                   },
                   {
                     "$ref": "#/components/schemas/CodeEmbeddings500MRequest"
@@ -55,7 +55,100 @@
                     "$ref": "#/components/schemas/ColbertV2Request"
                   },
                   {
-                    "$ref": "#/components/schemas/ELSERV2Request"
+                    "properties": {
+                      "embedding_type": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "float",
+                              "base64",
+                              "binary",
+                              "ubinary"
+                            ]
+                          },
+                          {
+                            "items": {
+                              "type": "string",
+                              "enum": [
+                                "float",
+                                "base64",
+                                "binary",
+                                "ubinary"
+                              ]
+                            },
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Embedding Type",
+                        "description": "Output encoding format: `float`, `base64`, `binary`, `ubinary`, or a list of these."
+                      },
+                      "model": {
+                        "type": "string",
+                        "const": "elser-v2",
+                        "title": "Model",
+                        "description": "The sparse embedding model to use."
+                      },
+                      "input": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "$ref": "#/components/schemas/TextDoc"
+                          },
+                          {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "$ref": "#/components/schemas/TextDoc"
+                                }
+                              ]
+                            },
+                            "type": "array"
+                          }
+                        ],
+                        "title": "Input",
+                        "description": "Text to embed: a string, `TextDoc`, or a list of items."
+                      },
+                      "task": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "retrieval.query",
+                              "retrieval.passage"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "title": "Task",
+                        "description": "Task optimization: `retrieval.query` for queries, `retrieval.passage` for documents."
+                      }
+                    },
+                    "type": "object",
+                    "required": [
+                      "model",
+                      "input"
+                    ],
+                    "title": "ELSERV2Request",
+                    "description": "ELSER v2 request schema.",
+                    "example": {
+                      "input": [
+                        "What is machine learning?",
+                        "How does AI work?"
+                      ],
+                      "model": "elser-v2",
+                      "task": "retrieval.query"
+                    }
                   }
                 ],
                 "title": "Embedding Request",
@@ -68,18 +161,19 @@
                     "jina-embeddings-v2-base-es": "#/components/schemas/EmbeddingsV2Request",
                     "jina-embeddings-v2-base-code": "#/components/schemas/EmbeddingsV2Request",
                     "jina-embeddings-v3": "#/components/schemas/EmbeddingsV3Request",
+                    "jina-embeddings-v4": "#/components/schemas/EmbeddingsV4Request",
                     "jina-embeddings-v5-text-nano": "#/components/schemas/EmbeddingsV5Request",
                     "jina-embeddings-v5-text-small": "#/components/schemas/EmbeddingsV5Request",
                     "jina-embeddings-v5-omni-small": "#/components/schemas/EmbeddingsV5Request",
                     "jina-embeddings-v5-omni-nano": "#/components/schemas/EmbeddingsV5Request",
-                    "jina-embeddings-v4": "#/components/schemas/EmbeddingsV4Request",
+                    "jina-embeddings-v5.1-omni-small": "#/components/schemas/EmbeddingsV5Request",
+                    "jina-embeddings-v5.1-omni-nano": "#/components/schemas/EmbeddingsV5Request",
                     "jina-code-embeddings-0.5b": "#/components/schemas/CodeEmbeddings500MRequest",
                     "jina-code-embeddings-1.5b": "#/components/schemas/CodeEmbeddings1500MRequest",
                     "jina-clip-v1": "#/components/schemas/ClipV1Request",
                     "jina-clip-v2": "#/components/schemas/ClipV2Request",
                     "jina-colbert-v1-en": "#/components/schemas/ColbertV1Request",
-                    "jina-colbert-v2": "#/components/schemas/ColbertV2Request",
-                    "elser-v2": "#/components/schemas/ELSERV2Request"
+                    "jina-colbert-v2": "#/components/schemas/ColbertV2Request"
                   }
                 }
               }
@@ -98,42 +192,115 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "400": {
+            "description": "Bad Request: `INPUT_INVALID_LABELS`, `INPUT_LABEL_LIMIT_EXCEEDED`, `INPUT_MODEL_NOT_FOUND`, `INPUT_TOKEN_LIMIT_EXCEEDED`",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: `AUTH_INVALID_API_KEY`, `AUTH_INVALID_FORMAT`, `AUTH_MISSING_API_KEY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required: `AUTHZ_CREDIT_LIMIT_REACHED`, `AUTHZ_INSUFFICIENT_BALANCE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: `AUTHZ_RESOURCE_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found: `RESOURCE_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `CONFLICT_RESOURCE_BUSY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed schema validation. `errors` names each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
           },
           "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
+            "description": "Too Many Requests: `RATE_CONCURRENCY_LIMIT_EXCEEDED`, `RATE_IP_LIMIT_EXCEEDED`, `RATE_REQUEST_LIMIT_EXCEEDED`, `RATE_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "500": {
-            "$ref": "#/components/responses/InternalServerError"
+            "description": "Internal Server Error: `INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
+            "description": "Service Unavailable: `SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "504": {
-            "$ref": "#/components/responses/GatewayTimeout"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "Gateway Timeout: `SERVICE_TIMEOUT`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -149,7 +316,7 @@
           "Search Foundation Models"
         ],
         "summary": "Rerank",
-        "description": "Rerank documents by relevance to a query.\n\nWorld-class reranker for maximizing search relevancy and RAG accuracy.",
+        "description": "Score documents against a query and return them reordered.\n\nResults come back sorted by `relevance_score`, each carrying the index\nit held in the request so the caller can map them back.",
         "operationId": "rerank_v1_rerank_post",
         "requestBody": {
           "content": {
@@ -197,42 +364,115 @@
               }
             }
           },
-          "422": {
-            "description": "Validation Error",
+          "400": {
+            "description": "Bad Request: `INPUT_INVALID_LABELS`, `INPUT_LABEL_LIMIT_EXCEEDED`, `INPUT_MODEL_NOT_FOUND`, `INPUT_TOKEN_LIMIT_EXCEEDED`",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: `AUTH_INVALID_API_KEY`, `AUTH_INVALID_FORMAT`, `AUTH_MISSING_API_KEY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required: `AUTHZ_CREDIT_LIMIT_REACHED`, `AUTHZ_INSUFFICIENT_BALANCE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: `AUTHZ_RESOURCE_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found: `RESOURCE_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `CONFLICT_RESOURCE_BUSY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed schema validation. `errors` names each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
           },
           "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
+            "description": "Too Many Requests: `RATE_CONCURRENCY_LIMIT_EXCEEDED`, `RATE_IP_LIMIT_EXCEEDED`, `RATE_REQUEST_LIMIT_EXCEEDED`, `RATE_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "500": {
-            "$ref": "#/components/responses/InternalServerError"
+            "description": "Internal Server Error: `INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
+            "description": "Service Unavailable: `SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           },
           "504": {
-            "$ref": "#/components/responses/GatewayTimeout"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
+            "description": "Gateway Timeout: `SERVICE_TIMEOUT`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -240,6 +480,875 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "tags": [
+          "Model List"
+        ],
+        "summary": "List Models",
+        "description": "Every model in the catalogue, with its modalities, limits and price.",
+        "operationId": "list_models_v1_models_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelListResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request: `INPUT_INVALID_LABELS`, `INPUT_LABEL_LIMIT_EXCEEDED`, `INPUT_MODEL_NOT_FOUND`, `INPUT_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: `AUTH_INVALID_API_KEY`, `AUTH_INVALID_FORMAT`, `AUTH_MISSING_API_KEY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required: `AUTHZ_CREDIT_LIMIT_REACHED`, `AUTHZ_INSUFFICIENT_BALANCE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: `AUTHZ_RESOURCE_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found: `RESOURCE_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `CONFLICT_RESOURCE_BUSY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed schema validation. `errors` names each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests: `RATE_CONCURRENCY_LIMIT_EXCEEDED`, `RATE_IP_LIMIT_EXCEEDED`, `RATE_REQUEST_LIMIT_EXCEEDED`, `RATE_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error: `INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: `SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout: `SERVICE_TIMEOUT`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/models/{model_id}": {
+      "get": {
+        "tags": [
+          "Model List"
+        ],
+        "summary": "Get Model",
+        "description": "One model by id, in full (`jina-ai/jina-embeddings-v3`) or short\n(`jina-embeddings-v3`) form.",
+        "operationId": "get_model_v1_models__model_id__get",
+        "parameters": [
+          {
+            "name": "model_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelInfo"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request: `INPUT_INVALID_LABELS`, `INPUT_LABEL_LIMIT_EXCEEDED`, `INPUT_MODEL_NOT_FOUND`, `INPUT_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: `AUTH_INVALID_API_KEY`, `AUTH_INVALID_FORMAT`, `AUTH_MISSING_API_KEY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required: `AUTHZ_CREDIT_LIMIT_REACHED`, `AUTHZ_INSUFFICIENT_BALANCE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: `AUTHZ_RESOURCE_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found: `RESOURCE_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `CONFLICT_RESOURCE_BUSY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed schema validation. `errors` names each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests: `RATE_CONCURRENCY_LIMIT_EXCEEDED`, `RATE_IP_LIMIT_EXCEEDED`, `RATE_REQUEST_LIMIT_EXCEEDED`, `RATE_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error: `INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: `SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout: `SERVICE_TIMEOUT`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/batch/embeddings": {
+      "post": {
+        "tags": [
+          "Batch Embeddings"
+        ],
+        "summary": "Create a batch embedding job",
+        "description": "Submit a batch of texts for asynchronous embedding processing.",
+        "operationId": "create_batch_job_v1_batch_embeddings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchEmbeddingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request: `INPUT_INVALID_LABELS`, `INPUT_LABEL_LIMIT_EXCEEDED`, `INPUT_MODEL_NOT_FOUND`, `INPUT_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: `AUTH_INVALID_API_KEY`, `AUTH_INVALID_FORMAT`, `AUTH_MISSING_API_KEY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required: `AUTHZ_CREDIT_LIMIT_REACHED`, `AUTHZ_INSUFFICIENT_BALANCE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: `AUTHZ_RESOURCE_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found: `RESOURCE_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `CONFLICT_RESOURCE_BUSY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed schema validation. `errors` names each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests: `RATE_CONCURRENCY_LIMIT_EXCEEDED`, `RATE_IP_LIMIT_EXCEEDED`, `RATE_REQUEST_LIMIT_EXCEEDED`, `RATE_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error: `INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: `SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout: `SERVICE_TIMEOUT`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/batch/{batch_id}": {
+      "get": {
+        "tags": [
+          "Batch Embeddings"
+        ],
+        "summary": "Get batch job status",
+        "description": "Retrieve the status of a batch embedding job.",
+        "operationId": "get_batch_status_v1_batch__batch_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request: `INPUT_INVALID_LABELS`, `INPUT_LABEL_LIMIT_EXCEEDED`, `INPUT_MODEL_NOT_FOUND`, `INPUT_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: `AUTH_INVALID_API_KEY`, `AUTH_INVALID_FORMAT`, `AUTH_MISSING_API_KEY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required: `AUTHZ_CREDIT_LIMIT_REACHED`, `AUTHZ_INSUFFICIENT_BALANCE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: `AUTHZ_RESOURCE_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found: `RESOURCE_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `CONFLICT_RESOURCE_BUSY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed schema validation. `errors` names each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests: `RATE_CONCURRENCY_LIMIT_EXCEEDED`, `RATE_IP_LIMIT_EXCEEDED`, `RATE_REQUEST_LIMIT_EXCEEDED`, `RATE_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error: `INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: `SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout: `SERVICE_TIMEOUT`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Batch Embeddings"
+        ],
+        "summary": "Cancel a batch job",
+        "description": "Cancel a pending or processing batch job.",
+        "operationId": "cancel_batch_job_v1_batch__batch_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchStatus"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request: `INPUT_INVALID_LABELS`, `INPUT_LABEL_LIMIT_EXCEEDED`, `INPUT_MODEL_NOT_FOUND`, `INPUT_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: `AUTH_INVALID_API_KEY`, `AUTH_INVALID_FORMAT`, `AUTH_MISSING_API_KEY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required: `AUTHZ_CREDIT_LIMIT_REACHED`, `AUTHZ_INSUFFICIENT_BALANCE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: `AUTHZ_RESOURCE_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found: `RESOURCE_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `CONFLICT_RESOURCE_BUSY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed schema validation. `errors` names each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests: `RATE_CONCURRENCY_LIMIT_EXCEEDED`, `RATE_IP_LIMIT_EXCEEDED`, `RATE_REQUEST_LIMIT_EXCEEDED`, `RATE_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error: `INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: `SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout: `SERVICE_TIMEOUT`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/batches": {
+      "get": {
+        "tags": [
+          "Batch Embeddings"
+        ],
+        "summary": "List batch jobs",
+        "description": "List recent batch jobs for the authenticated user.",
+        "operationId": "list_batch_jobs_v1_batches_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/BatchStatus"
+                  },
+                  "title": "Response List Batch Jobs V1 Batches Get"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request: `INPUT_INVALID_LABELS`, `INPUT_LABEL_LIMIT_EXCEEDED`, `INPUT_MODEL_NOT_FOUND`, `INPUT_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: `AUTH_INVALID_API_KEY`, `AUTH_INVALID_FORMAT`, `AUTH_MISSING_API_KEY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required: `AUTHZ_CREDIT_LIMIT_REACHED`, `AUTHZ_INSUFFICIENT_BALANCE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden: `AUTHZ_RESOURCE_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found: `RESOURCE_NOT_FOUND`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict: `CONFLICT_RESOURCE_BUSY`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The request body failed schema validation. `errors` names each field.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests: `RATE_CONCURRENCY_LIMIT_EXCEEDED`, `RATE_IP_LIMIT_EXCEEDED`, `RATE_REQUEST_LIMIT_EXCEEDED`, `RATE_TOKEN_LIMIT_EXCEEDED`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error: `INTERNAL_ERROR`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable: `SERVICE_UNAVAILABLE`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Gateway Timeout: `SERVICE_TIMEOUT`",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/classify": {
@@ -609,427 +1718,6 @@
           }
         }
       }
-    },
-    "/v1/models": {
-      "get": {
-        "tags": [
-          "Model List"
-        ],
-        "summary": "List Models",
-        "description": "List all available Jina AI models.\n\nReturns model metadata in OpenRouter-compatible format including\nmodel IDs, input/output modalities, context lengths, and pricing.",
-        "operationId": "list_models_v1_models_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelListResponse"
-                }
-              }
-            }
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          },
-          "504": {
-            "$ref": "#/components/responses/GatewayTimeout"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          }
-        }
-      }
-    },
-    "/v1/models/{model_id}": {
-      "get": {
-        "tags": [
-          "Model List"
-        ],
-        "summary": "Get Model",
-        "description": "Get details for a specific model.\n\nAccepts both full form (`jina-ai/jina-embeddings-v3`) and\nshort form (`jina-embeddings-v3`).",
-        "operationId": "get_model_v1_models__model_id__get",
-        "parameters": [
-          {
-            "name": "model_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Model Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ModelInfo"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          },
-          "504": {
-            "$ref": "#/components/responses/GatewayTimeout"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          }
-        }
-      }
-    },
-    "/v1/batch/embeddings": {
-      "post": {
-        "tags": [
-          "Batch Embeddings"
-        ],
-        "summary": "Create a batch embedding job",
-        "description": "Submit a batch of texts for asynchronous embedding processing.",
-        "operationId": "create_batch_job_v1_batch_embeddings_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BatchEmbeddingRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BatchStatus"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          },
-          "504": {
-            "$ref": "#/components/responses/GatewayTimeout"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
-      }
-    },
-    "/v1/batch/{batch_id}": {
-      "get": {
-        "tags": [
-          "Batch Embeddings"
-        ],
-        "summary": "Get batch job status",
-        "description": "Retrieve the status of a batch embedding job.",
-        "operationId": "get_batch_status_v1_batch__batch_id__get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "batch_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Batch Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BatchStatus"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          },
-          "504": {
-            "$ref": "#/components/responses/GatewayTimeout"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Batch Embeddings"
-        ],
-        "summary": "Cancel a batch job",
-        "description": "Cancel a pending or processing batch job.",
-        "operationId": "cancel_batch_job_v1_batch__batch_id__delete",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "batch_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Batch Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BatchStatus"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          },
-          "504": {
-            "$ref": "#/components/responses/GatewayTimeout"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          }
-        }
-      }
-    },
-    "/v1/batches": {
-      "get": {
-        "tags": [
-          "Batch Embeddings"
-        ],
-        "summary": "List batch jobs",
-        "description": "List recent batch jobs for the authenticated user.",
-        "operationId": "list_batch_jobs_v1_batches_get",
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "integer",
-              "default": 20,
-              "title": "Limit"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/BatchStatus"
-                  },
-                  "title": "Response List Batch Jobs V1 Batches Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          },
-          "429": {
-            "$ref": "#/components/responses/TooManyRequests"
-          },
-          "400": {
-            "$ref": "#/components/responses/BadRequest"
-          },
-          "401": {
-            "$ref": "#/components/responses/Unauthorized"
-          },
-          "403": {
-            "$ref": "#/components/responses/Forbidden"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "500": {
-            "$ref": "#/components/responses/InternalServerError"
-          },
-          "503": {
-            "$ref": "#/components/responses/ServiceUnavailable"
-          },
-          "504": {
-            "$ref": "#/components/responses/GatewayTimeout"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          }
-        }
-      }
     }
   },
   "components": {
@@ -1348,288 +2036,6 @@
           }
         ]
       },
-      "ClassificationPrediction": {
-        "properties": {
-          "object": {
-            "type": "string",
-            "title": "Object",
-            "description": "Object type, always `classification`.",
-            "default": "classification"
-          },
-          "index": {
-            "type": "integer",
-            "title": "Index",
-            "description": "Position of this result in the input list."
-          },
-          "prediction": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              }
-            ],
-            "title": "Prediction",
-            "description": "Predicted label, or a dict of labels per group."
-          },
-          "score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "additionalProperties": {
-                  "type": "number"
-                },
-                "type": "object"
-              }
-            ],
-            "title": "Score",
-            "description": "Confidence score, or a dict of scores per group."
-          },
-          "predictions": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/ClassificationPredictionLabel"
-                },
-                "type": "array"
-              },
-              {
-                "additionalProperties": {
-                  "items": {
-                    "$ref": "#/components/schemas/ClassificationPredictionLabel"
-                  },
-                  "type": "array"
-                },
-                "type": "object"
-              }
-            ],
-            "title": "Predictions",
-            "description": "All candidate labels with scores, or a dict per group."
-          }
-        },
-        "type": "object",
-        "required": [
-          "index",
-          "prediction",
-          "score",
-          "predictions"
-        ],
-        "title": "ClassificationPrediction",
-        "description": "Classification result for one input item."
-      },
-      "ClassificationPredictionLabel": {
-        "properties": {
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "description": "The candidate label."
-          },
-          "score": {
-            "type": "number",
-            "title": "Score",
-            "description": "Confidence score for this label."
-          }
-        },
-        "type": "object",
-        "required": [
-          "label",
-          "score"
-        ],
-        "title": "ClassificationPredictionLabel",
-        "description": "A label with its confidence score."
-      },
-      "ClassificationResponse": {
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/ClassificationPrediction"
-            },
-            "type": "array",
-            "title": "Data",
-            "description": "Classification results, one per input item."
-          },
-          "usage": {
-            "$ref": "#/components/schemas/BaseUsage",
-            "description": "Token usage statistics."
-          }
-        },
-        "type": "object",
-        "required": [
-          "data",
-          "usage"
-        ],
-        "title": "ClassificationResponse",
-        "description": "Response containing classification results."
-      },
-      "ClassifierSummary": {
-        "properties": {
-          "classifier_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "Classifier Id",
-            "description": "Unique identifier for the classifier"
-          },
-          "user_id": {
-            "type": "string",
-            "format": "uuid",
-            "title": "User Id",
-            "description": "User ID who owns the classifier"
-          },
-          "model": {
-            "type": "string",
-            "title": "Model",
-            "description": "Name of the model used"
-          },
-          "labels": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Labels",
-            "description": "List of classification labels"
-          },
-          "access": {
-            "type": "string",
-            "title": "Access",
-            "description": "Access level (e.g., private, public)"
-          },
-          "updated_number": {
-            "type": "integer",
-            "title": "Updated Number",
-            "description": "Number of times updated"
-          },
-          "used_number": {
-            "type": "integer",
-            "title": "Used Number",
-            "description": "Number of times used"
-          },
-          "created_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Created At",
-            "description": "Creation timestamp"
-          },
-          "updated_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Updated At",
-            "description": "Last update timestamp"
-          },
-          "used_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Used At",
-            "description": "Last used timestamp"
-          },
-          "is_active": {
-            "type": "boolean",
-            "title": "Is Active",
-            "description": "Whether the classifier is currently active",
-            "default": true
-          },
-          "is_latest": {
-            "type": "boolean",
-            "title": "Is Latest",
-            "description": "Whether this is the latest version of the classifier",
-            "default": true
-          },
-          "metadata_": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Metadata",
-            "description": "Additional metadata"
-          }
-        },
-        "type": "object",
-        "required": [
-          "classifier_id",
-          "user_id",
-          "model",
-          "labels",
-          "access",
-          "updated_number",
-          "used_number",
-          "created_at",
-          "updated_at"
-        ],
-        "title": "ClassifierSummary"
-      },
-      "ClipCreateTrainingRequest": {
-        "properties": {
-          "access": {
-            "type": "string",
-            "title": "Access",
-            "description": "Access level for the training data. Can be 'public' or 'private'.",
-            "default": "public"
-          },
-          "num_iters": {
-            "type": "integer",
-            "title": "Num Iters",
-            "description": "Number of iterations for the training process.",
-            "default": 10
-          },
-          "model": {
-            "type": "string",
-            "enum": [
-              "jina-clip-v1",
-              "jina-clip-v2"
-            ],
-            "title": "Model",
-            "description": "CLIP model for zero-shot classification of images and text."
-          },
-          "input": {
-            "items": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/TextTrainingItem"
-                },
-                {
-                  "$ref": "#/components/schemas/ImageTrainingItem"
-                }
-              ]
-            },
-            "type": "array",
-            "maxItems": 512,
-            "minItems": 2,
-            "title": "Input",
-            "description": "Must be a list of text-label or image-label training items with at least two unique labels. For batch training, provide a list with up to 512 items. Each image can be up to 8MB."
-          }
-        },
-        "type": "object",
-        "required": [
-          "model",
-          "input"
-        ],
-        "title": "ClipCreateTrainingRequest",
-        "example": {
-          "access": "public",
-          "input": [
-            {
-              "image": "https://images.unsplash.com/photo-1518717758536-85ae29035b6d",
-              "label": "Cat"
-            },
-            {
-              "label": "Art",
-              "text": "A painting of a sunset over the mountains."
-            }
-          ],
-          "model": "jina-clip-v2",
-          "num_iters": 12
-        }
-      },
       "ClipV1Request": {
         "properties": {
           "embedding_type": {
@@ -1895,93 +2301,6 @@
           "task": "retrieval.query"
         }
       },
-      "ClipZeroShotClassificationRequest": {
-        "properties": {
-          "labels": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "additionalProperties": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "type": "object"
-              }
-            ],
-            "title": "Labels",
-            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
-          },
-          "model": {
-            "type": "string",
-            "enum": [
-              "jina-clip-v1",
-              "jina-clip-v2"
-            ],
-            "title": "Model",
-            "description": "The CLIP model to use."
-          },
-          "input": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/components/schemas/TextDoc"
-              },
-              {
-                "$ref": "#/components/schemas/ImageDoc"
-              },
-              {
-                "items": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "$ref": "#/components/schemas/TextDoc"
-                    },
-                    {
-                      "$ref": "#/components/schemas/ImageDoc"
-                    }
-                  ]
-                },
-                "type": "array"
-              }
-            ],
-            "title": "Input",
-            "description": "Content to classify: a string, `TextDoc`, `ImageDoc`, or list of up to 512 items. Images up to 8MB."
-          }
-        },
-        "type": "object",
-        "required": [
-          "labels",
-          "model",
-          "input"
-        ],
-        "title": "ClipZeroShotClassificationRequest",
-        "description": "Zero-shot classification using CLIP for text and images.",
-        "example": {
-          "input": [
-            "A photo of a cat sitting on a windowsill.",
-            {
-              "image": "https://images.unsplash.com/photo-1518717758536-85ae29035b6d"
-            }
-          ],
-          "labels": [
-            "Animal",
-            "Object",
-            "Scene"
-          ],
-          "model": "jina-clip-v2"
-        }
-      },
       "CodeEmbeddings1500MRequest": {
         "properties": {
           "embedding_type": {
@@ -2104,7 +2423,7 @@
           "input"
         ],
         "title": "CodeEmbeddings1500MRequest",
-        "description": "Code embedding model (1.5B) for code search and understanding.",
+        "description": "Code embeddings (1.5b) for search over source, and between source and prose.",
         "examples": [
           {
             "dimensions": 512,
@@ -2238,7 +2557,7 @@
           "input"
         ],
         "title": "CodeEmbeddings500MRequest",
-        "description": "Code embedding model (500M) for code search and understanding.",
+        "description": "Code embeddings (0.5b) for search over source, and between source and prose.",
         "examples": [
           {
             "dimensions": 512,
@@ -2250,86 +2569,6 @@
             "task": "nl2code.passage"
           }
         ]
-      },
-      "CodeEmbeddingsZeroShotClassificationRequest": {
-        "properties": {
-          "labels": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "additionalProperties": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "type": "object"
-              }
-            ],
-            "title": "Labels",
-            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
-          },
-          "model": {
-            "type": "string",
-            "enum": [
-              "jina-code-embeddings-0.5b",
-              "jina-code-embeddings-1.5b"
-            ],
-            "title": "Model",
-            "description": "The code embedding model to use."
-          },
-          "input": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/components/schemas/TextDoc"
-              },
-              {
-                "items": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "$ref": "#/components/schemas/TextDoc"
-                    }
-                  ]
-                },
-                "type": "array"
-              }
-            ],
-            "title": "Input",
-            "description": "Code to classify: a string, `TextDoc`, or list of up to 512 items."
-          }
-        },
-        "type": "object",
-        "required": [
-          "labels",
-          "model",
-          "input"
-        ],
-        "title": "CodeEmbeddingsZeroShotClassificationRequest",
-        "description": "Zero-shot classification using code embedding models.",
-        "example": {
-          "input": [
-            "def hello_world():\n    print('Hello, World!')",
-            "SELECT * FROM users WHERE id = 1;"
-          ],
-          "labels": [
-            "Python",
-            "JavaScript",
-            "SQL",
-            "Rust"
-          ],
-          "model": "jina-code-embeddings-0.5b"
-        }
       },
       "ColbertV1Request": {
         "properties": {
@@ -2571,102 +2810,6 @@
         "title": "ELSERV2EmbeddingUsage",
         "description": "Token usage statistics for Elser v2 embedding requests."
       },
-      "ELSERV2Request": {
-        "properties": {
-          "embedding_type": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "float",
-                  "base64",
-                  "binary",
-                  "ubinary"
-                ]
-              },
-              {
-                "items": {
-                  "type": "string",
-                  "enum": [
-                    "float",
-                    "base64",
-                    "binary",
-                    "ubinary"
-                  ]
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Embedding Type",
-            "description": "Output encoding format: `float`, `base64`, `binary`, `ubinary`, or a list of these."
-          },
-          "model": {
-            "type": "string",
-            "const": "elser-v2",
-            "title": "Model",
-            "description": "The sparse embedding model to use."
-          },
-          "input": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/components/schemas/TextDoc"
-              },
-              {
-                "items": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "$ref": "#/components/schemas/TextDoc"
-                    }
-                  ]
-                },
-                "type": "array"
-              }
-            ],
-            "title": "Input",
-            "description": "Text to embed: a string, `TextDoc`, or a list of items."
-          },
-          "task": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "retrieval.query",
-                  "retrieval.passage"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Task",
-            "description": "Task optimization: `retrieval.query` for queries, `retrieval.passage` for documents."
-          }
-        },
-        "type": "object",
-        "required": [
-          "model",
-          "input"
-        ],
-        "title": "ELSERV2Request",
-        "description": "ELSER v2 request schema.",
-        "example": {
-          "input": [
-            "What is machine learning?",
-            "How does AI work?"
-          ],
-          "model": "elser-v2",
-          "task": "retrieval.query"
-        }
-      },
       "EmbeddingResponse": {
         "properties": {
           "model": {
@@ -2720,7 +2863,7 @@
               }
             ],
             "title": "Data",
-            "description": "List of embeddings, one per input item. For sparse embeddings (elser-v2), this is a list of dicts mapping tokens to scores."
+            "description": "List of embeddings, one per input item. A sparse model returns each as a map of token to weight instead of a vector."
           }
         },
         "type": "object",
@@ -2788,65 +2931,6 @@
         ],
         "title": "EmbeddingUsage",
         "description": "Token usage statistics for embedding requests.\n\n`prompt_tokens` counts text input tokens (including the task prefix and\nany structural/special framing). For text-only models — and any response\nthat doesn't populate a per-modality breakdown — it equals `total_tokens`.\nFor multimodal v5-omni responses, `total_tokens` is the aggregate across\nall modalities and the per-modality fields (`image_tokens` /\n`audio_tokens` / `video_tokens`) are sub-counts, so the invariant holds\nexactly (absent per-modality fields count as 0):\n\n    total_tokens == prompt_tokens + image_tokens + audio_tokens + video_tokens\n\nPDF pages are rendered to images and counted in `image_tokens`.\n\nAll MM fields are Optional so text-only responses don't have to populate\nthem, and serializers should drop unset fields (`exclude_none=True`)."
-      },
-      "EmbeddingsV2CreateTrainingRequest": {
-        "properties": {
-          "access": {
-            "type": "string",
-            "title": "Access",
-            "description": "Access level for the training data. Can be 'public' or 'private'.",
-            "default": "public"
-          },
-          "num_iters": {
-            "type": "integer",
-            "title": "Num Iters",
-            "description": "Number of iterations for the training process.",
-            "default": 10
-          },
-          "model": {
-            "type": "string",
-            "enum": [
-              "jina-embeddings-v2-base-en",
-              "jina-embeddings-v2-base-zh",
-              "jina-embeddings-v2-base-de",
-              "jina-embeddings-v2-base-es",
-              "jina-embeddings-v2-base-code"
-            ],
-            "title": "Model",
-            "description": "Text embedding model for zero-shot classification."
-          },
-          "input": {
-            "items": {
-              "$ref": "#/components/schemas/TextTrainingItem"
-            },
-            "type": "array",
-            "maxItems": 512,
-            "minItems": 2,
-            "title": "Input",
-            "description": "Must be a list of text-label training items with at least two unique labels. For batch training, provide a list with up to 512 items."
-          }
-        },
-        "type": "object",
-        "required": [
-          "model",
-          "input"
-        ],
-        "title": "EmbeddingsV2CreateTrainingRequest",
-        "example": {
-          "access": "private",
-          "input": [
-            {
-              "label": "Biology",
-              "text": "Explain the process of photosynthesis."
-            },
-            {
-              "label": "Geography",
-              "text": "What is the capital of France?"
-            }
-          ],
-          "model": "jina-embeddings-v2-base-en",
-          "num_iters": 15
-        }
       },
       "EmbeddingsV2Request": {
         "properties": {
@@ -2960,141 +3044,6 @@
           "model": "jina-embeddings-v2-base-en",
           "normalized": true,
           "truncate": false
-        }
-      },
-      "EmbeddingsV2ZeroShotClassificationRequest": {
-        "properties": {
-          "labels": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "additionalProperties": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "type": "object"
-              }
-            ],
-            "title": "Labels",
-            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
-          },
-          "model": {
-            "type": "string",
-            "enum": [
-              "jina-embeddings-v2-base-en",
-              "jina-embeddings-v2-base-zh",
-              "jina-embeddings-v2-base-de",
-              "jina-embeddings-v2-base-es",
-              "jina-embeddings-v2-base-code"
-            ],
-            "title": "Model",
-            "description": "The embedding model to use."
-          },
-          "input": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/components/schemas/TextDoc"
-              },
-              {
-                "items": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "$ref": "#/components/schemas/TextDoc"
-                    }
-                  ]
-                },
-                "type": "array"
-              }
-            ],
-            "title": "Input",
-            "description": "Text to classify: a string, `TextDoc`, or list of up to 512 items."
-          }
-        },
-        "type": "object",
-        "required": [
-          "labels",
-          "model",
-          "input"
-        ],
-        "title": "EmbeddingsV2ZeroShotClassificationRequest",
-        "description": "Zero-shot classification using Embeddings v2.",
-        "example": {
-          "input": [
-            "Write a Python function to reverse a string.",
-            "Summarize the main findings of the research paper."
-          ],
-          "labels": [
-            "Simple task",
-            "Complex reasoning",
-            "Creative writing"
-          ],
-          "model": "jina-embeddings-v2-base-en"
-        }
-      },
-      "EmbeddingsV3CreateTrainingRequest": {
-        "properties": {
-          "access": {
-            "type": "string",
-            "title": "Access",
-            "description": "Access level for the training data. Can be 'public' or 'private'.",
-            "default": "public"
-          },
-          "num_iters": {
-            "type": "integer",
-            "title": "Num Iters",
-            "description": "Number of iterations for the training process.",
-            "default": 10
-          },
-          "model": {
-            "type": "string",
-            "const": "jina-embeddings-v3",
-            "title": "Model",
-            "description": "Text embedding model for zero-shot classification."
-          },
-          "input": {
-            "items": {
-              "$ref": "#/components/schemas/TextTrainingItem"
-            },
-            "type": "array",
-            "maxItems": 512,
-            "minItems": 2,
-            "title": "Input",
-            "description": "Must be a list of text-label training items with at least two unique labels. For batch training, provide a list with up to 512 items."
-          }
-        },
-        "type": "object",
-        "required": [
-          "model",
-          "input"
-        ],
-        "title": "EmbeddingsV3CreateTrainingRequest",
-        "example": {
-          "access": "public",
-          "input": [
-            {
-              "label": "Biology",
-              "text": "Describe the structure of a plant cell."
-            },
-            {
-              "label": "Creative writing",
-              "text": "Write a poem about the ocean."
-            }
-          ],
-          "model": "jina-embeddings-v3",
-          "num_iters": 20
         }
       },
       "EmbeddingsV3Request": {
@@ -3249,142 +3198,6 @@
           "model": "jina-embeddings-v3",
           "normalized": true,
           "task": "retrieval.query"
-        }
-      },
-      "EmbeddingsV3ZeroShotClassificationRequest": {
-        "properties": {
-          "labels": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "additionalProperties": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "type": "object"
-              }
-            ],
-            "title": "Labels",
-            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
-          },
-          "model": {
-            "type": "string",
-            "const": "jina-embeddings-v3",
-            "title": "Model",
-            "description": "The embedding model to use."
-          },
-          "input": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/components/schemas/TextDoc"
-              },
-              {
-                "items": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "$ref": "#/components/schemas/TextDoc"
-                    }
-                  ]
-                },
-                "type": "array"
-              }
-            ],
-            "title": "Input",
-            "description": "Text to classify: a string, `TextDoc`, or list of up to 512 items."
-          }
-        },
-        "type": "object",
-        "required": [
-          "labels",
-          "model",
-          "input"
-        ],
-        "title": "EmbeddingsV3ZeroShotClassificationRequest",
-        "description": "Zero-shot classification using Embeddings v3.",
-        "example": {
-          "input": [
-            "Explain the theory of relativity in simple terms.",
-            "Design a database schema for an e-commerce platform."
-          ],
-          "labels": [
-            "Technical explanation",
-            "Creative writing",
-            "Business solution"
-          ],
-          "model": "jina-embeddings-v3"
-        }
-      },
-      "EmbeddingsV4CreateTrainingRequest": {
-        "properties": {
-          "access": {
-            "type": "string",
-            "title": "Access",
-            "description": "Access level for the training data. Can be 'public' or 'private'.",
-            "default": "public"
-          },
-          "num_iters": {
-            "type": "integer",
-            "title": "Num Iters",
-            "description": "Number of iterations for the training process.",
-            "default": 10
-          },
-          "model": {
-            "type": "string",
-            "const": "jina-embeddings-v4",
-            "title": "Model",
-            "description": "Multimodal embedding model for zero-shot classification."
-          },
-          "input": {
-            "items": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/TextTrainingItem"
-                },
-                {
-                  "$ref": "#/components/schemas/ImageTrainingItem"
-                }
-              ]
-            },
-            "type": "array",
-            "maxItems": 512,
-            "minItems": 2,
-            "title": "Input",
-            "description": "Must be a list of text-label or image-label training items with at least two unique labels. For batch training, provide a list with up to 512 items."
-          }
-        },
-        "type": "object",
-        "required": [
-          "model",
-          "input"
-        ],
-        "title": "EmbeddingsV4CreateTrainingRequest",
-        "example": {
-          "access": "private",
-          "input": [
-            {
-              "label": "Dog",
-              "text": "A dog playing in the park."
-            },
-            {
-              "image": "https://images.unsplash.com/photo-1465101046530-73398c7f28ca",
-              "label": "Rocket"
-            }
-          ],
-          "model": "jina-embeddings-v4",
-          "num_iters": 25
         }
       },
       "EmbeddingsV4Request": {
@@ -3585,138 +3398,6 @@
           }
         ]
       },
-      "EmbeddingsV4ZeroShotClassificationRequest": {
-        "properties": {
-          "labels": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "additionalProperties": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "type": "object"
-              }
-            ],
-            "title": "Labels",
-            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
-          },
-          "model": {
-            "type": "string",
-            "const": "jina-embeddings-v4",
-            "title": "Model",
-            "description": "The embedding model to use."
-          },
-          "input": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/components/schemas/TextDoc"
-              },
-              {
-                "items": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "$ref": "#/components/schemas/TextDoc"
-                    }
-                  ]
-                },
-                "type": "array"
-              }
-            ],
-            "title": "Input",
-            "description": "Text to classify: a string, `TextDoc`, or list of up to 512 items."
-          }
-        },
-        "type": "object",
-        "required": [
-          "labels",
-          "model",
-          "input"
-        ],
-        "title": "EmbeddingsV4ZeroShotClassificationRequest",
-        "description": "Zero-shot classification using Embeddings v4.",
-        "example": {
-          "input": [
-            "Describe the process of photosynthesis.",
-            "Analyze the sentiment of the following review: 'The product exceeded my expectations.'"
-          ],
-          "labels": [
-            "Factual answer",
-            "Sentiment analysis",
-            "Marketing content"
-          ],
-          "model": "jina-embeddings-v4"
-        }
-      },
-      "EmbeddingsV5CreateTrainingRequest": {
-        "properties": {
-          "access": {
-            "type": "string",
-            "title": "Access",
-            "description": "Access level for the training data. Can be 'public' or 'private'.",
-            "default": "public"
-          },
-          "num_iters": {
-            "type": "integer",
-            "title": "Num Iters",
-            "description": "Number of iterations for the training process.",
-            "default": 10
-          },
-          "model": {
-            "type": "string",
-            "enum": [
-              "jina-embeddings-v5-text-nano",
-              "jina-embeddings-v5-text-small"
-            ],
-            "title": "Model",
-            "description": "Text embedding model for zero-shot classification."
-          },
-          "input": {
-            "items": {
-              "$ref": "#/components/schemas/TextTrainingItem"
-            },
-            "type": "array",
-            "maxItems": 512,
-            "minItems": 2,
-            "title": "Input",
-            "description": "Must be a list of text-label training items with at least two unique labels. For batch training, provide a list with up to 512 items."
-          }
-        },
-        "type": "object",
-        "required": [
-          "model",
-          "input"
-        ],
-        "title": "EmbeddingsV5CreateTrainingRequest",
-        "example": {
-          "access": "public",
-          "input": [
-            {
-              "label": "Biology",
-              "text": "Describe the structure of a plant cell."
-            },
-            {
-              "label": "Creative writing",
-              "text": "Write a poem about the ocean."
-            }
-          ],
-          "model": "jina-embeddings-v5-text-small",
-          "num_iters": 20
-        }
-      },
       "EmbeddingsV5Request": {
         "properties": {
           "embedding_type": {
@@ -3781,7 +3462,9 @@
               "jina-embeddings-v5-text-nano",
               "jina-embeddings-v5-text-small",
               "jina-embeddings-v5-omni-small",
-              "jina-embeddings-v5-omni-nano"
+              "jina-embeddings-v5-omni-nano",
+              "jina-embeddings-v5.1-omni-small",
+              "jina-embeddings-v5.1-omni-nano"
             ],
             "title": "Model",
             "description": "The embedding model to use."
@@ -3833,7 +3516,7 @@
               }
             ],
             "title": "Input",
-            "description": "Content to embed: a string, `TextDoc`, `ImageDoc`, `VideoDoc`, `AudioDoc`, `PDFDoc`, or a list of items. List items may also be `{content: [...]}` groups — mixed-modality chunks fused into ONE embedding per group. PDFs must be sent as single inputs, not in a list. Text-only model variants reject non-text items."
+            "description": "Content to embed: a string, `TextDoc`, `ImageDoc`, `VideoDoc`, `AudioDoc`, `PDFDoc`, or a list of these. A list item may also be a `{content: [...]}` group, fused into one embedding. A PDF must be sent on its own, not inside a list."
           },
           "task": {
             "anyOf": [
@@ -3876,7 +3559,7 @@
           "input"
         ],
         "title": "EmbeddingsV5Request",
-        "description": "Jina Embeddings v5 model with task-specific LoRA adapters and flexible\ndimensions. Small/nano sizes support text-only; the omni variant also\naccepts images, videos, audio, and PDFs in a single shared vector space.\nEach top-level list item is a single modality (one Doc class), with one\nexception: a `MergedContentGroup` (`{\"content\": [...]}`) fuses multiple\nchunks (text + image/video/audio) into a single embedding via one model\nforward pass.",
+        "description": "Jina Embeddings v5, with task-specific adapters and truncatable\ndimensions. Text, images, video, audio and PDFs share one vector space, so\na query in any of them retrieves any other; the `omni` names are the ones\nto reach for when the corpus is not text.\n\nEach list item is one modality, except a `MergedContentGroup`\n(`{\"content\": [...]}`), which fuses several chunks into a single embedding\nin one forward pass.",
         "examples": [
           {
             "dimensions": 512,
@@ -3898,171 +3581,110 @@
                 "text": "A beautiful sunset over the beach"
               }
             ],
-            "model": "jina-embeddings-v5-text-small",
+            "model": "jina-embeddings-v5-omni-small",
             "task": "retrieval.passage"
           }
         ]
       },
-      "EmbeddingsV5ZeroShotClassificationRequest": {
-        "properties": {
-          "labels": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "additionalProperties": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "type": "object"
-              }
-            ],
-            "title": "Labels",
-            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
-          },
-          "model": {
-            "type": "string",
-            "enum": [
-              "jina-embeddings-v5-text-nano",
-              "jina-embeddings-v5-text-small"
-            ],
-            "title": "Model",
-            "description": "The embedding model to use."
-          },
-          "input": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/components/schemas/TextDoc"
-              },
-              {
-                "items": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "$ref": "#/components/schemas/TextDoc"
-                    }
-                  ]
-                },
-                "type": "array"
-              }
-            ],
-            "title": "Input",
-            "description": "Text to classify: a string, `TextDoc`, or list of up to 512 items."
-          }
-        },
-        "type": "object",
-        "required": [
-          "labels",
-          "model",
-          "input"
-        ],
-        "title": "EmbeddingsV5ZeroShotClassificationRequest",
-        "description": "Zero-shot classification using Embeddings v5 text models.",
-        "example": {
-          "input": [
-            "Explain the theory of relativity in simple terms.",
-            "Design a database schema for an e-commerce platform."
-          ],
-          "labels": [
-            "Technical explanation",
-            "Creative writing",
-            "Business solution"
-          ],
-          "model": "jina-embeddings-v5-text-small"
-        }
-      },
-      "FewShotClassificationRequest": {
-        "properties": {
-          "classifier_id": {
-            "type": "string",
-            "title": "Classifier Id",
-            "description": "ID of the trained classifier to use."
-          },
-          "input": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "$ref": "#/components/schemas/TextDoc"
-              },
-              {
-                "items": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "$ref": "#/components/schemas/TextDoc"
-                    }
-                  ]
-                },
-                "type": "array"
-              }
-            ],
-            "title": "Input",
-            "description": "Text to classify: a string, `TextDoc`, or list of up to 512 items."
-          }
-        },
-        "type": "object",
-        "required": [
-          "classifier_id",
-          "input"
-        ],
-        "title": "FewShotClassificationRequest",
-        "description": "Few-shot classification using a trained classifier.",
-        "example": {
-          "classifier_id": "cls-2024-07-14-xyz",
-          "input": [
-            "Summarize the main points of the article.",
-            "Classify the following statement: 'The service was prompt and friendly.'"
-          ]
-        }
-      },
-      "HTTPValidationError": {
-        "title": "HTTPValidationError",
-        "type": "object",
+      "ErrorResponse": {
         "properties": {
           "detail": {
+            "type": "string",
             "title": "Detail",
-            "type": "string"
+            "description": "Human-readable error message.",
+            "examples": [
+              "Invalid API key. Verify your API key at https://jina.ai/api-dashboard/key-manager or generate a new one."
+            ]
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code",
+            "description": "Machine-readable error code, for programmatic handling.",
+            "examples": [
+              "AUTH_INVALID_API_KEY"
+            ]
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id",
+            "description": "Identifier for this request, quote it in support requests.",
+            "examples": [
+              "03f58cd9da22fabf"
+            ]
           },
           "errors": {
-            "title": "Errors",
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "field": {
-                  "title": "Field",
-                  "type": "string"
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/FieldError"
                 },
-                "message": {
-                  "title": "Message",
-                  "type": "string"
-                },
-                "type": {
-                  "title": "Type",
-                  "type": "string"
-                },
-                "input": {
-                  "title": "Input"
-                }
+                "type": "array"
+              },
+              {
+                "type": "null"
               }
-            }
+            ],
+            "title": "Errors",
+            "description": "Per-field detail. Present on 422 only; `detail` summarises it."
           }
-        }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ErrorResponse",
+        "description": "Failure shape for every endpoint except `/v1/chat/completions`."
+      },
+      "FieldError": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "description": "Path to the field, e.g. `body -> input -> 0`."
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "Why the value was rejected."
+          },
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "description": "Validator that rejected it, e.g. `string_type`."
+          },
+          "input": {
+            "anyOf": [
+              {},
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input",
+            "description": "The rejected value. Long strings are truncated and containers dropped."
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "message",
+          "type"
+        ],
+        "title": "FieldError",
+        "description": "One rejected field, as carried in a 422."
       },
       "ImageDoc": {
         "properties": {
@@ -4077,26 +3699,6 @@
           "image"
         ],
         "title": "ImageDoc"
-      },
-      "ImageTrainingItem": {
-        "properties": {
-          "image": {
-            "type": "string",
-            "title": "Image",
-            "description": "Input image URL or base64 for training."
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "description": "Label for the input image."
-          }
-        },
-        "type": "object",
-        "required": [
-          "image",
-          "label"
-        ],
-        "title": "ImageTrainingItem"
       },
       "MergedContentGroup": {
         "properties": {
@@ -4128,7 +3730,7 @@
           "content"
         ],
         "title": "MergedContentGroup",
-        "description": "Mixed-modality chunks fused into ONE embedding per group.\n\nThe executor sends every chunk to the model in a single forward pass\n(interleaved per the model's special-token convention) and returns one\nvector per `MergedContentGroup`. Order within `content` is semantically\nmeaningful — re-ordering may change the resulting embedding.\n\nPDFs are intentionally not allowed inside `content`: they're rasterized\nto N per-page image prompts, which doesn't compose with single-pass\nfusion. Send PDFs as standalone single-input requests instead."
+        "description": "Several chunks of different modalities fused into one embedding.\n\nThe group returns a single vector, and order within `content` is part of\nthe meaning — reordering it can change the result. A PDF cannot go inside\na group; send it as its own input."
       },
       "ModelDatacenter": {
         "properties": {
@@ -4196,7 +3798,7 @@
           "max_output_length": {
             "type": "integer",
             "title": "Max Output Length",
-            "description": "Maximum output dimensions."
+            "description": "Largest output the model produces: embedding dimensions for an embedding model, tokens for a generative one. `0` where it does not apply."
           },
           "pricing": {
             "$ref": "#/components/schemas/ModelPricing",
@@ -4310,32 +3912,32 @@
           "prompt": {
             "type": "string",
             "title": "Prompt",
-            "description": "Price per prompt token."
+            "description": "USD per input token."
           },
           "completion": {
             "type": "string",
             "title": "Completion",
-            "description": "Price per completion token."
+            "description": "USD per output token."
           },
           "image": {
             "type": "string",
             "title": "Image",
-            "description": "Price per image."
+            "description": "USD per image."
           },
           "request": {
             "type": "string",
             "title": "Request",
-            "description": "Price per request."
+            "description": "USD per request."
           },
           "input_cache_read": {
             "type": "string",
             "title": "Input Cache Read",
-            "description": "Price for input cache read."
+            "description": "USD per cached input token read."
           },
           "input_cache_write": {
             "type": "string",
             "title": "Input Cache Write",
-            "description": "Price for input cache write."
+            "description": "USD per cached input token written."
           }
         },
         "type": "object",
@@ -4495,7 +4097,7 @@
           "documents"
         ],
         "title": "RerankerM0Request",
-        "description": "Multimodal reranking for text and images.",
+        "description": "Multimodal reranker: the query and the documents may each be text or an image.",
         "example": {
           "documents": [
             {
@@ -4611,7 +4213,7 @@
           "documents"
         ],
         "title": "RerankerV3Request",
-        "description": "Listwise reranker for high-quality multilingual retrieval. `max_doc_length`\nis an optional override; when omitted it stays `None` and the serving executor\napplies its configured per-model default, keeping that default in one place.",
+        "description": "Listwise multilingual reranker: scores the candidate set as a whole\nrather than one document at a time.",
         "example": {
           "documents": [
             "Climate Change and Renewable Energy: A Global Perspective. Rising temperatures and extreme weather events are accelerating the transition to solar and wind power worldwide.",
@@ -4844,7 +4446,7 @@
           "documents"
         ],
         "title": "TextRerankerRequest",
-        "description": "Text reranking request for v1/v2 models.",
+        "description": "Pointwise text reranker: scores each document against the query.",
         "example": {
           "documents": [
             "Climate Change and Renewable Energy: A Global Perspective. Rising temperatures and extreme weather events are accelerating the transition to solar and wind power worldwide.",
@@ -4860,55 +4462,894 @@
           "top_n": 4
         }
       },
-      "TextTrainingItem": {
+      "VideoDoc": {
         "properties": {
-          "text": {
+          "video": {
             "type": "string",
-            "title": "Text",
-            "description": "Input text for training."
-          },
-          "label": {
-            "type": "string",
-            "title": "Label",
-            "description": "Label for the input text."
+            "title": "Video",
+            "description": "Video as a URL or base64-encoded string."
           }
         },
         "type": "object",
         "required": [
-          "text",
-          "label"
+          "video"
         ],
-        "title": "TextTrainingItem"
+        "title": "VideoDoc"
       },
-      "TrainingResponse": {
+      "EmbeddingsV2ZeroShotClassificationRequest": {
+        "properties": {
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Labels",
+            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "jina-embeddings-v2-base-en",
+              "jina-embeddings-v2-base-zh",
+              "jina-embeddings-v2-base-de",
+              "jina-embeddings-v2-base-es",
+              "jina-embeddings-v2-base-code"
+            ],
+            "title": "Model",
+            "description": "The embedding model to use."
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/TextDoc"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TextDoc"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Input",
+            "description": "Text to classify: a string, `TextDoc`, or list of up to 512 items."
+          }
+        },
+        "type": "object",
+        "required": [
+          "labels",
+          "model",
+          "input"
+        ],
+        "title": "EmbeddingsV2ZeroShotClassificationRequest",
+        "description": "Zero-shot classification using Embeddings v2.",
+        "example": {
+          "input": [
+            "Write a Python function to reverse a string.",
+            "Summarize the main findings of the research paper."
+          ],
+          "labels": [
+            "Simple task",
+            "Complex reasoning",
+            "Creative writing"
+          ],
+          "model": "jina-embeddings-v2-base-en"
+        }
+      },
+      "EmbeddingsV3ZeroShotClassificationRequest": {
+        "properties": {
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Labels",
+            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
+          },
+          "model": {
+            "type": "string",
+            "const": "jina-embeddings-v3",
+            "title": "Model",
+            "description": "The embedding model to use."
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/TextDoc"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TextDoc"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Input",
+            "description": "Text to classify: a string, `TextDoc`, or list of up to 512 items."
+          }
+        },
+        "type": "object",
+        "required": [
+          "labels",
+          "model",
+          "input"
+        ],
+        "title": "EmbeddingsV3ZeroShotClassificationRequest",
+        "description": "Zero-shot classification using Embeddings v3.",
+        "example": {
+          "input": [
+            "Explain the theory of relativity in simple terms.",
+            "Design a database schema for an e-commerce platform."
+          ],
+          "labels": [
+            "Technical explanation",
+            "Creative writing",
+            "Business solution"
+          ],
+          "model": "jina-embeddings-v3"
+        }
+      },
+      "EmbeddingsV4ZeroShotClassificationRequest": {
+        "properties": {
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Labels",
+            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
+          },
+          "model": {
+            "type": "string",
+            "const": "jina-embeddings-v4",
+            "title": "Model",
+            "description": "The embedding model to use."
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/TextDoc"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TextDoc"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Input",
+            "description": "Text to classify: a string, `TextDoc`, or list of up to 512 items."
+          }
+        },
+        "type": "object",
+        "required": [
+          "labels",
+          "model",
+          "input"
+        ],
+        "title": "EmbeddingsV4ZeroShotClassificationRequest",
+        "description": "Zero-shot classification using Embeddings v4.",
+        "example": {
+          "input": [
+            "Describe the process of photosynthesis.",
+            "Analyze the sentiment of the following review: 'The product exceeded my expectations.'"
+          ],
+          "labels": [
+            "Factual answer",
+            "Sentiment analysis",
+            "Marketing content"
+          ],
+          "model": "jina-embeddings-v4"
+        }
+      },
+      "EmbeddingsV5ZeroShotClassificationRequest": {
+        "properties": {
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Labels",
+            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "jina-embeddings-v5-text-nano",
+              "jina-embeddings-v5-text-small"
+            ],
+            "title": "Model",
+            "description": "The embedding model to use."
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/TextDoc"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TextDoc"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Input",
+            "description": "Text to classify: a string, `TextDoc`, or list of up to 512 items."
+          }
+        },
+        "type": "object",
+        "required": [
+          "labels",
+          "model",
+          "input"
+        ],
+        "title": "EmbeddingsV5ZeroShotClassificationRequest",
+        "description": "Zero-shot classification using Embeddings v5 text models.",
+        "example": {
+          "input": [
+            "Explain the theory of relativity in simple terms.",
+            "Design a database schema for an e-commerce platform."
+          ],
+          "labels": [
+            "Technical explanation",
+            "Creative writing",
+            "Business solution"
+          ],
+          "model": "jina-embeddings-v5-text-small"
+        }
+      },
+      "ClipZeroShotClassificationRequest": {
+        "properties": {
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Labels",
+            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "jina-clip-v1",
+              "jina-clip-v2"
+            ],
+            "title": "Model",
+            "description": "The CLIP model to use."
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/TextDoc"
+              },
+              {
+                "$ref": "#/components/schemas/ImageDoc"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TextDoc"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ImageDoc"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Input",
+            "description": "Content to classify: a string, `TextDoc`, `ImageDoc`, or list of up to 512 items. Images up to 8MB."
+          }
+        },
+        "type": "object",
+        "required": [
+          "labels",
+          "model",
+          "input"
+        ],
+        "title": "ClipZeroShotClassificationRequest",
+        "description": "Zero-shot classification using CLIP for text and images.",
+        "example": {
+          "input": [
+            "A photo of a cat sitting on a windowsill.",
+            {
+              "image": "https://images.unsplash.com/photo-1518717758536-85ae29035b6d"
+            }
+          ],
+          "labels": [
+            "Animal",
+            "Object",
+            "Scene"
+          ],
+          "model": "jina-clip-v2"
+        }
+      },
+      "CodeEmbeddingsZeroShotClassificationRequest": {
+        "properties": {
+          "labels": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Labels",
+            "description": "Candidate labels: a list of up to 512 labels, or a dict of up to 8 groups with max 64 labels each."
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "jina-code-embeddings-0.5b",
+              "jina-code-embeddings-1.5b"
+            ],
+            "title": "Model",
+            "description": "The code embedding model to use."
+          },
+          "input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/TextDoc"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TextDoc"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Input",
+            "description": "Code to classify: a string, `TextDoc`, or list of up to 512 items."
+          }
+        },
+        "type": "object",
+        "required": [
+          "labels",
+          "model",
+          "input"
+        ],
+        "title": "CodeEmbeddingsZeroShotClassificationRequest",
+        "description": "Zero-shot classification using code embedding models.",
+        "example": {
+          "input": [
+            "def hello_world():\n    print('Hello, World!')",
+            "SELECT * FROM users WHERE id = 1;"
+          ],
+          "labels": [
+            "Python",
+            "JavaScript",
+            "SQL",
+            "Rust"
+          ],
+          "model": "jina-code-embeddings-0.5b"
+        }
+      },
+      "FewShotClassificationRequest": {
         "properties": {
           "classifier_id": {
             "type": "string",
             "title": "Classifier Id",
-            "description": "ID of the classifier that was trained or updated."
+            "description": "ID of the trained classifier to use."
           },
-          "num_samples": {
-            "type": "integer",
-            "title": "Num Samples",
-            "description": "Number of training samples processed in this request."
-          },
-          "usage": {
-            "$ref": "#/components/schemas/BaseUsage",
-            "description": "Token usage statistics for the training request."
+          "input": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/components/schemas/TextDoc"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TextDoc"
+                    }
+                  ]
+                },
+                "type": "array"
+              }
+            ],
+            "title": "Input",
+            "description": "Text to classify: a string, `TextDoc`, or list of up to 512 items."
           }
         },
         "type": "object",
         "required": [
           "classifier_id",
-          "num_samples"
+          "input"
         ],
-        "title": "TrainingResponse",
+        "title": "FewShotClassificationRequest",
+        "description": "Few-shot classification using a trained classifier.",
         "example": {
-          "classifier_id": "00000000-0000-0000-0000-000000000000",
-          "num_samples": 6,
+          "classifier_id": "cls-2024-07-14-xyz",
+          "input": [
+            "Summarize the main points of the article.",
+            "Classify the following statement: 'The service was prompt and friendly.'"
+          ]
+        }
+      },
+      "ClassificationResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ClassificationPrediction"
+            },
+            "type": "array",
+            "title": "Data",
+            "description": "Classification results, one per input item."
+          },
           "usage": {
-            "total_tokens": 1830
+            "$ref": "#/components/schemas/BaseUsage",
+            "description": "Token usage statistics."
           }
+        },
+        "type": "object",
+        "required": [
+          "data",
+          "usage"
+        ],
+        "title": "ClassificationResponse",
+        "description": "Response containing classification results."
+      },
+      "HTTPValidationError": {
+        "title": "HTTPValidationError",
+        "type": "object",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "errors": {
+            "title": "Errors",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "field": {
+                  "title": "Field",
+                  "type": "string"
+                },
+                "message": {
+                  "title": "Message",
+                  "type": "string"
+                },
+                "type": {
+                  "title": "Type",
+                  "type": "string"
+                },
+                "input": {
+                  "title": "Input"
+                }
+              }
+            }
+          }
+        }
+      },
+      "EmbeddingsV2CreateTrainingRequest": {
+        "properties": {
+          "access": {
+            "type": "string",
+            "title": "Access",
+            "description": "Access level for the training data. Can be 'public' or 'private'.",
+            "default": "public"
+          },
+          "num_iters": {
+            "type": "integer",
+            "title": "Num Iters",
+            "description": "Number of iterations for the training process.",
+            "default": 10
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "jina-embeddings-v2-base-en",
+              "jina-embeddings-v2-base-zh",
+              "jina-embeddings-v2-base-de",
+              "jina-embeddings-v2-base-es",
+              "jina-embeddings-v2-base-code"
+            ],
+            "title": "Model",
+            "description": "Text embedding model for zero-shot classification."
+          },
+          "input": {
+            "items": {
+              "$ref": "#/components/schemas/TextTrainingItem"
+            },
+            "type": "array",
+            "maxItems": 512,
+            "minItems": 2,
+            "title": "Input",
+            "description": "Must be a list of text-label training items with at least two unique labels. For batch training, provide a list with up to 512 items."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "input"
+        ],
+        "title": "EmbeddingsV2CreateTrainingRequest",
+        "example": {
+          "access": "private",
+          "input": [
+            {
+              "label": "Biology",
+              "text": "Explain the process of photosynthesis."
+            },
+            {
+              "label": "Geography",
+              "text": "What is the capital of France?"
+            }
+          ],
+          "model": "jina-embeddings-v2-base-en",
+          "num_iters": 15
+        }
+      },
+      "EmbeddingsV3CreateTrainingRequest": {
+        "properties": {
+          "access": {
+            "type": "string",
+            "title": "Access",
+            "description": "Access level for the training data. Can be 'public' or 'private'.",
+            "default": "public"
+          },
+          "num_iters": {
+            "type": "integer",
+            "title": "Num Iters",
+            "description": "Number of iterations for the training process.",
+            "default": 10
+          },
+          "model": {
+            "type": "string",
+            "const": "jina-embeddings-v3",
+            "title": "Model",
+            "description": "Text embedding model for zero-shot classification."
+          },
+          "input": {
+            "items": {
+              "$ref": "#/components/schemas/TextTrainingItem"
+            },
+            "type": "array",
+            "maxItems": 512,
+            "minItems": 2,
+            "title": "Input",
+            "description": "Must be a list of text-label training items with at least two unique labels. For batch training, provide a list with up to 512 items."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "input"
+        ],
+        "title": "EmbeddingsV3CreateTrainingRequest",
+        "example": {
+          "access": "public",
+          "input": [
+            {
+              "label": "Biology",
+              "text": "Describe the structure of a plant cell."
+            },
+            {
+              "label": "Creative writing",
+              "text": "Write a poem about the ocean."
+            }
+          ],
+          "model": "jina-embeddings-v3",
+          "num_iters": 20
+        }
+      },
+      "EmbeddingsV4CreateTrainingRequest": {
+        "properties": {
+          "access": {
+            "type": "string",
+            "title": "Access",
+            "description": "Access level for the training data. Can be 'public' or 'private'.",
+            "default": "public"
+          },
+          "num_iters": {
+            "type": "integer",
+            "title": "Num Iters",
+            "description": "Number of iterations for the training process.",
+            "default": 10
+          },
+          "model": {
+            "type": "string",
+            "const": "jina-embeddings-v4",
+            "title": "Model",
+            "description": "Multimodal embedding model for zero-shot classification."
+          },
+          "input": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TextTrainingItem"
+                },
+                {
+                  "$ref": "#/components/schemas/ImageTrainingItem"
+                }
+              ]
+            },
+            "type": "array",
+            "maxItems": 512,
+            "minItems": 2,
+            "title": "Input",
+            "description": "Must be a list of text-label or image-label training items with at least two unique labels. For batch training, provide a list with up to 512 items."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "input"
+        ],
+        "title": "EmbeddingsV4CreateTrainingRequest",
+        "example": {
+          "access": "private",
+          "input": [
+            {
+              "label": "Dog",
+              "text": "A dog playing in the park."
+            },
+            {
+              "image": "https://images.unsplash.com/photo-1465101046530-73398c7f28ca",
+              "label": "Rocket"
+            }
+          ],
+          "model": "jina-embeddings-v4",
+          "num_iters": 25
+        }
+      },
+      "EmbeddingsV5CreateTrainingRequest": {
+        "properties": {
+          "access": {
+            "type": "string",
+            "title": "Access",
+            "description": "Access level for the training data. Can be 'public' or 'private'.",
+            "default": "public"
+          },
+          "num_iters": {
+            "type": "integer",
+            "title": "Num Iters",
+            "description": "Number of iterations for the training process.",
+            "default": 10
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "jina-embeddings-v5-text-nano",
+              "jina-embeddings-v5-text-small"
+            ],
+            "title": "Model",
+            "description": "Text embedding model for zero-shot classification."
+          },
+          "input": {
+            "items": {
+              "$ref": "#/components/schemas/TextTrainingItem"
+            },
+            "type": "array",
+            "maxItems": 512,
+            "minItems": 2,
+            "title": "Input",
+            "description": "Must be a list of text-label training items with at least two unique labels. For batch training, provide a list with up to 512 items."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "input"
+        ],
+        "title": "EmbeddingsV5CreateTrainingRequest",
+        "example": {
+          "access": "public",
+          "input": [
+            {
+              "label": "Biology",
+              "text": "Describe the structure of a plant cell."
+            },
+            {
+              "label": "Creative writing",
+              "text": "Write a poem about the ocean."
+            }
+          ],
+          "model": "jina-embeddings-v5-text-small",
+          "num_iters": 20
+        }
+      },
+      "ClipCreateTrainingRequest": {
+        "properties": {
+          "access": {
+            "type": "string",
+            "title": "Access",
+            "description": "Access level for the training data. Can be 'public' or 'private'.",
+            "default": "public"
+          },
+          "num_iters": {
+            "type": "integer",
+            "title": "Num Iters",
+            "description": "Number of iterations for the training process.",
+            "default": 10
+          },
+          "model": {
+            "type": "string",
+            "enum": [
+              "jina-clip-v1",
+              "jina-clip-v2"
+            ],
+            "title": "Model",
+            "description": "CLIP model for zero-shot classification of images and text."
+          },
+          "input": {
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/TextTrainingItem"
+                },
+                {
+                  "$ref": "#/components/schemas/ImageTrainingItem"
+                }
+              ]
+            },
+            "type": "array",
+            "maxItems": 512,
+            "minItems": 2,
+            "title": "Input",
+            "description": "Must be a list of text-label or image-label training items with at least two unique labels. For batch training, provide a list with up to 512 items. Each image can be up to 8MB."
+          }
+        },
+        "type": "object",
+        "required": [
+          "model",
+          "input"
+        ],
+        "title": "ClipCreateTrainingRequest",
+        "example": {
+          "access": "public",
+          "input": [
+            {
+              "image": "https://images.unsplash.com/photo-1518717758536-85ae29035b6d",
+              "label": "Cat"
+            },
+            {
+              "label": "Art",
+              "text": "A painting of a sunset over the mountains."
+            }
+          ],
+          "model": "jina-clip-v2",
+          "num_iters": 12
         }
       },
       "UpdateTrainingRequest": {
@@ -4979,21 +5420,213 @@
           "num_iters": 20
         }
       },
-      "VideoDoc": {
+      "TrainingResponse": {
         "properties": {
-          "video": {
+          "classifier_id": {
             "type": "string",
-            "title": "Video",
-            "description": "Video as a URL or base64-encoded string."
+            "title": "Classifier Id",
+            "description": "ID of the classifier that was trained or updated."
+          },
+          "num_samples": {
+            "type": "integer",
+            "title": "Num Samples",
+            "description": "Number of training samples processed in this request."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/BaseUsage",
+            "description": "Token usage statistics for the training request."
           }
         },
         "type": "object",
         "required": [
-          "video"
+          "classifier_id",
+          "num_samples"
         ],
-        "title": "VideoDoc"
+        "title": "TrainingResponse",
+        "example": {
+          "classifier_id": "00000000-0000-0000-0000-000000000000",
+          "num_samples": 6,
+          "usage": {
+            "total_tokens": 1830
+          }
+        }
       },
-      "ErrorResponse": {
+      "ClassifierSummary": {
+        "properties": {
+          "classifier_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Classifier Id",
+            "description": "Unique identifier for the classifier"
+          },
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id",
+            "description": "User ID who owns the classifier"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "description": "Name of the model used"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Labels",
+            "description": "List of classification labels"
+          },
+          "access": {
+            "type": "string",
+            "title": "Access",
+            "description": "Access level (e.g., private, public)"
+          },
+          "updated_number": {
+            "type": "integer",
+            "title": "Updated Number",
+            "description": "Number of times updated"
+          },
+          "used_number": {
+            "type": "integer",
+            "title": "Used Number",
+            "description": "Number of times used"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "Creation timestamp"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "Last update timestamp"
+          },
+          "used_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used At",
+            "description": "Last used timestamp"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active",
+            "description": "Whether the classifier is currently active",
+            "default": true
+          },
+          "is_latest": {
+            "type": "boolean",
+            "title": "Is Latest",
+            "description": "Whether this is the latest version of the classifier",
+            "default": true
+          },
+          "metadata_": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata",
+            "description": "Additional metadata"
+          }
+        },
+        "type": "object",
+        "required": [
+          "classifier_id",
+          "user_id",
+          "model",
+          "labels",
+          "access",
+          "updated_number",
+          "used_number",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ClassifierSummary"
+      },
+      "ClassificationPrediction": {
+        "properties": {
+          "object": {
+            "type": "string",
+            "title": "Object",
+            "description": "Object type, always `classification`.",
+            "default": "classification"
+          },
+          "index": {
+            "type": "integer",
+            "title": "Index",
+            "description": "Position of this result in the input list."
+          },
+          "prediction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Prediction",
+            "description": "Predicted label, or a dict of labels per group."
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Score",
+            "description": "Confidence score, or a dict of scores per group."
+          },
+          "predictions": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ClassificationPredictionLabel"
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "items": {
+                    "$ref": "#/components/schemas/ClassificationPredictionLabel"
+                  },
+                  "type": "array"
+                },
+                "type": "object"
+              }
+            ],
+            "title": "Predictions",
+            "description": "All candidate labels with scores, or a dict per group."
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "prediction",
+          "score",
+          "predictions"
+        ],
+        "title": "ClassificationPrediction",
+        "description": "Classification result for one input item."
+      },
+      "ErrorResponseRetained": {
         "title": "ErrorResponse",
         "type": "object",
         "required": [
@@ -5019,6 +5652,67 @@
             "example": "03f58cd9da22fabf"
           }
         }
+      },
+      "TextTrainingItem": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "description": "Input text for training."
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Label for the input text."
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "label"
+        ],
+        "title": "TextTrainingItem"
+      },
+      "ImageTrainingItem": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "title": "Image",
+            "description": "Input image URL or base64 for training."
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "Label for the input image."
+          }
+        },
+        "type": "object",
+        "required": [
+          "image",
+          "label"
+        ],
+        "title": "ImageTrainingItem"
+      },
+      "ClassificationPredictionLabel": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "The candidate label."
+          },
+          "score": {
+            "type": "number",
+            "title": "Score",
+            "description": "Confidence score for this label."
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "score"
+        ],
+        "title": "ClassificationPredictionLabel",
+        "description": "A label with its confidence score."
       }
     },
     "securitySchemes": {
@@ -5028,12 +5722,22 @@
       }
     },
     "responses": {
+      "TooManyRequests": {
+        "description": "- **RATE_REQUEST_LIMIT_EXCEEDED**: Request rate limit exceeded: {current}/N requests per minute. Reduce request frequency or upgrade your plan at https://jina.ai/api-dashboard/key-manager.\n- **RATE_TOKEN_LIMIT_EXCEEDED**: Token rate limit exceeded: {current:,}/{limit:,} tokens per minute. Reduce batch sizes or upgrade your plan at https://jina.ai/api-dashboard/key-manager.\n- **RATE_CONCURRENCY_LIMIT_EXCEEDED**: Concurrency limit exceeded: {current}/N concurrent requests. Wait for pending requests to complete before sending new ones.\n- **RATE_IP_LIMIT_EXCEEDED**: IP rate limit exceeded. Too many requests from this IP address. Reduce request frequency.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponseRetained"
+            }
+          }
+        }
+      },
       "BadRequest": {
         "description": "- **INPUT_MODEL_NOT_FOUND**: Model 'model_name' not found. Available models: ....\n- **INPUT_INVALID_LABELS**: Invalid training labels. At least {min_labels} unique labels are required for training.\n- **INPUT_LABEL_LIMIT_EXCEEDED**: Label limit exceeded: {current} labels provided, maximum N allowed for your plan. Reduce the number of labels or upgrade your plan at https://jina.ai/api-dashboard/key-manager.\n- **INPUT_TOKEN_LIMIT_EXCEEDED**: Input text exceeds the model's maximum of {max_tokens} tokens. Use 'truncate: true' to automatically truncate, or split into smaller chunks.",
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ErrorResponseRetained"
             }
           }
         }
@@ -5043,7 +5747,7 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ErrorResponseRetained"
             }
           }
         }
@@ -5053,7 +5757,7 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ErrorResponseRetained"
             }
           }
         }
@@ -5063,27 +5767,7 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
-            }
-          }
-        }
-      },
-      "Conflict": {
-        "description": "- **CONFLICT_RESOURCE_BUSY**: {resource_type} '{resource_id}' is currently being modified. Please retry after a few moments.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
-            }
-          }
-        }
-      },
-      "TooManyRequests": {
-        "description": "- **RATE_REQUEST_LIMIT_EXCEEDED**: Request rate limit exceeded: {current}/N requests per minute. Reduce request frequency or upgrade your plan at https://jina.ai/api-dashboard/key-manager.\n- **RATE_TOKEN_LIMIT_EXCEEDED**: Token rate limit exceeded: {current:,}/{limit:,} tokens per minute. Reduce batch sizes or upgrade your plan at https://jina.ai/api-dashboard/key-manager.\n- **RATE_CONCURRENCY_LIMIT_EXCEEDED**: Concurrency limit exceeded: {current}/N concurrent requests. Wait for pending requests to complete before sending new ones.\n- **RATE_IP_LIMIT_EXCEEDED**: IP rate limit exceeded. Too many requests from this IP address. Reduce request frequency.",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ErrorResponseRetained"
             }
           }
         }
@@ -5093,7 +5777,7 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ErrorResponseRetained"
             }
           }
         }
@@ -5103,7 +5787,7 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ErrorResponseRetained"
             }
           }
         }
@@ -5113,7 +5797,17 @@
         "content": {
           "application/json": {
             "schema": {
-              "$ref": "#/components/schemas/ErrorResponse"
+              "$ref": "#/components/schemas/ErrorResponseRetained"
+            }
+          }
+        }
+      },
+      "Conflict": {
+        "description": "- **CONFLICT_RESOURCE_BUSY**: {resource_type} '{resource_id}' is currently being modified. Please retry after a few moments.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponseRetained"
             }
           }
         }
@@ -5123,23 +5817,218 @@
   "tags": [
     {
       "name": "Model List",
-      "description": "List available Jina AI models and their capabilities.\n\nReturns model metadata in OpenRouter-compatible format including model IDs, input/output modalities, context lengths, and pricing information. Use this endpoint to discover available models before making API calls.\n"
+      "description": "Every model this API serves, in OpenRouter-compatible form: identifiers, input and output modalities, context lengths and prices. Read it before hardcoding a model name — the catalogue moves."
     },
     {
       "name": "Search Foundation Models",
-      "description": "Generate embeddings and rerank documents using state-of-the-art models.\n\n**Embeddings** convert text, images, and documents into dense vector representations for semantic search, RAG, and similarity matching. Available models include `jina-embeddings-v3` (multilingual, 8K context), `jina-embeddings-v4` (multimodal, 32K context), `jina-embeddings-v5-text-small` (multilingual, 32K context, 1024-dim), `jina-embeddings-v5-text-nano` (multilingual, 8K context, 768-dim), `jina-embeddings-v5-omni-small` (multilingual multimodal, 32K context, 1024-dim), `jina-embeddings-v5-omni-nano` (multilingual multimodal, 8K context, 768-dim), and `jina-clip-v2` (text-image, 89 languages).\n\n**Reranking** refines search results by scoring query-document relevance. Models include `jina-reranker-v3.5` and `jina-reranker-v3` (0.6B, 131K context, listwise reranking), `jina-reranker-m0` (multimodal, 29 languages), `jina-reranker-v2-base-multilingual` (100+ languages, function calling support), and `jina-colbert-v2` (late interaction for high precision).\n"
+      "description": "**Embeddings** turn text, images, audio, video and PDFs into dense vectors for semantic search, RAG, clustering and classification. Task-specific variants (`retrieval.query`, `retrieval.passage`, `text-matching`, `clustering`, `classification`) are selected per request rather than per model, and `dimensions` truncates the output where a model supports it.\n\n**Reranking** scores a query against a candidate set and returns it reordered, which is more accurate than embedding similarity and slower — the usual shape is embeddings to retrieve, reranking to refine.\n\nEach endpoint's `model` field lists the models it accepts."
     },
     {
-      "name": "Zero/Few-shot Classification",
-      "description": "Categorize text and images using embedding-based classification.\n\n**Zero-shot**: Classify inputs into semantic labels without training data. Supports up to 512 labels, or 8 label groups of up to 64 labels each. Best for flexible, immediate classification with descriptive labels.\n\n**Few-shot**: Train custom classifiers with labeled examples (200-400 samples recommended). Supports incremental updates and handles domain-specific or time-sensitive data. Limited to 16 classes and 16 classifiers per API key.\n\nSupports multilingual text via `jina-embeddings-v3`, `jina-embeddings-v5-text-small`, `jina-embeddings-v5-text-nano`, and multimodal (text/image) via `jina-clip-v2` or `jina-embeddings-v4`.\n"
+      "name": "Generative Models",
+      "description": "Document transcription over the OpenAI chat completions schema. Point any OpenAI-compatible client at the server URL above with `/v1` appended, set `model`, and send a page image; the response is the page as text or markdown, tables and layout preserved.\n\n`stream: true` returns server-sent events. `response_format` with a `json_schema` constrains the output to that schema instead of prose. Parameters outside the supported set are accepted and ignored rather than rejected, so an SDK-generated payload always works."
+    },
+    {
+      "name": "Decision Models",
+      "description": "Ask named questions about one state and get a probability for every option. A question is a `choice` among named options, a `noul` (a yes/no question), or a `score` against criteria; one request can ask many, and the answers come back under the same names.\n\nThe request and response follow the System One schema, and the same endpoint also answers at `POST /v1/systemone`, the path typesafe-sdk calls: an SDK client works by pointing its base URL here and setting `model` to `jina-decision-v1`. Only `usage.input_tokens` is billed, counting the state once per request plus each question's own text; output tokens are free."
     },
     {
       "name": "Batch Embeddings",
-      "description": "Asynchronous batch embedding processing for large-scale workloads.\n\nSubmit embedding jobs with up to 50,000 inputs via GCS file URL or up to 10,000 inputs inline. Jobs are processed asynchronously - poll for status, then download output as JSONL when complete.\n\n**Workflow**: 1) Submit job via `POST /v1/batch/embeddings` with input data and model selection. 2) Poll `GET /v1/batch/{batch_id}` until status is `completed`. 3) Download results from `GET /v1/batch/{batch_id}/output`.\n\n**Input format**: OpenAI-compatible JSONL with `custom_id` and `body.input` fields. Supports both inline JSON arrays and GCS-hosted JSONL files for larger batches.\n\n**Supported models**: `jina-embeddings-v5-text-small` (1024-dim, 32K context) and `jina-embeddings-v5-text-nano` (768-dim, 8K context). All task types supported: retrieval, text-matching, clustering, classification.\n\nOutput files expire after 24 hours. Optional webhook notifications on job completion.\n"
+      "description": "Asynchronous embedding for large workloads: up to 50,000 inputs from a GCS file URL, or 10,000 inline.\n\nSubmit with `POST /v1/batch/embeddings`, poll `GET /v1/batch/{batch_id}` until the status is `completed`, then fetch `GET /v1/batch/{batch_id}/output`. Input is OpenAI-compatible JSONL with `custom_id` and `body.input`. Output files expire after 24 hours, and a webhook can be called on completion."
+    }
+  ],
+  "x-qore-normalized": [
+    {
+      "reason": "The vendor's document of 2026-12-27 does not have the classifier operations any more, but no public statement says that they are gone, and https://jina.ai/classifier still describes them. The former document named no server; the retained one names the address that it was read from.",
+      "operations": [],
+      "add_parameters": [],
+      "replace_parameters": [],
+      "relax_oneof": [],
+      "replace_required": [],
+      "rename_paths": {},
+      "retain_operations": {
+        "source": "jina-retained-openapi.json",
+        "source_sha256": "960707bf60eeeb04dc252d28c28ef67e4315ad8ff63d80bfc40edb348901aa52",
+        "operations": [
+          "POST /v1/classify",
+          "POST /v1/train",
+          "GET /v1/classifiers",
+          "DELETE /v1/classifiers/{classifier_id}"
+        ]
+      }
     },
     {
-      "name": "Health Check",
-      "description": "Liveness and readiness probes for service health monitoring. For internal use only."
+      "reason": "The document does not have the request for the model elser-v2 any more, but no public statement says that the model is gone, and the response still declares its usage data (ELSERV2EmbeddingUsage).",
+      "operations": [],
+      "add_parameters": [],
+      "replace_parameters": [],
+      "relax_oneof": [],
+      "replace_required": [],
+      "rename_paths": {},
+      "replace_values": [
+        {
+          "pointer": "#/paths/~1v1~1embeddings/post/requestBody/content/application~1json/schema/oneOf",
+          "expected": [
+            {
+              "$ref": "#/components/schemas/EmbeddingsV2Request"
+            },
+            {
+              "$ref": "#/components/schemas/EmbeddingsV3Request"
+            },
+            {
+              "$ref": "#/components/schemas/EmbeddingsV4Request"
+            },
+            {
+              "$ref": "#/components/schemas/EmbeddingsV5Request"
+            },
+            {
+              "$ref": "#/components/schemas/CodeEmbeddings500MRequest"
+            },
+            {
+              "$ref": "#/components/schemas/CodeEmbeddings1500MRequest"
+            },
+            {
+              "$ref": "#/components/schemas/ClipV1Request"
+            },
+            {
+              "$ref": "#/components/schemas/ClipV2Request"
+            },
+            {
+              "$ref": "#/components/schemas/ColbertV1Request"
+            },
+            {
+              "$ref": "#/components/schemas/ColbertV2Request"
+            }
+          ],
+          "replacement": [
+            {
+              "$ref": "#/components/schemas/EmbeddingsV2Request"
+            },
+            {
+              "$ref": "#/components/schemas/EmbeddingsV3Request"
+            },
+            {
+              "$ref": "#/components/schemas/EmbeddingsV4Request"
+            },
+            {
+              "$ref": "#/components/schemas/EmbeddingsV5Request"
+            },
+            {
+              "$ref": "#/components/schemas/CodeEmbeddings500MRequest"
+            },
+            {
+              "$ref": "#/components/schemas/CodeEmbeddings1500MRequest"
+            },
+            {
+              "$ref": "#/components/schemas/ClipV1Request"
+            },
+            {
+              "$ref": "#/components/schemas/ClipV2Request"
+            },
+            {
+              "$ref": "#/components/schemas/ColbertV1Request"
+            },
+            {
+              "$ref": "#/components/schemas/ColbertV2Request"
+            },
+            {
+              "properties": {
+                "embedding_type": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "float",
+                        "base64",
+                        "binary",
+                        "ubinary"
+                      ]
+                    },
+                    {
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "float",
+                          "base64",
+                          "binary",
+                          "ubinary"
+                        ]
+                      },
+                      "type": "array"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Embedding Type",
+                  "description": "Output encoding format: `float`, `base64`, `binary`, `ubinary`, or a list of these."
+                },
+                "model": {
+                  "type": "string",
+                  "const": "elser-v2",
+                  "title": "Model",
+                  "description": "The sparse embedding model to use."
+                },
+                "input": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TextDoc"
+                    },
+                    {
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "$ref": "#/components/schemas/TextDoc"
+                          }
+                        ]
+                      },
+                      "type": "array"
+                    }
+                  ],
+                  "title": "Input",
+                  "description": "Text to embed: a string, `TextDoc`, or a list of items."
+                },
+                "task": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "enum": [
+                        "retrieval.query",
+                        "retrieval.passage"
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Task",
+                  "description": "Task optimization: `retrieval.query` for queries, `retrieval.passage` for documents."
+                }
+              },
+              "type": "object",
+              "required": [
+                "model",
+                "input"
+              ],
+              "title": "ELSERV2Request",
+              "description": "ELSER v2 request schema.",
+              "example": {
+                "input": [
+                  "What is machine learning?",
+                  "How does AI work?"
+                ],
+                "model": "elser-v2",
+                "task": "retrieval.query"
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

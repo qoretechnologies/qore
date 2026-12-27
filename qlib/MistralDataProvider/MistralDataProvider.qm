@@ -34,7 +34,7 @@
 module MistralDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for Mistral AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -156,6 +156,18 @@ auto transcript = root.getChildProvider("transcribe-audio").doRequest({
     - @ref MistralDataProvider::MistralOcrDataProvider "MistralOcrDataProvider" — document OCR
 
     @section MistralDataProviderRelnotes Release Notes
+
+    @subsection MistralDataProviderv1_3 MistralDataProvider v1.3
+    - the actions follow the description of the API that Mistral AI published in December 2026
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>):
+      - new options, among them \c watermarking for generated text and speech, \c voice_locale and \c language of
+        speech, \c queries of the moderation, \c call_context of workflow calls, \c split of dataset records,
+        \c statuses and \c updated_since of evaluation runs, and options that add and remove single workspace roles;
+        embeddings also take images and audio
+      - \c service_tier also accepts \c priority and \c fast
+      - the roles that Mistral AI does not accept any more, such as \c billing and \c contributor, are refused, and
+        \c register-ingestion-pipeline-configuration has no \c target_indexes option any more
+      - five actions, whose operations are not in the new description, are kept
 
     @subsection MistralDataProviderv1_2 MistralDataProvider v1.2
     - the actions of the module are registered in one list with

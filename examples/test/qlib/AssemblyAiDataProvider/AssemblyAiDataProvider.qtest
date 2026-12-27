@@ -59,6 +59,12 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
             "transcribe-dictation", "transcribe", "make-api-call",
         );
         const NoBodyActions = ("delete-agent", "delete-session", "delete-webhook");
+        #! Hosts that are not named like their service in the EU region
+        const ServiceHosts = {
+            "agents": "agents.assemblyai.com",
+            "agents-token": "token.assemblyai.com",
+            "llm-gateway": "llmgw.eu.assemblyai.com",
+        };
         #! Independent method, wire path, request, and service expectations
         const WireCases = (
             ("upload-audio", "POST", "/v2/upload", {"body": <00ff10>}, "api"),
@@ -76,8 +82,8 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
             ("understand-speech", "POST", "/v1/understanding",
                 {"transcript_id": "id", "speech_understanding": {"request": {"translation": {"target_languages": ("de",)}}}}, "llm-gateway"),
             ("list-models", "GET", "/v1/models", {}, "llm-gateway"),
-            ("create-streaming-token", "GET", "/v3/token?expires_in_seconds=60", {"expires_in_seconds": 60}, "streaming"),
-            ("create-voice-agent-token", "GET", "/v1/token?expires_in_seconds=60", {"expires_in_seconds": 60}, "agents"),
+            ("create-streaming-token", "POST", "/v1/token", {"expires_in_seconds": 60}, "token"),
+            ("create-voice-agent-token", "POST", "/v1/token", {"expires_in_seconds": 60}, "agents-token"),
             ("create-agent", "POST", "/v1/agents", {"name": "Fixture", "system_prompt": "Be concise.", "voice": {"voice_id": "alba"}}, "agents"),
             ("list-agents", "GET", "/v1/agents", {}, "agents"),
             ("get-agent", "GET", "/v1/agents/id", {"agent_id": "id"}, "agents"),
@@ -92,9 +98,9 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
             ("get-webhook", "GET", "/v1/webhook-subscriptions/id", {"subscription_id": "id"}, "agents"),
             ("update-webhook", "PATCH", "/v1/webhook-subscriptions/id", {"subscription_id": "id", "enabled": False}, "agents"),
             ("delete-webhook", "DELETE", "/v1/webhook-subscriptions/id", {"subscription_id": "id"}, "agents"),
-            ("transcribe-short-audio", "POST", "/transcribe", {"model": "universal-3-5-pro", "audio": <00ff10>}, "sync"),
+            ("transcribe-short-audio", "POST", "/v1/transcribe", {"model": "universal-3-6-pro", "audio": <00ff10>}, "sync"),
             ("transcribe-live-upload", "POST", "/v1/transcribe/live",
-                {"model": "universal-3-5-pro", "config": {}, "audio": <00ff10>}, "sync"),
+                {"model": "universal-3-6-pro", "config": {}, "audio": <00ff10>}, "sync"),
             ("transcribe-dictation", "POST", "/v1/transcribe/live", {"config": {}, "audio": <00ff10>}, "dictation"),
         );
     }
@@ -109,6 +115,8 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
         addTestCase("missing, null, empty, false, zero and opaque JSON", \valueTest());
         addTestCase("cross-service resource dropdowns", \referenceTest());
         addTestCase("serialized contracts preserve structured choices and opaque labels", \serializationTest());
+        addTestCase("temporary tokens name the product of their action", \tokenTest());
+        addTestCase("a saved prompt needs no model", \savedPromptTest());
         addTestCase("submit and wait strips polling controls", \transcribeTest());
         set_return_value(main());
     }
@@ -201,7 +209,7 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
             hash<auto> call = FakeAssemblyAiClient::Log.calls[-1];
             assertEq(c[1], call.method, c[0]);
             assertEq(c[2], call.path, c[0]);
-            string host = c[4] == "agents" ? "agents.assemblyai.com" : c[4] + ".eu.assemblyai.com";
+            string host = ServiceHosts{c[4]} ?? (c[4] + ".eu.assemblyai.com");
             assertEq("https://" + host, call.url, c[0]);
             assertEq("fixture-key", call.headers.Authorization, c[0]);
             if (c[0] == "upload-audio") { assertEq(<00ff10>, call.raw); }
@@ -224,7 +232,6 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
             assertEq(req, type.acceptsValue(req));
             req.response_format.json_schema.schema = {"properties": {"value": {"enum": (False, 0, "", {}, ()), "type": "object"}}};
             assertEq(req, type.acceptsValue(req));
-            assertThrows("MISSING-VALUE-ERROR", sub () { type.acceptsValue({"prompt": "hello"}); });
         }
         FakeAssemblyAiClient client();
         AssemblyAiDataProvider::AssemblyAiDataProvider root(client);
@@ -276,7 +283,7 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
         AbstractDataProviderType restored = Serializable::deserialize(
             AssemblyAiSchema::getOperationEx("create-transcript").getRequestType().serialize());
         AbstractDataField models = restored.getFields().speech_models;
-        assertEq(("universal-3-5-pro", "universal-2"), map $1.value, models.getElementAllowedValues());
+        assertEq(("assemblyai-stt-3-7", "universal-3-5-pro", "universal-2"), map $1.value, models.getElementAllowedValues());
         models.setElementAllowedValues((<AllowedValueInfo>{
             "value": "universal-2", "display_name": "Opaque label: {\"value\": \"not-a-model\"}",
         },));
@@ -293,6 +300,36 @@ public class AssemblyAiDataProviderTest inherits QUnit::Test {
             restored.getFields().speech_models.getElementAllowedValues()[0].display_name);
         assertEq("en", restored.getFields().language_code.acceptsValue("en"));
         assertEq("new-language", restored.getFields().language_code.acceptsValue("new-language"));
+    }
+    private tokenTest() {
+        FakeAssemblyAiClient client({"apikey": "fixture-key"});
+        AssemblyAiDataProvider::AssemblyAiDataProvider root(client);
+        foreach list<string> c in ((("create-streaming-token", "streaming", "https://token.us.assemblyai.com"),
+                ("create-voice-agent-token", "speech_to_speech", "https://token.assemblyai.com"))) {
+            FakeAssemblyAiClient::Log.response = {"token": "fixture-token", "expires_in_seconds": 60};
+            # a request that was stored before the API asked for the product
+            auto response = root.getChildProvider(c[0]).doRequest({"expires_in_seconds": 60,
+                "max_session_duration_seconds": 600});
+            assertEq("fixture-token", response.token, c[0]);
+            hash<auto> call = FakeAssemblyAiClient::Log.calls[-1];
+            assertEq(c[2], call.url, c[0]);
+            assertEq({"product": c[1], "expires_in_seconds": 60, "max_session_duration_seconds": 600},
+                parse_json(call.raw.toString()), c[0]);
+            int before = FakeAssemblyAiClient::Log.calls.size();
+            assertThrows("TYPE-VALUE-ERROR", sub () {
+                root.getChildProvider(c[0]).doRequest({"product": "dictation", "expires_in_seconds": 60});
+            });
+            assertThrows("INVALID-REQUEST", "expires_in_seconds", sub () { root.getChildProvider(c[0]).doRequest({}); });
+            assertEq(before, FakeAssemblyAiClient::Log.calls.size(), c[0]);
+        }
+    }
+    private savedPromptTest() {
+        FakeAssemblyAiClient client();
+        AssemblyAiDataProvider::AssemblyAiDataProvider root(client);
+        FakeAssemblyAiClient::Log.response = {};
+        root.getChildProvider("create-chat-completion").doRequest({"aai_prompt": "summary", "transcript_id": "id"});
+        assertEq({"aai_prompt": "summary", "transcript_id": "id"},
+            parse_json(FakeAssemblyAiClient::Log.calls[-1].raw.toString()));
     }
     private transcribeTest() {
         FakeAssemblyAiClient client();

@@ -87,6 +87,14 @@
           "source": "Jina Embeddings V5 Text Small",
           "message": "Jina Embeddings V5 Text Small"
         },
+        "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.allowed_values.c3RyaW5nOmppbmEtZW1iZWRkaW5ncy12NS4xLW9tbmktc21hbGw.display_name": {
+          "source": "Jina Embeddings V5.1 Omni Small",
+          "message": "Jina Embeddings V5.1 Omni Small"
+        },
+        "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.allowed_values.c3RyaW5nOmppbmEtZW1iZWRkaW5ncy12NS4xLW9tbmktbmFubw.display_name": {
+          "source": "Jina Embeddings V5.1 Omni Nano",
+          "message": "Jina Embeddings V5.1 Omni Nano"
+        },
         "connection.SmluYVJlc3RDbGllbnQ.scheme.SmluYVJlc3RDb25uZWN0aW9u.option.ZW1iZWRkaW5nLW1vZGVs.allowed_values.c3RyaW5nOmppbmEtZW1iZWRkaW5ncy12NS1vbW5pLXNtYWxs.display_name": {
           "source": "Jina Embeddings V5 Omni Small",
           "message": "Jina Embeddings V5 Omni Small"

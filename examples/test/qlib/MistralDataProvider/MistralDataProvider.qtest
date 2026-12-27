@@ -218,6 +218,7 @@ public class MistralDataProviderTest inherits QUnit::Test {
         addTestCase("a tool's type names exactly one kind of tool", \toolTypeNegativeTest());
         addTestCase("HTTP authentication, paths and named multipart files", \wireTest());
         addTestCase("completed responses and requests on the wire", \completedResponseWireTest());
+        addTestCase("the options of the current API on the wire", \currentOptionsTest());
         addTestCase("invalid requests and transport failures", \negativeTest());
         hash<auto> fixtures = parse_json(File::readTextFile(get_script_dir() + "/requests.json"));
         foreach hash<RestSchemaActionInfo> info in (MistralManifest::Manifest) {
@@ -757,7 +758,14 @@ public class MistralDataProviderTest inherits QUnit::Test {
         assertTrue(MistralSchema::Provenance.source_sha256 =~ /^[a-f0-9]{64}$/);
         assertEq("https://docs.mistral.ai/openapi.yaml", MistralSchema::Provenance.source_url);
         assertTrue(MistralSchema::Provenance.source_size > 0);
-        assertEq(347, MistralSchema::Provenance.source_operations);
+        # the vendor's document; the import keeps five operations that it does not have any more
+        assertEq(376, MistralSchema::Provenance.source_operations);
+        hash<auto> document = parse_json(File::readTextFile(get_script_dir()
+            + "/../../../../qlib/MistralDataProvider/mistral-openapi.json"));
+        assertEq(("GET /v1/rag/deployments", "PUT /v1/rag/deployments",
+            "DELETE /v1/rag/deployments/{deployment_id}", "PUT /v1/rag/deployments/{deployment_id}/metrics",
+            "POST /v1/observability/datasets/{dataset_id}/imports/from-playground"),
+            (map $1, document."x-qore-normalized", $1.retain_operations)[0].retain_operations.operations);
         assertEq((), RestSchemaDrift::compare(MistralSchema::getActionSet(), MistralSchema::getSchema()),
             "the manifest and pinned operation contracts agree");
     }
@@ -960,6 +968,135 @@ public class MistralDataProviderTest inherits QUnit::Test {
                 assertEq("application/x-ndjson", hdr.accept, action);
             }
         }
+    }
+
+    #! The options and values that the vendor's description of December 2026 has added, changed or removed
+    private currentOptionsTest() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        MistralWireHandler handler();
+        server.setDefaultHandler("content", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        MistralRestClient::MistralRestClientIo client({"url": sprintf("http://127.0.0.1:%d", port),
+            "apikey": "wire-key", "http_version": "1.1"});
+        MistralDataProvider::MistralDataProvider root(client);
+        const string Id = "00000000-0000-4000-8000-000000000001";
+        list<auto> messages = ({"role": "user", "content": "Summarize the invoice."},);
+
+        # action, options in the path, options in the body
+        foreach list<auto> test in ((
+            ("chat-completion", {}, {"model": "m", "messages": messages, "service_tier": "priority",
+                "watermarking": True}),
+            ("chat-completion", {}, {"model": "m", "messages": messages, "service_tier": "fast"}),
+            ("chat-completion", {}, {"model": "m", "messages": messages, "tool_choice": "any"}),
+            ("chat-completion", {}, {"model": "m", "messages": messages,
+                "tool_choice": {"type": "function", "function": {"name": "lookup"}}}),
+            ("agent-completion", {}, {"agent_id": "a", "messages": messages, "service_tier": "standard_only",
+                "tool_choice": {"type": "function", "function": {"name": "lookup"}}}),
+            ("create-embeddings", {}, {"model": "mistral-embed", "input": "Invoice paid"}),
+            ("create-embeddings", {}, {"model": "mistral-embed", "input": ("Invoice paid",
+                {"type": "image_url", "image_url": "https://example.com/invoice.png"},
+                {"type": "input_audio", "input_audio": "UklGRg=="})}),
+            ("moderate-text", {}, {"model": "m", "input": "text", "queries": {"refund": "asks for a refund"}}),
+            ("generate-speech", {}, {"model": "m", "input": "Paid", "watermarking": False, "voice_locale": "en_gb",
+                "language": "en"}),
+            ("create-dataset", {}, {"name": "invoices", "description": "Paid invoices", "metadata": {"team": "sales", "level": 2}}),
+            ("update-dataset", {"dataset_id": Id}, {"metadata": {"team": "sales"}}),
+            ("signal-workflow-execution", {"execution_id": "e"}, {"name": "n",
+                "call_context": {"order_id": "A-1", "retry": True, "attempt": 2}}),
+            ("update-workflow-execution", {"execution_id": "e"}, {"name": "n", "call_context": {"order_id": "A-1"}}),
+            ("execute-workflow", {"workflow_identifier": "w"}, {"call_context": {"order_id": "A-1"}}),
+            ("execute-workflow-registration", {"workflow_registration_id": Id},
+                {"call_context": {"order_id": "A-1"}}),
+            ("search-evaluation-runs", {"evaluation_slug": "invoices"}, {"statuses": ("completed", "failed")}),
+            ("search-all-evaluation-runs", {}, {"statuses": ("pending", "running", "cancelled")}),
+            ("create-audio-session", {}, {"agent_id": Id, "worker_name": "night-shift"}),
+            ("create-audio-session", {}, {"agent_id": Id, "worker_name": ""}),
+            ("update-service-account", {"service_account_id": Id}, {"role_ids": (Id,)}),
+            ("create-webhook", {}, {"provider": "slack", "name": "n", "description": "Orders",
+                "timestamp_pattern": "{headers.X-Slack-Request-Timestamp}"}),
+            ("admin-add-or-update-workspace-members", {"workspace_uuid": Id}, {"members":
+                ({"user_uuid": Id, "add_role_names": ("dev",), "remove_role_names": ("user",)},)}),
+            ("admin-update-user-group-workspace-role", {"group_uuid": Id, "workspace_uuid": Id},
+                {"add_role_names": ("dev",), "remove_role_names": ("workspace_admin",)}),
+            # an operation that the vendor's description does not have any more
+            ("import-dataset-from-playground", {"dataset_id": Id}, {"conversation_ids": ("c",)}),
+        )) {
+            string what = sprintf("%s %y", test[0], keys test[2]);
+            root.getChildProvider(test[0]).doRequest(test[1] + test[2]);
+            hash<auto> body = parse_json(handler.getBody().toString());
+            foreach hash<auto> entry in (test[2].pairIterator()) {
+                assertEq(entry.value, body{entry.key}, what + " " + entry.key);
+            }
+            assertEq((), (map $1, keys test[1], exists body{$1}), what);
+        }
+
+        # audio in a message can be binary data or base64 text; both are sent as text
+        foreach data audio in ((<00ff10>, "AP8Q")) {
+            list<auto> spoken = ({"role": "user", "content": ({"type": "input_audio", "input_audio": audio},)},);
+            list<auto> sent = ({"role": "user", "content": ({"type": "input_audio", "input_audio": "AP8Q"},)},);
+            foreach list<auto> test in ((
+                ("chat-completion", {"model": "m", "messages": spoken}, {"messages": sent}),
+                ("agent-completion", {"agent_id": "a", "messages": spoken}, {"messages": sent}),
+                ("moderate-chat", {"model": "m", "input": spoken}, {"input": sent}),
+                ("classify-chat", {"model": "m", "input": {"messages": spoken}}, {"input": {"messages": sent}}),
+                ("create-embeddings", {"model": "m", "input": spoken[0].content}, {"input": sent[0].content}),
+            )) {
+                root.getChildProvider(test[0]).doRequest(test[1]);
+                hash<auto> body = parse_json(handler.getBody().toString());
+                assertEq(test[2].firstValue(), body{test[2].firstKey()}, test[0] + " " + audio.type());
+            }
+        }
+
+        # a time is sent with its time zone
+        root.getChildProvider("search-all-evaluation-runs").doRequest({"updated_since": 2026-12-01T08:00:00Z});
+        assertEq(2026-12-01T08:00:00Z, date(parse_json(handler.getBody().toString()).updated_since));
+
+        # options of the query, with those that the action requires
+        hash<auto> fixtures = parse_json(File::readTextFile(get_script_dir() + "/requests.json"));
+        foreach list<auto> test in ((
+            ("list-dataset-records", {"dataset_id": Id}, {"split": "test", "split_path": "payload.split"}),
+            ("list-prompts", {}, {"search": "refund"}),
+            ("list-service-accounts", {}, {"kind": "agent"}),
+            ("admin-list-users", {}, {"cursor": "next"}),
+            ("admin-list-audit-logs", {}, {"actor_service_account_id": Id, "actor_api_key_id": "k"}),
+            ("admin-list-user-groups", {}, {"role": "workspace_admin"}),
+            ("list-workflow-runs", {}, {"status": "RUNNING"}),
+        )) {
+            root.getChildProvider(test[0]).doRequest(fixtures{test[0]} + test[1] + test[2]);
+            hash<UriQueryInfo> target = parse_uri_query(handler.getRequest().raw_path);
+            foreach hash<auto> entry in (test[2].pairIterator()) {
+                assertEq(entry.value, target.params{entry.key}, test[0] + " " + entry.key);
+            }
+        }
+
+        # one status or several
+        root.getChildProvider("list-workflow-runs").doRequest({"status": ("RUNNING", "FAILED")});
+        assertRegex("status=RUNNING.*FAILED", handler.getRequest().raw_path);
+
+        # values that the vendor does not accept, or not any more
+        foreach list<auto> test in ((
+            ("admin-list-user-groups", {"role": "billing"}),
+            ("admin-list-user-groups", {"role": "member"}),
+            ("admin-update-user-group-workspace-role", {"group_uuid": Id, "workspace_uuid": Id,
+                "add_role_names": ("contributor",)}),
+            ("chat-completion", {"model": "m", "messages": messages, "service_tier": "flex"}),
+            ("chat-completion", {"model": "m", "messages": messages, "tool_choice": {"type": "function"}}),
+            ("chat-completion", {"model": "m", "messages": messages, "tool_choice": "sometimes"}),
+            ("list-workflow-runs", {"status": "PAUSED"}),
+            ("list-service-accounts", {"kind": "robot"}),
+            ("search-all-evaluation-runs", {"statuses": ("done",)}),
+        )) {
+            *string err;
+            try {
+                root.getChildProvider(test[0]).doRequest(fixtures{test[0]} + test[1]);
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("TYPE-VALUE-ERROR", err, sprintf("%s %y", test[0], keys test[1]));
+        }
+        assertFalse(exists root.getChildProvider("register-ingestion-pipeline-configuration").getRequestType()
+            .getFields().target_indexes);
     }
 
     private negativeTest() {

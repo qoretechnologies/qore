@@ -1,0 +1,1384 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Mistral AI API",
+    "version": "1.0.0",
+    "description": "Our Chat Completion and Embeddings APIs specification. Create your account on [La Plateforme](https://console.mistral.ai) to get access and read the [docs](https://docs.mistral.ai) to learn how to use it."
+  },
+  "paths": {
+    "/v1/observability/datasets/{dataset_id}/imports/from-playground": {
+      "post": {
+        "operationId": "post_dataset_records_from_playground_v1_observability_datasets__dataset_id__imports_from_playground_post",
+        "summary": "Populate the dataset with records from playground conversations",
+        "tags": [
+          "beta.observability.datasets"
+        ],
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "description": "Dataset UUID or workspace-scoped slug. UUID-shaped values are always interpreted as dataset IDs.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id",
+              "description": "Dataset UUID or workspace-scoped slug. UUID-shaped values are always interpreted as dataset IDs."
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportDatasetFromPlaygroundRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetImportTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request - Invalid request parameters or data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found - Resource does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "Request Timeout - Operation timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict - Resource conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Entity - Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Populate the dataset with records from playground conversations"
+      }
+    },
+    "/v1/rag/deployments": {
+      "get": {
+        "operationId": "get_deployment_summaries_v1_rag_deployments_get",
+        "summary": "Get Deployment Summaries",
+        "description": "Fetch all indexes available to a user",
+        "tags": [
+          "beta.rag.search_indexes"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetDeploymentSummariesResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Index not found"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "register_deployment_v1_rag_deployments_put",
+        "summary": "Register (or re-register) a search index",
+        "tags": [
+          "beta.rag.search_indexes"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDeploymentRequestDeployment"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterSearchIndexResponseIndex"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Index not found"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "description": "Register (or re-register) a search index"
+      }
+    },
+    "/v1/rag/deployments/{deployment_id}": {
+      "delete": {
+        "operationId": "unregister_deployment_v1_rag_deployments__deployment_id__delete",
+        "summary": "Unregister Deployment",
+        "description": "Delete all information about a deployment",
+        "tags": [
+          "beta.rag.search_indexes"
+        ],
+        "parameters": [
+          {
+            "name": "deployment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Deployment Id",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Index not found"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "500": {
+            "description": "Internal server error"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/rag/deployments/{deployment_id}/metrics": {
+      "put": {
+        "operationId": "update_index_metrics_v1_rag_deployments__deployment_id__metrics_put",
+        "summary": "Update Index Metrics",
+        "description": "Update the metrics for a given index",
+        "tags": [
+          "beta.rag.search_indexes"
+        ],
+        "parameters": [
+          {
+            "name": "deployment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Deployment Id",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UpdateMetricsRequestDeploymentMetricsOnline"
+                  },
+                  {
+                    "$ref": "#/components/schemas/UpdateMetricsRequestDeploymentMetricsOffline"
+                  }
+                ],
+                "title": "Metrics Data"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "403": {
+            "description": "Unauthorized"
+          },
+          "404": {
+            "description": "Index not found"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "422": {
+            "description": "Attempted to update unknown index"
+          },
+          "500": {
+            "description": "Internal server error"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "type": "object",
+        "properties": {
+          "detail": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail"
+          }
+        },
+        "title": "HTTPValidationError"
+      },
+      "ValidationError": {
+        "type": "object",
+        "properties": {
+          "loc": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "title": "ValidationError",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ]
+      },
+      "BaseTaskStatus": {
+        "type": "string",
+        "title": "BaseTaskStatus",
+        "enum": [
+          "RUNNING",
+          "COMPLETED",
+          "FAILED",
+          "CANCELED",
+          "TERMINATED",
+          "CONTINUED_AS_NEW",
+          "TIMED_OUT",
+          "UNKNOWN"
+        ]
+      },
+      "DatasetImportResult": {
+        "type": "object",
+        "properties": {
+          "requested_record_count": {
+            "type": "integer",
+            "title": "Requested Record Count",
+            "minimum": 0
+          },
+          "imported_record_count": {
+            "type": "integer",
+            "title": "Imported Record Count",
+            "minimum": 0
+          },
+          "skipped_record_count": {
+            "type": "integer",
+            "title": "Skipped Record Count",
+            "minimum": 0
+          }
+        },
+        "title": "DatasetImportResult",
+        "required": [
+          "requested_record_count",
+          "imported_record_count",
+          "skipped_record_count"
+        ],
+        "description": "Source-agnostic counts for a completed dataset import."
+      },
+      "DatasetImportTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "format": "date-time"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "creator_id": {
+            "type": "string",
+            "title": "Creator Id",
+            "format": "uuid"
+          },
+          "creator_type": {
+            "$ref": "#/components/schemas/PrincipalType",
+            "default": "user"
+          },
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id",
+            "format": "uuid"
+          },
+          "workspace_id": {
+            "type": "string",
+            "title": "Workspace Id",
+            "format": "uuid"
+          },
+          "status": {
+            "$ref": "#/components/schemas/BaseTaskStatus"
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100,
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetImportResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "DatasetImportTask",
+        "required": [
+          "id",
+          "created_at",
+          "updated_at",
+          "deleted_at",
+          "creator_id",
+          "dataset_id",
+          "workspace_id",
+          "status"
+        ]
+      },
+      "ObservabilityErrorCode": {
+        "type": "string",
+        "title": "ObservabilityErrorCode",
+        "enum": [
+          "UNKNOWN_ERROR",
+          "VALIDATION_ERROR",
+          "AUTH_FORBIDDEN",
+          "AUTH_FORBIDDEN_NOT_WORKSPACE_ADMIN",
+          "AUTH_FORBIDDEN_WORKSPACE_NOT_FOUND",
+          "AUTH_FORBIDDEN_ROLE_NOT_FOUND",
+          "AUTH_UNAUTHORIZED",
+          "FEATURE_NOT_SUPPORTED",
+          "FIELDS_BAD_REQUEST",
+          "SEARCH_BAD_REQUEST",
+          "DATABASE_ERROR",
+          "DATABASE_TIMEOUT",
+          "DATABASE_UNAVAILABLE",
+          "DATABASE_QUERY_ERROR",
+          "SEARCH_FILTER_TO_SQL_CONVERSION_ERROR",
+          "JUDGE_CONVERSATION_FORMAT_ERROR",
+          "JUDGE_MISTRAL_API_ERROR",
+          "JUDGE_MISTRAL_API_TIMEOUT",
+          "JUDGE_NAME_ALREADY_EXISTS",
+          "JUDGE_NOT_FOUND",
+          "JUDGE_DID_NOT_CHANGE",
+          "JUDGE_WRITES_FROZEN",
+          "DATASET_NOT_FOUND",
+          "DATASET_TASK_NOT_FOUND",
+          "DATASET_RECORD_NOT_FOUND",
+          "DATASET_RECORD_FORMAT_ERROR",
+          "AGENT_NOT_FOUND",
+          "AGENT_MISTRAL_API_ERROR",
+          "EVALUATION_NOT_FOUND",
+          "EVALUATION_CURRENTLY_RUNNING",
+          "EVALUATION_RECORD_NOT_FOUND",
+          "EVALUATION_RUN_NOT_FOUND",
+          "EVALUATION_RUN_TRANSITION_IS_INVALID",
+          "EVALUATION_RUN_TRANSITION_IS_RUNNING_ALREADY",
+          "EVALUATION_RUN_TRANSITION_ERROR",
+          "EVALUATION_RUN_OUTPUT_RECORD_CONFLICT",
+          "EVALUATION_RUN_INPUT_RECORD_CONFLICT",
+          "TEMPLATE_ERROR",
+          "TEMPLATE_SYNTAX_ERROR",
+          "PROJECT_NOT_FOUND",
+          "PROJECT_NAME_ALREADY_EXISTS",
+          "PIPELINE_CONFIG_NOT_FOUND",
+          "PIPELINE_CONFIG_ALREADY_EXISTS",
+          "PIPELINE_NOT_FOUND",
+          "PIPELINE_ALREADY_EXISTS",
+          "SCORER_NOT_FOUND",
+          "SCORER_ALREADY_EXISTS",
+          "SCORER_CONFIG_KIND_MISMATCH",
+          "EVALUATION_NAME_ALREADY_EXISTS",
+          "OPTIMIZATION_NOT_FOUND",
+          "OPTIMIZATION_TRIAL_KEY_ALREADY_EXISTS",
+          "OPTIMIZATION_TRIAL_OBSERVATION_ALREADY_EXISTS",
+          "TRACES_FILTER_QUERY_PARSE_ERROR",
+          "TRACE_NOT_FOUND",
+          "SPAN_NOT_FOUND"
+        ]
+      },
+      "ObservabilityErrorDetail": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "x-speakeasy-error-message": true
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ObservabilityErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "ObservabilityErrorDetail",
+        "required": [
+          "message",
+          "error_code"
+        ]
+      },
+      "ObservabilityError": {
+        "type": "object",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/ObservabilityErrorDetail"
+          }
+        },
+        "title": "ObservabilityError",
+        "required": [
+          "detail"
+        ]
+      },
+      "PrincipalType": {
+        "type": "string",
+        "title": "PrincipalType",
+        "enum": [
+          "api_key",
+          "service_account",
+          "user"
+        ]
+      },
+      "GetDeploymentSummariesResponse": {
+        "type": "object",
+        "properties": {
+          "deployments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GetDeploymentSummariesResponseDeployment"
+            },
+            "title": "Deployments"
+          }
+        },
+        "title": "GetDeploymentSummariesResponse",
+        "required": [
+          "deployments"
+        ]
+      },
+      "GetDeploymentSummariesResponseDeployment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "creator_id": {
+            "type": "string",
+            "title": "Creator Id"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "enum": [
+              "online",
+              "offline"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "format": "date-time"
+          },
+          "modified_at": {
+            "type": "string",
+            "title": "Modified At",
+            "format": "date-time"
+          },
+          "deployment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GetDeploymentSummariesResponseVespaDeployment"
+              }
+            ],
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "vespa": "#/components/schemas/GetDeploymentSummariesResponseVespaDeployment"
+              }
+            },
+            "title": "Deployment"
+          }
+        },
+        "title": "GetDeploymentSummariesResponseDeployment",
+        "required": [
+          "id",
+          "name",
+          "creator_id",
+          "document_count",
+          "status",
+          "created_at",
+          "modified_at",
+          "deployment"
+        ]
+      },
+      "GetDeploymentSummariesResponseVespaDeployment": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "vespa",
+            "const": "vespa"
+          },
+          "indexes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GetDeploymentSummariesResponseVespaIndex"
+            },
+            "title": "Indexes"
+          }
+        },
+        "title": "GetDeploymentSummariesResponseVespaDeployment",
+        "required": [
+          "indexes"
+        ]
+      },
+      "GetDeploymentSummariesResponseVespaIndex": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "document_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Count"
+          }
+        },
+        "title": "GetDeploymentSummariesResponseVespaIndex",
+        "required": [
+          "id",
+          "name",
+          "document_count"
+        ]
+      },
+      "RegisterDeploymentRequestDeployment": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "enum": [
+              "online",
+              "offline"
+            ],
+            "default": "offline"
+          },
+          "deployment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RegisterDeploymentRequestVespaDeployment"
+              }
+            ],
+            "discriminator": {
+              "propertyName": "type",
+              "mapping": {
+                "vespa": "#/components/schemas/RegisterDeploymentRequestVespaDeployment"
+              }
+            },
+            "title": "Deployment"
+          }
+        },
+        "title": "RegisterDeploymentRequestDeployment",
+        "required": [
+          "name",
+          "deployment"
+        ]
+      },
+      "RegisterDeploymentRequestVespaDeployment": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type",
+            "default": "vespa",
+            "const": "vespa"
+          },
+          "vespa_version": {
+            "type": "string",
+            "title": "Vespa Version"
+          },
+          "indexes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegisterDeploymentRequestVespaIndex"
+            },
+            "title": "Indexes"
+          },
+          "query_url": {
+            "type": "string",
+            "title": "Query Url"
+          }
+        },
+        "title": "RegisterDeploymentRequestVespaDeployment",
+        "required": [
+          "vespa_version",
+          "indexes",
+          "query_url"
+        ]
+      },
+      "RegisterDeploymentRequestVespaField": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "$ref": "#/components/schemas/SchemaFieldDataType"
+          },
+          "storage": {
+            "$ref": "#/components/schemas/SchemaFieldStorage"
+          },
+          "ranking": {
+            "$ref": "#/components/schemas/SchemaFieldRankingType"
+          },
+          "index_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SchemaFieldIndex"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "multidimensional": {
+            "type": "boolean",
+            "title": "Multidimensional"
+          }
+        },
+        "title": "RegisterDeploymentRequestVespaField",
+        "required": [
+          "name",
+          "type",
+          "storage",
+          "ranking",
+          "index_type",
+          "multidimensional"
+        ]
+      },
+      "RegisterDeploymentRequestVespaIndex": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RegisterDeploymentRequestVespaField"
+            },
+            "title": "Fields"
+          },
+          "sd": {
+            "type": "string",
+            "title": "Sd"
+          },
+          "embedding_dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Dimensions"
+          }
+        },
+        "title": "RegisterDeploymentRequestVespaIndex",
+        "required": [
+          "name",
+          "fields",
+          "sd"
+        ]
+      },
+      "RegisterSearchIndexResponseIndex": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "format": "uuid"
+          }
+        },
+        "title": "RegisterSearchIndexResponseIndex",
+        "required": [
+          "id"
+        ]
+      },
+      "SchemaFieldDataType": {
+        "type": "string",
+        "title": "SchemaFieldDataType",
+        "enum": [
+          "int",
+          "bool",
+          "string",
+          "embedding",
+          "long",
+          "float"
+        ]
+      },
+      "SchemaFieldIndex": {
+        "type": "string",
+        "title": "SchemaFieldIndex",
+        "enum": [
+          "ann",
+          "bm25",
+          "attribute"
+        ]
+      },
+      "SchemaFieldRankingType": {
+        "type": "string",
+        "title": "SchemaFieldRankingType",
+        "enum": [
+          "count",
+          "embedding",
+          "timestamp",
+          "text",
+          "string",
+          "bool",
+          "int",
+          "language"
+        ]
+      },
+      "SchemaFieldStorage": {
+        "type": "string",
+        "title": "SchemaFieldStorage",
+        "enum": [
+          "in_memory",
+          "on_disk"
+        ]
+      },
+      "UpdateMetricsRequestDeploymentMetricsOffline": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "const": "offline"
+          },
+          "clear_metrics": {
+            "type": "boolean",
+            "title": "Clear Metrics",
+            "default": false
+          }
+        },
+        "title": "UpdateMetricsRequestDeploymentMetricsOffline",
+        "required": [
+          "status"
+        ]
+      },
+      "UpdateMetricsRequestDeploymentMetricsOnline": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "const": "online"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "index_metrics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpdateMetricsRequestIndexMetrics"
+            },
+            "title": "Index Metrics"
+          }
+        },
+        "title": "UpdateMetricsRequestDeploymentMetricsOnline",
+        "required": [
+          "status",
+          "document_count",
+          "index_metrics"
+        ]
+      },
+      "UpdateMetricsRequestIndexMetrics": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          }
+        },
+        "title": "UpdateMetricsRequestIndexMetrics",
+        "required": [
+          "name",
+          "document_count"
+        ]
+      },
+      "ImportDatasetFromPlaygroundRequest": {
+        "type": "object",
+        "properties": {
+          "conversation_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "Conversation Ids"
+          }
+        },
+        "title": "ImportDatasetFromPlaygroundRequest",
+        "required": [
+          "conversation_ids"
+        ]
+      }
+    },
+    "securitySchemes": {
+      "DashboardUserContextAuth": {
+        "type": "apiKey",
+        "description": "Public API key. The gateway validates the key and forwards authenticated user context to the dashboard.",
+        "name": "x-api-key",
+        "in": "header"
+      },
+      "BearerUserContextAuth": {
+        "type": "http",
+        "description": "Bearer token. The gateway validates the token and forwards authenticated user context to the dashboard.",
+        "scheme": "bearer"
+      },
+      "DashboardUserOrServiceAccountContextAuth": {
+        "type": "apiKey",
+        "description": "Public API key. The gateway validates the key and forwards authenticated user context to the dashboard.",
+        "name": "x-api-key",
+        "in": "header"
+      },
+      "DashboardContextAuth": {
+        "type": "apiKey",
+        "description": "Public API key. The gateway validates the key and forwards authenticated user context to the dashboard.",
+        "name": "x-api-key",
+        "in": "header"
+      },
+      "AdminApiKey": {
+        "type": "http",
+        "description": "Admin-scoped API key passed as a bearer token. Standard workspace/inference API keys are rejected.",
+        "scheme": "bearer"
+      },
+      "ApiKey": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [
+    {
+      "ApiKey": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "chat",
+      "x-displayName": "Chat",
+      "description": "Chat Completion API."
+    },
+    {
+      "name": "responses",
+      "x-displayName": "Responses",
+      "description": "Stateless Responses API for text, images, reasoning, function calls, and streaming."
+    },
+    {
+      "name": "fim",
+      "x-displayName": "FIM",
+      "description": "Fill-in-the-middle API."
+    },
+    {
+      "name": "agents",
+      "x-displayName": "Agents",
+      "description": "Agents API."
+    },
+    {
+      "name": "embeddings",
+      "x-displayName": "Embeddings",
+      "description": "Embeddings API."
+    },
+    {
+      "name": "classifiers",
+      "x-displayName": "Classifiers",
+      "description": "Classifiers API."
+    },
+    {
+      "name": "files",
+      "x-displayName": "Files",
+      "description": "Files API"
+    },
+    {
+      "name": "fine-tuning",
+      "x-displayName": "Fine Tuning",
+      "description": "Fine-tuning API"
+    },
+    {
+      "name": "models",
+      "x-displayName": "Models",
+      "description": "Model Management API"
+    },
+    {
+      "name": "batch",
+      "x-displayName": "Batch",
+      "description": "Batch API"
+    },
+    {
+      "name": "ocr",
+      "x-displayName": "OCR API",
+      "description": "OCR API"
+    },
+    {
+      "name": "audio.transcriptions",
+      "x-displayName": "Transcriptions API",
+      "description": "API for audio transcription."
+    },
+    {
+      "name": "beta.agents",
+      "x-displayName": "(beta) Agents API",
+      "description": "(beta) Agents API"
+    },
+    {
+      "name": "beta.conversations",
+      "x-displayName": "(beta) Conversations API",
+      "description": "(beta) Conversations API"
+    },
+    {
+      "name": "beta.libraries",
+      "x-displayName": "(beta) Libraries  API - Main",
+      "description": "(beta) Libraries API to create and manage libraries - index your documents to enhance agent capabilities."
+    },
+    {
+      "name": "beta.libraries.documents",
+      "x-displayName": "(beta) Libraries  API - Documents",
+      "description": "(beta) Libraries API - manage documents in a library."
+    },
+    {
+      "name": "beta.libraries.accesses",
+      "x-displayName": "(beta) Libraries  API - Access",
+      "description": "(beta) Libraries API - manage access to a library."
+    },
+    {
+      "name": "beta.connectors",
+      "x-displayName": "(beta) Connectors API",
+      "description": "(beta) Connectors API - manage your connectors"
+    },
+    {
+      "name": "beta.admin.users",
+      "x-displayName": "(beta) Admin - Users",
+      "description": "(beta) Admin API - manage users. Requires an admin API key."
+    },
+    {
+      "name": "beta.admin.workspaces",
+      "x-displayName": "(beta) Admin - Workspaces",
+      "description": "(beta) Admin API - manage workspaces. Requires an admin API key."
+    },
+    {
+      "name": "beta.admin.api-keys",
+      "x-displayName": "(beta) Admin - API Keys",
+      "description": "(beta) Admin API - manage API keys. Requires an admin API key."
+    },
+    {
+      "name": "beta.admin.billing",
+      "x-displayName": "(beta) Admin - Billing",
+      "description": "(beta) Admin API - manage spend limits, rate limits and roles. Requires an admin API key."
+    },
+    {
+      "name": "beta.admin.audit-logs",
+      "x-displayName": "(beta) Admin - Audit Logs",
+      "description": "(beta) Admin API - access audit logs. Requires an admin API key."
+    },
+    {
+      "name": "beta.admin.user-groups",
+      "x-displayName": "(beta) Admin - User Groups",
+      "description": "(beta) Admin API - manage user groups. Requires an admin API key."
+    },
+    {
+      "name": "audio.agents",
+      "x-displayName": "Audio Agents API",
+      "description": "API for audio agents."
+    },
+    {
+      "name": "audio.sessions",
+      "x-displayName": "Audio Sessions API",
+      "description": "API for real-time audio agent sessions."
+    },
+    {
+      "name": "audio.speech",
+      "x-displayName": "Speech API",
+      "description": "API for speech generation."
+    },
+    {
+      "name": "audio.voices",
+      "x-displayName": "Voices API",
+      "description": "API for voice management."
+    },
+    {
+      "name": "beta.admin.scim",
+      "x-displayName": "(beta) Admin - Scim",
+      "description": "(beta) Admin - Scim API."
+    },
+    {
+      "name": "beta.admin.vibe-code-analytics",
+      "x-displayName": "Vibe Code Analytics",
+      "description": "Admin usage analytics for Vibe Code."
+    },
+    {
+      "name": "beta.admin.vibe-work-analytics",
+      "x-displayName": "Vibe Work Analytics",
+      "description": "Admin usage analytics for Vibe Work."
+    },
+    {
+      "name": "beta.billing",
+      "x-displayName": "(beta) Billing",
+      "description": "(beta) Billing API."
+    },
+    {
+      "name": "beta.context.search_indexes",
+      "x-displayName": "(beta) Context - Search Indexes",
+      "description": "(beta) Context - Search Indexes API."
+    },
+    {
+      "name": "beta.observability.datasets",
+      "x-displayName": "(beta) Observability - Datasets",
+      "description": "(beta) Observability API - datasets."
+    },
+    {
+      "name": "beta.observability.datasets.records",
+      "x-displayName": "(beta) Observability - Dataset Records",
+      "description": "(beta) Observability API - dataset records."
+    },
+    {
+      "name": "beta.observability.evaluations",
+      "x-displayName": "(beta) Observability - Evaluations",
+      "description": "(beta) Observability - Evaluations API."
+    },
+    {
+      "name": "beta.observability.evaluations.optimizations",
+      "x-displayName": "(beta) Observability - Evaluations - Optimizations",
+      "description": "(beta) Observability - Evaluations - Optimizations API."
+    },
+    {
+      "name": "beta.observability.evaluations.projects",
+      "x-displayName": "(beta) Observability - Evaluations - Projects",
+      "description": "(beta) Observability - Evaluations - Projects API."
+    },
+    {
+      "name": "beta.observability.evaluations.records",
+      "x-displayName": "(beta) Observability - Evaluations - Records",
+      "description": "(beta) Observability - Evaluations - Records API."
+    },
+    {
+      "name": "beta.observability.evaluations.runs",
+      "x-displayName": "(beta) Observability - Evaluations - Runs",
+      "description": "(beta) Observability - Evaluations - Runs API."
+    },
+    {
+      "name": "beta.observability.evaluations.scorers",
+      "x-displayName": "(beta) Observability - Evaluations - Scorers",
+      "description": "(beta) Observability - Evaluations - Scorers API."
+    },
+    {
+      "name": "beta.observability.logs",
+      "x-displayName": "(beta) Observability - Logs",
+      "description": "(beta) Observability API - logs."
+    },
+    {
+      "name": "beta.observability.spans",
+      "x-displayName": "(beta) Observability - Spans",
+      "description": "(beta) Observability API - spans."
+    },
+    {
+      "name": "beta.observability.traces",
+      "x-displayName": "(beta) Observability - Traces",
+      "description": "(beta) Observability API - traces."
+    },
+    {
+      "name": "beta.prompts",
+      "x-displayName": "(beta) Prompts",
+      "description": "(beta) Prompts API."
+    },
+    {
+      "name": "beta.rag.ingestion_pipeline_configurations",
+      "x-displayName": "(beta) RAG - Ingestion Pipeline Configurations",
+      "description": "(beta) RAG API - ingestion pipeline configurations."
+    },
+    {
+      "name": "beta.rag.search_indexes",
+      "x-displayName": "(beta) RAG - Search Indexes",
+      "description": "(beta) RAG API - search indexes."
+    },
+    {
+      "name": "beta.service_accounts",
+      "x-displayName": "(beta) Service Accounts",
+      "description": "(beta) Service Accounts API."
+    },
+    {
+      "name": "beta.skills",
+      "x-displayName": "(beta) Skills",
+      "description": "(beta) Skills API."
+    },
+    {
+      "name": "beta.triggers",
+      "x-displayName": "(beta) Triggers",
+      "description": "(beta) Triggers API."
+    },
+    {
+      "name": "beta.users",
+      "x-displayName": "(beta) Users",
+      "description": "(beta) Users API."
+    },
+    {
+      "name": "beta.webhooks",
+      "x-displayName": "(beta) Webhooks",
+      "description": "(beta) Webhooks API."
+    },
+    {
+      "name": "events",
+      "x-displayName": "Events",
+      "description": "Events API."
+    },
+    {
+      "name": "realtime.sessions",
+      "x-displayName": "Realtime - Sessions",
+      "description": "Realtime - Sessions API."
+    },
+    {
+      "name": "workflows",
+      "x-displayName": "Workflows",
+      "description": "Workflows API."
+    },
+    {
+      "name": "workflows.deployments",
+      "x-displayName": "Workflow Deployments",
+      "description": "Workflows API - deployments."
+    },
+    {
+      "name": "workflows.events",
+      "x-displayName": "Workflow Events",
+      "description": "Workflows API - events."
+    },
+    {
+      "name": "workflows.executions",
+      "x-displayName": "Workflow Executions",
+      "description": "Workflows API - executions."
+    },
+    {
+      "name": "workflows.metrics",
+      "x-displayName": "Workflow Metrics",
+      "description": "Workflows API - metrics."
+    },
+    {
+      "name": "workflows.runs",
+      "x-displayName": "Workflow Runs",
+      "description": "Workflows API - runs."
+    },
+    {
+      "name": "workflows.schedules",
+      "x-displayName": "Workflow Schedules",
+      "description": "Workflows API - schedules."
+    }
+  ],
+  "servers": [
+    {
+      "url": "https://api.mistral.ai",
+      "description": "Production server"
+    }
+  ]
+}

@@ -1,0 +1,2230 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Together APIs",
+    "description": "The Together REST API. See https://docs.together.ai for more details.",
+    "version": "2.0.0",
+    "termsOfService": "https://www.together.ai/terms-of-service",
+    "contact": {
+      "name": "Together Support",
+      "url": "https://www.together.ai/contact"
+    },
+    "license": {
+      "name": "MIT",
+      "url": "https://github.com/togethercomputer/openapi/blob/main/LICENSE"
+    }
+  },
+  "servers": [
+    {
+      "url": "https://api.together.ai"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/v1/models": {
+      "get": {
+        "tags": [
+          "Models"
+        ],
+        "summary": "List all models",
+        "description": "Lists all of Together's open-source models and metadata including pricing, chat template, and context.",
+        "operationId": "models",
+        "parameters": [
+          {
+            "name": "dedicated",
+            "in": "query",
+            "schema": {
+              "description": "Filter models to only return dedicated models",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelInfoList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "BadRequest",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NotFound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "RateLimit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Timeout",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": false,
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nmodels = client.models.list()\n\nfor model in models:\n    print(model.id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst models = await client.models.list();\n\nfor (const model of models) {\n  console.log(model.id);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst models = await client.models.list();\n\nfor (const model of models) {\n  console.log(model.id);\n}\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl \"https://api.together.ai/v1/models\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\" \\\n     -H \"Content-Type: application/json\"\n"
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Models"
+        ],
+        "summary": "Upload a custom model or adapter",
+        "description": "Upload a custom model or adapter from Hugging Face or S3",
+        "operationId": "uploadModel",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelUploadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Model / adapter upload job created successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelUploadSuccessResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nresponse = client.models.upload(\n    model_name=\"My-Fine-Tuned-Model\",\n    model_source=\"https://ml-models.s3.us-west-2.amazonaws.com/models/my-fine-tuned-model.tar.gz\",\n)\n\nprint(response.data.job_id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst response = await client.models.upload({\n  model_name: \"My-Fine-Tuned-Model\",\n  model_source: \"https://ml-models.s3.us-west-2.amazonaws.com/models/my-fine-tuned-model.tar.gz\",\n})\n\nconsole.log(response);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst response = await client.models.upload({\n  model_name: \"My-Fine-Tuned-Model\",\n  model_source: \"https://ml-models.s3.us-west-2.amazonaws.com/models/my-fine-tuned-model.tar.gz\",\n})\n\nconsole.log(response);\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl -X POST \"https://api.together.ai/v1/models\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\" \\\n     -H \"Content-Type: application/json\" \\\n     -d '{\n        \"model_name\": \"My-Fine-Tuned-Model\",\n        \"model_source\": \"https://ml-models.s3.us-west-2.amazonaws.com/models/my-fine-tuned-model.tar.gz\"\n      }'\n"
+          }
+        ]
+      }
+    },
+    "/v1/jobs/{jobId}": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "Get job status",
+        "description": "Get the status of a specific job",
+        "operationId": "getJob",
+        "parameters": [
+          {
+            "name": "jobId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "example": "job-a15dad11-8d8e-4007-97c5-a211304de284",
+              "description": "The ID of the job to retrieve",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Job status retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobInfoSuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/jobs": {
+      "get": {
+        "tags": [
+          "Jobs"
+        ],
+        "summary": "List all jobs",
+        "description": "List all jobs and their statuses",
+        "operationId": "listJobs",
+        "responses": {
+          "200": {
+            "description": "Jobs retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobsInfoSuccessResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/clusters/availability-zones": {
+      "get": {
+        "tags": [
+          "endpoints"
+        ],
+        "summary": "List all available availability zones",
+        "description": "List all available availability zones.",
+        "operationId": "availabilityZones",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListAvailibilityZonesResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nresponse = client.endpoints.list_avzones()\n\nprint(response.avzones)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst response = await client.endpoints.listAvzones();\n\nconsole.log(response.avzones);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst response = await client.endpoints.listAvzones();\n\nconsole.log(response.avzones);\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl \"https://api.together.ai/v1/clusters/availability-zones\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\" \\\n     -H \"Content-Type: application/json\"\n"
+          }
+        ]
+      }
+    },
+    "/v1/endpoints": {
+      "get": {
+        "tags": [
+          "Endpoints"
+        ],
+        "summary": "List all endpoints",
+        "description": "Returns a list of all endpoints associated with your account. You can filter the results by type (dedicated or serverless).",
+        "operationId": "listEndpoints",
+        "parameters": [
+          {
+            "name": "type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "description": "Filter endpoints by type",
+              "type": "string",
+              "enum": [
+                "dedicated",
+                "serverless"
+              ]
+            }
+          },
+          {
+            "name": "usage_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "on-demand",
+                "reserved"
+              ],
+              "description": "Filter endpoints by usage type"
+            }
+          },
+          {
+            "name": "mine",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "If true, return only endpoints owned by the caller"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "object",
+                    "data"
+                  ],
+                  "properties": {
+                    "object": {
+                      "description": "The object type, which is always `list`.",
+                      "const": "list"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ListEndpoint"
+                      }
+                    }
+                  },
+                  "example": {
+                    "object": "list",
+                    "data": [
+                      {
+                        "object": "endpoint",
+                        "id": "endpoint-5c0c20db-62fe-4f41-8ffc-d9e4ea1a264e",
+                        "name": "allenai/OLMo-7B",
+                        "model": "allenai/OLMo-7B",
+                        "type": "serverless",
+                        "owner": "together",
+                        "state": "STARTED",
+                        "created_at": "2024-02-28T21:34:35.444Z"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nresponse = client.endpoints.list()\n\nfor endpoint in response.data:\n    print(endpoint.id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst endpoints = await client.endpoints.list();\n\nfor (const endpoint of endpoints.data) {\n  console.log(endpoint);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst endpoints = await client.endpoints.list();\n\nfor (const endpoint of endpoints.data) {\n  console.log(endpoint);\n}\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl \"https://api.together.ai/v1/endpoints\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\" \\\n     -H \"Content-Type: application/json\"\n"
+          }
+        ]
+      }
+    },
+    "/v1/endpoints/{endpointId}": {
+      "get": {
+        "tags": [
+          "Endpoints"
+        ],
+        "summary": "Get endpoint by ID",
+        "description": "Retrieves details about a specific endpoint, including its current state, configuration, and scaling settings.",
+        "operationId": "getEndpoint",
+        "parameters": [
+          {
+            "name": "endpointId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The ID of the endpoint to retrieve",
+              "example": "endpoint-d23901de-ef8f-44bf-b3e7-de9c1ca8f2d7"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedicatedEndpoint"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nendpoint = client.endpoints.retrieve(\"endpoint-id\")\n\nprint(endpoint.id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst endpoint = await client.endpoints.retrieve(\"endpoint-id\");\n\nconsole.log(endpoint);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst endpoint = await client.endpoints.retrieve(\"endpoint-id\");\n\nconsole.log(endpoint);\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl \"https://api.together.ai/v1/endpoints/endpoint-id\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\" \\\n     -H \"Content-Type: application/json\"\n"
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Endpoints"
+        ],
+        "summary": "Update endpoint, this can also be used to start or stop a dedicated endpoint",
+        "description": "Updates an existing endpoint's configuration. You can modify the display name, autoscaling settings, or change the endpoint's state (start/stop).",
+        "operationId": "updateEndpoint",
+        "parameters": [
+          {
+            "name": "endpointId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The ID of the endpoint to update",
+              "example": "endpoint-d23901de-ef8f-44bf-b3e7-de9c1ca8f2d7"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "display_name": {
+                    "type": "string",
+                    "description": "A human-readable name for the endpoint",
+                    "example": "My Llama3 70b endpoint"
+                  },
+                  "state": {
+                    "type": "string",
+                    "description": "The desired state of the endpoint",
+                    "enum": [
+                      "STARTED",
+                      "STOPPED"
+                    ],
+                    "example": "STARTED"
+                  },
+                  "autoscaling": {
+                    "$ref": "#/components/schemas/Autoscaling",
+                    "description": "New autoscaling configuration for the endpoint"
+                  },
+                  "inactive_timeout": {
+                    "type": "integer",
+                    "description": "The number of minutes of inactivity after which the endpoint stops automatically. Set to 0 to disable automatic timeout.",
+                    "nullable": true,
+                    "example": 60
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DedicatedEndpoint"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nendpoint = client.endpoints.update(\n    \"endpoint-id\",\n    state=\"STOPPED\"\n)\n\nprint(endpoint)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst endpoint = await client.endpoints.update(\"endpoint-id\", {\n  state: \"STOPPED\"\n});\n\nconsole.log(endpoint);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst endpoint = await client.endpoints.update(\"endpoint-id\", {\n  state: \"STOPPED\"\n});\n\nconsole.log(endpoint);\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl -X PATCH \"https://api.together.ai/v1/endpoints/endpoint-id\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\" \\\n     -H \"Content-Type: application/json\" \\\n     -d '{\n       \"state\": \"STOPPED\"\n     }'\n"
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Endpoints"
+        ],
+        "summary": "Delete endpoint",
+        "description": "Permanently deletes an endpoint. This action cannot be undone.",
+        "operationId": "deleteEndpoint",
+        "parameters": [
+          {
+            "name": "endpointId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "The ID of the endpoint to delete",
+              "example": "endpoint-d23901de-ef8f-44bf-b3e7-de9c1ca8f2d7"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content - Endpoint successfully deleted"
+          },
+          "403": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nendpoint = client.endpoints.delete(\"endpoint-id\")\n\nprint(endpoint)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst endpoint = await client.endpoints.delete(\"endpoint-id\");\n\nconsole.log(endpoint);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst endpoint = await client.endpoints.delete(\"endpoint-id\");\n\nconsole.log(endpoint);\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl -X \"DELETE\" \"https://api.together.ai/v1/endpoints/endpoint-id\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\"\n"
+          }
+        ]
+      }
+    },
+    "/v1/endpoints/{endpointId}/adapters": {
+      "parameters": [
+        {
+          "name": "endpointId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string"
+          },
+          "description": "The endpoint ID"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Endpoints"
+        ],
+        "summary": "Add a LoRA adapter to an endpoint",
+        "description": "Adds a LoRA adapter model to a dedicated endpoint. After this call,\ninference requests to the adapter model name will be routed to the\nspecified endpoint. The endpoint must have LoRA enabled, and the\nadapter's base model must be compatible with the endpoint's model.\nThe endpoint name prefix in model_id must match the resolved endpoint.\n",
+        "operationId": "addAdapter",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "model_id"
+                ],
+                "properties": {
+                  "model_id": {
+                    "type": "string",
+                    "description": "Combined identifier in format \"endpoint_name:adapter_model_name\".",
+                    "example": "username/Meta-Llama-3.1-8B-Instruct-def456:username/my-adapter-abc123"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Adapter successfully bound to endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "model_id": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request — invalid model_id format, endpoint name mismatch, LoRA not enabled, incompatible base model, or adapter already bound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — adapter model not found or not owned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found — endpoint does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nresult = client.endpoints.adapters.add(\n    \"endpoint-abc123\",\n    model_id=\"username/my-endpoint-name:username/my-adapter-model\",\n)\nprint(result.api_model_id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst result = await client.endpoints.adapters.add(\"endpoint-abc123\", {\n  model_id: \"username/my-endpoint-name:username/my-adapter-model\",\n});\nconsole.log(result.model_id);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst result = await client.endpoints.adapters.add(\"endpoint-abc123\", {\n  model_id: \"username/my-endpoint-name:username/my-adapter-model\",\n});\nconsole.log(result.model_id);\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl -X POST \"https://api.together.ai/v1/endpoints/endpoint-abc123/adapters\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\" \\\n     -H \"Content-Type: application/json\" \\\n     -d '{\"model_id\": \"username/my-endpoint-name:username/my-adapter-model\"}'\n"
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "Endpoints"
+        ],
+        "summary": "List adapters on an endpoint",
+        "description": "Returns all LoRA adapters bound to the specified dedicated endpoint.",
+        "operationId": "listAdapters",
+        "responses": {
+          "200": {
+            "description": "List of bound adapters",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "object": {
+                      "type": "string",
+                      "example": "list"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "model_id": {
+                            "type": "string",
+                            "description": "Combined endpoint:adapter identifier"
+                          },
+                          "adapter_name": {
+                            "type": "string"
+                          },
+                          "endpoint_name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found — endpoint does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nadapters = client.endpoints.adapters.list(\"endpoint-abc123\")\nfor adapter in adapters.data or []:\n    print(adapter.api_model_id, adapter.adapter_name, adapter.endpoint_name)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst adapters = await client.endpoints.adapters.list(\"endpoint-abc123\");\nfor (const adapter of adapters.data ?? []) {\n  console.log(adapter.model_id, adapter.adapter_name, adapter.endpoint_name);\n}\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst adapters = await client.endpoints.adapters.list(\"endpoint-abc123\");\nfor (const adapter of adapters.data ?? []) {\n  console.log(adapter.model_id, adapter.adapter_name, adapter.endpoint_name);\n}\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl \"https://api.together.ai/v1/endpoints/endpoint-abc123/adapters\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\"\n"
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Endpoints"
+        ],
+        "summary": "Remove a LoRA adapter from an endpoint",
+        "description": "Removes the routing rule that binds an adapter to an endpoint.\nThe adapter must be currently bound to this specific endpoint.\n",
+        "operationId": "removeAdapter",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "model_id"
+                ],
+                "properties": {
+                  "model_id": {
+                    "type": "string",
+                    "description": "Combined identifier in format \"endpoint_name:adapter_model_name\"."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Adapter successfully unbound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "model_id": {
+                      "type": "string"
+                    },
+                    "deleted": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request — invalid model_id format, or adapter not bound to this endpoint",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden — adapter model not found or not owned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found — endpoint does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nclient.endpoints.adapters.remove(\n    \"endpoint-abc123\",\n    model_id=\"username/my-endpoint-name:username/my-adapter-model\",\n)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nawait client.endpoints.adapters.remove(\"endpoint-abc123\", {\n  model_id: \"username/my-endpoint-name:username/my-adapter-model\",\n});\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nawait client.endpoints.adapters.remove(\"endpoint-abc123\", {\n  model_id: \"username/my-endpoint-name:username/my-adapter-model\",\n});\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl -X DELETE \"https://api.together.ai/v1/endpoints/endpoint-abc123/adapters\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\" \\\n     -H \"Content-Type: application/json\" \\\n     -d '{\"model_id\": \"username/my-endpoint-name:username/my-adapter-model\"}'\n"
+          }
+        ]
+      }
+    },
+    "/v1/hardware": {
+      "get": {
+        "tags": [
+          "Hardware"
+        ],
+        "summary": "List available hardware configurations",
+        "description": "Returns a list of available hardware configurations for deploying models. When a model parameter is provided, it returns only hardware configurations compatible with that model, including their current availability status.\n",
+        "operationId": "listHardware",
+        "parameters": [
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Filter hardware configurations by model compatibility. When provided,\nthe response includes availability status for each compatible configuration.\n[See all of Together AI's dedicated models](https://docs.together.ai/docs/dedicated-models)\n",
+              "example": "deepseek-ai/DeepSeek-R1"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "List of available hardware configurations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "object",
+                    "data"
+                  ],
+                  "properties": {
+                    "object": {
+                      "description": "The object type, which is always `list`.",
+                      "const": "list"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/HardwareWithStatus"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\nimport os\n\nclient = Together(\n    api_key=os.environ.get(\"TOGETHER_API_KEY\"),\n)\n\nresponse = client.endpoints.list_hardware()\n\nfor hardware in response.data:\n    print(hardware.id)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst hardware = await client.endpoints.list_hardware();\n\nconsole.log(hardware);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together({\n  apiKey: process.env.TOGETHER_API_KEY,\n});\n\nconst hardware = await client.endpoints.list_hardware();\n\nconsole.log(hardware);\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl \"https://api.together.ai/v1/hardware\" \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\" \\\n     -H \"Content-Type: application/json\"\n"
+          }
+        ]
+      }
+    },
+    "/v1/rl/training-sessions/{session_id}/operations/forward": {
+      "post": {
+        "summary": "Forward pass",
+        "description": "Submits a forward operation that will asynchronously run a no-grad forward pass and return per-token log-probabilities for each sample.",
+        "operationId": "forward",
+        "tags": [
+          "RL"
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RL.ForwardBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RL.ForwardOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "description": "Training session ID",
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/rl/training-sessions/{session_id}/operations/forward/{operation_id}": {
+      "get": {
+        "summary": "Get forward operation",
+        "description": "Retrieves the current status and result of a forward operation.",
+        "operationId": "getForwardOperation",
+        "tags": [
+          "RL"
+        ],
+        "responses": {
+          "200": {
+            "description": "Forward operation details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RL.ForwardOperation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An unexpected error response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "description": "Training session ID",
+              "type": "string"
+            }
+          },
+          {
+            "name": "operation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "description": "Operation ID",
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/whoami": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Get API key identity",
+        "description": "Returns identity information about the authenticated API key. Useful for confirming which project and organization a key is scoped to, and for obtaining the project slug used to compose the `model` value (`<project_slug>/<endpoint_slug>`) in dedicated endpoint inference calls.\nRequires a Bearer API key in the `Authorization` header. Cookie, session, and SLS JWT credentials are not accepted.\n",
+        "operationId": "whoami",
+        "responses": {
+          "200": {
+            "description": "API key identity information",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhoamiResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized — missing or invalid API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorData"
+                }
+              }
+            }
+          }
+        },
+        "x-codeSamples": [
+          {
+            "lang": "Python",
+            "label": "Together AI SDK (Python)",
+            "source": "from together import Together\n\nclient = Together()\nidentity = client.whoami()\nprint(identity)\n"
+          },
+          {
+            "lang": "TypeScript",
+            "label": "Together AI SDK (TypeScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nconsole.log(identity);\n"
+          },
+          {
+            "lang": "JavaScript",
+            "label": "Together AI SDK (JavaScript)",
+            "source": "import Together from \"together-ai\";\n\nconst client = new Together();\nconst identity = await client.whoami();\nconsole.log(identity);\n"
+          },
+          {
+            "lang": "Shell",
+            "label": "cURL",
+            "source": "curl https://api.together.ai/v1/whoami \\\n     -H \"Authorization: Bearer $TOGETHER_API_KEY\"\n"
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "x-bearer-format": "bearer",
+        "x-default": "default"
+      }
+    },
+    "schemas": {
+      "RL.ModelInput": {
+        "type": "object",
+        "required": [
+          "chunks"
+        ],
+        "properties": {
+          "chunks": {
+            "description": "Input chunks for the model",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "$ref": "#/components/schemas/RL.ModelInputChunk"
+            }
+          }
+        }
+      },
+      "RL.ModelInputChunk": {
+        "type": "object",
+        "description": "A single chunk of model input content.",
+        "required": [
+          "encoded_text"
+        ],
+        "properties": {
+          "encoded_text": {
+            "$ref": "#/components/schemas/RL.EncodedTextChunk",
+            "description": "Pre-tokenized text content for this input chunk."
+          }
+        }
+      },
+      "RL.EncodedTextChunk": {
+        "type": "object",
+        "description": "Pre-tokenized text content for a model input chunk.",
+        "required": [
+          "tokens"
+        ],
+        "properties": {
+          "tokens": {
+            "description": "Pre-tokenized text input",
+            "type": "array",
+            "example": [
+              123,
+              456,
+              789
+            ],
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "RL.TensorData": {
+        "type": "object",
+        "description": "A tensor encoded as flattened row-major values, with an optional shape.",
+        "required": [
+          "data",
+          "dtype"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "description": "Flattened one-dimensional values encoded as JSON numbers.",
+            "example": [
+              1,
+              2,
+              3
+            ],
+            "items": {
+              "type": "number",
+              "format": "double"
+            }
+          },
+          "dtype": {
+            "type": "string",
+            "enum": [
+              "int64",
+              "float32"
+            ],
+            "description": "Tensor element type, either `int64` or `float32`.",
+            "example": "int64"
+          },
+          "shape": {
+            "type": "array",
+            "description": "Optional tensor shape; training operations accept one-dimensional tensors only, and the dimension must match the data length.",
+            "example": [
+              3
+            ],
+            "items": {
+              "type": "integer"
+            }
+          },
+          "sparse_crow_indices": {
+            "type": "array",
+            "description": "Reserved for Tinker schema compatibility; current training operations reject sparse tensors.",
+            "example": [
+              0,
+              2
+            ],
+            "items": {
+              "type": "integer"
+            }
+          },
+          "sparse_col_indices": {
+            "type": "array",
+            "description": "Reserved for Tinker schema compatibility; current training operations reject sparse tensors.",
+            "example": [
+              0,
+              2
+            ],
+            "items": {
+              "type": "integer"
+            }
+          }
+        }
+      },
+      "RL.TrainingSample": {
+        "type": "object",
+        "required": [
+          "model_input",
+          "loss_fn_inputs"
+        ],
+        "properties": {
+          "model_input": {
+            "description": "Model input",
+            "$ref": "#/components/schemas/RL.ModelInput"
+          },
+          "loss_fn_inputs": {
+            "type": "object",
+            "description": "Per-token loss tensors keyed by name. Include `target_tokens` and the inputs required by the selected loss. Each tensor must declare `int64` or `float32`, be one-dimensional, and have the same length.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RL.TensorData"
+            }
+          },
+          "routed_experts": {
+            "$ref": "#/components/schemas/RL.RoutedExperts",
+            "description": "Optional MoE per-token routing captured at sample time. Replayed on every training operation, so expert selection matches the one used at sample time. Must cover the whole sample, or all but its last token."
+          }
+        }
+      },
+      "RL.RoutedExperts": {
+        "type": "object",
+        "description": "Mixture-of-experts routing decisions captured while generating, so training can reuse the same expert selection. Exactly one source is set—legacy inline `data`, or a backend-owned `object_uri` that the manager hydrates before training. The contiguous int32 buffer is reshaped by `shape`, which is always `[num_tokens, num_layers, width]`; packed buffers carry fp32-bitcast routing weights in the trailing top-k columns.",
+        "required": [
+          "shape"
+        ],
+        "properties": {
+          "data": {
+            "type": "string",
+            "format": "byte",
+            "description": "Legacy base64-encoded contiguous int32 routing buffer, row-major over (token, layer, width)."
+          },
+          "object_uri": {
+            "type": "string",
+            "format": "uri",
+            "description": "Backend-owned S3/R2 object URI containing the contiguous int32 routing buffer. Clients relay this URI unchanged; the manager validates and downloads it before training."
+          },
+          "shape": {
+            "type": "array",
+            "example": [
+              "512",
+              "64",
+              "8"
+            ],
+            "items": {
+              "oneOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "description": "Buffer shape as `[num_tokens, num_layers, width]`."
+          }
+        }
+      },
+      "RL.ForwardBody": {
+        "type": "object",
+        "description": "Request body for a forward pass.",
+        "required": [
+          "samples"
+        ],
+        "properties": {
+          "samples": {
+            "type": "array",
+            "description": "Batch of training samples for which to compute per-token log-probabilities",
+            "items": {
+              "$ref": "#/components/schemas/RL.TrainingSample"
+            }
+          }
+        }
+      },
+      "RL.ForwardOperation": {
+        "type": "object",
+        "description": "Async forward pass operation",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "550e8400-e29b-41d4-a716-446655440000",
+            "description": "Operation ID"
+          },
+          "status": {
+            "$ref": "#/components/schemas/RL.TrainingOperationStatus",
+            "example": "TRAINING_OPERATION_STATUS_PENDING",
+            "description": "Operation status"
+          },
+          "output": {
+            "$ref": "#/components/schemas/RL.ForwardResult",
+            "description": "Result on success"
+          },
+          "error": {
+            "$ref": "#/components/schemas/RL.TrainingOperationError",
+            "description": "Error details on failure"
+          }
+        }
+      },
+      "RL.ForwardResult": {
+        "type": "object",
+        "description": "Result of a forward pass operation",
+        "required": [
+          "logprobs"
+        ],
+        "properties": {
+          "logprobs": {
+            "type": "array",
+            "description": "Per-sample per-token log-probabilities",
+            "items": {
+              "$ref": "#/components/schemas/RL.TargetLogprobs"
+            }
+          }
+        }
+      },
+      "RL.TargetLogprobs": {
+        "type": "object",
+        "description": "Per-token log-probabilities from the target model",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "description": "Float array of per-token log probabilities",
+            "example": [
+              -1.2,
+              -0.8,
+              -1.5,
+              -0.9,
+              -1.1
+            ],
+            "items": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "RL.TrainingOperationError": {
+        "type": "object",
+        "description": "Error details for a failed training operation",
+        "properties": {
+          "code": {
+            "description": "Application error code",
+            "$ref": "#/components/schemas/RL.TrainingOperationErrorCode",
+            "example": "TRAINING_OPERATION_ERROR_CODE_TIMEOUT"
+          },
+          "message": {
+            "description": "Human-readable error message",
+            "type": "string",
+            "example": "Operation timed out"
+          }
+        }
+      },
+      "RL.TrainingOperationErrorCode": {
+        "type": "string",
+        "description": "Application error code for a failed training operation",
+        "enum": [
+          "TRAINING_OPERATION_ERROR_CODE_UNSPECIFIED",
+          "TRAINING_OPERATION_ERROR_CODE_RESOURCE_EXHAUSTED",
+          "TRAINING_OPERATION_ERROR_CODE_TIMEOUT",
+          "TRAINING_OPERATION_ERROR_CODE_INTERNAL_ERROR",
+          "TRAINING_OPERATION_ERROR_CODE_SESSION_NOT_ACTIVE",
+          "TRAINING_OPERATION_ERROR_CODE_INVALID_INPUT",
+          "TRAINING_OPERATION_ERROR_CODE_NON_FINITE_LOSS"
+        ],
+        "default": "TRAINING_OPERATION_ERROR_CODE_UNSPECIFIED"
+      },
+      "RL.TrainingOperationStatus": {
+        "type": "string",
+        "enum": [
+          "TRAINING_OPERATION_STATUS_UNSPECIFIED",
+          "TRAINING_OPERATION_STATUS_PENDING",
+          "TRAINING_OPERATION_STATUS_RUNNING",
+          "TRAINING_OPERATION_STATUS_COMPLETED",
+          "TRAINING_OPERATION_STATUS_FAILED"
+        ],
+        "default": "TRAINING_OPERATION_STATUS_UNSPECIFIED"
+      },
+      "ListAvailibilityZonesResponse": {
+        "description": "List of unique availability zones",
+        "type": "object",
+        "required": [
+          "avzones"
+        ],
+        "properties": {
+          "avzones": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ErrorData": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "message": {
+                "type": "string",
+                "nullable": false
+              },
+              "type": {
+                "type": "string",
+                "nullable": false
+              },
+              "param": {
+                "type": "string",
+                "nullable": true
+              },
+              "code": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "type",
+              "message"
+            ]
+          }
+        }
+      },
+      "ModelInfoList": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/ModelInfo"
+        }
+      },
+      "ModelInfo": {
+        "type": "object",
+        "required": [
+          "id",
+          "object",
+          "created",
+          "type"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "Austism/chronos-hermes-13b"
+          },
+          "object": {
+            "description": "The object type, which is always `model`.",
+            "const": "model"
+          },
+          "created": {
+            "type": "integer",
+            "example": 1692896905
+          },
+          "type": {
+            "enum": [
+              "chat",
+              "language",
+              "code",
+              "image",
+              "embedding",
+              "moderation",
+              "rerank"
+            ],
+            "example": "chat"
+          },
+          "display_name": {
+            "type": "string",
+            "example": "Chronos Hermes (13B)"
+          },
+          "organization": {
+            "type": "string",
+            "example": "Austism"
+          },
+          "link": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string",
+            "example": "other"
+          },
+          "context_length": {
+            "type": "integer",
+            "example": 2048
+          },
+          "pricing": {
+            "$ref": "#/components/schemas/Pricing"
+          }
+        }
+      },
+      "ModelUploadRequest": {
+        "type": "object",
+        "required": [
+          "model_name",
+          "model_source"
+        ],
+        "properties": {
+          "model_name": {
+            "type": "string",
+            "description": "The name to give to your uploaded model",
+            "example": "Qwen2.5-72B-Instruct"
+          },
+          "model_source": {
+            "type": "string",
+            "description": "The source location of the model (Hugging Face repo or S3 path)",
+            "example": "unsloth/Qwen2.5-72B-Instruct"
+          },
+          "model_type": {
+            "type": "string",
+            "description": "Whether the model is a full model or an adapter",
+            "default": "model",
+            "enum": [
+              "model",
+              "adapter"
+            ],
+            "example": "model"
+          },
+          "hf_token": {
+            "type": "string",
+            "description": "Hugging Face token (if uploading from Hugging Face)",
+            "example": "hf_examplehuggingfacetoken"
+          },
+          "description": {
+            "type": "string",
+            "description": "A description of your model",
+            "example": "Finetuned Qwen2.5-72B-Instruct by Unsloth"
+          },
+          "base_model": {
+            "type": "string",
+            "description": "The base model to use for an adapter if setting it to run against a serverless pool.  Only used for model_type `adapter`.",
+            "example": "Qwen/Qwen2.5-72B-Instruct"
+          },
+          "lora_model": {
+            "type": "string",
+            "description": "The lora pool to use for an adapter if setting it to run against, say, a dedicated pool.  Only used for model_type `adapter`.",
+            "example": "my_username/Qwen2.5-72B-Instruct-lora"
+          }
+        }
+      },
+      "ModelUploadSuccessResponse": {
+        "type": "object",
+        "required": [
+          "data",
+          "message"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "job_id",
+              "model_name",
+              "model_id",
+              "model_source"
+            ],
+            "properties": {
+              "job_id": {
+                "type": "string",
+                "example": "job-a15dad11-8d8e-4007-97c5-a211304de284"
+              },
+              "model_name": {
+                "type": "string",
+                "example": "necolinehubner/Qwen2.5-72B-Instruct"
+              },
+              "model_id": {
+                "type": "string",
+                "example": "model-c0e32dfc-637e-47b2-bf4e-e9b2e58c9da7"
+              },
+              "model_source": {
+                "type": "string",
+                "example": "huggingface"
+              }
+            }
+          },
+          "message": {
+            "type": "string",
+            "example": "Processing model weights. Job created."
+          }
+        }
+      },
+      "JobInfoSuccessResponse": {
+        "type": "object",
+        "required": [
+          "type",
+          "job_id",
+          "status",
+          "status_updates",
+          "args",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "example": "model_upload"
+          },
+          "job_id": {
+            "type": "string",
+            "example": "job-a15dad11-8d8e-4007-97c5-a211304de284"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "Queued",
+              "Running",
+              "Complete",
+              "Failed"
+            ],
+            "example": "Complete"
+          },
+          "status_updates": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "status",
+                "message",
+                "timestamp"
+              ],
+              "properties": {
+                "status": {
+                  "type": "string",
+                  "example": "Complete"
+                },
+                "message": {
+                  "type": "string",
+                  "example": "Job is Complete"
+                },
+                "timestamp": {
+                  "type": "string",
+                  "format": "date-time",
+                  "example": "2025-03-11T22:36:12Z"
+                }
+              }
+            }
+          },
+          "args": {
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string",
+                "example": "Finetuned Qwen2.5-72B-Instruct by Unsloth"
+              },
+              "modelName": {
+                "type": "string",
+                "example": "necolinehubner/Qwen2.5-72B-Instruct"
+              },
+              "modelSource": {
+                "type": "string",
+                "example": "unsloth/Qwen2.5-72B-Instruct"
+              }
+            }
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2025-03-11T22:05:43Z"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2025-03-11T22:36:12Z"
+          }
+        }
+      },
+      "JobsInfoSuccessResponse": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobInfoSuccessResponse"
+            }
+          }
+        }
+      },
+      "Pricing": {
+        "type": "object",
+        "required": [
+          "hourly",
+          "input",
+          "output",
+          "base",
+          "finetune"
+        ],
+        "properties": {
+          "base": {
+            "type": "number",
+            "example": 0
+          },
+          "finetune": {
+            "type": "number",
+            "example": 0
+          },
+          "hourly": {
+            "type": "number",
+            "example": 0
+          },
+          "input": {
+            "type": "number",
+            "example": 0.3
+          },
+          "output": {
+            "type": "number",
+            "example": 0.3
+          },
+          "cached_input": {
+            "type": "number",
+            "example": 0.2
+          }
+        }
+      },
+      "Autoscaling": {
+        "type": "object",
+        "description": "Configuration for automatic scaling of replicas based on demand.",
+        "required": [
+          "min_replicas",
+          "max_replicas"
+        ],
+        "properties": {
+          "min_replicas": {
+            "type": "integer",
+            "description": "The minimum number of replicas to maintain, even when there is no load",
+            "examples": [
+              2
+            ]
+          },
+          "max_replicas": {
+            "type": "integer",
+            "description": "The maximum number of replicas to scale up to under load",
+            "examples": [
+              5
+            ]
+          }
+        }
+      },
+      "HardwareSpec": {
+        "type": "object",
+        "description": "Detailed specifications of a hardware configuration",
+        "required": [
+          "gpu_type",
+          "gpu_link",
+          "gpu_memory",
+          "gpu_count"
+        ],
+        "properties": {
+          "gpu_type": {
+            "type": "string",
+            "description": "The type/model of GPU",
+            "examples": [
+              "a100-80gb"
+            ]
+          },
+          "gpu_link": {
+            "type": "string",
+            "description": "The GPU interconnect technology",
+            "examples": [
+              "sxm"
+            ]
+          },
+          "gpu_memory": {
+            "type": "number",
+            "description": "Amount of GPU memory in GB",
+            "examples": [
+              80
+            ]
+          },
+          "gpu_count": {
+            "type": "integer",
+            "description": "Number of GPUs in this configuration",
+            "examples": [
+              2
+            ]
+          }
+        }
+      },
+      "EndpointPricing": {
+        "type": "object",
+        "description": "Pricing details for using an endpoint",
+        "required": [
+          "cents_per_minute"
+        ],
+        "properties": {
+          "cents_per_minute": {
+            "type": "number",
+            "description": "Cost per minute of endpoint uptime in cents",
+            "examples": [
+              5.42
+            ]
+          }
+        }
+      },
+      "HardwareAvailability": {
+        "type": "object",
+        "description": "Indicates the current availability status of a hardware configuration",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "The availability status of the hardware configuration",
+            "enum": [
+              "available",
+              "unavailable",
+              "insufficient"
+            ]
+          }
+        }
+      },
+      "HardwareWithStatus": {
+        "type": "object",
+        "description": "Hardware configuration details with optional availability status",
+        "required": [
+          "object",
+          "id",
+          "pricing",
+          "specs",
+          "updated_at"
+        ],
+        "properties": {
+          "object": {
+            "description": "The object type, which is always `hardware`.",
+            "const": "hardware"
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for the hardware configuration",
+            "examples": [
+              "2x_nvidia_a100_80gb_sxm"
+            ]
+          },
+          "pricing": {
+            "$ref": "#/components/schemas/EndpointPricing"
+          },
+          "specs": {
+            "$ref": "#/components/schemas/HardwareSpec"
+          },
+          "availability": {
+            "$ref": "#/components/schemas/HardwareAvailability"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp of when the hardware status was last updated"
+          }
+        }
+      },
+      "DedicatedEndpoint": {
+        "type": "object",
+        "description": "Details about a dedicated endpoint deployment",
+        "required": [
+          "object",
+          "id",
+          "name",
+          "display_name",
+          "model",
+          "hardware",
+          "type",
+          "owner",
+          "state",
+          "autoscaling",
+          "created_at"
+        ],
+        "properties": {
+          "object": {
+            "description": "The object type, which is always `endpoint`.",
+            "const": "endpoint"
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for the endpoint",
+            "example": "endpoint-d23901de-ef8f-44bf-b3e7-de9c1ca8f2d7"
+          },
+          "name": {
+            "type": "string",
+            "description": "System name for the endpoint",
+            "example": "devuser/deepseek-ai/DeepSeek-R1-a32b82a1"
+          },
+          "display_name": {
+            "type": "string",
+            "description": "Human-readable name for the endpoint",
+            "example": "My DeepSeek R1 endpoint"
+          },
+          "model": {
+            "type": "string",
+            "description": "The model deployed on this endpoint",
+            "example": "deepseek-ai/DeepSeek-R1"
+          },
+          "hardware": {
+            "type": "string",
+            "description": "The hardware configuration used for this endpoint",
+            "example": "8x_nvidia_h200_140gb_sxm"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "dedicated"
+            ],
+            "description": "The type of endpoint",
+            "example": "dedicated"
+          },
+          "owner": {
+            "type": "string",
+            "description": "The owner of this endpoint",
+            "example": "devuser"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "STARTING",
+              "STARTED",
+              "STOPPING",
+              "STOPPED",
+              "ERROR"
+            ],
+            "description": "Current state of the endpoint",
+            "example": "STARTED"
+          },
+          "autoscaling": {
+            "$ref": "#/components/schemas/Autoscaling",
+            "description": "Configuration for automatic scaling of the endpoint"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the endpoint was created",
+            "example": "2025-02-04T11:43:55.405000+01:00"
+          }
+        }
+      },
+      "ListEndpoint": {
+        "type": "object",
+        "description": "Details about an endpoint when listed via the list endpoint",
+        "required": [
+          "id",
+          "object",
+          "name",
+          "model",
+          "type",
+          "owner",
+          "state",
+          "created_at"
+        ],
+        "properties": {
+          "object": {
+            "description": "The object type, which is always `endpoint`.",
+            "const": "endpoint"
+          },
+          "id": {
+            "type": "string",
+            "description": "Unique identifier for the endpoint",
+            "example": "endpoint-d23901de-ef8f-44bf-b3e7-de9c1ca8f2d7"
+          },
+          "name": {
+            "type": "string",
+            "description": "System name for the endpoint",
+            "example": "allenai/OLMo-7B"
+          },
+          "model": {
+            "type": "string",
+            "description": "The model deployed on this endpoint",
+            "example": "allenai/OLMo-7B"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "serverless",
+              "dedicated"
+            ],
+            "description": "The type of endpoint",
+            "example": "serverless"
+          },
+          "owner": {
+            "type": "string",
+            "description": "The owner of this endpoint",
+            "example": "together"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "STARTING",
+              "STARTED",
+              "STOPPING",
+              "STOPPED",
+              "ERROR"
+            ],
+            "description": "Current state of the endpoint",
+            "example": "STARTED"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Timestamp when the endpoint was created",
+            "example": "2024-02-28T22:34:35.444000+01:00"
+          }
+        }
+      },
+      "WhoamiResponse": {
+        "type": "object",
+        "required": [
+          "api_key_id",
+          "project_id",
+          "project_name",
+          "project_slug",
+          "organization_id",
+          "organization_name"
+        ],
+        "properties": {
+          "api_key_id": {
+            "type": "string",
+            "description": "The ID of the API key that authenticated the request."
+          },
+          "project_id": {
+            "type": "string",
+            "description": "The ID of the project the API key is scoped to."
+          },
+          "project_name": {
+            "type": "string",
+            "description": "Human-readable name of the project."
+          },
+          "project_slug": {
+            "type": "string",
+            "description": "DNS-friendly project identifier. Used with an endpoint slug as `<project_slug>/<endpoint_slug>` to form the `model` value in dedicated endpoint inference calls.\n"
+          },
+          "organization_id": {
+            "type": "string",
+            "description": "The ID of the organization that owns the project."
+          },
+          "organization_name": {
+            "type": "string",
+            "description": "Human-readable name of the organization."
+          },
+          "user_id": {
+            "type": "string",
+            "description": "The ID of the authenticated user, if available."
+          }
+        }
+      }
+    }
+  }
+}

@@ -312,7 +312,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-organization-endpoints",
                 "method": "GET",
-                "path": "/organizations/{organizationId}/endpoints",
+                "path": "/v2/organizations/{organizationId}/endpoints",
                 "display_name": "Dedicated: list organization endpoints",
                 "short_desc": "List organization endpoints",
                 "desc": "Lists endpoints shared with every project in the specified organization.",
@@ -349,7 +349,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-organization-models",
                 "method": "GET",
-                "path": "/organizations/{organizationId}/models",
+                "path": "/v2/organizations/{organizationId}/models",
                 "display_name": "Dedicated: list organization models",
                 "short_desc": "List organization models",
                 "desc": "Lists custom models shared with every project in the specified organization.",
@@ -373,12 +373,17 @@ public class TogetherDedicatedManifest {
                         "display_name": "After",
                         "short_desc": "Value for After",
                     },
+                    "orderBy": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Order by",
+                        "short_desc": "Order of the returned models",
+                        "example_value": "created_at desc",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-model-configurations",
                 "method": "GET",
-                "path": "/projects/{projectId}/configs",
+                "path": "/v2/projects/{projectId}/configs",
                 "display_name": "Dedicated: list model configurations",
                 "short_desc": "List model configurations",
                 "desc": "Lists production-ready configuration revisions compatible with a reference model.",
@@ -417,12 +422,22 @@ public class TogetherDedicatedManifest {
                         "display_name": "After",
                         "short_desc": "Value for After",
                     },
+                    "channel": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Channel",
+                        "short_desc": "Release channel of the configurations",
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "CONFIG_CHANNEL_STABLE",
+                                "display_name": "Stable",
+                            },
+                        ),
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-model-configuration",
                 "method": "GET",
-                "path": "/projects/{projectId}/configs/{id}",
+                "path": "/v2/projects/{projectId}/configs/{id}",
                 "display_name": "Dedicated: get model configuration",
                 "short_desc": "Get a model configuration",
                 "desc": "Retrieves a model configuration revision by ID, including its runtime selectors and certifications.",
@@ -452,7 +467,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-endpoints",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints",
+                "path": "/v2/projects/{projectId}/endpoints",
                 "display_name": "Dedicated: list endpoints",
                 "short_desc": "List endpoints",
                 "desc": "Lists the dedicated inference endpoints owned by the specified project.",
@@ -489,7 +504,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-create-endpoint",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints",
+                "path": "/v2/projects/{projectId}/endpoints",
                 "display_name": "Dedicated: create endpoint",
                 "short_desc": "Create an endpoint",
                 "desc": "Creates a stable, inference-addressable endpoint. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -521,12 +536,16 @@ public class TogetherDedicatedManifest {
                         "ref_data": "projects",
                         "supports_custom_values": True,
                     },
+                    "ipAllowlist": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "IP allowlist",
+                        "short_desc": "Addresses that can call the endpoint",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "dedicated-update-endpoint",
                 "method": "PATCH",
-                "path": "/projects/{projectId}/endpoints/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{id}",
                 "display_name": "Dedicated: update endpoint",
                 "short_desc": "Update an endpoint",
                 "desc": "Updates mutable endpoint fields such as its endpoint string, visibility, or deployment traffic split. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -578,12 +597,16 @@ public class TogetherDedicatedManifest {
                         "display_name": "Update mask",
                         "short_desc": "Value for Update Mask",
                     },
+                    "ipAllowlist": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "IP allowlist",
+                        "short_desc": "Addresses that can call the endpoint",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-endpoint",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{id}",
                 "display_name": "Dedicated: get endpoint",
                 "short_desc": "Get an endpoint",
                 "desc": "Retrieves an endpoint and lightweight summaries of the deployments attached to it.",
@@ -613,7 +636,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-delete-endpoint",
                 "method": "DELETE",
-                "path": "/projects/{projectId}/endpoints/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{id}",
                 "display_name": "Dedicated: delete endpoint",
                 "short_desc": "Delete an endpoint",
                 "desc": "Permanently deletes an endpoint. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -647,7 +670,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-deployments",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/deployments",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/deployments",
                 "display_name": "Dedicated: list deployments",
                 "short_desc": "List deployments",
                 "desc": "Lists the deployments attached to an endpoint, including their model, configuration, scaling settings, placement, and current status.",
@@ -694,7 +717,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-create-deployment",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/deployments",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/deployments",
                 "display_name": "Dedicated: create deployment",
                 "short_desc": "Create a deployment",
                 "desc": "Creates a model deployment under an endpoint. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -795,10 +818,6 @@ public class TogetherDedicatedManifest {
                         "supports_custom_values": True,
                         "depends_on": ("projectId", "model",),
                     },
-                    "enableLora": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Enable LoRA",
-                        "short_desc": "Enables dynamic loading of LoRA adapters on the deployment",
-                    },
                     "placement": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Placement",
                         "short_desc": "Placement policy to use when scheduling the deployment",
@@ -845,12 +864,20 @@ public class TogetherDedicatedManifest {
                         "display_name": "Validate only",
                         "short_desc": "Value for Validate Only",
                     },
+                    "inactiveTimeout": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Inactive timeout",
+                        "short_desc": "Minutes without requests before it stops",
+                    },
+                    "maxConcurrentRequestsPerReplica": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Concurrent requests per replica",
+                        "short_desc": "Most requests that one replica handles at a time",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "dedicated-update-deployment",
                 "method": "PATCH",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/deployments/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{id}",
                 "display_name": "Dedicated: update deployment",
                 "short_desc": "Update a deployment",
                 "desc": "Updates mutable deployment fields such as its model, configuration, autoscaling bounds, or LoRA support. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -946,12 +973,20 @@ public class TogetherDedicatedManifest {
                         "display_name": "Update mask",
                         "short_desc": "Value for Update Mask",
                     },
+                    "inactiveTimeout": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Inactive timeout",
+                        "short_desc": "Minutes without requests before it stops",
+                    },
+                    "maxConcurrentRequestsPerReplica": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Concurrent requests per replica",
+                        "short_desc": "Most requests that one replica handles at a time",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-deployment",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/deployments/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{id}",
                 "display_name": "Dedicated: get deployment",
                 "short_desc": "Get a deployment",
                 "desc": "Retrieves a deployment's desired configuration, placement, runtime information, and current provisioning status.",
@@ -991,7 +1026,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-delete-deployment",
                 "method": "DELETE",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/deployments/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{id}",
                 "display_name": "Dedicated: delete deployment",
                 "short_desc": "Delete a deployment",
                 "desc": "Permanently deletes a deployment from its endpoint. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -1035,7 +1070,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-deployment-adapters",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters",
                 "display_name": "Dedicated: list deployment adapters",
                 "short_desc": "List deployment adapters",
                 "desc": "Lists LoRA adapters attached to a deployment with per-cluster load state.",
@@ -1084,7 +1119,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-add-deployment-adapter",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters",
                 "display_name": "Dedicated: add deployment adapter",
                 "short_desc": "Add a deployment adapter",
                 "desc": "Attaches a LoRA adapter to a deployment. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1145,7 +1180,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-deployment-adapter",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters/{id}",
                 "display_name": "Dedicated: get deployment adapter",
                 "short_desc": "Get a deployment adapter",
                 "desc": "Gets an attached adapter and its per-cluster load state.",
@@ -1195,7 +1230,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-remove-deployment-adapter",
                 "method": "DELETE",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters/{id}",
                 "display_name": "Dedicated: remove deployment adapter",
                 "short_desc": "Remove a deployment adapter",
                 "desc": "Detaches an adapter from a deployment using its row-level etag for optimistic concurrency. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -1251,7 +1286,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-update-deployment-adapter",
                 "method": "PATCH",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/deployments/{deploymentId}/adapters/{id}",
                 "display_name": "Dedicated: update deployment adapter",
                 "short_desc": "Update a deployment adapter",
                 "desc": "Updates the pinned revision of an attached adapter using its row-level etag for optimistic concurrency. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1313,7 +1348,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-endpoint-rollouts",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/rollouts",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts",
                 "display_name": "Dedicated: list endpoint rollouts",
                 "short_desc": "List endpoint rollouts",
                 "desc": "Lists rollout histories for an endpoint.",
@@ -1363,7 +1398,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-create-rollout",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/rollouts",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts",
                 "display_name": "Dedicated: create rollout",
                 "short_desc": "Create a rollout",
                 "desc": "Creates a rollout in the pending state without shifting traffic. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1421,12 +1456,6 @@ public class TogetherDedicatedManifest {
                                     "value": "METRIC_STAT_TYPE_AVG",
                                     "display_name": "Metric stat type avg",
                                 }, <AllowedValueInfo>{
-                                    "value": "METRIC_STAT_TYPE_MIN",
-                                    "display_name": "Metric stat type min",
-                                }, <AllowedValueInfo>{
-                                    "value": "METRIC_STAT_TYPE_MAX",
-                                    "display_name": "Metric stat type max",
-                                }, <AllowedValueInfo>{
                                     "value": "METRIC_STAT_TYPE_PERCENTILE",
                                     "display_name": "Metric stat type percentile",
                                 },),
@@ -1492,13 +1521,21 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId",),
                         "has_dependents": True,
                     },
+                    "maxSurge": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Maximum surge",
+                        "short_desc": "Most replicas that one canary step can add",
+                    },
+                    "maxUnavailable": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Maximum unavailable",
+                        "short_desc": "Source replicas that can be missing at a time",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "dedicated-preview-rollout-defaults",
                 "method": "POST",
                 "mutates_state": False,
-                "path": "/projects/{projectId}/endpoints/{endpointId}/rollouts/preview-defaults",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/preview-defaults",
                 "display_name": "Dedicated: preview rollout defaults",
                 "short_desc": "Preview rollout defaults",
                 "desc": "Returns the values a create request would pick for any field left unset, plus the capacity context needed to display them, without creating a rollout. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1556,12 +1593,6 @@ public class TogetherDedicatedManifest {
                                     "value": "METRIC_STAT_TYPE_AVG",
                                     "display_name": "Metric stat type avg",
                                 }, <AllowedValueInfo>{
-                                    "value": "METRIC_STAT_TYPE_MIN",
-                                    "display_name": "Metric stat type min",
-                                }, <AllowedValueInfo>{
-                                    "value": "METRIC_STAT_TYPE_MAX",
-                                    "display_name": "Metric stat type max",
-                                }, <AllowedValueInfo>{
                                     "value": "METRIC_STAT_TYPE_PERCENTILE",
                                     "display_name": "Metric stat type percentile",
                                 },),
@@ -1627,12 +1658,20 @@ public class TogetherDedicatedManifest {
                         "depends_on": ("projectId",),
                         "has_dependents": True,
                     },
+                    "maxSurge": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Maximum surge",
+                        "short_desc": "Most replicas that one canary step can add",
+                    },
+                    "maxUnavailable": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Maximum unavailable",
+                        "short_desc": "Source replicas that can be missing at a time",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-rollout",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}",
                 "display_name": "Dedicated: get rollout",
                 "short_desc": "Get a rollout",
                 "desc": "Retrieves a rollout's strategy, lifecycle state, current traffic percentage, step history, and metric-gate results.",
@@ -1672,7 +1711,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-delete-rollout",
                 "method": "DELETE",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}",
                 "display_name": "Dedicated: delete rollout",
                 "short_desc": "Delete a rollout",
                 "desc": "Deletes a rollout record. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -1716,7 +1755,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-start-rollout",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/start",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/start",
                 "display_name": "Dedicated: start rollout",
                 "short_desc": "Start a rollout",
                 "desc": "Starts a pending rollout and begins its configured traffic-shifting workflow. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1756,7 +1795,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-pause-rollout",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/pause",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/pause",
                 "display_name": "Dedicated: pause rollout",
                 "short_desc": "Pause a rollout",
                 "desc": "Requests a running or stabilizing rollout to pause and records an optional reason. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1804,7 +1843,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-resume-rollout",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/resume",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/resume",
                 "display_name": "Dedicated: resume rollout",
                 "short_desc": "Resume a rollout",
                 "desc": "Resumes a pausing, paused, or system-paused rollout from its current step and traffic split. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1848,7 +1887,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-cancel-rollout",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/cancel",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/cancel",
                 "display_name": "Dedicated: cancel rollout",
                 "short_desc": "Cancel a rollout",
                 "desc": "Cancels a running, pausing, paused, system-paused, or stabilizing rollout by freezing the current traffic split into standing weights. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1909,7 +1948,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-promote-rollout",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/promote",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/rollouts/{id}/promote",
                 "display_name": "Dedicated: promote rollout",
                 "short_desc": "Promote a rollout",
                 "desc": "Completes a running or paused rollout immediately by sending all live traffic to the target deployment. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -1953,7 +1992,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-a-b-experiments",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/abExperiments",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/abExperiments",
                 "display_name": "Dedicated: list A B experiments",
                 "short_desc": "List A/B experiments",
                 "desc": "Lists the managed live-traffic experiments configured for an endpoint.",
@@ -1992,7 +2031,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-create-a-b-experiment",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/abExperiments",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/abExperiments",
                 "display_name": "Dedicated: create A B experiment",
                 "short_desc": "Create an A/B experiment",
                 "desc": "Creates a managed control/variant split across two to 20 deployments under the same endpoint. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2054,7 +2093,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-update-a-b-experiment",
                 "method": "PATCH",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/abExperiments/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/abExperiments/{id}",
                 "display_name": "Dedicated: update A B experiment",
                 "short_desc": "Update an A/B experiment",
                 "desc": "Updates an experiment's description or member traffic percentages. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2126,7 +2165,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-a-b-experiment",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/abExperiments/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/abExperiments/{id}",
                 "display_name": "Dedicated: get A B experiment",
                 "short_desc": "Get an A/B experiment",
                 "desc": "Retrieves an A/B experiment and its participating deployments, roles, and traffic percentages.",
@@ -2166,7 +2205,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-delete-a-b-experiment",
                 "method": "DELETE",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/abExperiments/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/abExperiments/{id}",
                 "display_name": "Dedicated: delete A B experiment",
                 "short_desc": "Delete an A/B experiment",
                 "desc": "Deletes an A/B experiment and removes its managed traffic split. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -2210,7 +2249,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-shadow-experiments",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments",
                 "display_name": "Dedicated: list shadow experiments",
                 "short_desc": "List shadow experiments",
                 "desc": "Lists experiments that mirror sampled endpoint traffic to target deployments without affecting client responses.",
@@ -2253,7 +2292,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-create-shadow-experiment",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments",
                 "display_name": "Dedicated: create shadow experiment",
                 "short_desc": "Create a shadow experiment",
                 "desc": "Creates an experiment that mirrors a sampled portion of endpoint traffic to one or more target deployments without returning their responses to clients. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2306,7 +2345,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-update-shadow-experiment",
                 "method": "PATCH",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{id}",
                 "display_name": "Dedicated: update shadow experiment",
                 "short_desc": "Update a shadow experiment",
                 "desc": "Updates a shadow experiment's description or source sampling strategy. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2364,7 +2403,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-shadow-experiment",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{id}",
                 "display_name": "Dedicated: get shadow experiment",
                 "short_desc": "Get a shadow experiment",
                 "desc": "Retrieves a shadow experiment, including its sampling strategy and target deployments.",
@@ -2404,7 +2443,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-delete-shadow-experiment",
                 "method": "DELETE",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{id}",
                 "display_name": "Dedicated: delete shadow experiment",
                 "short_desc": "Delete a shadow experiment",
                 "desc": "Deletes a shadow experiment and its target records. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -2448,7 +2487,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-shadow-experiment-targets",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets",
                 "display_name": "Dedicated: list shadow experiment targets",
                 "short_desc": "List shadow experiment targets",
                 "desc": "Lists the deployments that receive mirrored requests from a shadow experiment.",
@@ -2497,7 +2536,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-create-shadow-experiment-target",
                 "method": "POST",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets",
                 "display_name": "Dedicated: create shadow experiment target",
                 "short_desc": "Create a shadow experiment target",
                 "desc": "Adds a deployment under the same endpoint as a target for mirrored requests. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2556,7 +2595,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-update-shadow-experiment-target",
                 "method": "PATCH",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets/{id}",
                 "display_name": "Dedicated: update shadow experiment target",
                 "short_desc": "Update a shadow experiment target",
                 "desc": "Updates a shadow target's name, deployment, or description. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2631,7 +2670,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-shadow-experiment-target",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets/{id}",
                 "display_name": "Dedicated: get shadow experiment target",
                 "short_desc": "Get a shadow experiment target",
                 "desc": "Retrieves one target configured to receive mirrored requests from a shadow experiment.",
@@ -2681,7 +2720,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-delete-shadow-experiment-target",
                 "method": "DELETE",
-                "path": "/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets/{id}",
+                "path": "/v2/projects/{projectId}/endpoints/{endpointId}/shadowExperiments/{experimentId}/targets/{id}",
                 "display_name": "Dedicated: delete shadow experiment target",
                 "short_desc": "Delete a shadow experiment target",
                 "desc": "Removes a target from a shadow experiment without deleting the underlying deployment. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -2735,7 +2774,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-endpoint-analytics",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{id}/analytics",
+                "path": "/v2/projects/{projectId}/endpoints/{id}/analytics",
                 "display_name": "Dedicated: get endpoint analytics",
                 "short_desc": "Get endpoint analytics",
                 "desc": "Returns aggregated request, token, latency, throughput, error, and resource-utilization metrics for an endpoint over a time range.",
@@ -2785,7 +2824,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-endpoint-events",
                 "method": "GET",
-                "path": "/projects/{projectId}/endpoints/{id}/events",
+                "path": "/v2/projects/{projectId}/endpoints/{id}/events",
                 "display_name": "Dedicated: list endpoint events",
                 "short_desc": "List endpoint events",
                 "desc": "Lists an endpoint's audit and lifecycle events newest first.",
@@ -2865,7 +2904,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-project-models",
                 "method": "GET",
-                "path": "/projects/{projectId}/models",
+                "path": "/v2/projects/{projectId}/models",
                 "display_name": "Dedicated: list project models",
                 "short_desc": "List project models",
                 "desc": "Lists custom model resources owned by the specified project.",
@@ -2906,12 +2945,17 @@ public class TogetherDedicatedManifest {
                         "display_name": "After",
                         "short_desc": "Value for After",
                     },
+                    "orderBy": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Order by",
+                        "short_desc": "Order of the returned models",
+                        "example_value": "created_at desc",
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "dedicated-create-model",
                 "method": "POST",
-                "path": "/projects/{projectId}/models",
+                "path": "/v2/projects/{projectId}/models",
                 "display_name": "Dedicated: create model",
                 "short_desc": "Create a model",
                 "desc": "Registers a custom model resource in the project. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -2957,7 +3001,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-model",
                 "method": "GET",
-                "path": "/projects/{projectId}/models/{id}",
+                "path": "/v2/projects/{projectId}/models/{id}",
                 "display_name": "Dedicated: get model",
                 "short_desc": "Get a model",
                 "desc": "Retrieves a custom model's metadata, visibility, weight information, and base-model relationship.",
@@ -2987,7 +3031,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-delete-model",
                 "method": "DELETE",
-                "path": "/projects/{projectId}/models/{id}",
+                "path": "/v2/projects/{projectId}/models/{id}",
                 "display_name": "Dedicated: delete model",
                 "short_desc": "Delete a model",
                 "desc": "Permanently deletes a custom model resource. **Deletion is permanent.** Check the selected resource before running this action.",
@@ -3017,7 +3061,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-update-model",
                 "method": "PATCH",
-                "path": "/projects/{projectId}/models/{id}",
+                "path": "/v2/projects/{projectId}/models/{id}",
                 "display_name": "Dedicated: update model",
                 "short_desc": "Update a model",
                 "desc": "Updates mutable model metadata such as its inference name, description, base model, or visibility. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3070,7 +3114,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-placement-profiles",
                 "method": "GET",
-                "path": "/projects/{projectId}/placement-profiles",
+                "path": "/v2/projects/{projectId}/placement-profiles",
                 "display_name": "Dedicated: list placement profiles",
                 "short_desc": "List placement profiles",
                 "desc": "Lists reusable, project-visible placement policies that control the regions where deployments may be scheduled.",
@@ -3099,7 +3143,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-placement-profile",
                 "method": "GET",
-                "path": "/projects/{projectId}/placement-profiles/{id}",
+                "path": "/v2/projects/{projectId}/placement-profiles/{id}",
                 "display_name": "Dedicated: get placement profile",
                 "short_desc": "Get a placement profile",
                 "desc": "Retrieves a reusable placement profile and its ordered region preferences.",
@@ -3129,7 +3173,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-model-files",
                 "method": "GET",
-                "path": "/projects/{projectId}/models/{id}/files",
+                "path": "/v2/projects/{projectId}/models/{id}/files",
                 "display_name": "Dedicated: list model files",
                 "short_desc": "List model files",
                 "desc": "Lists files in the latest or specified revision of a model, including paths, sizes, and content hashes.",
@@ -3167,7 +3211,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-model-revisions",
                 "method": "GET",
-                "path": "/projects/{projectId}/models/{id}/revisions",
+                "path": "/v2/projects/{projectId}/models/{id}/revisions",
                 "display_name": "Dedicated: list model revisions",
                 "short_desc": "List model revisions",
                 "desc": "Lists the immutable file revisions available for a custom model, newest first.",
@@ -3197,7 +3241,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-model-volume-revision",
                 "method": "GET",
-                "path": "/projects/{projectId}/models/{id}/revisions/{revisionId}",
+                "path": "/v2/projects/{projectId}/models/{id}/revisions/{revisionId}",
                 "display_name": "Dedicated: get model volume revision",
                 "short_desc": "Get a model volume revision",
                 "desc": "Retrieves metadata for one immutable revision of a custom model's files.",
@@ -3237,7 +3281,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-remote-model-uploads",
                 "method": "GET",
-                "path": "/projects/{projectId}/models/uploads",
+                "path": "/v2/projects/{projectId}/models/uploads",
                 "display_name": "Dedicated: list remote model uploads",
                 "short_desc": "List remote model uploads",
                 "desc": "Lists asynchronous jobs that import model files from Hugging Face or a presigned remote URL.",
@@ -3266,7 +3310,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-create-remote-model-upload",
                 "method": "POST",
-                "path": "/projects/{projectId}/models/uploads",
+                "path": "/v2/projects/{projectId}/models/uploads",
                 "display_name": "Dedicated: create remote model upload",
                 "short_desc": "Create a remote model upload",
                 "desc": "Starts an asynchronous job that imports model files from Hugging Face or a presigned URL into a registered model and creates a model revision when the import completes. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3306,7 +3350,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-remote-model-upload",
                 "method": "GET",
-                "path": "/projects/{projectId}/models/uploads/{id}",
+                "path": "/v2/projects/{projectId}/models/uploads/{id}",
                 "display_name": "Dedicated: get remote model upload",
                 "short_desc": "Get a remote model upload",
                 "desc": "Retrieves the status, progress details, retry counts, and timestamps for a remote model import job.",
@@ -3336,7 +3380,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-remote-model-upload-events",
                 "method": "GET",
-                "path": "/projects/{projectId}/models/uploads/{id}/events",
+                "path": "/v2/projects/{projectId}/models/uploads/{id}/events",
                 "display_name": "Dedicated: list remote model upload events",
                 "short_desc": "List remote model upload events",
                 "desc": "Lists progress and diagnostic events for a remote model import job.",
@@ -3375,7 +3419,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-public-endpoints",
                 "method": "GET",
-                "path": "/public/endpoints",
+                "path": "/v2/public/endpoints",
                 "display_name": "Dedicated: list public endpoints",
                 "short_desc": "List public endpoints",
                 "desc": "Lists endpoints that are publicly visible across Together projects.",
@@ -3404,7 +3448,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-inference-instance-types",
                 "method": "GET",
-                "path": "/public/inference-instance-types",
+                "path": "/v2/public/inference-instance-types",
                 "display_name": "Dedicated: list inference instance types",
                 "short_desc": "List inference instance types",
                 "desc": "Lists hardware instance types currently available to inference deployments, including GPU resources, pricing, regions, and best-effort capacity headroom.",
@@ -3414,7 +3458,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-inference-instance-type",
                 "method": "GET",
-                "path": "/public/inference-instance-types/{id}",
+                "path": "/v2/public/inference-instance-types/{id}",
                 "display_name": "Dedicated: get inference instance type",
                 "short_desc": "Get an inference instance type",
                 "desc": "Retrieves the GPU resources, pricing, regional availability, and best-effort capacity headroom for one inference instance type.",
@@ -3434,7 +3478,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "dedicated-list-supported-models",
                 "method": "GET",
-                "path": "/supported-models",
+                "path": "/v2/supported-models",
                 "display_name": "Dedicated: list supported models",
                 "short_desc": "List supported models",
                 "desc": "Lists Together-hosted base models that can be deployed for dedicated inference, together with their capabilities and certified deployment profiles.",
@@ -3485,12 +3529,30 @@ public class TogetherDedicatedManifest {
                         "display_name": "After",
                         "short_desc": "Value for After",
                     },
+                    "adapterMode": <RestSchemaFieldOverlayInfo>{
+                        "display_name": "Adapter mode",
+                        "short_desc": "Only models that can be deployed in this adapter mode",
+                        "allowed_values": (
+                            <AllowedValueInfo>{
+                                "value": "ADAPTER_MODE_FIXED",
+                                "display_name": "Fixed",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "ADAPTER_MODE_DYNAMIC",
+                                "display_name": "Dynamic",
+                            },
+                            <AllowedValueInfo>{
+                                "value": "ADAPTER_MODE_DISABLED",
+                                "display_name": "Disabled",
+                            },
+                        ),
+                    },
                 },
             },
             <RestSchemaActionInfo>{
                 "action": "dedicated-get-supported-model",
                 "method": "GET",
-                "path": "/supported-models/{id}",
+                "path": "/v2/supported-models/{id}",
                 "display_name": "Dedicated: get supported model",
                 "short_desc": "Get a supported model",
                 "desc": "Retrieves a Together-hosted base model and the certified model, configuration, hardware, and performance profiles available for deployment.",
@@ -3510,7 +3572,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "get-video",
                 "method": "GET",
-                "path": "/videos/{id}",
+                "path": "/v2/videos/{id}",
                 "display_name": "Get video",
                 "short_desc": "Fetch video metadata",
                 "desc": "Fetch video metadata.",
@@ -3528,7 +3590,7 @@ public class TogetherDedicatedManifest {
             <RestSchemaActionInfo>{
                 "action": "generate-video",
                 "method": "POST",
-                "path": "/videos",
+                "path": "/v2/videos",
                 "display_name": "Generate video",
                 "short_desc": "Create video",
                 "desc": "Create a video. **Usage charges may apply.** Review model, training, or resource settings before submitting.",
@@ -3612,18 +3674,6 @@ public class TogetherDedicatedManifest {
                     "media": <RestSchemaFieldOverlayInfo>{
                         "display_name": "Media",
                         "short_desc": "Media inputs for video generation",
-                    },
-                    "frame_images": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Frame images",
-                        "short_desc": "Deprecated: use media.frame_images instead",
-                        "example_value": ({
-                            "input_image": "https://example.test/first-frame.png",
-                            "frame": "first",
-                        },),
-                    },
-                    "reference_images": <RestSchemaFieldOverlayInfo>{
-                        "display_name": "Reference images",
-                        "short_desc": "Deprecated: use media.reference_images instead",
                     },
                 },
             },
