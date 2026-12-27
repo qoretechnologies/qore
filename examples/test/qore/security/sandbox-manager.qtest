@@ -13,6 +13,7 @@
 %requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../TestSocketDir.qm
+%requires ../../TestInterpreter.qm
 %requires FsUtil
 %requires Util
 
@@ -80,6 +81,8 @@ class SandboxManagerTest inherits QUnit::Test {
         addTestCase("Module initialization resource escape denied", \testModuleInitializationResourceEscape());
         addTestCase("Module initialization resource symlink escape denied",
             \testModuleInitializationResourceSymlinkEscape());
+        addTestCase("Module initialization resource access without the module's file or directory",
+            \testModuleInitializationResourceGone());
         addTestCase("Module initialization resource write denied", \testModuleInitializationResourceWrite());
         addTestCase("DataProvider logo initialization in sandbox", \testDataProviderLogoInitialization());
         addTestCase("Module-context with no sandbox is unrestricted", \testModuleContextNoSandbox());
@@ -2075,6 +2078,62 @@ string sub getLogo() { return %s::Logo; }
             assertRegex("logo\\.svg|secret", ex.desc, "the escape is denied");
         }
         assertTrue(caught, "external module resource symlink is denied");
+    }
+
+    #! A library module whose initialization runs a sandboxed Program: the Program reads what is beside the module
+    /** @param file \c True: the module is a file in \a dir; \c False: it is a directory there
+        @param gone a statement that the initialization runs first
+
+        @return the results of reading a file beside the module's file, one in \a dir, and one in the parent of \a dir
+    */
+    private string readModuleResources(string modname, string dir, bool file, string gone = "") {
+        mkdir(dir);
+        string module_dir = file ? dir : dir + DirSep + modname;
+        if (!file) {
+            mkdir(module_dir);
+        }
+        writeModuleResource(module_dir + DirSep + "logo.svg", "logo");
+        writeModuleResource(dir + DirSep + "beside.txt", "beside");
+        writeModuleResource(dirname(dir) + DirSep + "outside.txt", "outside");
+        writeModuleSource(module_dir + DirSep + modname + ".qm", sprintf("%%modern
+module %s {
+    version = \"1.0\";
+    desc = \"module resource test\";
+    author = \"Qore\";
+    license = \"MIT\";
+    init = sub () { %s::run(); };
+}
+public namespace %s {
+    public sub run() {
+        %s
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(SandboxManager::createLockdown());
+        p.parse(\"string sub rd(string f) { try { return ReadOnlyFile::readTextFile(f); } \"
+            \"catch (hash<ExceptionInfo> ex) { return ex.err; } }\", \"sandbox\");
+        printf(\"%%s %%s %%s\", p.callFunction(\"rd\", \"%s/logo.svg\"), p.callFunction(\"rd\", \"%s/beside.txt\"),
+            p.callFunction(\"rd\", \"%s/outside.txt\"));
+    }
+}
+", modname, modname, modname, gone, module_dir, dir, dirname(dir)));
+        string script = dir + DirSep + "load.q";
+        writeModuleSource(script, "%modern\n%no-child-restrictions\n%requires " + modname + "\n");
+        return backquote(sprintf("QORE_MODULE_DIR='%s' '%s' -b '%s' 2>&1", dir, TestInterpreter::qore_interpreter(),
+            script));
+    }
+
+    testModuleInitializationResourceGone() {
+        TmpDir td();
+        string denied = "FILESYSTEM-ACCESS-DENIED";
+        # the directory of the module's file, or the module's directory
+        assertEq("logo beside " + denied, readModuleResources("SbResFile", td.path + DirSep + "a", True));
+        assertEq(("logo", denied, denied).join(" "), readModuleResources("SbResDir", td.path + DirSep + "b", False));
+        # without it, no directory is taken for the module's, in particular not the one above
+        string dir = td.path + DirSep + "c";
+        assertEq((denied, denied, denied).join(" "), readModuleResources("SbResDirGone", dir, False,
+            sprintf("rename(\"%s/SbResDirGone\", \"%s/moved\");", dir, dir)));
+        dir = td.path + DirSep + "d";
+        assertEq((denied, denied, denied).join(" "), readModuleResources("SbResFileGone", dir, True,
+            sprintf("unlink(\"%s/SbResFileGone.qm\");", dir)));
     }
 
     testModuleInitializationResourceWrite() {
