@@ -94,6 +94,9 @@ auto sub start_waiting_step(Queue entered, Queue release, string key, *string ow
 }
 ";
 
+#! The debugging hook's point where a worker has taken a step and has not entered its Program yet
+const StepBeforeEntry = 0;
+
 #! The restrictions of a Program that runs a tenant's code, which may add timers of its own here
 const Restricted = (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_THREAD_CONTROL | PO_NO_NETWORK
         | PO_NO_DATABASE))
@@ -122,6 +125,8 @@ class AsyncIoSandboxLaneTest inherits QUnit::Test {
         addTestCase("a flush by owner waits for a callback of a sandbox that runs", \flushByOwnerRunningTest());
         addTestCase("a flush by owner of a sandbox waits for its callback that runs", \sandboxFlushByOwnerTest());
         addTestCase("the end of a sandbox drops its queued callbacks", \programEndTest());
+        addTestCase("the end of a sandbox delivers the results of its waiting steps", \programEndStepTest());
+        addTestCase("an operation whose step is dropped with its owner is canceled", \ownerEndStepTest());
         set_return_value(main());
     }
 
@@ -382,5 +387,74 @@ class AsyncIoSandboxLaneTest inherits QUnit::Test {
         assertEq("ended", ended.get(HangTimeout), "the other sandbox's callback ends");
         AsyncIoController::flushCallbacks();
         assertEq(0, late.size(), "no callback of the deleted sandbox ran");
+    }
+
+    #! A step that waits for a worker when its Program is deleted never runs, but its operation has a result
+    programEndStepTest() {
+        Queue entered();
+        Queue release();
+        Queue late();
+        Program other = getSandbox();
+        on_exit release.push(True);
+        # the worker for sandboxes is held by another sandbox
+        Queue other_result = other.callFunction("start_waiting_step", entered, release, getName("end-step-other"));
+        assertEq("entered", entered.get(HangTimeout), "the other sandbox's step runs");
+        Program p = getSandbox();
+        Queue result = p.callFunction("start_waiting_step", late, release, getName("end-step"));
+        # returns although no worker is free
+        delete p;
+        auto res = result.get(HangTimeout);
+        assertTrue(res.canceled ?? False, sprintf("the result of the deleted sandbox's operation arrives: %Y", res));
+        assertEq(0, other_result.size(), "the other sandbox's step still waits");
+        release.push(True);
+        assertFalse(other_result.get(HangTimeout).canceled ?? False, "the other sandbox's operation ends");
+        assertEq(0, late.size(), "the step of the deleted sandbox never ran");
+    }
+
+    ownerEndStepTest() {
+        skipIfNoDebugging();
+        Queue entered();
+        Queue release();
+        Queue late();
+        string owner = getName("end-owner");
+        # the worker for sandboxes is held by another sandbox
+        Program other = getSandbox();
+        on_exit release.push(True);
+        Queue other_result = other.callFunction("start_waiting_step", entered, release, getName("end-owner-other"));
+        assertEq("entered", entered.get(HangTimeout), "the other sandbox's step runs");
+        Program p = getSandbox();
+        # this step waits for the worker
+        Queue waiting = p.callFunction("start_waiting_step", late, release, getName("end-owner-1"), owner);
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, True);
+        {
+            on_exit call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+            # this one is dropped when it is due
+            Queue dropped = p.callFunction("start_waiting_step", late, release, getName("end-owner-2"), owner);
+            auto res = dropped.get(HangTimeout);
+            assertTrue(res.canceled ?? False, sprintf("the operation of the dropped step is canceled: %Y", res));
+            release.push(True);
+            assertFalse(other_result.get(HangTimeout).canceled ?? False, "the other sandbox's operation ends");
+            res = waiting.get(HangTimeout);
+            assertTrue(res.canceled ?? False, sprintf("the operation of the waiting step is canceled: %Y", res));
+        }
+        assertEq(0, late.size(), "neither step of the owner ran");
+
+        # a step that a worker has taken when its owner ends, before it enters the Program
+        owner = getName("end-owner");
+        call_function("dbg_async_io_pause_cancel_point", StepBeforeEntry, True);
+        {
+            on_exit {
+                call_function("dbg_async_io_pause_cancel_point", StepBeforeEntry, False);
+                call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+            }
+            Queue taken = p.callFunction("start_waiting_step", late, release, getName("end-owner-3"), owner);
+            assertTrue(call_function("dbg_async_io_wait_cancel_point", StepBeforeEntry, HangTimeout),
+                "a worker takes the step");
+            call_function("dbg_async_io_mark_owner_shutting_down", owner, True);
+            call_function("dbg_async_io_pause_cancel_point", StepBeforeEntry, False);
+            auto res = taken.get(HangTimeout);
+            assertTrue(res.canceled ?? False, sprintf("the operation of the taken step is canceled: %Y", res));
+        }
+        assertEq(0, late.size(), "the taken step did not run");
     }
 }

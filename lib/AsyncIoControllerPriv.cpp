@@ -1657,7 +1657,7 @@ struct AsyncIoDebugHeldStepResults {
         int thread_idx;
         QoreHashNode* new_poll_info;
         QoreHashNode* ex_hash;
-        bool completed;
+        AsyncIoStepEnd end;
         bool has_state;
         std::string state;
         bool module_cleanup_delegate;
@@ -1707,7 +1707,7 @@ size_t AsyncIoControllerPriv::dbgReleaseHeldStepResults(ExceptionSink* xsink) {
         // a failure to queue it or to release the controller ends the process
         [&]() noexcept {
             h.ctrl->enqueueContinuePollResultIntern(h.key, h.op_id, h.thread_idx, h.new_poll_info, h.ex_hash,
-                h.completed, h.has_state ? &h.state : nullptr, h.module_cleanup_delegate, std::move(h.op_ex));
+                h.end, h.has_state ? &h.state : nullptr, h.module_cleanup_delegate, std::move(h.op_ex));
             h.new_poll_info = nullptr;
             h.ex_hash = nullptr;
             AsyncIoControllerPriv* ctrl = h.ctrl;
@@ -1948,7 +1948,7 @@ void qore_dbg_release_held_module_cleanup_work(const char* by, bool end_hold) {
 }
 
 bool AsyncIoControllerPriv::dbgHoldStepResult(const std::string& key, uint64_t op_id, int thread_idx,
-        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
+        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
         const AsyncIoExceptionRef& op_ex) {
     AsyncIoDebugHeldStepResults& hstate = AsyncIoDebugHeldStepResults::get();
     if (!hstate.hold.load(std::memory_order_acquire)) {
@@ -1962,7 +1962,7 @@ bool AsyncIoControllerPriv::dbgHoldStepResult(const std::string& key, uint64_t o
     }
     // a result that cannot be held is sent as usual
     try {
-        hstate.held.push_back({this, key, op_id, thread_idx, new_poll_info, ex_hash, completed, state != nullptr,
+        hstate.held.push_back({this, key, op_id, thread_idx, new_poll_info, ex_hash, end, state != nullptr,
             state ? *state : std::string(), delegate, op_ex});
     } catch (std::bad_alloc&) {
         return false;
@@ -3575,7 +3575,7 @@ void QoreCallDispatcher::dispatchNativeTaskAsync(AsyncIoNativeTask* task) {
 
 void QoreCallDispatchLane::sendDiscardedStepResult(AsyncIoControllerPriv* ctrl, const std::string& key, uint64_t op_id,
         int thread_idx) noexcept {
-    ctrl->enqueueContinuePollResult(key, op_id, thread_idx, nullptr, nullptr, true);
+    ctrl->enqueueContinuePollResult(key, op_id, thread_idx, nullptr, nullptr, AsyncIoStepEnd::Discarded);
 }
 
 void QoreCallDispatchLane::releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsink,
@@ -5342,7 +5342,8 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
                 // Tell the I/O thread this op is done (cache entry likely
                 // already removed by CancelByProgram, but this is safe)
                 async_item.controller->enqueueContinuePollResult(
-                    async_item.key, async_item.op_id, async_item.thread_idx, nullptr, nullptr, true);
+                    async_item.key, async_item.op_id, async_item.thread_idx, nullptr, nullptr,
+                    AsyncIoStepEnd::Discarded);
                 async_item.controller->deref(&work_xsink);
                 async_item.controller = nullptr;
             }
@@ -5705,8 +5706,9 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
 #endif
                     // Send result back to the I/O thread
                     async_item.controller->enqueueContinuePollResult(
-                        async_item.key, async_item.op_id, async_item.thread_idx, new_poll_info, ex_hash, completed,
-                        has_state ? &state : nullptr, std::move(op_ex));
+                        async_item.key, async_item.op_id, async_item.thread_idx, new_poll_info, ex_hash,
+                        completed ? AsyncIoStepEnd::Completed : AsyncIoStepEnd::Pending, has_state ? &state : nullptr,
+                        std::move(op_ex));
 #ifdef DEBUG
                     if (dbg_pause) {
                         AsyncIoControllerPriv::dbgWaitAfterDelivery(AsyncIoControllerPriv::DBG_PAUSE_STEP_RESULT);
@@ -14368,9 +14370,12 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                                 cmd.continue_poll_op_ex, pinfo.receiver_view, xsink);
                         }
 
-                        if (cmd.continue_poll_ex || cmd.continue_poll_completed) {
-                            // Operation finished (error or completed)
+                        if (cmd.continue_poll_ex || cmd.continue_poll_end != AsyncIoStepEnd::Pending) {
+                            // Operation finished (error or completed), or its step was discarded, as the end of its
+                            // Program or a flush of its owner dropped it before a worker ran it: the operation did not
+                            // reach its goal and ends as canceled
                             finished = true;
+                            const bool canceled = cmd.continue_poll_end == AsyncIoStepEnd::Discarded;
                             // it is processed in place below, without registrations (see retireOp())
                             unregisterOp(t, pinfo.op_id, xsink);
 
@@ -14383,12 +14388,12 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             QoreExceptionOriginScope origin(origin_ctx && origin_ctx->origin_sandboxed,
                                 origin_ctx ? origin_ctx->origin_pgm_id : 0);
                             bool handled = pinfo.spop_base
-                                ? pinfo.spop_base->handleCompletion(false, cmd.continue_poll_ex, xsink)
+                                ? pinfo.spop_base->handleCompletion(canceled, cmd.continue_poll_ex, xsink)
                                 : false;
                             bool deliver_result = pinfo.queue || pinfo.has_qore_on_complete || !handled;
 
                             QoreHashNode* result_hash = deliver_result
-                                ? buildResultHash(pinfo, false, cmd.continue_poll_ex, xsink)
+                                ? buildResultHash(pinfo, canceled, cmd.continue_poll_ex, xsink)
                                 : nullptr;
                             if (cmd.continue_poll_ex) {
                                 cmd.continue_poll_ex->deref(xsink);
@@ -14431,9 +14436,9 @@ bool AsyncIoControllerPriv::processCommands(IoThreadContext& t, ExceptionSink* x
                             }
 
                             ASYNC_IO_TRACE("cache.erase IO_CMD_CONTINUE_POLL_RESULT key='%s' "
-                                "owner='%s' ex=%p completed=%d has_on_complete=%d queue=%p\n",
+                                "owner='%s' ex=%p end=%d has_on_complete=%d queue=%p\n",
                                 it->first.c_str(), pinfo.owner.c_str(),
-                                (void*)cmd.continue_poll_ex, (int)cmd.continue_poll_completed,
+                                (void*)cmd.continue_poll_ex, (int)cmd.continue_poll_end,
                                 (int)pinfo.has_qore_on_complete, (void*)pinfo.queue);
                             pinfo.cleanup(xsink);
                             t.removeUnregisteredOp(cmd.continue_poll_op_id);
@@ -16880,20 +16885,20 @@ QoreObject* AsyncIoControllerPriv::getSocketFromPollInfo(QoreHashNode* poll_info
 }
 
 void AsyncIoControllerPriv::enqueueContinuePollResult(const std::string& key, uint64_t op_id, int thread_idx,
-        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
+        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
         AsyncIoExceptionRef op_ex) {
 #ifdef DEBUG
     // a test can hold the result and send it later (see dbgHoldStepResults())
-    if (dbgHoldStepResult(key, op_id, thread_idx, new_poll_info, ex_hash, completed, state, op_ex)) {
+    if (dbgHoldStepResult(key, op_id, thread_idx, new_poll_info, ex_hash, end, state, op_ex)) {
         return;
     }
 #endif
-    enqueueContinuePollResultIntern(key, op_id, thread_idx, new_poll_info, ex_hash, completed, state,
+    enqueueContinuePollResultIntern(key, op_id, thread_idx, new_poll_info, ex_hash, end, state,
         commandModuleCleanupDelegation(), std::move(op_ex));
 }
 
 void AsyncIoControllerPriv::enqueueContinuePollResultIntern(const std::string& key, uint64_t op_id, int thread_idx,
-        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
+        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
         bool module_cleanup_delegate, AsyncIoExceptionRef op_ex) {
     // Route to the I/O thread that dispatched the continuePoll() and holds the operation; the operation key does not
     // identify it, since operations are routed by their socket
@@ -16916,7 +16921,7 @@ void AsyncIoControllerPriv::enqueueContinuePollResultIntern(const std::string& k
             c.continue_poll_ex = ex_hash;
             // shared until the command is queued, so that it is released here if it is not
             c.continue_poll_op_ex = op_ex;
-            c.continue_poll_completed = completed;
+            c.continue_poll_end = end;
             if (state) {
                 c.continue_poll_has_state = true;
                 c.continue_poll_state = *state;

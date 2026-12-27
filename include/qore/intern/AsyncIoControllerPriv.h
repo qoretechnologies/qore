@@ -297,6 +297,16 @@ DLLLOCAL void async_io_release_exception(AsyncIoExceptionRef& op_ex, ExceptionSi
 DLLLOCAL QoreHashNode* async_io_result_for_op(QoreHashNode* result, const AsyncIoExceptionRef& op_ex,
         ExceptionSink* xsink);
 
+//! How a step of an operation that ran on a callback worker ended (see enqueueContinuePollResult())
+enum class AsyncIoStepEnd : unsigned char {
+    //! The operation goes on with its next step
+    Pending,
+    //! The operation is complete
+    Completed,
+    //! The step never ran: its Program or its owner was ending; the operation is canceled
+    Discarded,
+};
+
 //! References to be released by a callback worker instead of the async I/O thread
 /** Releasing the last reference to a Qore value runs its destructors, and Qore code must not run on the I/O
     thread: a destructor that calls back into the controller and waits for the I/O thread (for example
@@ -2509,7 +2519,8 @@ private:
         QoreHashNode* continue_poll_ex = nullptr;      //!< For ContinuePollResult: exception (or nullptr)
         //! For ContinuePollResult: the exception for the code of the operation's object (see AsyncIoHeldException)
         AsyncIoExceptionRef continue_poll_op_ex;
-        bool continue_poll_completed = false;           //!< For ContinuePollResult: true if completed
+        //! For ContinuePollResult: how the step ended
+        AsyncIoStepEnd continue_poll_end = AsyncIoStepEnd::Pending;
         //! For ContinuePollResult: true if the worker read the operation's state for its state events
         bool continue_poll_has_state = false;
         //! For ContinuePollResult: the operation's state after the step, if continue_poll_has_state
@@ -4432,7 +4443,7 @@ private:
     /** The references of @p new_poll_info and @p ex_hash are taken over when it is held
     */
     DLLLOCAL bool dbgHoldStepResult(const std::string& key, uint64_t op_id, int thread_idx,
-            QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
+            QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
             const AsyncIoExceptionRef& op_ex);
 #endif
 
@@ -5106,13 +5117,13 @@ private:
         @param thread_idx the index of the I/O thread that dispatched the continuePoll() and holds the operation
         @param new_poll_info the new poll info (referenced, ownership transferred) or nullptr
         @param ex_hash the exception hash (referenced, ownership transferred) or nullptr
-        @param completed true if the operation completed
+        @param end how the step ended
         @param state the operation's state after the step, read for its state events, or nullptr
         @param op_ex the exception of the step for the code of the operation's object and for another submitter (see
         AsyncIoHeldException), or empty
     */
     DLLLOCAL void enqueueContinuePollResult(const std::string& key, uint64_t op_id, int thread_idx,
-        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state = nullptr,
+        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state = nullptr,
         AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Sends the result of a continuePoll() step to the I/O thread; see enqueueContinuePollResult()
@@ -5120,7 +5131,7 @@ private:
         Command::module_cleanup_delegate)
     */
     DLLLOCAL void enqueueContinuePollResultIntern(const std::string& key, uint64_t op_id, int thread_idx,
-        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, bool completed, const std::string* state,
+        QoreHashNode* new_poll_info, QoreHashNode* ex_hash, AsyncIoStepEnd end, const std::string* state,
         bool module_cleanup_delegate, AsyncIoExceptionRef op_ex = AsyncIoExceptionRef());
 
     //! Dispatch a stream-data-ready notification from a worker thread
