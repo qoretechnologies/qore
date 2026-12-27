@@ -12704,6 +12704,16 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     private:internal {
         #! the error for user information in the URL that cannot be sent, raised when a client is created (qore#9200)
         *hash<auto> userinfo_error;
+
+        #! the names of the values that only a token response gives; see @ref getOAuth2RedirectNames()
+        const TokenResponseNames = (
+            "access_token",
+            "refresh_token",
+            "id_token",
+            "token_type",
+            "expires_in",
+            "OAuth",
+        );
     }
 
     public {
@@ -13645,6 +13655,9 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         \c update_options callback that its creator gave, if any, and which the host's later clients use; a \c url
         value in the response does not change the URL of the connection
 
+        A class that handles the response of its provider overrides @ref processOAuth2TokenResponseImpl(), not this
+        method: an override of this method without the \a redirect_args parameter is not used by a call that gives it
+
         @param resp the token response
         @param redirect_args the parameters of the redirect of an authorization code request, if any: only the ones that
         the connection names with @ref getOAuth2RedirectNames() are used, as defaults for \c resp
@@ -13670,8 +13683,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                 "stored options with an OAuth2 token response", name);
         }
         if (redirect_args && (*list<string> names = getOAuth2RedirectNames())) {
-            # a value of the token response is taken before one of the redirect
-            resp = redirect_args{names} + resp;
+            # a value of the token response is taken before one of the redirect, and tokens only from the response
+            resp = (redirect_args{names} - TokenResponseNames) + resp;
         }
         *hash<auto> new_opts = processOAuth2TokenResponseImpl(resp);
         if (new_opts && update_options) {
@@ -14787,7 +14800,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         provider gives a value only there, such as the ID of the account, names it here and checks its form in
         @ref processOAuth2TokenResponseImpl()
 
-        @return the names; the base class has none
+        @return the names; the base class has none; the names of the values that only a token response gives
+        (\c access_token, \c refresh_token, \c id_token, \c token_type, \c expires_in and \c OAuth) are ignored
 
         @since %RestClient 2.45
     */

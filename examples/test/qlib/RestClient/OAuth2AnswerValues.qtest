@@ -75,13 +75,14 @@ class TestNetSuiteRestClient inherits NetSuiteRestClient {
 class TestRedirectConnection inherits RestConnection {
     public {
         hash<auto> resp;
+        list<string> names = ("account",);
     }
 
     constructor(hash<auto> config) : RestConnection(config) {
     }
 
     private *list<string> getOAuth2RedirectNames() {
-        return ("account",);
+        return names;
     }
 
     private *hash<auto> processOAuth2TokenResponseImpl(hash<auto> resp) {
@@ -111,6 +112,7 @@ class OAuth2AnswerValuesTest inherits QUnit::Test {
         addTestCase("GoHighLevel clients", \goHighLevelClientTest());
         addTestCase("NetSuite account IDs", \netSuiteTest());
         addTestCase("NetSuite client", \netSuiteClientTest());
+        addTestCase("NetSuite client: a number", \netSuiteNumberTest());
         set_return_value(main());
     }
 
@@ -162,6 +164,11 @@ class OAuth2AnswerValuesTest inherits QUnit::Test {
         assertEq(Tokens, conn.resp);
         conn.processOAuth2TokenResponse(Tokens, {"other": "two"});
         assertEq(Tokens, conn.resp);
+        # the values that only a token response gives are never taken from the redirect, also if the class names them
+        conn.names = ("account", "access_token", "refresh_token", "id_token", "token_type", "expires_in", "OAuth");
+        conn.processOAuth2TokenResponse({"scope": "a"}, redirect + {"id_token": "i", "token_type": "t",
+            "OAuth": {"access_token": "token-3"}});
+        assertEq({"scope": "a", "account": "one"}, conn.resp);
         # the connections of the providers name none
         foreach hash<auto> i in (
             {"cls": "RestConnection", "url": "rests://api.example.com/v1"},
@@ -312,6 +319,14 @@ class OAuth2AnswerValuesTest inherits QUnit::Test {
         NetSuiteRestConnection conn({"name": "test", "desc": "test", "url": "netsuite://1.example.com",
             "opts": OAuth + {"account_id": ""}});
         assertRegex("^https://system\\.", conn.getAuthUrl());
+    }
+
+    netSuiteNumberTest() {
+        TestNetSuiteRestClient client(OAuth + {"token": "token-0", "account_id": "1234567"}, True);
+        string url = client.getURL();
+        client.got(Tokens + {"company": 7654321});
+        assertEq("token-1", client.getToken());
+        assertEq(replace(url, "1234567", "7654321"), client.getURL());
     }
 
     netSuiteClientTest() {
