@@ -44,7 +44,7 @@
 %requires json
 
 module OpenSearchLoggerAppender {
-    version = "1.6";
+    version = "1.7";
     desc = "OpenSearch Logger Appender Module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -208,7 +208,42 @@ module OpenSearchLoggerAppender {
     (\c \@timestamp, \c level, \c level_value, \c logger, \c message, \c thread_id, \c location,
     \c exception and \c host), so that a constant field can never replace event data.
 
+    Code in a sandbox (see @ref Qore::SandboxManager "SandboxManager") and code of a %Program that may not read external
+    information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") can log through an appender, with a
+    @ref Qore::Logger::Logger "Logger" or with \c post(), but it cannot pass a document of its own to
+    \c processEventImpl(): that raises \c OPENSEARCH-APPENDER-ERROR.  So these fields and the event's fields are the
+    appender's.  This also holds for code of the host that runs as governed code (see
+    @ref Qore::SandboxManager::callGoverned() "SandboxManager::callGoverned()").
+
+    A document on a queue has a signature in the key \c _signature, which the appender removes when it processes the
+    event with \c processEvent(); an event with any other document is dropped there, whoever processes it, and the first
+    one is reported on @ref Qore::stderr "stderr", so that the other events on the queue are processed.
+
+    A derived class can change or leave out documents in its \c processEventImpl().  The appender does not check what
+    such a class passes on, so a class whose appenders are given to restricted code decides itself what it accepts from
+    a direct call, also for an appender that is registered or shared.  A derived class that changes documents in its
+    \c serializeImpl(), \c pushEvent() or \c processEvent() passes them on with \c ownDocument(); without that, an
+    appender with a queue drops the document, also in code of the host.
+
+    An event that such code logs through an appender that a process-wide registration accepted, or that is itself shared
+    (see @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()"; a shared logger does not share its
+    appenders), has the current time and thread, and the name of a logger of the host that logs to the appender, or the
+    appender's own name.  Code that only parse options restrict can also give it the name of a logger that it made and
+    added the appender to.
+
     @section opensearchloggerappenderrelnotes Release Notes
+
+    @subsection opensearchloggerappenderv17 v1.7
+    - code in a sandbox or without access to external information cannot pass a document of its own to
+      \c processEventImpl(); it raises \c OPENSEARCH-APPENDER-ERROR
+    - \c processEvent() drops an event whose document the appender did not make, such as one that other code put on the
+      queue, and reports the first one on \c stderr; code of the host that calls \c processEvent() with a document of
+      its own calls \c post() with an event instead, and a derived class that changes documents in \c serializeImpl(),
+      \c pushEvent() or \c processEvent() passes them on with the new method \c ownDocument(), or they are dropped if
+      the appender has a queue
+    - an event that sandboxed code logs through an appender of the host (one that a process-wide registration accepted
+      or that is shared) gets the current time and thread, and the name of the host's logger or of the appender
+    - sandboxed code cannot copy an appender
 
     @subsection opensearchloggerappenderv16 v1.6
     - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
@@ -245,6 +280,10 @@ module OpenSearchLoggerAppender {
 
 #! Main namespace for the OpenSearchLoggerAppender module
 public namespace OpenSearchLoggerAppender {
+# the document that the thread made last for an event of a restricted caller, with the timer owner tag of the appender;
+# see ownDocument(): not a member, as a sandboxed caller may not change those of a registered appender
+thread_local *hash<auto> t_own_document;
+
 #! OpenSearch Logger Appender with batching support
 /** This appender sends log events to OpenSearch using the Bulk API for efficient batch logging.
 
@@ -297,6 +336,15 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
 
         #! Constant fields added to every document (optional)
         *hash<auto> documentFields;
+
+        #! The key for the signatures of the documents that this appender puts on a queue; see signDocument()
+        binary documentKey = get_random_bytes(32);
+
+        #! Whether a queued event was refused; only the first one is reported
+        bool refusalReported = False;
+
+        #! The key of the signature in a document on a queue
+        const SignatureKey = "_signature";
 
         #! Buffer for batched events
         list<hash<auto>> eventBuffer = ();
@@ -406,6 +454,21 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         add_host = SandboxManager::callerMayReadExternalInfo();
     }
 
+    #! Refused in sandboxed code
+    /** A copy has the REST client and the waiting events of the original, and would send them again when it is
+        destroyed
+
+        @throw OPENSEARCH-APPENDER-ERROR sandboxed code cannot copy a log appender
+    */
+    copy() {
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            # the copy is destroyed after the exception
+            isOpened = False;
+            eventBuffer = ();
+            throw "OPENSEARCH-APPENDER-ERROR", "sandboxed code cannot copy a log appender";
+        }
+    }
+
     #! Destructor - ensures cleanup
     destructor() {
         if (isOpened) {
@@ -477,6 +540,7 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         @throw SANDBOX-REGISTRATION-ERROR a process-wide registration accepted the appender (the publication of a logger
             does), and code that a sandbox with an isolation domain governs calls the method outside the appender's own
             processing of an event
+        @throw OPENSEARCH-APPENDER-ERROR restricted code passed a document that this appender did not make
     */
     public processEventImpl(int type, auto params) {
         # the appender's own processing of the events that it accepted, also in its update scope; its buffer, timer
@@ -489,7 +553,8 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
             case LoggerAppender::EVENT_LOG:
                 # Serialization has already reported a failed event.
                 if (exists params) {
-                    addToBuffer(params);
+                    checkDocument(params);
+                    addToBuffer(withoutSignature(params));
                 }
                 break;
             case LoggerAppender::EVENT_CLOSE:
@@ -500,11 +565,15 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
 
     #! Serializes a log event into a document hash
     /** @param event the log event to serialize
-        @return NOTHING on failure, otherwise a hash suitable for indexing in OpenSearch
+        @return NOTHING on failure, otherwise a hash suitable for indexing in OpenSearch; if the appender has a queue, it
+        also has the signature of the document in the key \c _signature
     */
     public auto serializeImpl(Logger::LoggerEvent event) {
         try {
-            return createDocument(event);
+            return ownDocument(!SandboxManager::isProcessWideRegistrationAllowed()
+                    && (SandboxManager::isRegisteredObject(self) || SandboxManager::isSharedObject(self))
+                ? createSandboxDocument(event)
+                : createDocument(event));
         } catch (hash<ExceptionInfo> ex) {
             handleError(ex, 1);
             return NOTHING;
@@ -607,14 +676,158 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
         isOpened = False;
     }
 
+    #! Processes an event from a queue
+    /** @param type the event type (EVENT_OPEN, EVENT_LOG, EVENT_CLOSE)
+        @param params the event parameters; for EVENT_LOG, the document that the appender put on the queue
+
+        A log event with any other document is dropped, as the document names the logger, the host and the constant
+        fields.  It is dropped without an exception for every caller, as an exception would end the processing of the
+        queue and lose events of others; the first one is reported on @ref Qore::stderr "stderr"
+    */
+    public processEvent(int type, auto params) {
+        if (type != LoggerAppender::EVENT_LOG) {
+            LoggerAppenderWithLayout::processEvent(type, params);
+            return;
+        }
+        SandboxManager::checkSharedObjectUpdate(self, "process an event of");
+        if (!exists params) {
+            # no document: a failed event that its serialization has already reported
+            return;
+        }
+        if (!isSigned(params)) {
+            reportRefusal();
+            return;
+        }
+        params = withoutSignature(params);
+        keepDocument(params);
+        LoggerAppenderWithLayout::processEvent(type, params);
+    }
+
+    #! Marks a document as made by this appender
+    /** Any code can push events for the appender on its queue, so a document gets a signature for a queue
+
+        A derived class that changes documents in its \c serializeImpl() returns the result of this method
+
+        @param document the document of an event; a value that is not a hash becomes the message of a document if the
+        appender has a queue; @ref nothing "NOTHING" for no event is returned as it is
+
+        @return the document, with a signature in the key \c _signature if the appender has a queue
+
+        @since OpenSearchLoggerAppender 1.7
+    */
+    private auto ownDocument(auto document) {
+        if (!exists document) {
+            # no event
+            return;
+        }
+        document = withoutSignature(document);
+        if (getQueue()) {
+            return signDocument(document instanceof hash ? document : wrapText(document));
+        }
+        keepDocument(document);
+        return document;
+    }
+
+    #! Keeps the document of a restricted caller for checkDocument(), at most one for each thread
+    /** Not for a derived class, whose own \c processEventImpl() can change it
+    */
+    private:internal keepDocument(auto document) {
+        if (get_class_name(self) == "OpenSearchLoggerAppender"
+                && !SandboxManager::isProcessWideRegistrationAllowed()) {
+            t_own_document = {"owner": timerOwner, "document": document};
+        }
+    }
+
+    #! Refuses a document that this appender did not make, if the caller is restricted
+    /** @throw OPENSEARCH-APPENDER-ERROR restricted code passed a document that this appender did not make
+    */
+    private:internal checkDocument(auto document) {
+        if (get_class_name(self) != "OpenSearchLoggerAppender"
+                || SandboxManager::isProcessWideRegistrationAllowed()) {
+            return;
+        }
+        *hash<auto> own = remove t_own_document;
+        if ((own.owner !== timerOwner || document !== own.document) && !isSigned(document)) {
+            throwForeignDocument();
+        }
+    }
+
+    #! Returns a document with its signature, which is valid for this appender only
+    /** A document that JSON cannot have gets no signature: it could not be sent, and is dropped and reported when the
+        event is processed, and not in the code that logs
+    */
+    private:internal hash<auto> signDocument(hash<auto> doc) {
+        try {
+            doc{SignatureKey} = getSignature(doc);
+        } catch (hash<ExceptionInfo> ex) {
+            remove doc{SignatureKey};
+        }
+        return doc;
+    }
+
+    #! Returns the signature of a document
+    private:internal string getSignature(hash<auto> doc) {
+        return SHA256_hmac(make_json(doc), documentKey);
+    }
+
+    #! Returns True for a document that this appender put on a queue
+    private:internal bool isSigned(auto document) {
+        if (!(document instanceof hash)) {
+            return False;
+        }
+        try {
+            auto signature = document{SignatureKey};
+            return signature instanceof string && signature === getSignature(withoutSignature(document));
+        } catch (hash<ExceptionInfo> ex) {
+            # a hashdecl without this key, or a value that JSON cannot have
+            return False;
+        }
+    }
+
+    #! Returns a document as it was before it was put on a queue
+    private:internal auto withoutSignature(auto document) {
+        if (document instanceof hash) {
+            # a hashdecl becomes a hash that can have any key
+            document = {} + document;
+            remove document{SignatureKey};
+        }
+        return document;
+    }
+
+    #! Returns a document with the text of an event that is not a hash
+    private:internal hash<auto> wrapText(auto text) {
+        return {
+            "@timestamp": format_date("YYYY-MM-DDTHH:mm:SS.xxZ", now_us()),
+            "message": string(text),
+        };
+    }
+
+    private:internal throwForeignDocument() {
+        throw "OPENSEARCH-APPENDER-ERROR", "the document is not one that this appender made; log the event with a "
+            "logger or with LoggerAppender::post()";
+    }
+
+    #! Reports the first event that processEvent() dropped
+    private:internal reportRefusal() {
+        if (!SandboxManager::isTerminalIoAllowed()) {
+            return;
+        }
+        {
+            AutoLock al(bufferMutex);
+            if (refusalReported) {
+                return;
+            }
+            refusalReported = True;
+        }
+        stderr.printf("OpenSearchLoggerAppender: an event was dropped, as this appender did not make its document "
+            "or the document has no JSON form; others are not reported\n");
+    }
+
     #! Adds a serialized event to the buffer
     private addToBuffer(auto serializedEvent) {
-        if (serializedEvent.typeCode() != NT_HASH) {
+        if (!(serializedEvent instanceof hash)) {
             # If not a hash (e.g., formatted string from layout), wrap it
-            serializedEvent = {
-                "@timestamp": format_date("YYYY-MM-DDTHH:mm:SS.xxZ", now_us()),
-                "message": string(serializedEvent),
-            };
+            serializedEvent = wrapText(serializedEvent);
         }
 
         list<hash<auto>> toFlush;
@@ -1169,6 +1382,40 @@ public class OpenSearchLoggerAppender inherits Logger::LoggerAppenderWithLayout,
             "truncated": False,
             "reason": reason,
         };
+    }
+
+    #! Creates the document of an event that sandboxed code logs through an appender of the host
+    /** Such code can make an event itself, or override its methods: what tells where the event comes from is therefore
+        not read from the event.  The time and the thread are the current ones, as for an event that a logger just made.
+        The name is that of the event's logger, if that is a logger of the host that logs to this appender: code that
+        holds such a logger can log with it anyway.  It is the appender's name for any other event.  The message, the
+        level, the code location and the exception are what the code logs.
+
+        A logger that code without a sandbox created counts as one of the host, also if parse options restrict the code
+    */
+    private:internal hash<auto> createSandboxDocument(Logger::LoggerEvent event) {
+        hash<auto> doc = createDocument(event);
+        doc."@timestamp" = format_date("YYYY-MM-DDTHH:mm:SS.xxZ", now_us());
+        doc.thread_id = gettid();
+        *object logger = event.getLogger();
+        doc.logger = logger instanceof Logger::Logger && !SandboxManager::isFromSandboxedProgram(logger)
+                && !SandboxManager::isGovernedObject(logger) && logsHere(cast<Logger::Logger>(logger))
+            ? cast<Logger::Logger>(logger).getName()
+            : getName() ?* "OpenSearchLoggerAppender";
+        return doc;
+    }
+
+    #! Returns True if the events of a logger reach this appender
+    private:internal bool logsHere(*Logger::Logger logger) {
+        while (logger) {
+            foreach Logger::LoggerAppender appender in (logger.getAppenders()) {
+                if (appender == self) {
+                    return True;
+                }
+            }
+            logger = logger.getAdditivity() ? logger.getParent() : NOTHING;
+        }
+        return False;
     }
 
     #! Creates an OpenSearch document from a log event
