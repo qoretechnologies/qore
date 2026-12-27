@@ -1,0 +1,237 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mapper
+%requires SqlUtil
+
+%exec-class MapperOwnNameFieldsTest
+
+#! A field that is mapped by its own name has the checks of its output field (qore#10216)
+/** Each value is mapped by the name of the output field in all the ways that this can be written, and from an input
+    field with another name, which has always had the checks; all of them must give the same result
+*/
+class MapperOwnNameFieldsTest inherits QUnit::Test {
+    private {
+        #! The ways to map the output field "x" from the input field "x"
+        const OwnName = {
+            "string": "x",
+            "name": {"name": "x"},
+            "an own key that is off": {"name": "x", "trunc": False},
+            "true": True,
+        };
+    }
+
+    constructor() : Test("MapperOwnNameFieldsTest", "1.0", \ARGV) {
+        addTestCase("types", \typeTest());
+        addTestCase("types of the mapping", \mappingTypeTest());
+        addTestCase("maximum size", \maxLenTest());
+        addTestCase("mandatory fields", \mandatoryTest());
+        addTestCase("default values", \defaultTest());
+        addTestCase("empty strings", \emptyStringTest());
+        addTestCase("missing input", \missingInputTest());
+        addTestCase("nullable output", \nullableTest());
+        addTestCase("submappers and runtime keys", \handlerTest());
+        addTestCase("fields that take every value", \anyTest());
+        addTestCase("batches", \batchTest());
+        addTestCase("columns of a database type", \columnTest());
+        set_return_value(main());
+    }
+
+    #! Returns the result of a call, or its error code
+    private static auto get(code call) {
+        try {
+            return {"value": call()};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err};
+        }
+    }
+
+    #! Maps a value in each way, one by one and as a batch, and returns the result for a field with another name
+    private hash<auto> check(hash<auto> opts, *hash<auto> keys0, auto value, string label) {
+        hash<auto> rec = {"y": 1, "x": value, "z": value};
+        Mapper other({"x": {"name": "z"} + keys0}, opts);
+        hash<auto> expected = MapperOwnNameFieldsTest::get(auto sub () { return other.mapData(rec); });
+        hash<auto> batch = {"y": (1, 1), "x": (value, value), "z": (value, value)};
+        hash<auto> expected_batch = MapperOwnNameFieldsTest::get(auto sub () { return other.mapBulk(batch); });
+        foreach hash<auto> i in (OwnName.pairIterator()) {
+            auto m = i.value;
+            if (keys0) {
+                m = m.typeCode() == NT_HASH ? m + keys0 : i.key == "true" ? keys0 : {"name": "x"} + keys0;
+            }
+            Mapper mapper({"x": m}, opts);
+            assertEq(expected, MapperOwnNameFieldsTest::get(auto sub () { return mapper.mapData(rec); }),
+                label + ": " + i.key);
+            assertEq(expected_batch, MapperOwnNameFieldsTest::get(auto sub () { return mapper.mapBulk(batch); }),
+                label + ", batch: " + i.key);
+        }
+        return expected;
+    }
+
+    #! Returns the options for an output field "x"
+    private static hash<auto> out(hash<auto> x) {
+        hash<auto> output = {"x": x};
+        return {"output": output};
+    }
+
+    typeTest() {
+        hash<auto> opts = MapperOwnNameFieldsTest::out({"type": "int"});
+        assertEq({"err": "TYPE-VALUE-ERROR"}, check(opts, NOTHING, "text", "int from text"));
+        assertEq({"value": {"x": 12}}, check(opts, NOTHING, "12", "int from a number in text"));
+        assertEq({"value": {"x": 12}}, check(opts, NOTHING, 12, "int"));
+        assertEq({"value": {"x": NOTHING}}, check(opts, NOTHING, NULL, "int from null"));
+        assertEq({"value": {"x": NOTHING}}, check(opts, NOTHING, NOTHING, "int from nothing"));
+
+        opts = MapperOwnNameFieldsTest::out({"type": "date"});
+        assertEq({"value": {"x": 2026-12-27Z}}, check(opts, NOTHING, "2026-12-27Z", "date from text"));
+        assertEq({"err": "TYPE-VALUE-ERROR"}, check(opts, NOTHING, "no date", "date from another text"));
+
+        opts = MapperOwnNameFieldsTest::out({"type": "string"});
+        assertEq({"value": {"x": "7"}}, check(opts, NOTHING, 7, "string from int"));
+        assertEq({"value": {"x": "a"}}, check(opts, NOTHING, {"^cdata^": "a"}, "string from CDATA"));
+
+        # the fields of the output definition can be objects
+        hash<string, AbstractDataField> fields = {
+            "x": new QoreDataField("x", "an integer", AbstractDataProviderType::get(IntType)),
+        };
+        opts = {"output": fields};
+        assertEq("RUNTIME-TYPE-ERROR" == check(opts, NOTHING, "text", "field object").err
+            ? "RUNTIME-TYPE-ERROR" : "TYPE-VALUE-ERROR", check(opts, NOTHING, "text", "field object").err);
+        assertEq({"value": {"x": 3}}, check(opts, NOTHING, 3, "field object with an int"));
+    }
+
+    mappingTypeTest() {
+        assertEq({"err": "TYPE-VALUE-ERROR"}, check({}, {"type": "int"}, "text", "type key"));
+        assertEq({"value": {"x": 5}}, check({}, {"type": "int"}, "5", "type key with a number"));
+        assertEq({"err": "TYPE-VALUE-ERROR"},
+            check(MapperOwnNameFieldsTest::out({"type": "int"}), {"type": "int"}, "text", "type key and output"));
+    }
+
+    maxLenTest() {
+        hash<auto> opts = MapperOwnNameFieldsTest::out({"type": "string", "maxlen": 3});
+        assertEq({"err": "STRING-TOO-LONG"}, check(opts, NOTHING, "abcd", "too long"));
+        assertEq({"value": {"x": "abc"}}, check(opts, NOTHING, "abc", "short enough"));
+        assertEq({"value": {"x": "abc"}}, check(opts, {"trunc": True}, "abcd", "truncated"));
+        assertEq({"err": "STRING-TOO-LONG"}, check({}, {"maxlen": 3}, "abcd", "too long, no type"));
+    }
+
+    mandatoryTest() {
+        hash<auto> opts = MapperOwnNameFieldsTest::out({"type": "string", "mand": True});
+        assertTrue(exists check(opts, NOTHING, NOTHING, "mandatory, nothing").err);
+        assertTrue(exists check(opts, NOTHING, NULL, "mandatory, null").err);
+        assertEq({"value": {"x": "a"}}, check(opts, NOTHING, "a", "mandatory, given"));
+        assertEq({"err": "TYPE-VALUE-ERROR"}, check({}, {"mand": True}, NOTHING, "mandatory in the mapping"));
+
+        # a key that the input does not have is no value either
+        Mapper m({"x": "x"}, opts);
+        assertThrows(check(opts, NOTHING, NOTHING, "mandatory, nothing").err, \m.mapData(), {"y": 1});
+        assertTrue(exists MapperOwnNameFieldsTest::get(auto sub () { return m.mapBulk({"y": (1, 2)}); }).err);
+    }
+
+    defaultTest() {
+        assertEq({"value": {"x": 5}}, check({}, {"default": 5}, NOTHING, "default"));
+        assertEq({"value": {"x": 5}}, check(MapperOwnNameFieldsTest::out({"type": "int"}), {"default": 5}, NULL,
+            "default and type"));
+        assertEq({"value": {"x": 6}}, check(MapperOwnNameFieldsTest::out({"type": "int"}), {"default": 5}, 6,
+            "default not used"));
+    }
+
+    emptyStringTest() {
+        hash<auto> opts = {"global_type_options": {"string.empty_to_nothing": True}};
+        assertEq({"value": {"x": NOTHING}}, check(opts, NOTHING, "", "empty string"));
+        assertEq({"value": {"x": NOTHING}},
+            check(opts + MapperOwnNameFieldsTest::out({"type": "string"}), NOTHING, "", "empty string and type"));
+        assertEq({"value": {"x": "a"}},
+            check(opts + MapperOwnNameFieldsTest::out({"type": "string"}), NOTHING, "a", "string and type"));
+    }
+
+    missingInputTest() {
+        hash<auto> opts = {"ignore_missing_input": True} + MapperOwnNameFieldsTest::out({"type": "int"});
+        Mapper m({"x": "x"}, opts);
+        assertFalse(m.mapData({"y": 1}).hasKey("x"), "a missing field is left out");
+        assertEq({"x": 1}, m.mapData({"x": 1}));
+        # a field whose value is nothing is not missing
+        assertTrue(m.mapData({"x": NOTHING}).hasKey("x"));
+    }
+
+    nullableTest() {
+        hash<auto> opts = MapperOwnNameFieldsTest::out({"type": "int", "mand": True});
+        Mapper m({"x": "x"}, opts);
+        assertTrue(exists MapperOwnNameFieldsTest::get(auto sub () { return m.mapData({}); }).err);
+        m.setNullableOutput();
+        assertEq({"x": NOTHING}, m.mapData({}));
+        assertEq({"x": 2}, m.mapData({"x": "2"}));
+        assertEq({"x": NOTHING}, (new Mapper({"x": "x"}, opts + {"output_nullable": True})).mapData({}));
+    }
+
+    handlerTest() {
+        # a submapper is used whatever the name of the input field is
+        code submapper_get = Mapper sub (string name, *hash<auto> opts) {
+            return new Mapper({"b": "a"});
+        };
+        foreach string name in ("x", "z") {
+            Mapper m({"x": {"name": name, "submapper": "sub"}}, {"submapper_get": submapper_get});
+            assertEq({"x": ({"b": 1},)}, m.mapData({"x": {"a": 1}, "z": {"a": 1}}), name);
+        }
+
+        hash<string, hash<MapperRuntimeKeyInfo>> runtime_keys = {
+            "times": <MapperRuntimeKeyInfo>{
+                "desc": "multiplies the value",
+                "value_type": "int",
+                "requires_roles": "value",
+                "handler": auto sub (int factor, auto value, hash<auto> ctx, ...) { return value * factor; },
+            },
+        };
+        foreach string name in ("x", "z") {
+            Mapper m({"x": {"name": name, "times": 3}}, {"runtime_keys": runtime_keys});
+            assertEq({"x": 6}, m.mapData({"x": 2, "z": 2}), name);
+        }
+    }
+
+    anyTest() {
+        object o = new Mutex();
+        foreach auto v in ("a", 1, 1.5, (1, "a"), {"a": 1}, o, NOTHING) {
+            assertEq({"x": v}, (new Mapper({"x": "x"})).mapData({"x": v}));
+            assertEq({"x": v}, (new Mapper({"x": "x"}, MapperOwnNameFieldsTest::out({}))).mapData({"x": v}));
+        }
+    }
+
+    #! A nullable column whose type has no Qore type is left out of a batch without it, so that it gets its default value
+    columnTest() {
+        foreach bool nullable in (False, True) {
+            AbstractDataProviderType type = new SqlUtilDbSpecificDataType((nullable ? "*" : "") + "uuid", nullable);
+            assertEq(nullable, type.isOrNothingType());
+            hash<string, AbstractDataField> fields = {
+                "x": new SqlUtilColumnField("x", "a column", type, NOTHING),
+                "y": new QoreDataField("y", "an integer", AbstractDataProviderType::get(IntType)),
+            };
+            Mapper mapper({"x": {"name": "x"}, "y": {"name": "y"}}, {"output": fields});
+            assertEq(!nullable, mapper.mapBulk({"y": (1, 2)}).hasKey("x"));
+            foreach auto v in (("a", 1, <abcd>, NOTHING)) {
+                assertEq({"x": (v, v), "y": (1, 2)}, mapper.mapBulk({"x": (v, v), "y": (1, 2)}));
+                assertEq({"x": v, "y": 1}, mapper.mapData({"x": v, "y": 1}));
+            }
+        }
+    }
+
+    batchTest() {
+        hash<auto> output = {"a": {"type": "int"}, "b": {"type": "string", "maxlen": 3}, "c": {}};
+        Mapper m({"a": "a", "b": "b", "c": "c"}, {"output": output});
+        assertEq({"a": (1, 2, NOTHING), "b": ("x", "2", NOTHING), "c": (1, "x", NOTHING)},
+            m.mapBulk({"a": (1, "2", NULL), "b": ("x", 2, NOTHING), "c": (1, "x", NOTHING)}));
+        # one bad value in the batch
+        assertThrows("TYPE-VALUE-ERROR", \m.mapBulk(), {"a": (1, 2, "z")});
+        assertThrows("STRING-TOO-LONG", \m.mapBulk(), {"a": (1, 2), "b": ("abc", "abcd")});
+        # lists with different lengths
+        assertThrows("MAPPER-FIELD-LIST-ERROR", \m.mapBulk(), {"a": (1, 2), "b": ("a",)});
+        # a value for all records
+        assertEq({"a": 5, "b": ("a", "b")}, m.mapBulk({"b": ("a", "b")}, {"a": "5"}){"a", "b"});
+        # an optional field that the batch does not have
+        assertEq(NOTHING, m.mapBulk({"a": (1, 2)}).b);
+    }
+}

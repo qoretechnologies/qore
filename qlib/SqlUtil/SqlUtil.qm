@@ -823,6 +823,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       evaluates (ex: \c now()) and the default of a column of another type are not given as a default value; schema
       descriptions and alignment use the SQL text as before (@ref SqlUtil::AbstractColumn::getDefaultLiteral()
       "AbstractColumn::getDefaultLiteral()"; <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
+    - the type of a nullable column whose database type has no Qore type (ex: \c uuid on PostgreSQL) is an "or nothing"
+      type, so that a mapper leaves the column out of a batch that does not have it, as for other nullable columns
+      (<a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
 
     @section sqlutilv3_33 SqlUtil v3.33
     - fixed the data types of columns in a sandboxed Program that cannot use reflection

@@ -106,6 +106,12 @@
     Gmail message and attachment data returned as base64url text in 2.2.1 now comes as binary values, so remove
     any decoding of these @ref googledataprovider_binary "response members".
 
+    @par Mapper Fields Mapped by Their Own Name Have the Checks of Their Output Field
+    A @ref Mapper::Mapper "Mapper" converts and checks the value of a field that is mapped by its own name (ex:
+    <tt>{"x": "x"}</tt>) with its output field, as for all other fields; before, the value was copied: a value that cannot
+    be converted (ex: a text that the database converted) and a missing mandatory value are errors now, and a default
+    value is used (<a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>).
+
     @par A Static Method Cannot Be Named copy
     A class that declares a static method with the name \c copy is refused with \c ILLEGAL-STATIC-METHOD when it is
     parsed; give the method another name (see @ref static_methods).

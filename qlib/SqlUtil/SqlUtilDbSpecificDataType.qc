@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore SqlUtilDbSpecificDataType class definition
 
-/** SqlUtilDbSpecificDataType.qc Copyright 2023 - 2024 Qore Technologies, s.r.o.
+/** SqlUtilDbSpecificDataType.qc Copyright 2023 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -59,6 +59,20 @@ public class SqlUtilDbSpecificDataType inherits DataProvider::AbstractDataProvid
     #! returns the base type for the type, if any
     *Type getValueType() {
         # this method intentionally left empty
+    }
+
+    #! Returns @ref True "True" if the column can be left without a value
+    /** @since SqlUtil 3.35
+    */
+    bool isOrNothingType() {
+        return nullable;
+    }
+
+    #! Returns the types of values that are taken without a conversion
+    /** @since SqlUtil 3.35
+    */
+    *hash<string, bool> getDirectTypeHash() {
+        return {NT_ALL: True} + (nullable ? {NT_NOTHING: True} : NOTHING);
     }
 
     #! returns the subtype (for lists or hashes) if there is only one

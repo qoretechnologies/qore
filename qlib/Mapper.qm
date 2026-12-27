@@ -40,7 +40,7 @@
 %requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.11.1";
+    version = "1.12";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -350,6 +350,13 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
 */
 /** @page mapperrelnotes Release Notes
 
+
+    @section mapperv1_12 Mapper v1.12
+    - a field that is mapped by its own name (ex: <tt>{"x": "x"}</tt>) has the type, the maximum size, the mandatory
+      flag and the default value of its output field, like every other field; before, its value was copied without
+      them, so an invalid value was accepted, and a field that is mapped by its own name to a submapper or a runtime key
+      with a handler was copied as well
+      (<a href="https://github.com/qoretechnologies/qore/issues/10216">issue 10216</a>)
 
     @section mapperv1_11_1 Mapper v1.11.1
     - fixed mappers with field types and input or output definitions in a sandboxed Program that cannot use reflection
@@ -716,6 +723,9 @@ public class Mapper inherits DataProvider::AbstractDataProcessor {
             "empty_strings_to_nothing": True, # should be set as a transformation option
         };
 
+        #! The keys of a field that is mapped by its own name only, with the checks of its output field
+        const PlainFieldKeys = ("name", "type", "type_options", "maxlen", "mand", "default", "number", "field");
+
         #! output option keys
         const hash<string, bool> OutputKeys = {
             "desc": True,
@@ -851,7 +861,13 @@ public class Mapper inherits DataProvider::AbstractDataProcessor {
         */
         *hash<auto> m_runtime;
 
-        #! map of fields to be mapped 1:1 input -> output
+        #! fields that are mapped by their own name; see setFieldGroups()
+        hash<string, bool> ident_fields;
+
+        #! fields mapped by their own name -> types of the values that the output field takes as they are
+        hash<string, hash<string, bool>> ident_direct;
+
+        #! map of fields to be mapped 1:1 input -> output; their output takes every value
         hash<auto> identh;
 
         #! list of fields to be mapped 1:1 input -> output
@@ -934,8 +950,8 @@ Mapper mapv(DataMap);
         @endcode
 
         @param mapv a hash providing field mappings; each hash key is the name of the output field; each value is
-        either @ref True "True" (meaning no translations are done; the data is copied 1:1) or a hash describing the
-        mapping; see @ref mapperkeys for detailed documentation for this option
+        either @ref True "True" (meaning the input field with the same name, with the conversions and checks of the
+        output field) or a hash describing the mapping; see @ref mapperkeys for detailed documentation for this option
         @param opts an optional hash of options for the mapper; see @ref mapperoptions for a description of valid mapper options
 
         @throw MAP-ERROR the map hash has a logical error (ex: \c "trunc" key given without \c "maxlen", invalid map key)
@@ -1525,6 +1541,47 @@ Mapper mapv(DataMap);
             mapo = mapo{keys output};
         }
 
+        setFieldGroups();
+    }
+
+    #! Sets the fields that are copied, those that are constant, and those that are mapped one by one
+    /** A field that is mapped by its own name is copied without a check only if its output takes every value as it is.
+        The others have the checks of their output field; a value of a type that the output field takes without a
+        conversion needs none, see \c ident_direct (qore#10216)
+    */
+    private:internal setFieldGroups() {
+        identh = {};
+        remove identl;
+        ident_direct = {};
+        foreach string k in (keys ident_fields) {
+            hash<auto> m = mapc{k};
+            if (consth.hasKey(k) || rconsth.hasKey(k) || (m - PlainFieldKeys)) {
+                continue;
+            }
+            AbstractDataField field = m.field;
+            bool has_default = exists field.getDefaultValue();
+            bool has_maxlen = (field.getOptionValue("string.max_size_chars") ?? 0) > 0;
+            bool no_empty = (field.getOptionValue("string.empty_to_nothing")
+                ?? global_transform_opts."string.empty_to_nothing") ?? False;
+            if (!field.hasType()) {
+                if (!has_default && !has_maxlen && !no_empty && !m.mand && !field.isMandatory()) {
+                    identh{k} = True;
+                }
+                continue;
+            }
+            # NULL is no value, and a hash can have its value in a key of its own; see mapFieldIntern()
+            *hash<string, bool> direct = field.getType().getDirectTypeHash() - (NT_ALL, NT_NULL, NT_HASH);
+            if (has_maxlen || no_empty) {
+                direct -= NT_STRING;
+            }
+            if (has_default || m.mand || ignore_missing_input) {
+                direct -= NT_NOTHING;
+            }
+            if (direct) {
+                ident_direct{k} = direct;
+            }
+        }
+
         mapd = mapc;
         if (identh) {
             identl = keys identh;
@@ -1536,6 +1593,38 @@ Mapper mapv(DataMap);
         if (rconsth) {
             mapd -= keys rconsth;
         }
+    }
+
+    #! Returns @ref True if a field mapped by its own name takes the values of a batch as they are; copies them then
+    /** @param h the output batch
+        @param key the name of the field
+        @param rec the input batch
+        @param list_size the number of the records
+        @param direct the types of the values that the output field takes without a conversion
+    */
+    private:internal bool copyBatchField(reference<hash<auto>> h, string key, hash<auto> rec, int list_size,
+            hash<string, bool> direct) {
+        if (!rec.hasKey(key)) {
+            # an optional field that the batch does not have is left out
+            return direct{NT_NOTHING} ?? False;
+        }
+        auto v = rec{key};
+        if (v.typeCode() != NT_LIST) {
+            if (!direct{v.typeCode()}) {
+                return False;
+            }
+        } else {
+            if (v.size() != list_size) {
+                return False;
+            }
+            foreach auto e in (v) {
+                if (!direct{e.typeCode()}) {
+                    return False;
+                }
+            }
+        }
+        h{key} = v;
+        return True;
     }
 
     #! convert a field definition to a hash if possible
@@ -1742,10 +1831,11 @@ Mapper mapv(DataMap);
             } else if (structured_input) {
                 processStructuredInputField(k, fh.name, \fh.struct);
             } else {
-                # add to ident list if the input and output fields are identical
+                # add to the fields mapped by their own name if the input and output fields are identical; see
+                # setFieldGroups()
                 if (fh.name == k && !fh.date_format && !fh.number_format && !fh.trunc && !trunc_all && !fh.subclass
                     && !fh.code)
-                    identh{k} = True;
+                    ident_fields{k} = True;
             }
         } else if (fh.runtime) {
             # a UTF-16 key that is not valid in its encoding cannot be registered, and raised
@@ -2246,6 +2336,7 @@ Mapper mapv(DataMap);
         output = map {$1.key: $1.value.getOrNothingType()}, output.pairIterator();
         # update types in "mapc"
         map mapc{$1}.field = mapc{$1}.field.getOrNothingType(), keys mapc;
+        setFieldGroups();
     }
 
     #! returns an output record iterator that produces mapped data from the input data provider
@@ -2823,8 +2914,10 @@ Mapper mapv(DataMap);
             # then copy all runtime constant mappings to the output hash
             + map {$1.key: m_runtime{$1.value}}, rconsth.pairIterator();
 
-        # iterate through dynamic target fields
-        map mapFieldIntern(\h, $1, rec, False, 0), keys mapd;
+        # iterate through dynamic target fields; a value that its output field takes as it is is copied
+        map ident_direct{$1}{rec{$1}.typeCode()}
+            ? (h{$1} = rec{$1})
+            : mapFieldIntern(\h, $1, rec, False, 0), keys mapd;
 
         # log output before any output provider
         if (do_log_output) {
@@ -2931,6 +3024,10 @@ Mapper mapv(DataMap);
     private nothing mapFieldIntern(reference<hash<auto>> h, string key, hash<auto> rec, bool do_list, int list_size) {
         # FIXME: assert(!do_list || list_size > 0);
         # FIXME can add the assert for equal length of the lists --PQ 22-Mar-2017
+        if (do_list && (*hash<string, bool> direct = ident_direct{key})
+            && copyBatchField(\h, key, rec, list_size, direct)) {
+            return;
+        }
         hash<auto> m = mapc{key};
 
         #printf("mapFieldIntern() key: %y type: %y rec: %y\n", key, m.field.getTypeName(), rec);
@@ -3532,7 +3629,7 @@ public class MapperIterator inherits Mapper::AbstractMapperIterator<hash<auto>> 
 
     #! creates the iterator from the arguments passed
     /** @param i input iterator; @ref Qore::AbstractIterator::getValue() "AbstractIterator::getValue()" must return a hash
-        @param mapv a hash providing field mappings; each hash key is the name of the output field; each value is either @ref True "True" (meaning no translations are done; the data is copied 1:1) or a hash describing the mapping; see @ref mapperkeys for detailed documnentation for this option
+        @param mapv a hash providing field mappings; each hash key is the name of the output field; each value is either @ref True "True" (meaning the input field with the same name, with the conversions and checks of the output field) or a hash describing the mapping; see @ref mapperkeys for detailed documnentation for this option
         @param opts an optional hash of options for the mapper; see @ref mapperoptions for a description of valid mapper options
 
         @throw MAP-ERROR the map hash has a logical error (ex: \c "trunc" key given without \c "maxlen", invalid map key)
