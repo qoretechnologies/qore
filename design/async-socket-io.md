@@ -2317,10 +2317,19 @@ What covers the work of the whole controller covers both lanes:
   then checks the host lane with both locks held, and begins again if that has work.  Only a callback of the governed
   lane waits for its own lane alone: a callback of the host that flushes waits for it, and each would wait for the
   other.
+- **Flush of a server that stops** (`AsyncIoController::flushHostCallbacks(owners)`): waits for the host lane as a
+  general flush does, but in the governed lane only for the callbacks of the given owners (`ownersIdleLocked()`): a
+  callback of a sandbox that has nothing to do with the server can take any time.  Called by governed code it is a
+  general flush.  The callbacks of an owner are counted in its entry of `active_per_owner` (`OwnerCount::callbacks`)
+  from the time that they are queued until their references have been released, so one that runs for no application
+  (the code of a thread that a module started) is waited for too, and a worker allocates nothing to count it.
+  `asyncio_flush_host_callbacks.qtest` checks it.
 - **Program marks:** `markProgramShuttingDown()` marks and drains both lanes in one critical section; all memory is
   reserved before the first change, so a failure to allocate leaves both queues and marks as they were.
 - **Owner marks and the waits for a Program or an owner** take one lane after the other: the marks are set in both
   before the first wait, and a marked Program or owner starts no callback in either.
+- **A step that is dropped** (its Program or its owner ended before a worker ran it) still sends a result to the I/O
+  thread, `AsyncIoStepEnd::Discarded`, and the operation ends as canceled.
 - **Stop:** both lanes stop taking work, the workers of both end and the queues of both are taken before the first item
   that is left is released, as a destructor that a release runs can flush the callbacks.
 

@@ -797,6 +797,29 @@ static bool AsyncIoController::onTaskWorker() [flags=RET_VALUE_ONLY] {
     return AsyncIoControllerPriv::onTaskWorker();
 }
 
+//! Waits for the callbacks of the host to be processed, and for those of sandboxed code with one of the given owners
+/** As @ref flushCallbacks(), except that of the callbacks of sandboxed code, which run on workers of their own (see
+    @ref setMaxCallbackWorkers()), only those of operations and timers with one of the given owners are waited for.  A
+    server or another object of the host that ends waits with this method for the callbacks that can use it, and not for
+    a callback of a sandbox that has nothing to do with it and can take any time.
+
+    Called by code that is sandboxed, or that acts for sandboxed code, it is the same as @ref flushCallbacks().
+
+    @param owners the owner identifiers of the operations and timers of the calling object
+
+    @since %Qore 3.0
+*/
+static nothing AsyncIoController::flushHostCallbacks(*softlist<string> owners) [flags=NAMED_ARGS] {
+    QoreObject* obj;
+    AsyncIoControllerPriv* ctrl = get_singleton(obj, xsink);
+    if (!ctrl) {
+        return QoreValue();
+    }
+    ReferenceHolder<AsyncIoControllerPriv> ctrl_holder(ctrl, xsink);
+    ReferenceHolder<QoreObject> obj_holder(obj, xsink);
+    ctrl->flushHostCallbacks(owners, xsink);
+}
+
 //! Returns @ref True "True" if the calling thread runs a callback of the global singleton that a flush waits for
 /** A callback (the completion of an operation, its cancellation, a timer) runs on a callback worker, and
     @ref flushCallbacks() called by another thread waits for it to return.  Code that can run in a callback and must

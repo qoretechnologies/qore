@@ -20803,7 +20803,7 @@ private:
         AutoLocker al(lane.m);
         if (owner) {
             item.owner = owner;
-            ++lane.active_per_owner[owner];
+            lane.countOwnerItemLocked(item);
         }
         lane.async_queue.push_back(std::move(item));
     }
@@ -20975,13 +20975,13 @@ private:
             {
                 AutoLocker al(cd->host.m);
                 auto i = cd->host.active_per_owner.find("o7226");
-                UT_ASSERT_EQ(c, 3, i == cd->host.active_per_owner.end() ? 0 : i->second,
+                UT_ASSERT_EQ(c, 3, i == cd->host.active_per_owner.end() ? 0 : i->second.items,
                     (what + ": the owner count is unchanged").c_str());
             }
             {
                 AutoLocker al(cd->governed.m);
                 auto i = cd->governed.active_per_owner.find("o7226");
-                UT_ASSERT_EQ(c, 2, i == cd->governed.active_per_owner.end() ? 0 : i->second,
+                UT_ASSERT_EQ(c, 2, i == cd->governed.active_per_owner.end() ? 0 : i->second.items,
                     (what + ": the owner count of the governed lane is unchanged").c_str());
             }
             UT_ASSERT(c, !marked(cd, pgm), (what + ": the Program is not marked").c_str());
@@ -21342,7 +21342,7 @@ private:
         pgm->depRef();
         AutoLocker al(cd->host.m);
         item.owner = owner;
-        ++cd->host.active_per_owner[owner];
+        cd->host.countOwnerItemLocked(item);
         cd->host.async_queue.push_back(std::move(item));
     }
 
@@ -37938,9 +37938,9 @@ static QoreValue f_dbg_async_io_mark_owner_shutting_down(const QoreListNode* par
 
 //! Debug-only: waits until a thread waits in a flush of the callbacks of the global async I/O controller
 /** AsyncIoController::flushCallbacks() blocks for a callback that runs; a test releases the callback only once the
-    flush waits for it (qore#6508)
+    flush waits for it (qore#6508).  The second argument gives the number of threads to wait for (default: 1).
 
-    @return True if a thread waits in a flush, False if none did when the timeout elapsed
+    @return True if as many threads wait in a flush, False if they did not when the timeout elapsed
 */
 static QoreValue f_dbg_async_io_wait_flush_blocked(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -37954,7 +37954,8 @@ static QoreValue f_dbg_async_io_wait_flush_blocked(const QoreListNode* params, R
     if (*xsink || !ctrl) {
         return QoreValue();
     }
-    return ctrl->dbgWaitFlushBlocked(static_cast<int>(timeout_ms));
+    return ctrl->dbgWaitFlushBlocked(static_cast<int>(timeout_ms),
+        static_cast<int>(get_param_value(params, 1).getAsBigInt()));
 }
 
 //! Debug-only: holds or releases the flushes of the callbacks of the global async I/O controller made in callbacks
@@ -69203,7 +69204,8 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "owner",
         boolTypeInfo, QORE_PARAM_NO_ARG, "mark");
     qns.addBuiltinVariant("dbg_async_io_wait_flush_blocked", f_dbg_async_io_wait_flush_blocked,
-        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 2, timeoutTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms",
+        bigIntTypeInfo, QoreValue(static_cast<int64>(1)), "count");
     qns.addBuiltinVariant("dbg_async_io_hold_callback_flush", f_dbg_async_io_hold_callback_flush,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
     qns.addBuiltinVariant("dbg_async_io_wait_callback_flush_held", f_dbg_async_io_wait_callback_flush_held,

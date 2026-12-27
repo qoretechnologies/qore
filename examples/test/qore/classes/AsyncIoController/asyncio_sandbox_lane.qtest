@@ -86,6 +86,10 @@ nothing sub flush_by_owner(string owner) {
     AsyncIoController::flushCallbacksByOwner(owner);
 }
 
+nothing sub flush_host_callbacks() {
+    AsyncIoController::flushHostCallbacks();
+}
+
 auto sub start_waiting_step(Queue entered, Queue release, string key, *string owner) {
     return submit_steps(key, sub () {
         entered.push('entered');
@@ -121,6 +125,7 @@ class AsyncIoSandboxLaneTest inherits QUnit::Test {
         addTestCase("a step of a sandbox that waits does not hold up the host's", \sandboxStepTest());
         addTestCase("a flush of the host waits for the callbacks of a sandbox", \flushTest());
         addTestCase("a flush in a callback of the host waits for the callbacks of a sandbox", \flushInCallbackTest());
+        addTestCase("a sandbox waits for its own application in any case", \sandboxFlushHostCallbacksTest());
         addTestCase("a flush by owner drops the queued callbacks of both", \flushByOwnerTest());
         addTestCase("a flush by owner waits for a callback of a sandbox that runs", \flushByOwnerRunningTest());
         addTestCase("a flush by owner of a sandbox waits for its callback that runs", \sandboxFlushByOwnerTest());
@@ -276,6 +281,21 @@ class AsyncIoSandboxLaneTest inherits QUnit::Test {
         assertTrue(call_function("dbg_async_io_wait_flush_blocked", HangTimeout), "the flush waits");
         release.push(True);
         assertEq(1, flushed.get(HangTimeout), "the flush returns after the sandbox's callback has ended");
+    }
+
+    #! Called by a sandbox, flushHostCallbacks() waits for the callbacks of its application, whatever their owners are
+    sandboxFlushHostCallbacksTest() {
+        Program p = getSandbox();
+        Program other = getSandbox();
+        Queue entered();
+        Queue release();
+        Queue ended();
+        on_exit release.push(True);
+        # the one worker for sandboxes is held by another application, whose callback is not waited for
+        other.callFunction("start_timer", entered, release, ended, getName("other-app"));
+        assertEq("entered", entered.get(HangTimeout), "the other sandbox's callback runs");
+        p.callFunction("flush_host_callbacks");
+        assertEq(0, ended.size(), "the other sandbox's callback still waits");
     }
 
     flushByOwnerTest() {

@@ -445,11 +445,18 @@ static int qore_async_io_own_program_cancels(const AsyncIoControllerPriv* ctrl) 
 */
 static thread_local QoreCallDispatchLane* counted_callback_lane = nullptr;
 
-//! The owner of the item whose callback counts for counted_callback_lane, or null; set and cleared with it
-/** Points to the worker's own copy of the item, which lives until the count ends; read by
-    AsyncIoControllerPriv::waitOutsideCallback() for the per-owner flushes (qore#8182)
+//! The owner for which the callback counts that counts for counted_callback_lane, or null; set and cleared with it
+/** Points to the key of the owner's entry in active_per_owner, which stays while the callback is counted in it: until
+    the references of the item have been released, as counted_callback_lane; read by
+    AsyncIoControllerPriv::waitOutsideCallback() for the flushes that wait for the callbacks of an owner (qore#8182)
 */
 static thread_local const std::string* counted_callback_owner = nullptr;
+
+//! True as long as the item of that callback counts in the items of the owner too
+/** The worker takes the item out of that count before it releases the item's references (see
+    QoreCallDispatchTypes::OutsideWait::item_counted)
+*/
+static thread_local bool counted_callback_item = false;
 
 //! The waits outside the flushes of one thread that the callback of this (worker) thread has registered, innermost
 //! last (see AsyncIoControllerPriv::waitOutsideCallback(), qore#8182); each names another flushing thread
@@ -4021,9 +4028,7 @@ void QoreCallDispatchLane::enqueue(AsyncWorkItem&& item) {
             // async_queue.  Without this, a callback enqueued before
             // markOwnerShuttingDown() but popped after clearOwnerShuttingDown() runs
             // past the barrier — defeating the whole point of flushCallbacksByOwner().
-            if (!item.owner.empty()) {
-                ++active_per_owner[item.owner];
-            }
+            countOwnerItemLocked(item);
 
             // Spawn a new worker when all existing workers are committed to pending work
             // (items already in the queue + items being actively processed >= worker count).
@@ -4041,9 +4046,7 @@ void QoreCallDispatchLane::enqueue(AsyncWorkItem&& item) {
                 // work that the module cleanup handed over and waits for (qore#6928): if no worker runs and none can
                 // be started, it would wait for stop(), which comes after the cleanup; its references are released
                 // now, as stop() releases them
-                if (!item.owner.empty()) {
-                    decOwnerActiveLocked(item.owner);
-                }
+                uncountOwnerItemLocked(item);
                 discard = true;
                 // the references are released with the delegation of the cleanup, as a worker would release them
                 release_cleanup_delegate = true;
@@ -4153,17 +4156,13 @@ void QoreCallDispatchLane::finishStop(LeftWork& left) {
     left.parked.swap(parked_program_releases);
     for (auto& [pgm, items] : left.parked) {
         for (auto& item : items) {
-            if (!item.owner.empty()) {
-                decOwnerActiveLocked(item.owner);
-            }
+            uncountOwnerItemLocked(item);
         }
     }
     for (auto& item : left.items) {
         // Match the enqueue-time increment of active_per_owner so any
         // concurrent waitForOwnerIdle() doesn't hang on drained queue items.
-        if (!item.owner.empty()) {
-            decOwnerActiveLocked(item.owner);
-        }
+        uncountOwnerItemLocked(item);
     }
 }
 
@@ -4286,7 +4285,18 @@ bool QoreCallDispatchLane::idleLocked(int tid, bool own) const {
     return true;
 }
 
-void QoreCallDispatcher::waitForIdle() {
+bool QoreCallDispatchLane::ownersIdleLocked(int tid, const std::unordered_set<std::string>& owners) const {
+    for (const std::string& owner : owners) {
+        auto it = active_per_owner.find(owner);
+        if (it != active_per_owner.end()
+                && (it->second.callbacks - outsideOwnerWaitsLocked(tid, owner, false)) > 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void QoreCallDispatcher::waitForIdle(const std::unordered_set<std::string>* governed_owners) {
     // the callback that the calling thread runs as a worker of this dispatcher, if any, is not waited for: it ends
     // only when this call has returned (qore#6508); nor, by a callback, are the callbacks of the other workers of its
     // lane that wait here, for the same reason: two callbacks that flush at the same time (as the destructors of two
@@ -4321,7 +4331,10 @@ void QoreCallDispatcher::waitForIdle() {
             }
         }
     } wait_guard(own);
-    auto idle = [own, tid](const QoreCallDispatchLane& lane) {
+    auto idle = [this, own, tid, governed_owners](const QoreCallDispatchLane& lane) {
+        if (governed_owners && own != &governed && &lane == &governed) {
+            return lane.ownersIdleLocked(tid, *governed_owners);
+        }
         return lane.idleLocked(tid, own == &lane);
     };
     if (own == &governed) {
@@ -4352,8 +4365,11 @@ void QoreCallDispatchLane::decOwnerActiveLocked(const std::string& owner) {
     if (it == active_per_owner.end()) {
         return;
     }
-    if (--it->second <= 0) {
-        active_per_owner.erase(it);
+    if (--it->second.items <= 0) {
+        // the callback of a worker that releases its references is still counted (decOwnerCallbackLocked())
+        if (it->second.callbacks <= 0) {
+            active_per_owner.erase(it);
+        }
         owner_idle_cond.broadcast();
         return;
     }
@@ -4362,6 +4378,34 @@ void QoreCallDispatchLane::decOwnerActiveLocked(const std::string& owner) {
     if (!outside_waits.empty()) {
         owner_idle_cond.broadcast();
     }
+}
+
+void QoreCallDispatchLane::decOwnerCallbackLocked(const std::string& owner) {
+    auto it = active_per_owner.find(owner);
+    if (it != active_per_owner.end() && --it->second.callbacks <= 0 && it->second.items <= 0) {
+        active_per_owner.erase(it);
+    }
+}
+
+void QoreCallDispatchLane::countOwnerItemLocked(const AsyncWorkItem& item) {
+    if (item.owner.empty()) {
+        return;
+    }
+    OwnerCount& count = active_per_owner[item.owner];
+    ++count.items;
+    if (item.type != DT_CONTINUE_POLL) {
+        ++count.callbacks;
+    }
+}
+
+void QoreCallDispatchLane::uncountOwnerItemLocked(const AsyncWorkItem& item) {
+    if (item.owner.empty()) {
+        return;
+    }
+    if (item.type != DT_CONTINUE_POLL) {
+        decOwnerCallbackLocked(item.owner);
+    }
+    decOwnerActiveLocked(item.owner);
 }
 
 int QoreCallDispatchLane::outsideWaitsLocked(int tid, bool own) const {
@@ -4375,10 +4419,10 @@ int QoreCallDispatchLane::outsideWaitsLocked(int tid, bool own) const {
     return count;
 }
 
-int QoreCallDispatchLane::outsideOwnerWaitsLocked(int tid, const std::string& owner) const {
+int QoreCallDispatchLane::outsideOwnerWaitsLocked(int tid, const std::string& owner, bool items) const {
     int count = 0;
     for (const auto& w : outside_waits) {
-        if (w.flusher_tid == tid && w.owner == owner) {
+        if (w.flusher_tid == tid && (!items || w.item_counted) && w.owner == owner) {
             ++count;
         }
     }
@@ -4386,10 +4430,10 @@ int QoreCallDispatchLane::outsideOwnerWaitsLocked(int tid, const std::string& ow
 }
 
 QoreCallDispatchTypes::OutsideWaitIterator QoreCallDispatchLane::beginOutsideCallback(int flusher_tid,
-        const std::string& owner) {
+        const std::string& owner, bool item_counted) {
     AutoLocker al(m);
     // can fail to allocate, which registers nothing
-    outside_waits.push_back(OutsideWait{flusher_tid, owner, 0});
+    outside_waits.push_back(OutsideWait{flusher_tid, owner, item_counted, 0});
     OutsideWaitIterator i = std::prev(outside_waits.end());
     // a flush of the thread that waits only for this callback (in waitForIdle() or, for its owner, in
     // waitForOwnerIdle()) returns
@@ -4474,8 +4518,8 @@ bool QoreCallDispatcher::dbgWaitOnCompleteQueued(int64_t count, int timeout_ms) 
     return dbgWaitFor(timeout_ms, [this, count]() { return dbg_on_complete_queued >= count; });
 }
 
-bool QoreCallDispatcher::dbgWaitIdleWaiter(int timeout_ms) {
-    return dbgWaitFor(timeout_ms, [this]() { return dbg_idle_waiters > 0; });
+bool QoreCallDispatcher::dbgWaitIdleWaiter(int timeout_ms, int count) {
+    return dbgWaitFor(timeout_ms, [this, count]() { return dbg_idle_waiters >= count; });
 }
 #endif
 
@@ -4629,9 +4673,7 @@ void QoreCallDispatchLane::drainProgramLocked(QoreProgram* pgm, const ProgramMar
         // would hang on items that will never be popped.
         // active_per_program is NOT decremented: it is incremented only
         // when a worker pops an item, not at enqueue.
-        if (!it->owner.empty()) {
-            decOwnerActiveLocked(it->owner);
-        }
+        uncountOwnerItemLocked(*it);
         // a release item is parked as one enqueued after the mark is (see enqueue()): it is released in the
         // Program, with its parse options and counted in its threads, by clearProgramShuttingDown(), not here
         // in the calling thread outside the Program (qore#7226); the memory was reserved
@@ -4895,7 +4937,7 @@ void QoreCallDispatchLane::markOwnerShuttingDown(const std::string& owner, const
             // decrement must happen here for drained items, or waitForOwnerIdle()
             // would hang on items that will never be popped.  active_per_program
             // is NOT decremented: it is only incremented when a worker pops an item.
-            decOwnerActiveLocked(owner);
+            uncountOwnerItemLocked(qi);
             drained.push_back(std::move(qi));
         }
         async_queue.swap(keep);
@@ -4967,12 +5009,12 @@ void QoreCallDispatchLane::waitForOwnerIdle(const std::string& owner) {
     AutoLocker al(m);
     while (true) {
         auto it = active_per_owner.find(owner);
-        if (it == active_per_owner.end() || it->second == 0) {
+        if (it == active_per_owner.end() || it->second.items <= 0) {
             break;
         }
-        // the callbacks of the owner that wait outside the flushes of this thread are not waited for (qore#8182); they
-        // are counted in active_per_owner, as their items are processed
-        if (!outside_waits.empty() && it->second <= outsideOwnerWaitsLocked(q_gettid(), owner)) {
+        // the callbacks of the owner that wait outside the flushes of this thread are not waited for (qore#8182), if
+        // their items are in the count: that of a callback whose references are being released is not
+        if (!outside_waits.empty() && it->second.items <= outsideOwnerWaitsLocked(q_gettid(), owner, true)) {
             break;
         }
 #ifdef DEBUG
@@ -5099,6 +5141,9 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
         // without allocating
         bool owner_app_counted = false;
         owner_app_count_map_t::iterator owner_app_it;
+        // the entry of the owner of a callback in active_per_owner, in which the callback is counted until its
+        // references have been released
+        owner_count_map_t::value_type* owner_entry = nullptr;
 
         {
             AutoLocker al(m);
@@ -5133,7 +5178,16 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
             } else {
                 // the callback of this worker, which waitForIdle() called on this worker does not wait for
                 counted_callback_lane = this;
-                counted_callback_owner = &async_item.owner;
+                if (!async_item.owner.empty()) {
+                    // counted when it was queued
+                    auto it = active_per_owner.find(async_item.owner);
+                    assert(it != active_per_owner.end() && it->second.callbacks > 0);
+                    if (it != active_per_owner.end()) {
+                        owner_entry = &*it;
+                        counted_callback_owner = &owner_entry->first;
+                        counted_callback_item = true;
+                    }
+                }
                 // the callbacks of an application, which waitForAppIdle() waits for (qore#6750); an item that cannot
                 // be counted for lack of memory is not waited for, and so not uncounted either
                 if (async_item.app_pgm_id && async_item.app_pgm_id != QORE_NO_PROGRAM_ID) {
@@ -5879,6 +5933,8 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
                 }
                 owner_app_counted = false;
             }
+            // the callback itself still counts for the owner (owner_entry), until the references have been released
+            counted_callback_item = false;
             async_item.owner.clear();  // make the post-deref decrement a no-op
         }
 
@@ -5962,6 +6018,11 @@ void QoreCallDispatchLane::workerLoop(ExceptionSink* xsink) {
                         active_per_app.erase(it);
                     }
                     app_counted = false;
+                }
+                if (owner_entry) {
+                    // ownersIdleLocked() waits for the end of the callback with idle_cond
+                    decOwnerCallbackLocked(owner_entry->first);
+                    owner_entry = nullptr;
                 }
             }
             if (async_item.pgm) {
@@ -6524,7 +6585,7 @@ bool AsyncIoControllerPriv::callerGetsSettingsOnly() {
     return vis.restricted;
 }
 
-void AsyncIoControllerPriv::flushCallbacks() {
+void AsyncIoControllerPriv::flushCallbacks(const std::unordered_set<std::string>* governed_owners) {
     if (forked()) {
         return;
     }
@@ -6546,11 +6607,34 @@ void AsyncIoControllerPriv::flushCallbacks() {
         if (restrict_app.restricted) {
             cd->waitForAppIdle(restrict_app.app_id);
         } else {
-            cd->waitForIdle();
+            cd->waitForIdle(governed_owners);
         }
     }
     ExceptionSink xsink;
     deref(&xsink);
+}
+
+void AsyncIoControllerPriv::flushHostCallbacks(const QoreListNode* owners, ExceptionSink* xsink) {
+    std::unordered_set<std::string> owner_set;
+    if (owners) {
+        ConstListIterator i(owners);
+        while (i.next()) {
+            if (!(i.index() % 100) && qore_check_cancel(xsink, "flushing async I/O callbacks")) {
+                return;
+            }
+            // the operations without an owner have none in common
+            QoreCheckedValueHolder holder(xsink);
+            const QoreStringNode* owner = holder.resolve<const QoreStringNode>(i.getValue(), "ASYNC-IO-ERROR",
+                "the owner in element %zu", i.index());
+            if (!owner) {
+                return;
+            }
+            if (!owner->empty()) {
+                owner_set.insert(std::string(owner->c_str()));
+            }
+        }
+    }
+    flushCallbacks(&owner_set);
 }
 
 bool AsyncIoControllerPriv::inCallback() const {
@@ -6596,7 +6680,7 @@ QoreValue AsyncIoControllerPriv::waitOutsideCallback(int flusher_tid, const Reso
                 }
                 // reserved first, so that a failed allocation leaves nothing registered
                 outside_wait_stack.reserve(outside_wait_stack.size() + 1);
-                i = lane->beginOutsideCallback(flusher_tid, owner);
+                i = lane->beginOutsideCallback(flusher_tid, owner, counted_callback_item);
                 outside_wait_stack.push_back(i);
             }
         }
@@ -15380,7 +15464,7 @@ bool AsyncIoControllerPriv::dbgWaitCallbackFlushHeld(int timeout_ms) {
     return cd ? cd->dbgWaitCallbackFlushHeld(timeout_ms) : false;
 }
 
-bool AsyncIoControllerPriv::dbgWaitFlushBlocked(int timeout_ms) {
+bool AsyncIoControllerPriv::dbgWaitFlushBlocked(int timeout_ms, int count) {
     ensureCallDispatcher();
     // as in flushCallbacks(): the dispatcher's lock is not taken with the controller's held
     QoreCallDispatcher* cd;
@@ -15388,7 +15472,7 @@ bool AsyncIoControllerPriv::dbgWaitFlushBlocked(int timeout_ms) {
         AutoLocker al(m);
         cd = call_dispatcher;
     }
-    return cd ? cd->dbgWaitIdleWaiter(timeout_ms) : false;
+    return cd ? cd->dbgWaitIdleWaiter(timeout_ms, count) : false;
 }
 
 void AsyncIoControllerPriv::dbgHoldBeforeCommands(IoThreadContext& t) {
