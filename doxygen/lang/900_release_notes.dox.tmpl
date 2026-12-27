@@ -4317,6 +4317,9 @@
     - @ref fixedlengthutilintro "FixedLengthUtil" module
       - the read provider reopens its input file for each search (see @ref fixedlengthutil_v1_9)
       - the write provider opens its output with the first record (see @ref fixedlengthutil_v1_8)
+      - fixed the writers, which refused a record that is a typed hash (@ref hashdecl "hashdecl") without a field of the
+        specification (see @ref fixedlengthutil_v1_9_1;
+        <a href="https://github.com/qoretechnologies/qore/issues/10245">issue 10245</a>)
       - the iterators and the read data provider take the \c "encoding_errors" option (see @ref encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
       - see @ref fixedlengthutil_v1_7 for all changes
