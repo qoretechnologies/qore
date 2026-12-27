@@ -28,8 +28,19 @@
 
 %requires QUnit
 %requires DataProvider
+%requires reflection
 
 %exec-class StringTypeCheckTest
+
+#! A type with a conversion of its own
+class OwnConversionType inherits Type {
+    constructor() : Type("softstring") {
+    }
+
+    auto acceptsValue(auto value) {
+        return sprintf("own: %y", value);
+    }
+}
 
 #! What the string types accept and return for each kind of value, with and without flexible type handling
 class StringTypeCheckTest inherits QUnit::Test {
@@ -37,7 +48,9 @@ class StringTypeCheckTest inherits QUnit::Test {
         addTestCase("strings", \stringTest());
         addTestCase("other values", \otherTest());
         addTestCase("no value and NULL", \noValueTest());
-        addTestCase("constraints and encoding", \optionTest());
+        addTestCase("options", \optionTest());
+        addTestCase("constraints", \constraintTest());
+        addTestCase("a type with a conversion of its own", \ownConversionTest());
         set_return_value(main());
     }
 
@@ -106,14 +119,16 @@ class StringTypeCheckTest inherits QUnit::Test {
                 }
                 if (flexible) {
                     assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (NULL,), label + ": NULL");
-                } else if (name == "*softstring") {
+                } else if (name =~ /^\*/) {
                     assertNothing(t.acceptsValue(NULL), label + ": NULL");
+                } else {
+                    assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (NULL,), label + ": NULL");
                 }
             }
         }
     }
 
-    #! the encoding option applies to strings and to converted values, and the constraints to all
+    #! the encoding option applies to strings and to converted values
     private optionTest() {
         QoreSoftStringDataType t({"string.encoding": "iso-8859-1"});
         string s = t.acceptsValue("\xc3\xa9");
@@ -129,5 +144,37 @@ class StringTypeCheckTest inherits QUnit::Test {
         assertNothing(tn.acceptsValue(""));
         assertEq("a", tn.acceptsValue("a"));
         assertEq("0", tn.acceptsValue(0));
+
+        # the flexible handling converts other values only, so the options still apply to a string
+        FlexibleTypeHandlingHelper fth();
+        s = t.acceptsValue("\xc3\xa9");
+        assertEq("ISO-8859-1", s.encoding());
+        assertEq(1, s.strlen());
+        assertNothing(tn.acceptsValue(""));
+    }
+
+    #! the constraints apply to strings and to converted values, whatever the type handling
+    private constraintTest() {
+        AbstractDataProviderType t = (new QoreSoftStringDataType()).copyWithConstraints(<DataTypeConstraintInfo>{
+            "max_length": 2,
+        });
+        foreach bool flexible in (False, True) {
+            *FlexibleTypeHandlingHelper fth = flexible ? new FlexibleTypeHandlingHelper() : NOTHING;
+            assertEq("ab", t.acceptsValue("ab"));
+            assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), ("abc",), "too long");
+            assertEq("42", t.acceptsValue(42));
+            assertThrows("TYPE-VALUE-ERROR", \t.acceptsValue(), (420,), "too long: int");
+        }
+    }
+
+    #! the conversion of the type comes before all others
+    private ownConversionTest() {
+        QoreStringDataTypeBase t(new OwnConversionType());
+        foreach bool flexible in (False, True) {
+            *FlexibleTypeHandlingHelper fth = flexible ? new FlexibleTypeHandlingHelper() : NOTHING;
+            assertEq("own: \"a\"", t.acceptsValue("a"));
+            assertEq("own: 42", t.acceptsValue(42));
+            assertEq("own: True", t.acceptsValue(True));
+        }
     }
 }
