@@ -5,6 +5,20 @@
 # time (the class signatures that qcc stores in the AOT image are those of the runtime parse)
 
 public namespace MTC {
+public int sub answer() { return 45; }
+
+# Another declaration can resolve the namespace calls before the class signature is made (qore#10212).
+public class Values {
+    public {
+        const K = MTC::answer();
+        const int Typed = MTC::answer();
+        const *Later Optional = NOTHING;
+    }
+}
+
+public class Child inherits Values {
+}
+
 public hashdecl Rec {
     int a = 1;
     *string b;
