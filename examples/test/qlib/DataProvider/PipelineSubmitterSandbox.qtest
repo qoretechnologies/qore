@@ -1,0 +1,692 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# PipelineSubmitterSandbox.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class PipelineSubmitterSandboxTest
+
+#! the longest time that a test waits for an event; it is reached only when the event does not happen
+const HangGuard = 30s;
+
+#! records what ran, and whether a sandbox governed it
+class Recorder {
+    private {
+        Mutex lck();
+        Condition cond();
+        hash<string, bool> seen();
+    }
+
+    public {
+        #! the number of calls of the thread callback
+        int threads = 0;
+        #! a processor that waits continues when this reaches zero
+        Counter release(1);
+        #! the messages of the pipeline's error log
+        list<string> errors = ();
+    }
+
+    add(string what) {
+        AutoLock al(lck);
+        seen{what} = SandboxManager::isSandboxed();
+        cond.broadcast();
+    }
+
+    #! returns the number of threads so far
+    int addThread() {
+        int rv;
+        {
+            AutoLock al(lck);
+            rv = ++threads;
+        }
+        add("thread");
+        return rv;
+    }
+
+    #! interrupts a sandbox while a processor waits, and lets the processors go on
+    /** @param sm the sandbox to interrupt
+        @param ends True if the processor works for this sandbox: the call then returns when the interrupt has ended
+        the wait. A processor that is released first can go on for a while before it sees the interrupt, and does not
+        see it at all if the interrupt is cleared meanwhile
+    */
+    interrupt(SandboxManager sm, bool ends = True) {
+        # the processor records its call before it waits
+        waitForWaiting(1);
+        sm.requestInterrupt();
+        if (ends) {
+            waitForWaiting(0);
+        }
+        release.dec();
+    }
+
+    #! waits until the given number of processors wait
+    private waitForWaiting(int count) {
+        date end = now_us() + HangGuard;
+        while (release.getWaiting() != count) {
+            if (now_us() > end) {
+                throw "TEST-ERROR", sprintf("%d processors wait instead of %d", release.getWaiting(), count);
+            }
+            usleep(1ms);
+        }
+    }
+
+    #! an error log of a pipeline
+    log(string msg) {
+        AutoLock al(lck);
+        push errors, msg;
+    }
+
+    #! waits until the given call has been recorded
+    bool waitFor(string what) {
+        AutoLock al(lck);
+        date end = now_us() + HangGuard;
+        while (!seen.hasKey(what) && now_us() < end) {
+            cond.wait(lck, 100ms);
+        }
+        return seen.hasKey(what);
+    }
+
+    hash<string, bool> take() {
+        AutoLock al(lck);
+        on_exit seen = {};
+        return seen;
+    }
+}
+
+#! records its calls and passes its records on
+class RecordingProcessor inherits DataProvider::AbstractDataProcessor {
+    private {
+        string name;
+        Recorder rec;
+        bool bulk;
+        bool wait;
+    }
+
+    constructor(string name, Recorder rec, bool bulk = False, bool wait = False) {
+        self.name = name;
+        self.rec = rec;
+        self.bulk = bulk;
+        self.wait = wait;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        if (_data == "error") {
+            throw "PROCESSOR-ERROR", "the record is refused";
+        }
+        # with the bulk API the data is a hash of lists
+        rec.add(sprintf("%s %s", name, _data.typeCode() == NT_HASH
+            ? (_data.v.typeCode() == NT_LIST ? _data.v[0] : _data.v)
+            : _data));
+        if (wait) {
+            rec.release.waitForZero(HangGuard);
+        }
+        enqueue(_data);
+    }
+
+    private flushImpl(code<nothing(auto)> enqueue) {
+        rec.add(name + " flush");
+    }
+
+    private bool supportsBulkApiImpl() {
+        return bulk;
+    }
+}
+
+#! collects nothing; the pipeline keeps its statistics
+class NullCollector inherits DataProvider::AbstractPipelineMetricsCollector {
+    int getIntervalMs() {
+        return 0;
+    }
+
+    int getRecordInterval() {
+        return 1;
+    }
+
+    nothing reportMetrics(hash<DataProvider::PipelineMetricsSnapshot> s) {
+    }
+
+    nothing shutdown() {
+    }
+}
+
+#! makes a pipeline; also called by sandboxed code
+DataProviderPipeline sub make_pipeline(Recorder rec, hash<auto> opts) {
+    hash<PipelineOptionInfo> info = <PipelineOptionInfo>{
+        "name": "test",
+        "output_callback": nothing sub (auto v) {
+            rec.add("output " + (v.typeCode() == NT_HASH ? v.v : v));
+        },
+    };
+    if (opts.callback) {
+        info.thread_callback = nothing sub () {
+            # the callback of the given thread of the pipeline waits
+            if (rec.addThread() == opts.wait_callback) {
+                rec.add("thread waits");
+                rec.release.waitForZero(HangGuard);
+            }
+        };
+    }
+    if (opts.log) {
+        info.error_log = nothing sub (string fmt) {
+            rec.log(vsprintf(fmt, argv));
+        };
+    }
+    if (opts.synchronous) {
+        info.synchronous = True;
+    }
+    if (opts.metrics) {
+        info.metrics_collector = new NullCollector();
+    }
+    DataProviderPipeline p(info);
+    p.append(new RecordingProcessor("first", rec, opts.bulk ?? False, opts.wait ?? False));
+    if (opts.fan_out) {
+        int id = p.appendQueue(0);
+        p.append(id, new RecordingProcessor("child", rec, False, opts.wait_child ?? False));
+    }
+    return p;
+}
+
+#! ends the run of a pipeline; also called by sandboxed code
+nothing sub wait_done(DataProviderPipeline p) {
+    p.waitDone();
+}
+
+#! submits a record; also called by sandboxed code
+nothing sub submit_record(DataProviderPipeline p, auto v) {
+    p.submit(v);
+}
+
+#! code that a sandbox governs
+class Tenant {
+    public {
+        Program pgm(PO_NEW_STYLE);
+        SandboxManager sm();
+    }
+
+    constructor() {
+        sm.setFilesystemDefaultPolicy(False);
+        pgm.setSandboxManager(sm);
+        pgm.importFunction("make_pipeline");
+        pgm.importFunction("submit_record");
+        pgm.importFunction("wait_done");
+        pgm.parse("object sub make(object r, hash<auto> o) { return make_pipeline(r, o); }
+            sub submit(object p, auto v) { submit_record(p, v); }
+            sub wait(object p) { wait_done(p); }", "tenant");
+    }
+
+    DataProviderPipeline make(Recorder rec, hash<auto> opts) {
+        return pgm.callFunction("make", rec, opts);
+    }
+
+    submit(DataProviderPipeline p, auto v) {
+        pgm.callFunction("submit", p, v);
+    }
+
+    #! makes a call in another thread; the queue gets the error of the call or "done"
+    Queue start(string func, DataProviderPipeline p, *softlist<auto> args) {
+        Queue q();
+        background sub () {
+            try {
+                pgm.callFunctionArgs(func, (p,) + args);
+                q.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        return q;
+    }
+}
+
+public class PipelineSubmitterSandboxTest inherits QUnit::Test {
+    constructor() : Test("PipelineSubmitterSandbox", "1.0") {
+        addTestCase("records in a pipeline of the host", \hostPipelineTest());
+        addTestCase("records in a pipeline of a sandbox", \tenantPipelineTest());
+        addTestCase("two sandboxes", \twoTenantsTest());
+        addTestCase("the sandbox of the submitter", \submitterSandboxTest());
+        addTestCase("limits of the submitter", \submitterLimitTest());
+        addTestCase("a stopped record in several branches", \stoppedBranchTest());
+        addTestCase("errors that abort the pipeline", \abortTest());
+        addTestCase("a pipeline without threads", \synchronousTest());
+        addTestCase("interrupt while the threads start", \interruptedStartTest());
+        addTestCase("interrupt while the run ends", \interruptedEndTest());
+        addTestCase("interrupted first submitter of a sandbox's pipeline", \interruptedStarterTest());
+        addTestCase("threads of the pipeline", \threadCountTest());
+        addTestCase("thread limit", \threadLimitTest());
+        addTestCase("bulk records", \bulkTest());
+        addTestCase("thread callback and flush", \creatorCallsTest());
+        addTestCase("interrupted first submitter", \interruptedTest());
+        addTestCase("pipelines that start at once", \concurrentStartTest());
+        set_return_value(main());
+    }
+
+    #! every record is processed under the sandbox of its submission, whoever starts the threads
+    hostPipelineTest() {
+        map checkHostPipeline($1), (
+            {}, {"fan_out": True}, {"metrics": True}, {"fan_out": True, "metrics": True},
+        );
+    }
+
+    private checkHostPipeline(hash<auto> opts) {
+        foreach bool tenant_first in ((True, False)) {
+            Recorder rec();
+            Tenant t();
+            DataProviderPipeline p = make_pipeline(rec, opts);
+            string label = sprintf("%y, tenant first: %y", opts, tenant_first);
+            # the threads end with each run and are started again
+            for (int run = 0; run < 2; ++run) {
+                if (tenant_first) {
+                    t.submit(p, "tenant");
+                    submit_record(p, "host");
+                } else {
+                    submit_record(p, "host");
+                    t.submit(p, "tenant");
+                }
+                p.waitDone();
+                hash<string, bool> exp = {
+                    "first tenant": True,
+                    "first host": False,
+                    "first flush": False,
+                    "output tenant": True,
+                    "output host": False,
+                };
+                if (opts.fan_out) {
+                    exp += {"child tenant": True, "child host": False, "child flush": False};
+                }
+                assertEq(sorted(exp), sorted(rec.take()), sprintf("%s, run %d", label, run));
+            }
+        }
+    }
+
+    #! the threads of a pipeline that sandboxed code created run under its sandbox also if the host starts them
+    tenantPipelineTest() {
+        foreach bool tenant_first in ((True, False)) {
+            Recorder rec();
+            Tenant t();
+            DataProviderPipeline p = t.make(rec, {"fan_out": True, "callback": True});
+            if (tenant_first) {
+                t.submit(p, "tenant");
+                submit_record(p, "host");
+            } else {
+                submit_record(p, "host");
+                t.submit(p, "tenant");
+            }
+            p.waitDone();
+            assertEq(sorted({
+                "thread": True,
+                "first tenant": True,
+                "first host": True,
+                "first flush": True,
+                "child tenant": True,
+                "child host": True,
+                "child flush": True,
+                "output tenant": True,
+                "output host": True,
+            }), sorted(rec.take()), sprintf("tenant first: %y", tenant_first));
+        }
+    }
+
+    #! a sandbox that submits to the pipeline of another one is governed by both
+    twoTenantsTest() {
+        Recorder rec();
+        Tenant owner();
+        Tenant other();
+        DataProviderPipeline p = owner.make(rec, {});
+        other.submit(p, "other");
+        owner.submit(p, "owner");
+        p.waitDone();
+        assertEq(sorted({
+            "first other": True,
+            "first owner": True,
+            "first flush": True,
+            "output other": True,
+            "output owner": True,
+        }), sorted(rec.take()));
+    }
+
+    #! an interrupt of the sandbox that submitted a record ends the processing of it in the pipeline of another one
+    submitterSandboxTest() {
+        foreach bool by_owner in ((True, False)) {
+            Recorder rec();
+            Tenant owner();
+            Tenant other();
+            DataProviderPipeline p = owner.make(rec, {"wait": True});
+            (by_owner ? owner : other).submit(p, "wait");
+            assertTrue(rec.waitFor("first wait"));
+            rec.interrupt(other.sm, !by_owner);
+            # the records of the owner, of the host and of another sandbox
+            Tenant third();
+            owner.submit(p, "owner");
+            submit_record(p, "host");
+            third.submit(p, "third");
+            p.waitDone();
+            hash<string, bool> seen = rec.take();
+            assertEq(by_owner, seen.hasKey("output wait"), "the record of the interrupted sandbox is not processed");
+            map assertTrue(seen.hasKey("output " + $1), $1 + " is processed"), ("owner", "host", "third");
+            hash<PipelineInfo> info = p.getInfo();
+            assertEq(4, info.record_count);
+            assertEq(by_owner ? 0 : 1, info.stopped_record_count);
+            p.reset();
+            assertEq(0, p.getInfo().stopped_record_count);
+        }
+    }
+
+    #! a limit of a sandbox that only submits ends its record as an interrupt does
+    submitterLimitTest() {
+        foreach hash<auto> opts in ({"log": True}, {"log": True, "metrics": True}) {
+            Recorder rec();
+            Tenant t();
+            DataProviderPipeline p = make_pipeline(rec, {"wait": True} + opts);
+            t.sm.setWallTimeLimit(200);
+            t.submit(p, "wait");
+            assertTrue(rec.waitFor("first wait"));
+            # the record ends with the limit, while the processor still waits
+            date end = now_us() + HangGuard;
+            while (!p.getInfo().stopped_record_count && now_us() < end) {
+                usleep(1ms);
+            }
+            assertEq(1, p.getInfo().stopped_record_count);
+            rec.release.dec();
+            submit_record(p, "host");
+            p.waitDone();
+            hash<string, bool> seen = rec.take();
+            assertFalse(seen.hasKey("output wait"));
+            assertTrue(seen.hasKey("output host"));
+            assertEq(1, rec.errors.size(), "the pipeline's log has one line for the record");
+            assertRegex("1 record not processed: the sandbox of the submitter stopped the processing: SANDBOX-TIMEOUT",
+                rec.errors[0]);
+        }
+    }
+
+    #! a record can be stopped in a queue that is not the first; a bulk block counts with its records
+    stoppedBranchTest() {
+        {
+            Recorder rec();
+            Tenant t();
+            DataProviderPipeline p = make_pipeline(rec, {"fan_out": True, "wait_child": True});
+            t.submit(p, "wait");
+            assertTrue(rec.waitFor("child wait"));
+            rec.interrupt(t.sm);
+            submit_record(p, "host");
+            p.waitDone();
+            hash<string, bool> seen = rec.take();
+            assertFalse(seen.hasKey("output wait"));
+            assertTrue(seen.hasKey("output host"));
+            assertEq(1, p.getInfo().stopped_record_count);
+        }
+        {
+            Recorder rec();
+            Tenant t();
+            DataProviderPipeline p = make_pipeline(rec, {"bulk": True, "wait": True});
+            t.submit(p, {"v": ("wait", "a", "b")});
+            assertTrue(rec.waitFor("first wait"));
+            rec.interrupt(t.sm);
+            submit_record(p, {"v": ("host", "c")});
+            p.waitDone();
+            hash<string, bool> seen = rec.take();
+            assertTrue(seen.hasKey("output host"));
+            assertFalse(seen.hasKey("output a"));
+            assertEq(3, p.getInfo().stopped_record_count);
+        }
+    }
+
+    #! an error of a processor aborts the pipeline, whoever submitted the record, as does an interrupt of its owner
+    abortTest() {
+        {
+            Recorder rec();
+            Tenant t();
+            DataProviderPipeline p = make_pipeline(rec, {});
+            t.submit(p, "error");
+            assertThrows("PIPELINE-FAILED", \p.waitDone());
+            assertEq(0, p.getInfo().stopped_record_count);
+        }
+        {
+            Recorder rec();
+            # the pipeline belongs to the sandbox whose own code creates it
+            Program pgm(PO_NEW_STYLE);
+            SandboxManager sm();
+            pgm.setSandboxManager(sm);
+            pgm.loadModule("DataProvider");
+            pgm.parse("object sub make_own(object proc) {
+                    DataProviderPipeline p();
+                    p.append(proc);
+                    return p;
+                }
+                sub submit(object p, auto v) { p.submit(v); }", "own");
+            DataProviderPipeline p = pgm.callFunction("make_own",
+                new RecordingProcessor("first", rec, False, True));
+            pgm.callFunction("submit", p, "wait");
+            assertTrue(rec.waitFor("first wait"));
+            rec.interrupt(sm);
+            # the interrupt also ends the calls of the owner's pipeline
+            assertThrows("PROGRAM-INTERRUPTED", \p.waitDone());
+            sm.clearInterrupt();
+            assertThrows("PIPELINE-FAILED", \p.waitDone());
+            assertEq(0, p.getInfo().stopped_record_count);
+        }
+    }
+
+    #! the submitter's thread processes its record; its interrupt does not abort the pipeline of the host
+    synchronousTest() {
+        Recorder rec();
+        Tenant t();
+        DataProviderPipeline p = make_pipeline(rec, {"synchronous": True, "wait": True});
+        Queue result = t.start("submit", p, "wait");
+        assertTrue(rec.waitFor("first wait"));
+        t.sm.requestInterrupt();
+        result.get(HangGuard);
+        rec.release.dec();
+        submit_record(p, "host");
+        p.waitDone();
+        hash<string, bool> seen = rec.take();
+        assertFalse(seen.hasKey("output wait"));
+        assertTrue(seen.hasKey("output host"));
+        assertEq(1, p.getInfo().stopped_record_count);
+    }
+
+    #! an interrupt of the submitter that waits for the start of a thread leaves no thread that the pipeline does not
+    #! know: the next run has its own
+    interruptedStartTest() {
+        foreach bool by_host in ((True, False)) {
+            # the thread whose start is interrupted: the only one, or the first or second one of two
+            foreach int thread in ((0, 1, 2)) {
+                bool fan_out = thread > 0;
+                int waits = thread ?: 1;
+                string label = sprintf("pipeline of the host: %y, fan-out: %y, thread %d", by_host, fan_out, waits);
+                int before = num_threads();
+                Recorder rec();
+                Tenant owner();
+                Tenant other();
+                hash<auto> opts = {"callback": True, "wait_callback": waits, "fan_out": fan_out};
+                DataProviderPipeline p = by_host ? make_pipeline(rec, opts) : owner.make(rec, opts);
+                Queue result = other.start("submit", p, "other");
+                assertTrue(rec.waitFor("thread waits"), label);
+                other.sm.requestInterrupt();
+                assertEq("PROGRAM-INTERRUPTED", result.get(HangGuard), label);
+                assertFalse(p.isProcessing(), label);
+                rec.release.dec();
+                waitThreads(before, label + ": the interrupted start leaves no thread");
+                rec.take();
+                for (int run = 0; run < 2; ++run) {
+                    submit_record(p, "host" + run);
+                    owner.submit(p, "owner" + run);
+                    p.waitDone();
+                    hash<string, bool> seen = rec.take();
+                    assertTrue(seen.hasKey("output host" + run), label);
+                    assertTrue(seen.hasKey("output owner" + run), label);
+                    assertFalse(seen.hasKey("first other"), label);
+                }
+                assertEq(waits + 2 * (fan_out ? 2 : 1), rec.threads, label);
+                waitThreads(before, label + ": no thread is left while the pipeline exists");
+            }
+        }
+    }
+
+    #! waits until the threads have ended
+    private waitThreads(int count, string label) {
+        date end = now_us() + HangGuard;
+        while (num_threads() > count && now_us() < end) {
+            usleep(1ms);
+        }
+        assertEq(count, num_threads(), label);
+    }
+
+    #! an interrupt of the thread that ends the run does not leave the pipeline refusing data
+    interruptedEndTest() {
+        Recorder rec();
+        Tenant t();
+        DataProviderPipeline p = make_pipeline(rec, {"wait": True});
+        submit_record(p, "wait");
+        assertTrue(rec.waitFor("first wait"));
+        Queue result = t.start("wait", p);
+        # the thread waits for the queue
+        assertThrows("QUEUE-TIMEOUT", \result.get(), 50ms);
+        t.sm.requestInterrupt();
+        assertEq("PROGRAM-INTERRUPTED", result.get(HangGuard));
+        rec.release.dec();
+        for (int run = 0; run < 2; ++run) {
+            submit_record(p, "host" + run);
+            p.waitDone();
+            assertTrue(rec.take().hasKey("output host" + run));
+        }
+    }
+
+    #! an interrupt of a sandbox that started the thread of another one's pipeline does not reach the owner's records
+    interruptedStarterTest() {
+        Recorder rec();
+        Tenant owner();
+        Tenant other();
+        DataProviderPipeline p = owner.make(rec, {});
+        other.submit(p, "other");
+        # the thread still runs after this record, and has ended the calls for the first one
+        owner.submit(p, "before");
+        assertTrue(rec.waitFor("output before"));
+        other.sm.requestInterrupt();
+        owner.submit(p, "mine");
+        p.waitDone();
+        hash<string, bool> seen = rec.take();
+        assertTrue(seen."output mine", "the owner's record was processed under the owner's sandbox");
+        assertTrue(seen."first flush");
+    }
+
+    #! a queue has one thread for all submissions of a run, which ends with the run
+    threadCountTest() {
+        int before = num_threads();
+        Recorder rec();
+        Tenant t();
+        DataProviderPipeline p = make_pipeline(rec, {"callback": True});
+        t.submit(p, "tenant");
+        assertTrue(rec.waitFor("output tenant"));
+        submit_record(p, "host");
+        t.submit(p, "second");
+        p.waitDone();
+        assertEq(1, rec.threads);
+        date end = now_us() + HangGuard;
+        while (num_threads() > before && now_us() < end) {
+            usleep(1ms);
+        }
+        assertEq(before, num_threads(), "the threads have ended while the pipeline still exists");
+    }
+
+    #! the threads count against the thread limit of the pipeline's creator and not of the submitter
+    threadLimitTest() {
+        Recorder rec();
+        Tenant t();
+        t.sm.setMaxThreads(1);
+        # a pipeline with two queues has two threads
+        DataProviderPipeline p = make_pipeline(rec, {"fan_out": True});
+        t.submit(p, "tenant");
+        p.waitDone();
+        assertTrue(rec.take().hasKey("child tenant"), "the submitter's limit does not count");
+        p = t.make(rec, {"fan_out": True});
+        assertThrows("THREAD-CREATION-FAILURE", \submit_record(), (p, "host"));
+    }
+
+    bulkTest() {
+        Recorder rec();
+        Tenant t();
+        DataProviderPipeline p = make_pipeline(rec, {"bulk": True});
+        t.submit(p, {"v": ("tenant",)});
+        submit_record(p, {"v": ("host",)});
+        p.waitDone();
+        hash<string, bool> seen = rec.take();
+        assertTrue(seen."first tenant");
+        assertFalse(seen."first host");
+    }
+
+    #! the thread callback and the flush belong to the pipeline, not to the submission that starts the thread
+    creatorCallsTest() {
+        Recorder rec();
+        Tenant t();
+        DataProviderPipeline p = make_pipeline(rec, {"callback": True});
+        t.submit(p, "tenant");
+        p.waitDone();
+        assertEq(sorted({
+            "thread": False,
+            "first tenant": True,
+            "first flush": False,
+            "output tenant": True,
+        }), sorted(rec.take()));
+    }
+
+    #! an interrupt of the sandbox whose submission started the thread does not reach the records of others
+    interruptedTest() {
+        Recorder rec();
+        Tenant t();
+        DataProviderPipeline p = make_pipeline(rec, {});
+        t.submit(p, "tenant");
+        # the thread still runs after this record, and has ended the calls for the first one
+        submit_record(p, "before");
+        assertTrue(rec.waitFor("output before"));
+        t.sm.requestInterrupt();
+        submit_record(p, "host");
+        p.waitDone();
+        hash<string, bool> seen = rec.take();
+        assertTrue(seen.hasKey("first host"), "the host's record was processed");
+        assertFalse(seen."first host");
+        assertFalse(seen."output host");
+    }
+
+    #! each thread takes the job of any of the pipelines that start at the same time
+    concurrentStartTest() {
+        const int Count = 8;
+        Counter start(1);
+        Queue errors();
+        Counter done();
+        list<Recorder> recs = map new Recorder(), xrange(0, Count);
+        list<DataProviderPipeline> pipes = map make_pipeline($1, {}), recs;
+        list<Tenant> tenants = map new Tenant(), xrange(0, Count);
+        for (int i = 0; i < Count; ++i) {
+            done.inc();
+            background sub (Tenant t, DataProviderPipeline p, string v) {
+                on_exit done.dec();
+                try {
+                    start.waitForZero(HangGuard);
+                    for (int run = 0; run < 20; ++run) {
+                        t.submit(p, v);
+                        p.waitDone();
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }(tenants[i], pipes[i], "tenant" + i);
+        }
+        start.dec();
+        assertEq(0, done.waitForZero(HangGuard * 4), "all threads have ended");
+        assertTrue(errors.empty(), errors.empty() ? "no error" : errors.get());
+        for (int i = 0; i < Count; ++i) {
+            assertEq(sorted({"first tenant" + i: True, "first flush": False, "output tenant" + i: True}),
+                sorted(recs[i].take()), sprintf("pipeline %d", i));
+            assertEq(20, pipes[i].getInfo().record_count);
+        }
+    }
+
+    private static hash<string, bool> sorted(hash<string, bool> h) {
+        hash<string, bool> rv();
+        map rv{$1} = h{$1}, sort(keys h);
+        return rv;
+    }
+}

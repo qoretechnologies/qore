@@ -481,6 +481,8 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForLazyInitsQueued
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForOutputTypeWaits
 entry never-handed-out+code qlib/DataProvider/DataProviderPipeline.qc DataProviderPipeline::setTestHooks
+gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::constructor
+gate - qlib/DataProvider/DataProviderPipeline.qc PipelineQueue::isOtherSubmitter
 entry data-only qlib/DataProvider/DataProviderRetryUtil.qc DataProviderRetryUtil::setTransportRetryDelayUnit
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::needsCheck

@@ -4073,6 +4073,9 @@
         @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
+      - a pipeline's threads belong to the code that created the pipeline, and each record is processed under the
+        sandbox of the code that submitted it (see @ref dataprovider_pipeline_threads;
+        <a href="https://github.com/qoretechnologies/qore/issues/7002">issue 7002</a>)
       - @ref dataprovider_v3_47 "DPQL substr()" returns no value for a null argument as in SQL
       - a failed module load no longer removes the registrations of the modules that the failed module requires and that
         were initialized (see @ref DataProvider::ImplicitModuleTransaction::rollback()

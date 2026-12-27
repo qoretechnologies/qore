@@ -61,7 +61,7 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.52";
+    version = "3.56";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -901,6 +901,30 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
       can be called by the threads of different queues at the same time
     - the processors of one queue process its records one at a time in the queue's thread, in the order of the
       records, and are flushed in that thread
+
+    The threads belong to the code that created the pipeline, and not to the code whose submission starts them.  If
+    code that a @ref Qore::SandboxManager "sandbox" governs submits a record to a pipeline that other code created:
+    - the processors and the @ref DataProvider::PipelineOptionInfo::output_callback "output callback" process the
+      record under this sandbox, in every queue that the record reaches, and also under the sandbox of the creator, if
+      there is one: an output callback of the host is therefore restricted by the submitter's sandbox during the call
+      for its record
+    - the records that other code submits are processed without this sandbox
+    - an interrupt or a limit of this sandbox that stops the processing of the record ends only this record: it is
+      counted in @ref DataProvider::PipelineInfo::stopped_record_count "PipelineInfo::stopped_record_count" and
+      reported to the pipeline's error log, and the pipeline goes on with the other records.  If the pipeline has
+      several branches, some of them can have processed the record already.  Any other error of a processor aborts the
+      pipeline, whoever submitted the record, as does an interrupt or a limit of the sandbox whose own code created the
+      pipeline
+    - the @ref DataProvider::PipelineOptionInfo::thread_callback "thread callback" and the flush of the processors run
+      without it
+
+    A processor that keeps records until it is flushed therefore passes them on without the sandbox of their
+    submitters: also the output callback and the processors that follow get these records without it, and an interrupt
+    or a limit of a submitter does not reach them any more.  A processor that must act for the submitter only under
+    its sandbox does so when it gets the record.
+
+    A pipeline without threads of its own processes and flushes its records in the calling thread, and so under the
+    caller's sandbox.
 
     @section dataprovider_pipeline_bulk_processing Data Provider Pipeline Bulk Processing
 
@@ -2407,6 +2431,15 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_56 DataProvider v3.56
+    - the threads of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" belong to the code that created
+      the pipeline, and each record is processed under the sandbox of the code that submitted it; before, the first
+      submission decided for the records of all callers.  The threads count against the thread limit of the creator's
+      sandbox, and no longer of the first submitter's.  An interrupt or a limit of the sandbox of another submitter
+      ends only its own record, which @ref DataProvider::PipelineInfo::stopped_record_count
+      "PipelineInfo::stopped_record_count" counts, and no longer the run.  See @ref dataprovider_pipeline_threads
+      (qore#7002)
 
     @section dataprovider_v3_52 DataProvider v3.52
     - bound @ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper",
