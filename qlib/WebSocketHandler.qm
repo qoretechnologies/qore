@@ -5028,9 +5028,6 @@ handler.setCloseTimeout(2s);
         bool is_extended_connect = is_websocket_extended_connect(cx, hdr);
         bool is_http3 = is_extended_connect && (cx."header-info".http3 ?? False);
         bool is_http2 = is_extended_connect && (cx."header-info".http2 ?? False);
-        int h2_stream_id = is_http2 ? cx."header-info".stream_id : -1;
-        int h3_session_id = is_http3 ? cx."header-info".session_id : -1;
-        int h3_stream_id = is_http3 ? cx."header-info".stream_id : -1;
         # Check for async H1 WebSocket poll operation: the server keeps the poll operation of a request whose handler
         # gets the socket of its request, and gives it to startAsyncWebSocketForRequest() only, never in the context
         # (qore#7476)
@@ -5056,11 +5053,12 @@ handler.setCloseTimeout(2s);
             # a local variable cannot be declared in the expression of @debug(...) (qore#9184)
             bool h2_ws_debug_handler = is_http2 && h2_ws_debug_handler_env;
             if (h2_ws_debug_handler) {
-                log(LoggerLevel::INFO, "HTTP/2 WS handler start: cid=%y stream_id=%d from %s:%d", cx.id, h2_stream_id,
+                log(LoggerLevel::INFO, "HTTP/2 WS handler start: cid=%y stream_id=%d from %s:%d", cx.id,
+                    cx."header-info".stream_id,
                     cx."peer-info".hostname_desc, cx."peer-info".port);
             } else if (is_http3) {
                 logDebug("HTTP/3 WS handler start: cid=%y session_id=%d stream_id=%d from %s:%d",
-                    cx.id, h3_session_id, h3_stream_id,
+                    cx.id, cx."header-info".session_id, cx."header-info".stream_id,
                     cx."peer-info".hostname_desc, cx."peer-info".port);
             } else {
                 logDebug("WebSocketHandler::startImpl() cid: %y from %s:%d", cx.id, cx."peer-info".hostname_desc,
@@ -5082,21 +5080,10 @@ handler.setCloseTimeout(2s);
         # the context that the connection returns, and only a frame read from this one can pass its marker (qore#9079)
         *AsyncSocketIo::AbstractStreamContext ws_stream_ctx;
         code log_error = \logError();
+        # the code of the exit handlers of this method is in methods of its own: the compiler copies a handler to each
+        # place where the method can end
         on_exit if (!deferred) {
-            try {
-                finishConnectionIntern(wsc, ws_poll_op, cid, ws_stream_ctx);
-            } catch (hash<ExceptionInfo> ex) {
-                if (self) {
-                    rethrow;
-                }
-                WebSocketHandler::logEndError(log_error, "exception ending a WebSocket connection", ex);
-            }
-            if (!self) {
-                # the application deleted the handler during the setup, for example in registered()
-                defer_thread_cancel(sub () {
-                    WebSocketHandler::endWithoutHandler(wsc, ws_stream_ctx, True, log_error);
-                });
-            }
+            WebSocketHandler::endInThisThread(self, wsc, ws_poll_op, cid, ws_stream_ctx, log_error);
         }
         sock.setEncoding("UTF-8");
         wsc.setSocket(sock);
@@ -5134,80 +5121,15 @@ handler.setCloseTimeout(2s);
             # below)
             wsc.forceStop();
         }
-        if (is_http2) {
-            @assert(h2_stream_id > 0, "missing HTTP/2 stream id for WebSocket");
-            # The I/O controller reads HTTP/2 frames from TCP and
-            # delivers data via a Queue.  No direct_io — only the I/O controller
-            # touches the socket for reading.  Using direct_io=True
-            # would cause the handler and I/O controller to compete for the same
-            # TCP socket, corrupting the HTTP/2 session.
-            *Queue h2_data_queue = server_info.stream_data_queue;
-            if (!h2_data_queue) {
-                throw "WEBSOCKET-HTTP2-ERROR", "HTTP/2 WebSocket requires "
-                    "a stream data Queue from the I/O controller";
-            }
-            bool h2_uses_frame_state = cx."header-info".stream_uses_frame_state ?? False;
-            code<nothing()> h2_wake = sub () {
-                if (async_ctrl) {
-                    async_ctrl.wakeSocket(sock);
-                }
-            };
-            ws_stream_ctx = new AsyncSocketIo::Http2StreamContext(sock, h2_stream_id, h2_data_queue,
-                h2_uses_frame_state, h2_wake);
-            wsc.setStreamContext(ws_stream_ctx);
-            # Stream listener registration is deferred until after setup is complete
-            # (the processor is created later, after extensions and registered())
-        } else if (is_http3) {
-            @assert(h3_session_id > 0, "missing HTTP/3 session id for WebSocket");
-            @assert(h3_stream_id >= 0, "missing HTTP/3 stream id for WebSocket");
-            # CONNECT response was already sent by HttpServer.qm before calling start()
-            # Create HTTP/3 stream context for WebSocket frame I/O
-            *Queue h3_data_queue = server_info.stream_data_queue;
-            bool uses_frame_state = cx."header-info".stream_uses_frame_state ?? False;
-            code<nothing()> wake = sub () {
-                if (async_ctrl) {
-                    async_ctrl.wakeSocket(sock);
-                }
-            };
-            ws_stream_ctx = new AsyncSocketIo::Http3StreamContext(sock, h3_session_id, h3_stream_id, wake,
-                h3_data_queue, uses_frame_state);
+        if (is_http2 || is_http3) {
+            # the stream listener is registered when the setup is complete: the processor is created later, after
+            # extensions and registered()
+            ws_stream_ctx = WebSocketHandler::createStreamContext(is_http2, cx, server_info, sock, async_ctrl);
             wsc.setStreamContext(ws_stream_ctx);
         }
 
-        # Set up async H1 WebSocket I/O
         if (is_ws_async) {
-            # test hook: deterministically widen the setup window (between connection registration
-            # and poll-op wiring) so a regression test can force a stop()/drop into it; compiled out
-            # of release builds
-            @debug {
-                # a live test hook: read only for code that may read external information, as the environment is
-                # (qore#9153)
-                *string delay_ms = SandboxManager::callerMayReadExternalInfo()
-                    ? getenv("QORE_WS_SETUP_DELAY_MS")
-                    : NOTHING;
-                if (delay_ms) {
-                    usleep(delay_ms.toInt() * 1000);
-                }
-            }
-            # the settings are read with the handler's methods, which a subclass can override
-            ws_poll_op.setHeartbeat(getHeartbeat() * 1000);
-            ws_poll_op.setIdleTimeout(getIdleTimeout() * 1000);
-            date connection_send_timeout = getSendTimeout();
-            ws_poll_op.setSendTimeout(get_duration_microseconds(connection_send_timeout) / 1000);
-            # only the default is scaled: a time that was set, or that an override returns, is applied exactly
-            ws_poll_op.setSendTimeoutScaled(!send_timeout_set && connection_send_timeout == send_timeout);
-            ws_poll_op.setSendMinRate(getSendMinRate(), get_duration_milliseconds(getSendMinRateWindow()));
-            ws_poll_op.setCloseTimeout(getCloseTimeout());
-            int message_limit = getMaxMessageSize();
-            if (message_limit > 0) {
-                ws_poll_op.setMaxFrameSize(message_limit);
-            }
-            # the RSV bits of the negotiated extensions; another RSV bit fails the connection in C++, also in echo
-            # mode (qore#6604)
-            ws_poll_op.setExtensionRsvMask(pending_extensions{cid}.rsv_mask ?? 0);
-            wsc.setWsPollOp(ws_poll_op);
-            # Give the poll op references for frame dispatch from worker thread
-            ws_poll_op.setConnection(wsc, self, server_started);
+            setupPollOp(ws_poll_op, wsc, cid, server_started);
         }
 
         # Set negotiated extensions on the connection (stored by handleRequest)
@@ -5256,21 +5178,10 @@ handler.setCloseTimeout(2s);
             WebSocketHandler::checkSetup(wsc);
             wsc.enableDirectSend();
 
-            # the end of the connection: this handler's cleanup, then the server's (the code that the server gives
-            # in the connection's header-info as ws_end), which ran when this method returned while it waited
-            *code<nothing()> server_end = server_info.ws_end;
-            # holds the server for the whole end of the connection (issue #7188)
-            *code<nothing()> server_hold = server_info.ws_end_hold;
-            *code<nothing()> accept_end = server_info.ws_accept_end;
-            if (!server_end || !accept_end) {
+            if (!server_info.ws_end || !server_info.ws_accept_end) {
                 # a server that does not give its end of the connection ends the connection when this method
                 # returns, so this thread waits for the connection to end
-                Counter done(1);
-                ws_poll_op.setDone(done);
-                # If stop() was called during the setup window (before setWsPollOp() wired the poll op), its
-                # transport close was skipped; replay it now that the poll op is registered.
-                WebSocketConnection::replayTransportClose(wsc, sub () { ws_poll_op.forceClose(); });
-                done.waitForZero();
+                WebSocketHandler::waitForPollOpEnd(wsc, ws_poll_op);
                 # Log exit — suppress SOCKET-NOT-OPEN which is expected during disconnect
                 if (ws_poll_op.hasError()) {
                     *hash<auto> err = ws_poll_op.getError();
@@ -5282,34 +5193,8 @@ handler.setCloseTimeout(2s);
                     ws_poll_op.getCloseCode());
                 return False;
             }
-            HttpServer::HttpWebSocketPollOperationHandle end_op = ws_poll_op;
-            # the end holds the connection until it has ended it, and then releases it, so that an error of the
-            # connection's destructor is logged (see releaseConnection())
-            WebSocketConnectionHolder holder(wsc);
-            wsc.setEndHolder(holder);
-            code<nothing()> end = WebSocketHandler::getAsyncConnectionEnd(\endAsyncConnection(), \logError(), end_op,
-                holder, cid, lid, server_end, server_hold, server_started);
-            # one step also in a thread that is cancelled here: a connection whose end the server has left to this
-            # handler has the code that ends it
-            defer_thread_cancel(sub () {
-                # tell the server that this handler runs its end of the connection (ws_end)
-                accept_end();
-                # from here on the poll op ends the connection; called at once if it has ended already
-                deferred = True;
-                # handed over, so that this frame keeps no reference to it if the end runs before this call returns:
-                # it is released in the thread that runs it (qore#7986)
-                ws_poll_op.setDoneCallback(remove end);
-            });
-            # If stop() was called during the setup window (before setWsPollOp() wired the poll op),
-            # its transport close was skipped; replay it now that the poll op is registered so the
-            # connection is torn down instead of lingering until an unrelated timeout.  An error is logged, not
-            # raised: the poll op ends the connection from here on, so this method must report it as externally
-            # managed.
-            try {
-                WebSocketConnection::replayTransportClose(wsc, sub () { ws_poll_op.forceClose(); });
-            } catch (hash<ExceptionInfo> ex) {
-                WebSocketHandler::logEndError(\logError(), "exception closing a stopped WebSocket connection", ex);
-            }
+            WebSocketHandler::handOverPollOpEnd(wsc, ws_poll_op, server_info, \endAsyncConnection(), \logError(), cid,
+                lid, server_started, \deferred);
             # externally managed: start() does not end the listener reference, which endAsyncConnection() ends
             return True;
         }
@@ -5321,8 +5206,6 @@ handler.setCloseTimeout(2s);
         # the server's end of the stream, which this handler runs when the stream ends, and the code that runs it on a
         # thread of the server's handler pool: no thread then waits for the stream (qore#5752)
         *code<nothing()> server_end = server_info.ws_end;
-        # holds the server for the whole end of the stream (issue #7188)
-        *code<nothing()> server_hold = server_info.ws_end_hold;
         *code<nothing(code<nothing()>)> submit_end = server_info.ws_submit;
         *code<nothing()> accept_end = server_info.ws_accept_end;
         Counter stream_done(1);
@@ -5333,16 +5216,7 @@ handler.setCloseTimeout(2s);
         stream_proc.setCloseTimeout(get_duration_milliseconds(getCloseTimeout()));
         wsc.setStreamProcessor(stream_proc);
         on_exit if (!deferred) {
-            try {
-                # the application can have deleted the connection
-                if (!WebSocketConnection::isDeleted(wsc)) {
-                    wsc.setStreamProcessor();
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                if (!WebSocketConnection::isDeleted(wsc)) {
-                    rethrow;
-                }
-            }
+            WebSocketHandler::clearStreamProcessor(wsc);
         }
 
         # Register the stream processor as a stream data listener
@@ -5352,12 +5226,7 @@ handler.setCloseTimeout(2s);
         # an exception, or a stream that closed before its listener was registered: the stream processor has removed no
         # listener then, or removed it too early
         on_exit if (deregister_listener) {
-            # also in a thread that has been cancelled, which gets no lock
-            defer_thread_cancel(sub () {
-                if (!deferred || stream_proc.isClosed()) {
-                    deregister_listener();
-                }
-            });
+            WebSocketHandler::deregisterStreamListener(deregister_listener, stream_proc, deferred);
         }
         if (register_listener) {
             logDebug("WebSocketHandler: registering stream listener for cid %y (h2=%y h3=%y)",
@@ -5387,33 +5256,8 @@ handler.setCloseTimeout(2s);
         wsc.enableDirectSend();
 
         if (server_end && submit_end && accept_end) {
-            # the stream processor ends the stream when it closes, on a thread of the server's handler pool
-            # the end holds the connection until it has ended it (see releaseConnection())
-            WebSocketConnectionHolder holder(wsc);
-            wsc.setEndHolder(holder);
-            code<nothing()> end = WebSocketHandler::getAsyncConnectionEnd(\endAsyncConnection(), \logError(), NOTHING,
-                holder, cid, lid, server_end, server_hold, server_started, ws_stream_ctx);
-            on_error if (deregister_listener) {
-                deregister_listener();
-            }
-            # one step also in a thread that is cancelled here, as for HTTP/1.1
-            defer_thread_cancel(sub () {
-                accept_end();
-                deferred = True;
-                stream_proc.setDoneCallback(sub () {
-                    # the end is handed over to the thread that runs it (qore#7986): the stream processor keeps this
-                    # callback while it runs, and it runs once
-                    submit_end(remove end);
-                });
-            });
-            # If stop() was called during the setup window (before setStreamProcessor() wired the processor), its
-            # transport close was skipped; replay it now that the processor is wired.  An error is logged, not
-            # raised: the stream processor ends the stream from here on.
-            try {
-                WebSocketConnection::replayTransportClose(wsc, sub () { stream_proc.forceClose(); });
-            } catch (hash<ExceptionInfo> ex) {
-                WebSocketHandler::logEndError(\logError(), "exception closing a stopped WebSocket stream", ex);
-            }
+            WebSocketHandler::handOverStreamEnd(wsc, stream_proc, server_info, \endAsyncConnection(), \logError(), cid,
+                lid, server_started, ws_stream_ctx, deregister_listener, \deferred);
             # externally managed: start() does not end the listener reference, which endAsyncConnection() ends
             return True;
         }
@@ -5430,6 +5274,244 @@ handler.setCloseTimeout(2s);
         stream_done.waitForZero();
         logDebug("WebSocketHandler::startImpl() cid: %y H2/H3 stream closed", cx.id);
         return False;
+    }
+
+    #! Ends a connection that startImpl() has not handed over, in the thread of startImpl(), when it returns
+    /** @param handler the handler; @ref nothing if the application has deleted it
+        @param wsc the connection; @ref nothing if the application has deleted it
+        @param ws_poll_op the poll operation of an HTTP/1.1 connection
+        @param cid the connection ID
+        @param ws_stream_ctx the stream context of an HTTP/2 or HTTP/3 connection
+        @param log_error the handler's logError()
+    */
+    private:internal static endInThisThread(*WebSocketHandler handler, *WebSocketConnection wsc,
+            *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid,
+            *AsyncSocketIo::AbstractStreamContext ws_stream_ctx, code log_error) {
+        try {
+            if (handler) {
+                handler.finishConnectionIntern(wsc, ws_poll_op, cid, ws_stream_ctx);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (handler) {
+                rethrow;
+            }
+            WebSocketHandler::logEndError(log_error, "exception ending a WebSocket connection", ex);
+        }
+        if (!handler) {
+            # the application deleted the handler during the setup, for example in registered()
+            defer_thread_cancel(sub () {
+                WebSocketHandler::endWithoutHandler(wsc, ws_stream_ctx, True, log_error);
+            });
+        }
+    }
+
+    #! Takes the stream processor from a connection that startImpl() has not handed over
+    private:internal static clearStreamProcessor(*WebSocketConnection wsc) {
+        try {
+            # the application can have deleted the connection
+            if (!WebSocketConnection::isDeleted(wsc)) {
+                wsc.setStreamProcessor();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (!WebSocketConnection::isDeleted(wsc)) {
+                rethrow;
+            }
+        }
+    }
+
+    #! Deregisters the stream listener of startImpl() if the stream is not handed over, or is closed already
+    private:internal static deregisterStreamListener(code<nothing()> deregister_listener,
+            WebSocketStreamProcessor stream_proc, bool deferred) {
+        # also in a thread that has been cancelled, which gets no lock
+        defer_thread_cancel(sub () {
+            if (!deferred || stream_proc.isClosed()) {
+                deregister_listener();
+            }
+        });
+    }
+
+    #! Returns the stream context for the frames of an HTTP/2 or HTTP/3 connection, for startImpl()
+    private:internal static AsyncSocketIo::AbstractStreamContext createStreamContext(bool is_http2, hash<auto> cx,
+            hash<auto> server_info, Qore::Socket sock, *AsyncSocketIo::AsyncSocketIoController async_ctrl) {
+        if (is_http2) {
+            int h2_stream_id = cx."header-info".stream_id;
+            @assert(h2_stream_id > 0, "missing HTTP/2 stream id for WebSocket");
+            # The I/O controller reads HTTP/2 frames from TCP and
+            # delivers data via a Queue.  No direct_io — only the I/O controller
+            # touches the socket for reading.  Using direct_io=True
+            # would cause the handler and I/O controller to compete for the same
+            # TCP socket, corrupting the HTTP/2 session.
+            *Queue h2_data_queue = server_info.stream_data_queue;
+            if (!h2_data_queue) {
+                throw "WEBSOCKET-HTTP2-ERROR", "HTTP/2 WebSocket requires "
+                    "a stream data Queue from the I/O controller";
+            }
+            bool h2_uses_frame_state = cx."header-info".stream_uses_frame_state ?? False;
+            code<nothing()> h2_wake = sub () {
+                if (async_ctrl) {
+                    async_ctrl.wakeSocket(sock);
+                }
+            };
+            return new AsyncSocketIo::Http2StreamContext(sock, h2_stream_id, h2_data_queue,
+                h2_uses_frame_state, h2_wake);
+        }
+        int h3_session_id = cx."header-info".session_id;
+        int h3_stream_id = cx."header-info".stream_id;
+        @assert(h3_session_id > 0, "missing HTTP/3 session id for WebSocket");
+        @assert(h3_stream_id >= 0, "missing HTTP/3 stream id for WebSocket");
+        # CONNECT response was already sent by HttpServer.qm before calling start()
+        # Create HTTP/3 stream context for WebSocket frame I/O
+        *Queue h3_data_queue = server_info.stream_data_queue;
+        bool uses_frame_state = cx."header-info".stream_uses_frame_state ?? False;
+        code<nothing()> wake = sub () {
+            if (async_ctrl) {
+                async_ctrl.wakeSocket(sock);
+            }
+        };
+        return new AsyncSocketIo::Http3StreamContext(sock, h3_session_id, h3_stream_id, wake,
+            h3_data_queue, uses_frame_state);
+    }
+
+    #! Gives the poll operation of an HTTP/1.1 connection the handler's settings and the connection, for startImpl()
+    private:internal setupPollOp(HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, *WebSocketConnection wsc,
+            string cid, bool server_started) {
+        # test hook: deterministically widen the setup window (between connection registration
+        # and poll-op wiring) so a regression test can force a stop()/drop into it; compiled out
+        # of release builds
+        @debug {
+            # a live test hook: read only for code that may read external information, as the environment is
+            # (qore#9153)
+            *string delay_ms = SandboxManager::callerMayReadExternalInfo()
+                ? getenv("QORE_WS_SETUP_DELAY_MS")
+                : NOTHING;
+            if (delay_ms) {
+                usleep(delay_ms.toInt() * 1000);
+            }
+        }
+        # the settings are read with the handler's methods, which a subclass can override
+        ws_poll_op.setHeartbeat(getHeartbeat() * 1000);
+        ws_poll_op.setIdleTimeout(getIdleTimeout() * 1000);
+        date connection_send_timeout = getSendTimeout();
+        ws_poll_op.setSendTimeout(get_duration_microseconds(connection_send_timeout) / 1000);
+        # only the default is scaled: a time that was set, or that an override returns, is applied exactly
+        ws_poll_op.setSendTimeoutScaled(!send_timeout_set && connection_send_timeout == send_timeout);
+        ws_poll_op.setSendMinRate(getSendMinRate(), get_duration_milliseconds(getSendMinRateWindow()));
+        ws_poll_op.setCloseTimeout(getCloseTimeout());
+        int message_limit = getMaxMessageSize();
+        if (message_limit > 0) {
+            ws_poll_op.setMaxFrameSize(message_limit);
+        }
+        # the RSV bits of the negotiated extensions; another RSV bit fails the connection in C++, also in echo
+        # mode (qore#6604)
+        ws_poll_op.setExtensionRsvMask(pending_extensions{cid}.rsv_mask ?? 0);
+        wsc.setWsPollOp(ws_poll_op);
+        # Give the poll op references for frame dispatch from worker thread
+        ws_poll_op.setConnection(wsc, self, server_started);
+    }
+
+    #! Waits for the end of an HTTP/1.1 connection of a server that does not give its end of it, for startImpl()
+    /** Static, as the application can delete the handler while its connection is set up
+    */
+    private:internal static waitForPollOpEnd(*WebSocketConnection wsc,
+            HttpServer::HttpWebSocketPollOperationHandle ws_poll_op) {
+        Counter done(1);
+        ws_poll_op.setDone(done);
+        # If stop() was called during the setup window (before setWsPollOp() wired the poll op), its
+        # transport close was skipped; replay it now that the poll op is registered.
+        WebSocketConnection::replayTransportClose(wsc, sub () { ws_poll_op.forceClose(); });
+        done.waitForZero();
+    }
+
+    #! Hands the end of an HTTP/1.1 connection over to its poll operation, for startImpl()
+    /** Static, as the application can delete the handler while its connection is set up
+
+        @param handler_end the handler's end of the connection: endAsyncConnection()
+        @param log_error the handler's logError()
+        @param deferred set to @ref True "True" once the poll operation ends the connection
+    */
+    private:internal static handOverPollOpEnd(*WebSocketConnection wsc,
+            HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, hash<auto> server_info, code handler_end,
+            code log_error, string cid, string lid, bool server_started, reference<bool> deferred) {
+        # the end of the connection: this handler's cleanup, then the server's (the code that the server gives
+        # in the connection's header-info as ws_end), which ran when this method returned while it waited
+        code<nothing()> server_end = server_info.ws_end;
+        # holds the server for the whole end of the connection (issue #7188)
+        *code<nothing()> server_hold = server_info.ws_end_hold;
+        code<nothing()> accept_end = server_info.ws_accept_end;
+        HttpServer::HttpWebSocketPollOperationHandle end_op = ws_poll_op;
+        # the end holds the connection until it has ended it, and then releases it, so that an error of the
+        # connection's destructor is logged (see releaseConnection())
+        WebSocketConnectionHolder holder(wsc);
+        wsc.setEndHolder(holder);
+        code<nothing()> end = WebSocketHandler::getAsyncConnectionEnd(handler_end, log_error, end_op,
+            holder, cid, lid, server_end, server_hold, server_started);
+        # one step also in a thread that is cancelled here: a connection whose end the server has left to this
+        # handler has the code that ends it
+        defer_thread_cancel(sub () {
+            # tell the server that this handler runs its end of the connection (ws_end)
+            accept_end();
+            # from here on the poll op ends the connection; called at once if it has ended already
+            deferred = True;
+            # handed over, so that this frame keeps no reference to it if the end runs before this call returns:
+            # it is released in the thread that runs it (qore#7986)
+            ws_poll_op.setDoneCallback(remove end);
+        });
+        # If stop() was called during the setup window (before setWsPollOp() wired the poll op),
+        # its transport close was skipped; replay it now that the poll op is registered so the
+        # connection is torn down instead of lingering until an unrelated timeout.  An error is logged, not
+        # raised: the poll op ends the connection from here on, so this method must report it as externally
+        # managed.
+        try {
+            WebSocketConnection::replayTransportClose(wsc, sub () { ws_poll_op.forceClose(); });
+        } catch (hash<ExceptionInfo> ex) {
+            WebSocketHandler::logEndError(log_error, "exception closing a stopped WebSocket connection", ex);
+        }
+    }
+
+    #! Hands the end of an HTTP/2 or HTTP/3 connection over to its stream processor, for startImpl()
+    /** Static, as the application can delete the handler while its connection is set up
+
+        @param handler_end the handler's end of the connection: endAsyncConnection()
+        @param log_error the handler's logError()
+        @param deregister_listener called if the end cannot be handed over
+        @param deferred set to @ref True "True" once the stream processor ends the stream
+    */
+    private:internal static handOverStreamEnd(*WebSocketConnection wsc, WebSocketStreamProcessor stream_proc,
+            hash<auto> server_info, code handler_end, code log_error, string cid, string lid, bool server_started,
+            *AsyncSocketIo::AbstractStreamContext ws_stream_ctx, *code<nothing()> deregister_listener,
+            reference<bool> deferred) {
+        code<nothing()> server_end = server_info.ws_end;
+        # holds the server for the whole end of the stream (issue #7188)
+        *code<nothing()> server_hold = server_info.ws_end_hold;
+        code<nothing(code<nothing()>)> submit_end = server_info.ws_submit;
+        code<nothing()> accept_end = server_info.ws_accept_end;
+        # the stream processor ends the stream when it closes, on a thread of the server's handler pool
+        # the end holds the connection until it has ended it (see releaseConnection())
+        WebSocketConnectionHolder holder(wsc);
+        wsc.setEndHolder(holder);
+        code<nothing()> end = WebSocketHandler::getAsyncConnectionEnd(handler_end, log_error, NOTHING,
+            holder, cid, lid, server_end, server_hold, server_started, ws_stream_ctx);
+        on_error if (deregister_listener) {
+            deregister_listener();
+        }
+        # one step also in a thread that is cancelled here, as for HTTP/1.1
+        defer_thread_cancel(sub () {
+            accept_end();
+            deferred = True;
+            stream_proc.setDoneCallback(sub () {
+                # the end is handed over to the thread that runs it (qore#7986): the stream processor keeps this
+                # callback while it runs, and it runs once
+                submit_end(remove end);
+            });
+        });
+        # If stop() was called during the setup window (before setStreamProcessor() wired the processor), its
+        # transport close was skipped; replay it now that the processor is wired.  An error is logged, not
+        # raised: the stream processor ends the stream from here on.
+        try {
+            WebSocketConnection::replayTransportClose(wsc, sub () { stream_proc.forceClose(); });
+        } catch (hash<ExceptionInfo> ex) {
+            WebSocketHandler::logEndError(log_error, "exception closing a stopped WebSocket stream", ex);
+        }
     }
 
     #! Returns the code that ends a connection that ends without a thread waiting for it
