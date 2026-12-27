@@ -197,7 +197,7 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
         assertEq("Fixture transcript.", upload.finish().text);
         hash<auto> request = server.requests.get(2s);
         assertEq("fixture-key", request.authorization);
-        assertEq("universal-3-5-pro", request."x-aai-model");
+        assertEq("universal-3-6-pro", request."x-aai-model");
         assertEq("/v1/transcribe/live", request.path);
         assertThrows("ASSEMBLYAI-UPLOAD-ERROR", sub () { upload.sendAudio(binary("late")); });
     }

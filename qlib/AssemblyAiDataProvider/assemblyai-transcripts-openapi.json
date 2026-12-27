@@ -206,14 +206,13 @@
                   "speech_threshold": null,
                   "speech_model": null,
                   "speech_models": [
-                    "universal-3-pro",
-                    "universal-2"
+                    "assemblyai-stt-3-7"
                   ],
-                  "speech_model_used": null,
+                  "speech_model_used": "assemblyai-stt-3-7",
                   "temperature": null,
                   "remove_audio_tags": "all",
                   "chapters": null,
-                  "disfluencies": false,
+                  "disfluencies": true,
                   "entity_detection": true,
                   "sentiment_analysis": true,
                   "sentiment_analysis_results": null,
@@ -342,7 +341,7 @@
         "x-fern-sdk-method-name": "list",
         "x-fern-request-name": "ListTranscriptParams",
         "operationId": "listTranscripts",
-        "description": "\n<Note>To retrieve your transcriptions on our EU server, replace `api.assemblyai.com` with `api.eu.assemblyai.com`.</Note>\nRetrieve a list of transcripts you created.\nTranscripts are sorted from newest to oldest and can be retrieved for the last 90 days of usage. The previous URL always points to a page with older transcripts.\n\nIf you need to retrieve transcripts from more than 90 days ago please reach out to our Support team at support@assemblyai.com.\n\n**Pagination**\n\nThis endpoint returns paginated results. The response includes a `page_details` object with the following properties:\n- `page_details.limit` - Maximum number of transcripts per page.\n- `page_details.result_count` - Total number of transcripts returned on the current page.\n- `page_details.current_url` - URL to the current page.\n- `page_details.prev_url` - URL to the previous page of older transcripts.\n- `page_details.next_url` - URL to the next page of newer transcripts.\n",
+        "description": "\n<Note>To retrieve your transcriptions on our EU server, replace `api.assemblyai.com` with `api.eu.assemblyai.com`.</Note>\nRetrieve a list of transcripts you created.\nTranscripts are sorted from newest to oldest. The previous URL always points to a page with older transcripts.\n\n**Pagination**\n\nThis endpoint returns paginated results. The response includes a `page_details` object with the following properties:\n- `page_details.limit` - Maximum number of transcripts per page.\n- `page_details.result_count` - Total number of transcripts returned on the current page.\n- `page_details.current_url` - URL to the current page.\n- `page_details.prev_url` - URL to the previous page of older transcripts.\n- `page_details.next_url` - URL to the next page of newer transcripts.\n",
         "parameters": [
           {
             "name": "limit",
@@ -452,7 +451,7 @@
         "x-fern-sdk-group-name": "transcripts",
         "x-fern-sdk-method-name": "get",
         "x-fern-request-name": "GetTranscriptParams",
-        "description": "\n<Note>To retrieve your transcriptions on our EU server, replace `api.assemblyai.com` with `api.eu.assemblyai.com`.</Note>\nGet the transcript resource. The transcript is ready when the \"status\" is \"completed\".\n",
+        "description": "\n<Note>To retrieve your transcriptions on our EU server, replace `api.assemblyai.com` with `api.eu.assemblyai.com`.</Note>\nGet the transcript resource. The transcript is ready when the \"status\" is \"completed\".\n\nRequests to this endpoint are limited to 60 per minute for each API key and transcript combination. If you exceed this limit, the API returns a `429` response with a `Retry-After` header that indicates how many seconds to wait before retrying. To avoid polling, use [webhooks](/pre-recorded-audio/webhooks).\n",
         "parameters": [
           {
             "name": "transcript_id",
@@ -1370,19 +1369,19 @@
           },
           "disfluencies": {
             "x-label": "Disfluencies",
-            "description": "Transcribe [Filler Words](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), like \"umm\", in your media file; can be true or false. Supported on Universal-3.5 Pro and Universal-2.",
-            "type": "boolean",
-            "default": false
+            "description": "Transcribe [Filler Words](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), like \"umm\", in your media file; can be true or false. Supported on AssemblyAI-STT-3.7 and Universal-2. Defaults to true when `speech_models` includes `assemblyai-stt-3-7` in any position, or is omitted and the request uses `assemblyai-stt-3-7` by default, and to false otherwise.",
+            "type": "boolean"
           },
           "domain": {
             "x-label": "Domain",
-            "description": "Enable domain-specific transcription models to improve accuracy for specialized terminology. Set to `\"medical-v1\"` to enable [Medical Mode](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode) for improved accuracy of medical terms such as medications, procedures, conditions, and dosages.\n\nSupported languages: English (`en`), Spanish (`es`), German (`de`), French (`fr`). If `medical-v1` is used with an unsupported language, the parameter is ignored and a warning is returned.\n",
+            "description": "Enable domain-specific transcription models to improve accuracy for specialized terminology. Set to `\"medical-v1\"` to enable [Medical Mode](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode) for improved accuracy of medication names, both generic and brand-name. Set to `\"veterinary-v1\"` to enable [Veterinary Mode](https://www.assemblyai.com/docs/pre-recorded-audio/veterinary-mode) (beta) for improved accuracy of veterinary terminology.\n\nMedical Mode supported languages: English (`en`), Spanish (`es`), German (`de`), French (`fr`). If `medical-v1` is used with an unsupported language, the parameter is ignored and a warning is returned.\n",
             "type": [
               "string",
               "null"
             ],
             "enum": [
               "medical-v1",
+              "veterinary-v1",
               null
             ],
             "default": null
@@ -1401,7 +1400,7 @@
           },
           "format_text": {
             "x-label": "Format text",
-            "description": "Enable [Text Formatting](https://www.assemblyai.com/docs/pre-recorded-audio), can be true or false",
+            "description": "Enable [Text Formatting](https://www.assemblyai.com/docs/pre-recorded-audio/formatting), can be true or false",
             "type": "boolean",
             "default": true
           },
@@ -1413,7 +1412,7 @@
           },
           "keyterms_prompt": {
             "x-label": "Keyterms prompt",
-            "description": "Improve accuracy with up to 200 (for Universal-2) or 1000 (for Universal-3.5 Pro) domain-specific words or phrases (maximum 6 words per phrase). See [Keyterms Prompting](https://www.assemblyai.com/docs/pre-recorded-audio/universal-3-5-pro/prompting#keyterms-prompting) for more details.\n",
+            "description": "Improve accuracy with up to 200 (for Universal-2) or 1000 (for AssemblyAI-STT-3.7) domain-specific words or phrases (maximum 6 words per phrase). See [Keyterms Prompting](https://www.assemblyai.com/docs/pre-recorded-audio/prompting#keyterms-prompting) for more details.\n",
             "type": "array",
             "items": {
               "x-label": "Keyterm",
@@ -1422,7 +1421,7 @@
           },
           "language_code": {
             "x-label": "Language code",
-            "description": "The language of your audio file. Possible values are found in [Supported Languages](https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages).\nIf you don't specify a language, it's detected automatically. Cannot be used together with `language_detection`.\n",
+            "description": "The language of your audio file. Possible values are found in [Supported Languages](https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages).\nIf you don't specify a language, it's detected automatically. Can be used with `language_detection` set to `false`, but not with `language_detection` set to `true`.\n",
             "oneOf": [
               {
                 "anyOf": [
@@ -1442,7 +1441,7 @@
             "x-go-type": "TranscriptLanguageCode"
           },
           "language_codes": {
-            "description": "The language codes of your audio file. Used for [Code switching](/speech-to-text/pre-recorded-audio/code-switching)\nOne of the values specified must be `en`.\n",
+            "description": "The language codes of your audio file. Used for [Code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching). On AssemblyAI-STT-3.7, accepts any number of supported languages, and English isn't required. On Universal-2, accepts at most two languages, and one of them must be `en`. Can't be used together with `language_code` or `language_detection`.\n",
             "type": [
               "array",
               "null"
@@ -1463,7 +1462,7 @@
           },
           "language_detection": {
             "x-label": "Language detection",
-            "description": "[Automatic language detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) identifies the spoken language and routes the request to the best model. It's applied automatically when you don't specify a `language_code`. Set to `false` only together with a `language_code`; disabling it without specifying a language returns an error.",
+            "description": "[Automatic language detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) identifies the spoken language. See [Model selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model#transcribe-all-99-languages-by-combining-speech-models) for how requests are routed to a speech model. It's applied automatically when you don't specify a `language_code`. Set to `false` only together with a `language_code`; disabling it without specifying a language returns an error.",
             "type": "boolean"
           },
           "language_detection_options": {
@@ -1474,7 +1473,7 @@
             "properties": {
               "expected_languages": {
                 "x-label": "Expected languages",
-                "description": "List of languages expected in the audio file. Defaults to `[\"all\"]` when unspecified. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.",
+                "description": "List of languages expected in the audio file. Defaults to all supported languages except `cy`, `mi`, `tl`, `ms`, `nn`, `si`, `jw`, `yo`, and `sr`. Set to `[\"all\"]` to include them. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.",
                 "type": "array",
                 "items": {
                   "x-label": "language",
@@ -1483,19 +1482,19 @@
               },
               "fallback_language": {
                 "x-label": "Fallback language",
-                "description": "If the detected language of the audio file is not in the list of expected languages, the `fallback_language` is used. Specify `[\"auto\"]` to let our model choose the fallback language from `expected_languages` with the highest confidence score. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.\n",
+                "description": "If the detected language of the audio file is not in the list of expected languages, the `fallback_language` is used. Specify `\"auto\"` to let our model choose the fallback language from `expected_languages` with the highest confidence score. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.\n",
                 "type": "string",
                 "default": "auto"
               },
               "code_switching": {
                 "x-label": "Code switching",
-                "description": "Whether [code switching](/speech-to-text/pre-recorded-audio/code-switching) should be detected.\n",
+                "description": "Whether [code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching) should be detected. Only supported on Universal-2. AssemblyAI-STT-3.7 code-switches natively, so this option doesn't apply to it.\n",
                 "type": "boolean",
                 "default": false
               },
               "code_switching_confidence_threshold": {
                 "x-label": "Code switching confidence threshold",
-                "description": "The confidence threshold for [code switching](/speech-to-text/pre-recorded-audio/code-switching) detection. If the code switching confidence is below this threshold, the transcript will be processed in the language with the highest `language_detection_confidence` score.\n",
+                "description": "The confidence threshold for [code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching) detection. If the code switching confidence is below this threshold, the transcript will be processed in the language with the highest `language_detection_confidence` score.\n",
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1,
@@ -1530,12 +1529,12 @@
           },
           "prompt": {
             "x-label": "Prompt",
-            "description": "Provide natural language prompting of up to 1,500 words of contextual information to the model. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for best practices.\n\nNote: This parameter is only supported for the Universal-3.5 Pro model.\n",
+            "description": "Provide natural language prompting of up to 1,500 words of contextual information to the model. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for best practices.\n\nNote: This parameter is only supported for the AssemblyAI-STT-3.7 model.\n",
             "type": "string"
           },
           "punctuate": {
             "x-label": "Punctuate",
-            "description": "Enable [Automatic Punctuation](https://www.assemblyai.com/docs/pre-recorded-audio), can be true or false",
+            "description": "Enable [Automatic Punctuation](https://www.assemblyai.com/docs/pre-recorded-audio/formatting), can be true or false",
             "type": "boolean",
             "default": true
           },
@@ -1609,7 +1608,7 @@
           },
           "redact_static_entities": {
             "x-label": "Redact static entities",
-            "description": "A map of user-defined terms to redact, where each key is a redaction label and each value is a list of exact terms to match (e.g. `{ \"INTERNAL_TOOL\": [\"Bearclaw\", \"Cubclaw\"] }`). Each matching term in the transcript is redacted using the `redact_pii_sub` substitution, on top of standard PII Redaction. Useful for redacting specific, predefined terms (proprietary names, internal codenames) that aren't general PII categories.\n\nThis is a literal find-and-replace (tolerant of casing, surrounding punctuation, and minor spacing/hyphenation), not a model — it does not generalize beyond the terms you provide. Requires `redact_pii` to be `true`, otherwise a 400 error is returned. When `redact_pii_audio` is enabled, matched terms are also redacted in the audio output. You can provide up to 100 labels, each with up to 200 terms of at most 200 characters; a label may contain only letters, numbers, spaces, underscores, and hyphens (max 80 characters). See [Static Entity Redaction](https://www.assemblyai.com/docs/guardrails/redact-pii-from-transcripts#static-entity-redaction) for more details.\n",
+            "description": "A map of user-defined terms to redact, where each key is a redaction label and each value is a list of exact terms to match (e.g. `{ \"INTERNAL_TOOL\": [\"Acmebot\", \"Acmedesk\"] }`). Each matching term in the transcript is redacted using the `redact_pii_sub` substitution, on top of standard PII Redaction. Useful for redacting specific, predefined terms (proprietary names, internal codenames) that aren't general PII categories.\n\nThis is a literal find-and-replace (tolerant of casing, surrounding punctuation, and minor spacing/hyphenation), not a model — it does not generalize beyond the terms you provide. Requires `redact_pii` to be `true`, otherwise a 400 error is returned. When `redact_pii_audio` is enabled, matched terms are also redacted in the audio output. You can provide up to 100 labels, each with up to 200 terms of at most 200 characters; a label may contain only letters, numbers, spaces, underscores, and hyphens (max 80 characters). See [Static Entity Redaction](https://www.assemblyai.com/docs/guardrails/redact-pii-from-transcripts#static-entity-redaction) for more details.\n",
             "type": "object",
             "additionalProperties": {
               "type": "array",
@@ -1643,7 +1642,7 @@
               },
               "max_speakers_expected": {
                 "x-label": "Maximum speakers expected",
-                "description": "<Warning>Setting this parameter too high may hurt model accuracy</Warning>\nA hard upper limit on the number of speaker labels. If more people speak than this value, the additional speakers are merged into existing labels. Setting it higher than the true number of speakers can cause the model to over-split and return more speakers than are actually present. The default depends on audio duration: no limit for 0-2 minutes, 10 for 2-10 minutes, and 30 for 10+ minutes. See [Set a range of possible speakers](https://www.assemblyai.com/docs/pre-recorded-audio/label-speakers#set-a-range-of-possible-speakers) for more details.\n",
+                "description": "<Warning>Setting this parameter too high may hurt model accuracy</Warning>\nA hard upper limit on the number of speaker labels. If more people speak than this value, the additional speakers are merged into existing labels. Setting it higher than the true number of speakers can cause the model to over-split and return more speakers than are actually present.\n",
                 "type": "integer"
               },
               "include_speaker_confidence": {
@@ -1665,15 +1664,14 @@
           },
           "speech_models": {
             "x-label": "Speech models",
-            "description": "Optional. List one or more speech models in priority order. Supported values: `universal-3-5-pro`, `universal-2`. If omitted, defaults to `[\"universal-3-5-pro\", \"universal-2\"]`. See [Model Selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) for available models and routing behavior.\n",
+            "description": "Optional. List one or more speech models. For new accounts created on or after November 17, 2026, if omitted, defaults to `[\"assemblyai-stt-3-7\"]`. See [Model Selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) for available models and routing behavior.\n",
             "type": "array",
             "items": {
               "x-label": "Speech model",
               "$ref": "#/components/schemas/SpeechModel"
             },
             "default": [
-              "universal-3-5-pro",
-              "universal-2"
+              "assemblyai-stt-3-7"
             ]
           },
           "speech_threshold": {
@@ -1740,7 +1738,7 @@
           },
           "remove_audio_tags": {
             "x-label": "Remove audio tags",
-            "description": "Universal-3.5 Pro generates rich transcripts that can include inline annotations such as audio event markers and speaker cues. Set to `\"all\"` to remove all inline annotations, or `\"speaker\"` to remove only speaker cues while keeping other annotations. By default, all inline annotations are removed.\n\nNote: This parameter is only supported for the Universal-3.5 Pro model.\n",
+            "description": "AssemblyAI-STT-3.7 generates rich transcripts that can include inline annotations such as audio event markers and speaker cues. Set to `\"all\"` to remove all inline annotations, or `\"speaker\"` to remove only speaker cues while keeping other annotations. By default, all inline annotations are removed.\n\nNote: This parameter is only supported for the AssemblyAI-STT-3.7 model.\n",
             "oneOf": [
               {
                 "type": "string",
@@ -1757,7 +1755,7 @@
           },
           "temperature": {
             "x-label": "Temperature",
-            "description": "Control the amount of randomness injected into the model's response. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for more details.\n\nNote: This parameter only takes effect on the Universal-3.5 Pro model.\n",
+            "description": "Control the amount of randomness injected into the model's response. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for more details.\n\nNote: This parameter only takes effect on the AssemblyAI-STT-3.7 model.\n",
             "type": "number",
             "minimum": 0,
             "maximum": 1,
@@ -1797,13 +1795,9 @@
           "speech_model": {
             "x-label": "Speech model",
             "description": "This parameter has been replaced with the `speech_models` parameter, learn more about the `speech_models` parameter [here](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model).\n",
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SpeechModel"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ],
             "deprecated": true
           },
@@ -2676,8 +2670,8 @@
       "SpeechModel": {
         "x-label": "Speech model",
         "type": "string",
-        "description": "The speech model to use for the transcription. See [Model Selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) for available models.",
         "enum": [
+          "assemblyai-stt-3-7",
           "universal-3-5-pro",
           "universal-2"
         ],
@@ -2716,6 +2710,7 @@
           "my",
           "ca",
           "zh",
+          "yue",
           "hr",
           "cs",
           "da",
@@ -2790,7 +2785,9 @@
           "vi",
           "cy",
           "yi",
-          "yo"
+          "yo",
+          "xh",
+          "zu"
         ],
         "x-aai-enum": {
           "en": {
@@ -3098,6 +3095,15 @@
           },
           "yo": {
             "label": "Yoruba"
+          },
+          "yue": {
+            "label": "Cantonese"
+          },
+          "xh": {
+            "label": "Xhosa"
+          },
+          "zu": {
+            "label": "Zulu"
           }
         }
       },
@@ -3292,7 +3298,7 @@
           },
           "disfluencies": {
             "x-label": "Disfluencies",
-            "description": "Transcribe [Filler Words](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), like \"umm\", in your media file; can be true or false. Supported on Universal-3.5 Pro and Universal-2.",
+            "description": "Whether [Filler Words](https://www.assemblyai.com/docs/pre-recorded-audio/include-filler-words), like \"umm\", are transcribed; either true or false. This is the value that was applied to the transcript, which is the value from the request or, when the request did not set it, the request's default (true when `speech_models` includes `assemblyai-stt-3-7`, false otherwise).",
             "type": [
               "boolean",
               "null"
@@ -3300,7 +3306,7 @@
           },
           "domain": {
             "x-label": "Domain",
-            "description": "The domain-specific model applied to the transcript. When set to `\"medical-v1\"`, [Medical Mode](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode) was used to improve accuracy for medical terminology.\n",
+            "description": "The domain-specific model applied to the transcript. When set to `\"medical-v1\"`, [Medical Mode](https://www.assemblyai.com/docs/pre-recorded-audio/medical-mode) was used to improve accuracy for medication names. When set to `\"veterinary-v1\"`, [Veterinary Mode](https://www.assemblyai.com/docs/pre-recorded-audio/veterinary-mode) was used to improve accuracy for veterinary terminology.\n",
             "type": [
               "string",
               "null"
@@ -3375,7 +3381,7 @@
           },
           "keyterms_prompt": {
             "x-label": "Keyterms prompt",
-            "description": "Improve accuracy with up to 200 (for Universal-2) or 1000 (for Universal-3.5 Pro) domain-specific words or phrases (maximum 6 words per phrase). See [Keyterms Prompting](https://www.assemblyai.com/docs/pre-recorded-audio/universal-3-5-pro/prompting#keyterms-prompting) for more details.\n",
+            "description": "Improve accuracy with up to 200 (for Universal-2) or 1000 (for AssemblyAI-STT-3.7) domain-specific words or phrases (maximum 6 words per phrase). See [Keyterms Prompting](https://www.assemblyai.com/docs/pre-recorded-audio/prompting#keyterms-prompting) for more details.\n",
             "type": "array",
             "items": {
               "x-label": "Keyterm",
@@ -3397,7 +3403,7 @@
             "x-go-type": "TranscriptLanguageCode"
           },
           "language_codes": {
-            "description": "The language codes of your audio file. Used for [Code switching](/speech-to-text/pre-recorded-audio/code-switching)\nOne of the values specified must be `en`.\n",
+            "description": "The language codes of your audio file. Used for [Code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching). On AssemblyAI-STT-3.7, accepts any number of supported languages, and English isn't required. On Universal-2, accepts at most two languages, and one of them must be `en`. Can't be used together with `language_code` or `language_detection`.\n",
             "type": [
               "array",
               "null"
@@ -3431,7 +3437,7 @@
           },
           "language_detection": {
             "x-label": "Language detection",
-            "description": "Whether [Automatic language detection](/pre-recorded-audio/automatic-language-detection) is enabled, either true or false",
+            "description": "Whether [Automatic language detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) is enabled, either true or false",
             "type": [
               "boolean",
               "null"
@@ -3445,7 +3451,7 @@
             "properties": {
               "expected_languages": {
                 "x-label": "Expected languages",
-                "description": "List of languages expected in the audio file. Defaults to `[\"all\"]` when unspecified. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.",
+                "description": "List of languages expected in the audio file. Defaults to all supported languages except `cy`, `mi`, `tl`, `ms`, `nn`, `si`, `jw`, `yo`, and `sr`. Set to `[\"all\"]` to include them. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.",
                 "type": "array",
                 "items": {
                   "x-label": "language",
@@ -3454,19 +3460,19 @@
               },
               "fallback_language": {
                 "x-label": "Fallback language",
-                "description": "If the detected language of the audio file is not in the list of expected languages, the `fallback_language` is used. Specify `[\"auto\"]` to let our model choose the fallback language from `expected_languages` with the highest confidence score. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.\n",
+                "description": "If the detected language of the audio file is not in the list of expected languages, the `fallback_language` is used. Specify `\"auto\"` to let our model choose the fallback language from `expected_languages` with the highest confidence score. See [Automatic Language Detection](https://www.assemblyai.com/docs/pre-recorded-audio/language-detection) for more details.\n",
                 "type": "string",
                 "default": "auto"
               },
               "code_switching": {
                 "x-label": "Code switching",
-                "description": "Whether [code switching](/speech-to-text/pre-recorded-audio/code-switching) should be detected.\n",
+                "description": "Whether [code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching) should be detected. Only supported on Universal-2. AssemblyAI-STT-3.7 code-switches natively, so this option doesn't apply to it.\n",
                 "type": "boolean",
                 "default": false
               },
               "code_switching_confidence_threshold": {
                 "x-label": "Code switching confidence threshold",
-                "description": "The confidence threshold for [code switching](/speech-to-text/pre-recorded-audio/code-switching) detection. If the code switching confidence is below this threshold, the transcript will be processed in the language with the highest `language_detection_confidence` score.\n",
+                "description": "The confidence threshold for [code switching](https://www.assemblyai.com/docs/pre-recorded-audio/code-switching) detection. If the code switching confidence is below this threshold, the transcript will be processed in the language with the highest `language_detection_confidence` score.\n",
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1,
@@ -3532,7 +3538,7 @@
           },
           "prompt": {
             "x-label": "Prompt",
-            "description": "Provide natural language prompting of up to 1,500 words of contextual information to the model. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for best practices.\n\nNote: This parameter is only supported for the Universal-3.5 Pro model.\n",
+            "description": "Provide natural language prompting of up to 1,500 words of contextual information to the model. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for best practices.\n\nNote: This parameter is only supported for the AssemblyAI-STT-3.7 model.\n",
             "type": "string"
           },
           "punctuate": {
@@ -3659,7 +3665,7 @@
           },
           "speech_models": {
             "x-label": "Speech models",
-            "description": "List of speech models that were used (in priority order) to transcribe the audio. If not specified in the request, this defaults to `[\"universal-3-5-pro\", \"universal-2\"]`. See [Model Selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) for available models and routing behavior.\n",
+            "description": "List of speech models from the request that were considered to transcribe the audio. For new accounts created on or after November 17, 2026, if not specified in the request, this defaults to `[\"assemblyai-stt-3-7\"]`. See [Model Selection](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model) for available models and routing behavior.\n",
             "type": [
               "array",
               "null"
@@ -3765,7 +3771,7 @@
           },
           "remove_audio_tags": {
             "x-label": "Remove audio tags",
-            "description": "Universal-3.5 Pro generates rich transcripts that can include inline annotations such as audio event markers and speaker cues. Set to `\"all\"` to remove all inline annotations, or `\"speaker\"` to remove only speaker cues while keeping other annotations. By default, all inline annotations are removed.\n\nNote: This parameter is only supported for the Universal-3.5 Pro model.\n",
+            "description": "AssemblyAI-STT-3.7 generates rich transcripts that can include inline annotations such as audio event markers and speaker cues. Set to `\"all\"` to remove all inline annotations, or `\"speaker\"` to remove only speaker cues while keeping other annotations. By default, all inline annotations are removed.\n\nNote: This parameter is only supported for the AssemblyAI-STT-3.7 model.\n",
             "oneOf": [
               {
                 "type": "string",
@@ -3781,7 +3787,7 @@
           },
           "temperature": {
             "x-label": "Temperature",
-            "description": "The temperature that was used for the model's response. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for more details.\n\nNote: This parameter only takes effect on the Universal-3.5 Pro model.\n",
+            "description": "The temperature that was used for the model's response. See the [Prompting Guide](https://www.assemblyai.com/docs/pre-recorded-audio/prompting) for more details.\n\nNote: This parameter only takes effect on the AssemblyAI-STT-3.7 model.\n",
             "type": [
               "number",
               "null"
@@ -3915,13 +3921,9 @@
           "speech_model": {
             "x-label": "Speech model",
             "description": "This parameter has been replaced with the `speech_models` parameter, learn more about the `speech_models` parameter [here](https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model).\n",
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SpeechModel"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ],
             "deprecated": true
           },
@@ -3973,6 +3975,7 @@
         "example": {
           "id": "9ea68fd3-f953-42c1-9742-976c447fb463",
           "speech_model": null,
+          "speech_model_used": "assemblyai-stt-3-7",
           "language_model": "assemblyai_default",
           "acoustic_model": "assemblyai_default",
           "language_code": "en_us",
@@ -4555,7 +4558,7 @@
           "speech_threshold": 0.5,
           "remove_audio_tags": null,
           "domain": null,
-          "disfluencies": false,
+          "disfluencies": true,
           "sentiment_analysis": true,
           "sentiment_analysis_results": null,
           "entity_detection": true,
@@ -7244,6 +7247,29 @@
             "format": "uri",
             "minLength": 1
           }
+        }
+      ]
+    },
+    {
+      "reason": "The vendor's list of speech model versions marks universal-3-5-pro as deprecated, still working as before, with a tentative retirement date of March 1, 2027; the description lists only its replacement. Existing workflows keep their model until then. https://www.assemblyai.com/docs/getting-started/model-versions-and-deprecations",
+      "operations": [],
+      "add_parameters": [],
+      "replace_parameters": [],
+      "relax_oneof": [],
+      "replace_required": [],
+      "rename_paths": {},
+      "replace_values": [
+        {
+          "pointer": "#/components/schemas/SpeechModel/enum",
+          "expected": [
+            "assemblyai-stt-3-7",
+            "universal-2"
+          ],
+          "replacement": [
+            "assemblyai-stt-3-7",
+            "universal-3-5-pro",
+            "universal-2"
+          ]
         }
       ]
     }

@@ -30,7 +30,8 @@ class AssemblyAiServiceOriginTest inherits QUnit::Test {
                 # premise: the API client does not verify its server
                 assertTrue(rc.getConnectionManager().hasTlsVerificationOptOut(),
                     what + ": the opt-out of the API client");
-                foreach string service in (("llm-gateway", "streaming", "agents", "sync", "dictation")) {
+                foreach string service in (("llm-gateway", "streaming", "agents", "sync", "dictation", "token",
+                        "agents-token")) {
                     AssemblyAiRestClientIo sc = rc.getServiceClient(service);
                     on_exit sc.close();
                     assertTrue(sc.getUrl().toString() != rc.getUrl().toString(), what + ": " + service);
