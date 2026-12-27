@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.31";
+    version = "1.32";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -336,6 +336,14 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_32 PgsqlSqlUtilBase v1.32
+    - a string given to an insert, update or upsert of one row is converted to a column type such as \c uuid,
+      \c inet, \c bit, \c xml, \c money, a range or an enumeration, as the values of a list are; PostgreSQL refused it
+      (<a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
+    - a list of values for a column of an enumeration, a composite type, a range or another type that has no list bind
+      of its own in the driver is inserted; it was refused with "unknown PostgreSQL type name"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
 
     @section pgsqlsqlutilbasev1_31 PgsqlSqlUtilBase v1.31
     - a single value given for all rows of a bulk insert is converted to the type of its column as the values of a
@@ -4704,6 +4712,13 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
         #! Input type for an array of domains or a domain over an array
         *string domain_array_input;
 
+        #! The SQL name, with its schema, of the type of a column that is not a built-in type, such as an enumeration
+        /** The base type for a domain; not set for the types that @ref PgsqlTable::PgsqlTypeMap knows
+
+            @since PgsqlSqlUtilBase 1.32
+        */
+        *string user_type;
+
         #! A number constant read from the server: its value without the quotes of a negative number, and its type
         const NumberConstantRegex = "^'?([^':]*)'?::(smallint|integer|bigint|numeric|real|double precision)$";
 
@@ -8238,6 +8253,32 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             "interval": "interval", "uuid": "uuid", "json": "json", "jsonb": "jsonb",
         };
 
+        #! The other types whose arrays the pgsql driver knows by name
+        /** The values of a list for a column of any other type, such as an enumeration, a range or \c tsvector, are
+            bound as an array of strings; each one is cast to the type of the column in the SQL
+        */
+        const BulkArrayTypes = {
+            "int": True, "int2": True, "int4": True, "int8": True, "smallserial": True, "serial": True,
+            "bigserial": True, "oid": True, "float": True, "float4": True, "float8": True, "bool": True, "name": True,
+            "xml": True, "money": True, "inet": True, "cidr": True, "macaddr": True, "point": True, "lseg": True,
+            "path": True, "box": True, "polygon": True, "circle": True, "line": True,
+        };
+
+        #! The types that a single value is not cast to
+        /** The driver binds a number, a date, a boolean, a binary value and a string with a type that PostgreSQL
+            converts to these types when it assigns the value; the values of an \c ARRAY have their own bind
+        */
+        const AssignedTypes = {
+            "smallint": True, "integer": True, "bigint": True, "int": True, "int2": True, "int4": True, "int8": True,
+            "smallserial": True, "serial": True, "bigserial": True, "oid": True, "numeric": True, "decimal": True,
+            "real": True, "float": True, "float4": True, "float8": True, "double precision": True, "bool": True,
+            "boolean": True, "text": True, "varchar": True, "character varying": True, "char": True,
+            "character": True, "bpchar": True, "name": True, "bytea": True, "date": True, "time": True,
+            "timetz": True, "timestamp": True, "timestamptz": True, "time without time zone": True,
+            "time with time zone": True, "timestamp without time zone": True, "timestamp with time zone": True,
+            "interval": True, "ARRAY": True,
+        };
+
         #! The types that update() compares a value with, by the cast of the column, where they are not the column's
         /** The driver binds a date with its time and time zone, a float with double precision and a string as text; all
             of these comparisons can use an index on the column
@@ -8316,6 +8357,20 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         return ntype;
     }
 
+    #! Returns the type that a value written to the column is cast to in SQL
+    private:internal static string getValueCastType(AbstractColumn col) {
+        return cast<PgsqlColumn>(col).user_type
+            ?? BulkCastTypes{col.native_type}
+            ?? getBindCastType(col.getNativeTypeString());
+    }
+
+    #! Returns the type of the elements of the array that a list of values of the column is bound as
+    private string getBulkElementType(*AbstractColumn col) {
+        return col && (BulkCastTypes{col.native_type} || BulkArrayTypes{col.native_type} || columnTakesListImpl(col))
+            ? col.getNativeTypeString()
+            : "text";
+    }
+
     #! transforms bind arguments for bulk DML operations with UNNEST
     /** Separates scalar and array bind values to match the UNNEST SQL parameter ordering,
         and creates typed array bind hashes using the column's native PostgreSQL type so
@@ -8347,7 +8402,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             if (i.value.typeCode() == NT_LIST) {
                 # create typed array bind hash with the column's native PostgreSQL type
                 *AbstractColumn col = columns{i.key};
-                string ntype = col ? col.getNativeTypeString() : "text";
+                string ntype = getBulkElementType(col);
                 push array_binds, {"^pgtype^": ntype + "[]", "^value^": prepareBulkArrayValues(i.value, ntype)};
             } else {
                 push scalar_binds, i.value;
@@ -8633,11 +8688,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 }
             } else if (i.value.typeCode() == NT_LIST) {
                 # regular column with list data: generate UNNEST argument
-                *AbstractColumn col = columns{i.key};
-                string ntype = col ? col.getNativeTypeString() : "text";
+                AbstractColumn col = columns{i.key};
+                string ntype = getBulkElementType(col);
                 # cast individual elements to the target type in SELECT
-                select_exprs += sprintf("u.c%d::%s", unnest_col_idx,
-                    BulkCastTypes{col.native_type} ?? getBindCastType(ntype));
+                select_exprs += sprintf("u.c%d::%s", unnest_col_idx, getValueCastType(col));
                 # use plain %v; the bind hash carries the explicit array type via ^pgtype^
                 unnest_args += "%v";
                 # create typed array bind hash so driver knows the exact PostgreSQL array type
@@ -8647,10 +8701,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 # constant value (e.g. bind hash from cval): use scalar expression in SELECT, cast to the target type as
                 # the elements of a list are: PostgreSQL gives a parameter of a SELECT the type of its value or "text",
                 # and does not convert "text" to types such as uuid or jsonb by itself
-                AbstractColumn col = columns{i.key};
-                # the information schema does not give the name of an enumeration or a composite type
-                select_exprs += col.native_type == "USER-DEFINED" ? "%v" : sprintf("%%v::%s",
-                    BulkCastTypes{col.native_type} ?? getBindCastType(col.getNativeTypeString()));
+                select_exprs += "%v::" + getValueCastType(columns{i.key});
                 push scalar_binds, i.value;
             }
         }
@@ -8667,13 +8718,14 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
     }
 
     #! Returns the placeholder of a value written to the given column by an insert, an update or an upsert
-    /** A value of a \c json or \c jsonb column is bound as the text of the JSON and cast to the column's type, as
-        PostgreSQL does not convert a value bound as \c text to \c json or \c jsonb by itself (issue #4448)
+    /** A string is bound as \c text, which PostgreSQL does not convert by itself to types such as \c jsonb, \c uuid,
+        \c inet, \c bit, \c xml or an enumeration, so the value is cast to the type of the column, as the values of a
+        list are
 
         @param column the name of the column
 
-        @return a placeholder cast to the column type for JSON columns and native PostgreSQL array columns,
-        otherwise \c "%v"
+        @return \c "%v" for a column with a number, date, boolean, binary or character type or a vector type of
+        pgvector, otherwise a placeholder cast to the column's type
 
         @since PgsqlSqlUtilBase 1.19
     */
@@ -8682,10 +8734,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         if (c && c.array_bind_type && ds.getDriverName() == "pgsql") {
             return getArrayPlaceholder(c);
         }
-        if (c && JsonTypes{c.native_type}) {
-            return "%v::" + c.native_type;
-        }
-        return "%v";
+        return !c || AssignedTypes{c.native_type} || columnTakesListImpl(c) ? "%v" : "%v::" + getValueCastType(c);
     }
 
     #! Overrides the default doReturningImpl to return all rows for bulk operations
@@ -8806,7 +8855,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)",
                     getDesc(), DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
             }
-            string ntype = BulkCastTypes{col.native_type} ?? getBindCastType(col.getNativeTypeString());
+            string ntype = getValueCastType(col);
             # cast individual elements to the target type in SELECT
             string alias = sprintf("c%d", unnest_idx);
             unnest_aliases += alias;
@@ -9035,14 +9084,11 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             string alias = sprintf("s%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
-            string ntype = col.getNativeTypeString();
+            string ntype = getBulkElementType(col);
             push arg_types, ntype;
-            *string cast_type = BulkCastTypes{col.native_type};
-            if (!cast_type) {
-                cast_type = getBindCastType(ntype);
-                if (isListVectorColumn(col)) {
-                    push vector_set_keys, k;
-                }
+            string cast_type = getValueCastType(col);
+            if (isListVectorColumn(col)) {
+                push vector_set_keys, k;
             }
             push conversions, BulkSetConversions{cast_type} ?? BV_Plain;
             set_assignments += sprintf("%s = dq.%s::%s", getColumnSqlName(k), alias, cast_type);
@@ -9064,13 +9110,10 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             string alias = sprintf("c%d", idx);
             unnest_aliases += alias;
             unnest_placeholders += "%v";
-            string ntype = col.getNativeTypeString();
-            *string cast_type = BulkCastTypes{col.native_type};
-            if (!cast_type) {
-                cast_type = getBindCastType(ntype);
-                if (isListVectorColumn(col)) {
-                    push vector_cond_keys, k;
-                }
+            string ntype = getBulkElementType(col);
+            string cast_type = getValueCastType(col);
+            if (isListVectorColumn(col)) {
+                push vector_cond_keys, k;
             }
             # the values are compared with the operators that update() uses
             *string compare_type = BulkConditionTypes{cast_type};
@@ -9870,7 +9913,7 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
             ? "left join pg_catalog.pg_sequence seq on seq.seqrelid = owned.oid "
             : "";
         *hash<auto> qh = pgsql_catalog_select(ds, "table", ("schema", "name"),
-            "select column_name, data_type, c.udt_name, " + identity_fields
+            "select column_name, data_type, c.udt_name, c.udt_schema, " + identity_fields
             + "case when c.column_default = 'nextval(' || quote_literal(owned.oid::regclass::text) || '::regclass)' "
             "then owned.oid::regclass::text end as serial_sequence, "
             "character_maximum_length, "
@@ -9960,6 +10003,9 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 c = new PgsqlColumn(row.column_name, row.data_type, th.qore, exists size ? size : 0,
                     row.is_nullable == "YES", defval, row.description ? row.description : NOTHING,
                     row.character_octet_length, NOTHING, tbt);
+            }
+            if (row.data_type == "USER-DEFINED" && row.udt_schema) {
+                c.user_type = pgsql_quote_identifier(row.udt_schema) + "." + pgsql_quote_identifier(row.udt_name);
             }
             if (row.data_type == "ARRAY") {
                 c.array_bind_type = row.bind_type;

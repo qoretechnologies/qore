@@ -1,0 +1,302 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# a value written to a column is converted to the type of the column, also in a single row
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires SqlUtil
+%requires BulkSqlUtil
+%requires PgsqlSqlUtil
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class PgsqlValueTypesTest
+
+public class PgsqlValueTypesTest inherits QUnit::Test {
+    private {
+        const MyOpts = Opts + {
+            "connstr": "c,conn=s",
+        };
+
+        const OptionColumn = 22;
+
+        #! two values for each column type, as the database gives them as text
+        const Values = {
+            "uuid": ("00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"),
+            "inet": ("10.0.0.1/32", "10.0.0.2/32"),
+            "cidr": ("10.0.0.0/8", "11.0.0.0/8"),
+            "macaddr": ("08:00:2b:01:02:03", "08:00:2b:01:02:04"),
+            "bit(3)": ("101", "111"),
+            "varbit(5)": ("101", "1111"),
+            "xml": ("<a/>", "<b/>"),
+            "point": ("(1,2)", "(1,3)"),
+            "json": ("{}", "[]"),
+            "jsonb": ("{}", "[]"),
+            "tsvector": ("'a'", "'b'"),
+            "int4range": ("[1,5)", "[2,5)"),
+            "letter": ("a", "b"),
+            "\"Odd Schema\".\"Odd \"\"Type\"": ("x", "y"),
+            "letter_domain": ("a", "b"),
+            "uuid_domain": ("00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"),
+            "pair": ("(1,2)", "(1,3)"),
+        };
+
+        #! types that the driver cannot read, which a select-first upsert does
+        const UnreadableTypes = {
+            "tsvector": True, "int4range": True, "letter": True, "\"Odd Schema\".\"Odd \"\"Type\"": True,
+            "letter_domain": True, "pair": True,
+        };
+
+        #! types without a comparison in the database
+        const UncomparableTypes = {"xml": True, "point": True, "json": True, "letter_domain": True};
+
+        #! values that PostgreSQL converts to the type of the column by itself
+        const OtherValues = {
+            "smallint": 3, "integer": 5, "bigint": 5000000000, "numeric(10,2)": 1.5n, "real": 1.5,
+            "double precision": 2.5, "boolean": True, "varchar(5)": "ab", "char(2)": "ab", "text": "it's",
+            "bytea": <abcd>, "date": 2001-02-03, "time": 1970-01-01T04:05:06Z, "timestamp": 2001-02-03T04:05:06Z,
+            "timestamptz": 2001-02-03T04:05:06Z, "interval": 3h, "oid": 7, "name": "n",
+        };
+
+        *Datasource ds;
+    }
+
+    constructor() : Test("PgsqlValueTypes", "1.0", \ARGV, MyOpts) {
+        addTestCase("insert, update and upsert", \writeTest());
+        addTestCase("lists", \listTest());
+        addTestCase("bulk operations", \operationTest());
+        addTestCase("no value", \nullTest());
+        addTestCase("values that do not fit", \errorTest());
+        addTestCase("numbers and binds", \otherValueTest());
+        addTestCase("other types", \otherTypeTest());
+        set_return_value(main());
+    }
+
+    private usageIntern() {
+        TestReporter::usageIntern(OptionColumn);
+        printOption("-c,--conn=ARG", "the PostgreSQL connection string", OptionColumn);
+    }
+
+    globalSetUp() {
+        if (*string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(connstr, "PgsqlValueTypes");
+            ds = new Datasource(connstr);
+        }
+    }
+
+    globalTearDown() {
+        if (ds) {
+            ds.rollback();
+            ds.close();
+        }
+        PgsqlRunSchema::teardown();
+    }
+
+    setUp() {
+        if (!ds) {
+            testSkip("no PostgreSQL connection; set QORE_DB_CONNSTR_PGSQL or use --conn");
+        }
+        ds.exec("create type letter as enum ('a', 'b')");
+        ds.exec("create domain letter_domain as letter");
+        ds.exec("create domain uuid_domain as uuid");
+        ds.exec("create type pair as (a integer, b integer)");
+        # a type outside the schemas that the connection searches; the transaction is rolled back
+        ds.exec("create schema \"Odd Schema\"");
+        ds.exec("create type \"Odd Schema\".\"Odd \"\"Type\" as enum ('x', 'y')");
+    }
+
+    tearDown() {
+        if (ds) {
+            ds.rollback();
+        }
+    }
+
+    #! creates the table
+    private AbstractTable createTable(string type) {
+        ds.exec("create table value_types (id integer primary key, v " + type + ")");
+        return (new Table(ds, "value_types")).getTable();
+    }
+
+    private dropTable() {
+        ds.exec("drop table value_types");
+    }
+
+    #! returns the values as text and removes the rows
+    private list<auto> takeValues() {
+        list<auto> rv = map $1.v, ds.selectRows("select v::text as v from value_types order by id");
+        ds.exec("delete from value_types");
+        return rv;
+    }
+
+    writeTest() {
+        foreach hash<auto> i in (Values.pairIterator()) {
+            AbstractTable t = createTable(i.key);
+            on_exit dropTable();
+            (string a, string b) = i.value;
+
+            t.insert({"id": 1, "v": a});
+            assertEq((a,), takeValues(), i.key + ": insert");
+
+            t.insert({"id": 1, "v": a});
+            assertEq(1, t.update({"v": b}, {"id": 1}), i.key);
+            assertEq((b,), takeValues(), i.key + ": update");
+
+            foreach hash<auto> s in (AbstractTable::UpsertStrategyMap.pairIterator()) {
+                int code = s.key.toInt();
+                string strategy = s.value;
+                if (code == AbstractTable::UpsertInsertOnly || code == AbstractTable::UpsertUpdateOnly
+                    || (code == AbstractTable::UpsertSelectFirst && UnreadableTypes{i.key})) {
+                    continue;
+                }
+                t.upsert({"id": 1, "v": a}, code);
+                assertEq((a,), map $1.v, ds.selectRows("select v::text as v from value_types"), i.key + ": " + strategy);
+                t.upsert({"id": 1, "v": b}, code);
+                assertEq((b,), takeValues(), i.key + ": " + strategy);
+            }
+            t.upsert({"id": 1, "v": a}, AbstractTable::UpsertInsertOnly);
+            t.upsert({"id": 1, "v": b}, AbstractTable::UpsertInsertOnly);
+            assertEq((a,), map $1.v, ds.selectRows("select v::text as v from value_types"), i.key + ": insert only");
+            t.upsert({"id": 1, "v": b}, AbstractTable::UpsertUpdateOnly);
+            assertEq((b,), takeValues(), i.key + ": update only");
+        }
+    }
+
+    listTest() {
+        foreach hash<auto> i in (Values.pairIterator()) {
+            AbstractTable t = createTable(i.key);
+            on_exit dropTable();
+            (string a, string b) = i.value;
+
+            t.insert({"id": (1, 2, 3), "v": (a, NULL, b)});
+            assertEq((a, NULL, b), takeValues(), i.key + ": insert");
+            t.insert({"id": (1, 2), "v": b});
+            assertEq((b, b), takeValues(), i.key + ": one value");
+
+            code upsert = t.getBulkUpsertClosure({"id": 1, "v": a});
+            upsert({"id": (1, 2), "v": (a, a)});
+            upsert({"id": (2, 3), "v": (b, NOTHING)});
+            assertEq((a, b, NULL), takeValues(), i.key + ": upsert");
+
+            t.insert({"id": (1, 2), "v": (a, b)});
+            code update = t.getBulkUpdateClosure({"v": a}, {"id": 1});
+            assertEq(2, update({"v": (b, a)}, {"id": (1, 2)}), i.key);
+            assertEq((b, a), takeValues(), i.key + ": update");
+
+            if (!UncomparableTypes{i.key}) {
+                t.insert({"id": (1, 2), "v": (a, b)});
+                code update_id = t.getBulkUpdateClosure({"id": 1}, {"v": a});
+                assertEq(1, update_id({"id": (5,)}, {"v": (a,)}), i.key);
+                assertEq((b, a), takeValues(), i.key + ": condition");
+            }
+        }
+    }
+
+    operationTest() {
+        foreach string type in (("letter", "uuid", "tsvector")) {
+            AbstractTable t = createTable(type);
+            on_exit dropTable();
+            (string a, string b) = Values{type};
+            {
+                BulkInsertOperation op(t, {"block_size": 2});
+                on_error op.discard();
+                op.queueData({"id": (1, 2, 3), "v": (a, b, a)});
+                op.queueData({"id": 4, "v": b});
+                op.flush();
+            }
+            assertEq((a, b, a, b), takeValues(), type + ": insert");
+            {
+                BulkInsertOperation op(t, {"block_size": 2});
+                on_error op.discard();
+                op.queueData({"id": (1, 2, 3), "v": b});
+                op.flush();
+            }
+            assertEq((b, b, b), takeValues(), type + ": one value");
+            {
+                BulkUpsertOperation op(t, {"block_size": 2});
+                on_error op.discard();
+                op.queueData({"id": (1, 2, 1), "v": (a, a, b)});
+                op.flush();
+            }
+            assertEq((b, a), takeValues(), type + ": upsert");
+        }
+    }
+
+    nullTest() {
+        foreach string type in (keys Values) {
+            AbstractTable t = createTable(type);
+            on_exit dropTable();
+            foreach auto v in ((NOTHING, NULL)) {
+                t.insert({"id": 1, "v": Values{type}[0]});
+                t.insert({"id": 2, "v": v});
+                t.update({"v": v}, {"id": 1});
+                assertEq((NULL, NULL), takeValues(), sprintf("%s: %y", type, v));
+            }
+        }
+    }
+
+    errorTest() {
+        # the conversion does not cut a value to the length of the column, and a wrong value is refused
+        foreach hash<auto> i in ({"bit(3)": "1010", "varbit(5)": "101010", "uuid": "x", "letter": "c", "xml": "<a",
+            "letter_domain": "c", "pair": "(1)"}.pairIterator()) {
+            AbstractTable t = createTable(i.key);
+            on_exit dropTable();
+            t.insert({"id": 1});
+            foreach code call in ((
+                sub () { t.insert({"id": 2, "v": i.value}); },
+                sub () { t.update({"v": i.value}, {"id": 1}); },
+                sub () { t.insert({"id": (3, 4), "v": (i.value, i.value)}); },
+            )) {
+                ds.exec("savepoint wrong_value");
+                assertThrows("DBI:PGSQL:ERROR", call, NOTHING, i.key);
+                ds.exec("rollback to savepoint wrong_value");
+            }
+            assertEq((NULL,), takeValues(), i.key);
+        }
+    }
+
+    otherValueTest() {
+        AbstractTable t = createTable("money");
+        t.insert({"id": 1, "v": 2.5n});
+        t.insert({"id": 2, "v": 70000});
+        t.insert({"id": 3, "v": "2.50"});
+        assertEq(({"r": True}, {"r": True}, {"r": True}),
+            ds.selectRows("select v = (case when id = 2 then 70000 else 2.5 end)::numeric::money as r from value_types"));
+        dropTable();
+
+        # an explicit bind has its type
+        t = createTable("uuid");
+        string a = Values.uuid[0];
+        t.insert({"id": 1, "v": {"^pgtype^": "uuid", "^value^": a}});
+        assertEq((a,), takeValues());
+        dropTable();
+    }
+
+    otherTypeTest() {
+        # the value of another type is bound as before, without a conversion in the SQL
+        foreach hash<auto> i in (OtherValues.pairIterator()) {
+            AbstractTable t = createTable(i.key);
+            on_exit dropTable();
+            string sql;
+            t.insert({"id": 1, "v": i.value}, \sql);
+            assertRegex("values \\(%v,%v\\)", sql, i.key);
+            t.insert({"id": (2, 3), "v": (i.value, i.value)});
+            list<auto> rows = takeValues();
+            assertEq(3, rows.size(), i.key);
+            assertTrue(rows[0].val(), i.key);
+            assertEq((rows[0], rows[0], rows[0]), rows, i.key);
+        }
+        # a string is not converted to a number
+        AbstractTable t = createTable("integer");
+        ds.exec("savepoint wrong_value");
+        assertThrows("DBI:PGSQL:ERROR", "is of type integer but expression is of type text", sub () {
+            t.insert({"id": 1, "v": "5"});
+        });
+        ds.exec("rollback to savepoint wrong_value");
+        dropTable();
+    }
+}

@@ -131,7 +131,7 @@ public class PgsqlBulkSingleValuesTest inherits QUnit::Test {
     }
 
     enumTest() {
-        # the name of the type is not known here, so the value is given as it is
         assertEq((NULL, NULL), getInserted("letter", NOTHING));
+        assertEq(("b", "b"), getInserted("letter", "b"));
     }
 }
