@@ -323,7 +323,11 @@ public class DatasourceConnection inherits ConnectionProvider::AbstractConnectio
     #! Assigns the members of the class after deserialization: serialized data gives the connection its URL as well
     private:internal deserializeMembers(hash<auto> members) {
         checkCreator();
-        self += members;
+        # only the member that this class declares and serializes: the data of this class set no member of a base class,
+        # whose own part of the data has been read and checked before
+        if (exists members.ds_urlh) {
+            ds_urlh = members.ds_urlh;
+        }
         # the deserializing code creates the connection (qore#7910)
         takeCreatorSnapshot();
     }
