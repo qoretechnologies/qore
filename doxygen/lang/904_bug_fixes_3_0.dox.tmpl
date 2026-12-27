@@ -1166,6 +1166,9 @@
       \c FILESYSTEM-ACCESS-DENIED in a program that is not allowed to access the filesystem, and a
       @ref WebSocketHandler::WebSocketHandler "WebSocketHandler" could not be constructed in a sandboxed service; it
       now uses @ref Qore::get_random_bytes() "get_random_bytes()"
+    - data of any size can be written to an encrypting or decrypting
+      @ref Qore::TransformOutputStream "TransformOutputStream" in one call,
+      with each cipher that processes data in parts
 
     @section bug_fixes_3_0_threads Threads, Programs and Runtime
 

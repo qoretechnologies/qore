@@ -1,0 +1,378 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Data of any size can be written to and read from encrypting and decrypting streams, in one call or in many; the
+# result is always that of encrypt() and decrypt_to_binary()
+
+%enable-debug
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class EncryptionSizesTest
+
+#! The arguments of a cipher
+hashdecl CipherArgs {
+    string alg;
+    binary key;
+    binary iv;
+    #! True if the cipher makes a message authentication code and takes additional authenticated data (GCM)
+    bool gcm;
+}
+
+#! The result of an encryption
+hashdecl Encrypted {
+    binary data;
+    *binary mac;
+}
+
+class EncryptionSizesTest inherits QUnit::Test {
+    private {
+        const Aad = "additional authenticated data";
+        const MacSize = 16;
+
+        #! A cipher of each mode
+        const ModeCiphers = (
+            "aes-256-cbc", "aes-256-ctr", "aes-256-cfb", "aes-256-ofb", "aes-256-gcm", "chacha20",
+            "chacha20-poly1305", "des-ede3-cbc",
+        );
+
+        #! The sizes around a cipher block, and around the sizes of the buffers of the streams (4096 bytes of input,
+        #! 4160 bytes of output) and their multiples
+        const SmallSizes = (1, 15, 16, 17) + range(4095, 4161) + (5000, 8191, 8192, 8193, 8255, 8256, 8257, 8319,
+            8320, 8321);
+
+        const LargeSizes = (65535, 65536, 65537);
+        const LargestSize = 1024 * 1024;
+
+        #! The sizes of the parts for data written in many calls
+        const PartSizes = (1, 16, 17, 1000, 4096, 4129, 5000);
+
+        #! Random data that the plain text is taken from
+        binary source = get_random_bytes(LargestSize);
+    }
+
+    constructor() : Test("EncryptionSizesTest", "1.0", \ARGV) {
+        addTestCase("every cipher, small sizes", \everyCipherTest());
+        addTestCase("every mode, large sizes", \largeSizesTest());
+        addTestCase("additional authenticated data", \aadTest());
+        addTestCase("data written in many calls", \manyWritesTest());
+        addTestCase("empty data", \emptyDataTest());
+        addTestCase("compression and encryption", \compressionTest());
+        addTestCase("a wrong key is refused", \wrongKeyTest());
+        addTestCase("changed data is refused", \changedDataTest());
+
+        set_return_value(main());
+    }
+
+    everyCipherTest() {
+        list<string> ciphers = getStreamCiphers();
+        # the ciphers of the default provider of OpenSSL are always there
+        assertGt(30, ciphers.size(), "ciphers");
+        foreach string alg in (ciphers) {
+            checkSizes(getArgs(alg), SmallSizes);
+        }
+    }
+
+    largeSizesTest() {
+        foreach string alg in (ModeCiphers) {
+            checkSizes(getArgs(alg), LargeSizes);
+            checkSizes(getArgs(alg), (LargestSize,));
+        }
+    }
+
+    aadTest() {
+        foreach string alg in (("aes-128-gcm", "aes-192-gcm", "aes-256-gcm")) {
+            hash<CipherArgs> c = getArgs(alg);
+            assertTrue(c.gcm, alg);
+            checkSizes(c, (1, 16, 4096, 4097, 4128, 4129, 4160, 4161, 5000) + LargeSizes + (LargestSize,), Aad);
+
+            # the additional data is authenticated: the end of the data is refused without it or with other data
+            binary plain = source.substr(0, 5000);
+            hash<Encrypted> e = encryptOutput(c, plain, Aad);
+            foreach *string aad in ((NOTHING, Aad + "x")) {
+                assertThrows("DECRYPT-ERROR", "final", \decryptOutput(), (c, e, aad), sprintf("%s aad %y", alg, aad));
+                assertThrows("DECRYPT-ERROR", "final", \decryptInput(), (c, e, aad), sprintf("%s aad %y", alg, aad));
+            }
+        }
+    }
+
+    manyWritesTest() {
+        foreach string alg in (ModeCiphers) {
+            hash<CipherArgs> c = getArgs(alg);
+            binary plain = source.substr(0, 20000);
+            hash<Encrypted> expected = encryptAtOnce(c, plain);
+            list<int> failed = ();
+            foreach int part in (PartSizes) {
+                if (!same(expected, encryptOutput(c, plain, NOTHING, part))
+                    || decryptOutput(c, expected, NOTHING, part) != plain) {
+                    failed += part;
+                }
+            }
+            # calls of different sizes, as a caller that writes what it has
+            foreach list<int> sizes in (((5000, 1, 4161, 15, 10823), (3, 16384, 3613))) {
+                if (!same(expected, encryptParts(c, plain, sizes))) {
+                    failed += sizes.size();
+                }
+            }
+            assertEq((), failed, alg + ": parts with another result than encrypt() and decrypt_to_binary()");
+        }
+    }
+
+    emptyDataTest() {
+        foreach string alg in (ModeCiphers) {
+            hash<CipherArgs> c = getArgs(alg);
+            hash<Encrypted> expected = encryptAtOnce(c, binary());
+            assertTrue(same(expected, encryptOutput(c, binary())), alg + " output stream");
+            assertTrue(same(expected, encryptInput(c, binary())), alg + " input stream");
+
+            # empty writes between others change nothing
+            binary plain = source.substr(0, 5000);
+            assertTrue(same(encryptAtOnce(c, plain), encryptParts(c, plain, (0, 4128, 0, 872, 0))),
+                alg + " empty writes");
+        }
+    }
+
+    #! Compressed data is encrypted and decrypted by connected streams
+    compressionTest() {
+        foreach string alg in (ModeCiphers) {
+            hash<CipherArgs> c = getArgs(alg);
+            foreach int size in ((1, 4096, 5000, 65537, LargestSize)) {
+                # one half is random and one is not
+                binary plain = source.substr(0, size / 2) + binary(strmul("x", size - size / 2));
+                string label = sprintf("%s %d bytes", alg, size);
+
+                # the data is compressed, and then encrypted
+                BinaryOutputStream encrypted();
+                *binary mac;
+                TransformOutputStream enc(encrypted, getEncryptor(c, \mac));
+                TransformOutputStream zip(enc, get_compressor(COMPRESSION_ALG_GZIP));
+                zip.write(plain);
+                zip.close();
+                enc.close();
+                hash<Encrypted> e = <Encrypted>{"data": encrypted.getData(), "mac": c.gcm ? mac : NOTHING};
+                assertTrue(gunzip_to_binary(decryptAtOnce(c, e)) == plain, label + " compressed and encrypted");
+
+                # the data is decrypted, and then uncompressed
+                BinaryOutputStream out();
+                TransformOutputStream unzip(out, get_decompressor(COMPRESSION_ALG_GZIP));
+                TransformOutputStream dec(unzip, getDecryptor(c, e.mac));
+                dec.write(e.data);
+                dec.close();
+                unzip.close();
+                assertTrue(out.getData() == plain, label + " decrypted and uncompressed by output streams");
+
+                TransformInputStream is(new TransformInputStream(new BinaryInputStream(e.data),
+                    getDecryptor(c, e.mac)), get_decompressor(COMPRESSION_ALG_GZIP));
+                assertTrue(readAll(is) == plain, label + " decrypted and uncompressed by input streams");
+            }
+        }
+    }
+
+    wrongKeyTest() {
+        foreach string alg in (ModeCiphers) {
+            hash<CipherArgs> c = getArgs(alg);
+            foreach int size in ((16, 4096, 5000, 65537)) {
+                binary plain = source.substr(0, size);
+                hash<Encrypted> e = encryptOutput(c, plain);
+                hash<CipherArgs> wrong = c;
+                wrong.key = flipByte(c.key, 1);
+                string label = sprintf("%s %d bytes", alg, size);
+                if (c.gcm) {
+                    assertThrows("DECRYPT-ERROR", "final", \decryptOutput(), (wrong, e), label);
+                    assertThrows("DECRYPT-ERROR", "final", \decryptInput(), (wrong, e), label);
+                } else {
+                    # there is no authentication: the padding is wrong, or the result is other data
+                    assertFalse(gives(plain, \decryptOutput(), wrong, e), label);
+                    assertFalse(gives(plain, \decryptInput(), wrong, e), label);
+                }
+            }
+        }
+    }
+
+    changedDataTest() {
+        foreach string alg in (("aes-128-gcm", "aes-256-gcm")) {
+            hash<CipherArgs> c = getArgs(alg);
+            foreach int size in ((16, 4096, 5000, 65537)) {
+                binary plain = source.substr(0, size);
+                hash<Encrypted> e = encryptOutput(c, plain);
+                foreach int offset in ((0, size / 2, size - 1)) {
+                    hash<Encrypted> changed = e;
+                    changed.data = flipByte(e.data, offset);
+                    string label = sprintf("%s %d bytes, byte %d changed", alg, size, offset);
+                    assertThrows("DECRYPT-ERROR", "final", \decryptOutput(), (c, changed), label);
+                    assertThrows("DECRYPT-ERROR", "final", \decryptInput(), (c, changed), label);
+                }
+
+                hash<Encrypted> changed = e;
+                changed.data = e.data.substr(0, size - 1);
+                assertThrows("DECRYPT-ERROR", "final", \decryptOutput(), (c, changed), alg + " last byte missing");
+
+                changed = e;
+                changed.mac = flipByte(e.mac, 0);
+                assertThrows("DECRYPT-ERROR", "final", \decryptOutput(), (c, changed), alg + " changed MAC");
+                assertThrows("DECRYPT-ERROR", "final", \decryptInput(), (c, changed), alg + " changed MAC");
+            }
+        }
+
+        # a part of a block is missing at the end
+        hash<CipherArgs> c = getArgs("aes-256-cbc");
+        hash<Encrypted> e = encryptOutput(c, source.substr(0, 5000));
+        e.data = e.data.substr(0, e.data.size() - 1);
+        assertThrows("DECRYPT-ERROR", "final", \decryptOutput(), (c, e), "part of a block");
+        assertThrows("DECRYPT-ERROR", "final", \decryptInput(), (c, e), "part of a block");
+    }
+
+    #! Compares both streams in both directions with encrypt() and decrypt_to_binary() for each size
+    private checkSizes(hash<CipherArgs> c, list<int> sizes, *string aad) {
+        list<string> failed = ();
+        foreach int size in (sizes) {
+            binary plain = source.substr(0, size);
+            hash<Encrypted> expected = encryptAtOnce(c, plain, aad);
+            if (decryptAtOnce(c, expected, aad) != plain) {
+                failed += sprintf("%d: decrypt_to_binary()", size);
+            }
+            if (!same(expected, encryptOutput(c, plain, aad))) {
+                failed += sprintf("%d: encrypting output stream", size);
+            }
+            if (!same(expected, encryptInput(c, plain, aad))) {
+                failed += sprintf("%d: encrypting input stream", size);
+            }
+            if (decryptOutput(c, expected, aad) != plain) {
+                failed += sprintf("%d: decrypting output stream", size);
+            }
+            if (decryptInput(c, expected, aad) != plain) {
+                failed += sprintf("%d: decrypting input stream", size);
+            }
+        }
+        assertEq((), failed, sprintf("%s: %d size(s) from %d to %d bytes", c.alg, sizes.size(), sizes.first(),
+            sizes.last()));
+    }
+
+    #! Returns the ciphers of the library that process data in parts
+    /** The others need the whole data at once (CTS, CCM, SIV, XTS, key wrapping), a MAC that only GCM ciphers have in
+        %Qore (OCB) or are for TLS records only
+    */
+    private list<string> getStreamCiphers() {
+        return map $1.key, get_crypto_info().pairIterator(),
+            $1.value.type =~ /^(CBC|CTR|CFB|OFB|GCM|STREAM)$/ && !$1.value.cts && !$1.value.tls_multi
+            && $1.key !~ /-etm$|hmac/ && $1.value.key_len;
+    }
+
+    private hash<CipherArgs> getArgs(string alg) {
+        hash<auto> info = get_cipher_info(alg);
+        return <CipherArgs>{
+            "alg": alg,
+            "key": get_random_bytes(info.key_len),
+            "iv": get_random_bytes(alg =~ /poly1305/ ? 12 : 16),
+            "gcm": info.type == "GCM",
+        };
+    }
+
+    private Transform getEncryptor(hash<CipherArgs> c, *reference<binary> mac, *string aad) {
+        return c.gcm
+            ? get_encryptor(c.alg, c.key, c.iv, \mac, MacSize, aad)
+            : get_encryptor(c.alg, c.key, c.iv);
+    }
+
+    private Transform getDecryptor(hash<CipherArgs> c, *binary mac, *string aad) {
+        return get_decryptor(c.alg, c.key, c.iv, mac, aad);
+    }
+
+    private hash<Encrypted> encryptAtOnce(hash<CipherArgs> c, binary plain, *string aad) {
+        if (!c.gcm) {
+            return <Encrypted>{"data": encrypt(c.alg, plain, c.key, c.iv)};
+        }
+        binary mac;
+        binary data = encrypt(c.alg, plain, c.key, c.iv, \mac, MacSize, aad);
+        return <Encrypted>{"data": data, "mac": mac};
+    }
+
+    private binary decryptAtOnce(hash<CipherArgs> c, hash<Encrypted> e, *string aad) {
+        return decrypt_to_binary(c.alg, e.data, c.key, c.iv, e.mac, aad);
+    }
+
+    #! Encrypts with an output stream; the data is written in one call or in parts of the given size
+    private hash<Encrypted> encryptOutput(hash<CipherArgs> c, binary plain, *string aad, *int part) {
+        *binary mac;
+        BinaryOutputStream out();
+        TransformOutputStream os(out, getEncryptor(c, \mac, aad));
+        writeAll(os, plain, part);
+        return <Encrypted>{"data": out.getData(), "mac": mac};
+    }
+
+    #! Encrypts with an output stream; the data is written in parts of the given sizes
+    private hash<Encrypted> encryptParts(hash<CipherArgs> c, binary plain, list<int> sizes) {
+        *binary mac;
+        BinaryOutputStream out();
+        TransformOutputStream os(out, getEncryptor(c, \mac));
+        int offset = 0;
+        foreach int size in (sizes) {
+            os.write(size ? plain.substr(offset, size) : binary());
+            offset += size;
+        }
+        assertEq(plain.size(), offset, "all data written");
+        os.close();
+        return <Encrypted>{"data": out.getData(), "mac": mac};
+    }
+
+    private hash<Encrypted> encryptInput(hash<CipherArgs> c, binary plain, *string aad) {
+        *binary mac;
+        binary data = readAll(new TransformInputStream(new BinaryInputStream(plain), getEncryptor(c, \mac, aad)));
+        return <Encrypted>{"data": data, "mac": mac};
+    }
+
+    private binary decryptOutput(hash<CipherArgs> c, hash<Encrypted> e, *string aad, *int part) {
+        BinaryOutputStream out();
+        TransformOutputStream os(out, getDecryptor(c, e.mac, aad));
+        writeAll(os, e.data, part);
+        return out.getData();
+    }
+
+    private binary decryptInput(hash<CipherArgs> c, hash<Encrypted> e, *string aad) {
+        return readAll(new TransformInputStream(new BinaryInputStream(e.data), getDecryptor(c, e.mac, aad)));
+    }
+
+    #! Writes the data in one call or in parts of the given size, and closes the stream
+    private static writeAll(OutputStream os, binary data, *int part) {
+        if (!part) {
+            os.write(data);
+        } else {
+            for (int offset = 0; offset < data.size(); offset += part) {
+                os.write(data.substr(offset, part));
+            }
+        }
+        os.close();
+    }
+
+    private static binary readAll(InputStream is) {
+        BinaryOutputStream out();
+        while (*binary b = is.read(65536)) {
+            out.write(b);
+        }
+        return out.getData();
+    }
+
+    private static bool same(hash<Encrypted> a, hash<Encrypted> b) {
+        return a.data == b.data && a.mac == b.mac;
+    }
+
+    #! Returns the data with one byte changed
+    private static binary flipByte(binary b, int offset) {
+        return b.substr(0, offset) + parse_hex_string(sprintf("%02x", b[offset] ^ 0xff)) + b.substr(offset + 1);
+    }
+
+    #! Returns True if a decryption gives the plain text, and False if it gives other data or is refused
+    private static bool gives(binary plain, code<binary(hash<CipherArgs>, hash<Encrypted>)> decrypt,
+            hash<CipherArgs> c, hash<Encrypted> e) {
+        try {
+            return decrypt(c, e) == plain;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "DECRYPT-ERROR") {
+                rethrow;
+            }
+            return False;
+        }
+    }
+}

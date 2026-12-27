@@ -38,6 +38,7 @@
 
 #include <bzlib.h>
 #include <cerrno>
+#include <climits>
 #include <map>
 #include <string>
 #include <zlib.h>
@@ -190,12 +191,20 @@ public:
             return std::make_pair(0, 0);
         }
 
+        // the output of the end of the input and of the smallest part of the input can be a block long
+        if (dstLen <= EVP_MAX_BLOCK_LENGTH) {
+            assert(false);
+            xsink->raiseException(err, "an output buffer of more than %d bytes is required; got " QLLD,
+                EVP_MAX_BLOCK_LENGTH, dstLen);
+            return std::make_pair(0, 0);
+        }
+
         QoreOpenSSLErrorScope err_scope;
         if (!src) {
             // if the input is done
             int tmplen;
             if (!EVP_CipherFinal_ex(*ctx, (unsigned char*)dst, &tmplen)) {
-                xsink->raiseException(err, "error %scrypting final %s block", do_crypt ? "en" : "de", cipher);
+                xsink->raiseException(err, "error %scrypting final %s block", do_crypt ? "en" : "de", cipher.c_str());
                 state = STATE_ERROR;
                 return std::make_pair(0, 0);
             }
@@ -206,7 +215,7 @@ public:
                 SimpleRefHolder<BinaryNode> mac(new BinaryNode);
                 mac->preallocate(tag_length);
                 if (!EVP_CIPHER_CTX_ctrl(*ctx, EVP_CTRL_GCM_GET_TAG, tag_length, const_cast<void*>(mac->getPtr()))) {
-                    xsink->raiseException(err, "error getting %s tag (MAC) length: %d", cipher, tag_length);
+                    xsink->raiseException(err, "error getting %s tag (MAC) length: %d", cipher.c_str(), tag_length);
                     state = STATE_ERROR;
                     return std::make_pair(0, 0);
                 }
@@ -225,15 +234,24 @@ public:
             state = STATE_DONE;
             return std::make_pair(0, tmplen);
         }
-        assert(srcLen);
+        // empty input produces no output: all output that the input taken before could give has been returned
+        if (!srcLen) {
+            return std::make_pair(0, 0);
+        }
+        assert(srcLen > 0);
 
-        // issue #3111: make sure the output buffer is at least as big as the input size
-        assert(srcLen <= dstLen);
+        // issue #3111: the output for a part of the input can be up to a block longer than the part, so only as much
+        // input is taken as the output buffer has room for; the caller gives the rest in the next call.  The lengths
+        // of the part and of its output are both int in EVP_CipherUpdate()
+        int64 len = QORE_MIN(srcLen, dstLen - EVP_MAX_BLOCK_LENGTH);
+        if (len > INT_MAX - EVP_MAX_BLOCK_LENGTH) {
+            len = INT_MAX - EVP_MAX_BLOCK_LENGTH;
+        }
 
         // issue #3111 outlen is output-only in EVP_CipherUpdate()
         int outlen;
-        if (!EVP_CipherUpdate(*ctx, (unsigned char*)dst, &outlen, (unsigned char*)src, srcLen)) {
-            xsink->raiseException(err, "error %scrypting %s block", do_crypt ? "en" : "de", cipher);
+        if (!EVP_CipherUpdate(*ctx, (unsigned char*)dst, &outlen, (const unsigned char*)src, static_cast<int>(len))) {
+            xsink->raiseException(err, "error %scrypting %s block", do_crypt ? "en" : "de", cipher.c_str());
             state = STATE_ERROR;
             return std::make_pair(0, 0);
         }
@@ -242,9 +260,10 @@ public:
         // issue #3111: make sure we did not overwrite our meemory buffer
         assert(outlen <= dstLen);
 
-        //printd(5, "CryptoTransform::apply() %scrypt %s: src: %p srcLen: %lld dst: %p dstLen: %lld outlen: %d "
-        //    "*xsink: %d\n", do_crypt ? "en" : "de", cipher, src, srcLen, dst, dstLen, outlen, (bool)*xsink);
-        return std::make_pair(srcLen, outlen);
+        //printd(5, "CryptoTransform::apply() %scrypt %s: src: %p srcLen: %lld len: %lld dst: %p dstLen: %lld "
+        //    "outlen: %d *xsink: %d\n", do_crypt ? "en" : "de", cipher, src, srcLen, len, dst, dstLen, outlen,
+        //    (bool)*xsink);
+        return std::make_pair(len, outlen);
     }
 
     DLLLOCAL virtual size_t outputBufferSize() {
@@ -258,7 +277,8 @@ public:
 private:
     DLLLOCAL static constexpr size_t BUFSIZE = 4096;
 
-    const char* cipher;
+    // the name is kept, as a stream uses the transform after the call that made it
+    std::string cipher;
     CryptoEntry ce;
     QoreEvpCipherCtxHelper ctx;
     const char* err;
