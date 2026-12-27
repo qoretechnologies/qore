@@ -45,7 +45,7 @@ module Connect {
     # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
     # controller (the connect_send_min_rate section; design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "1.20";
+    version = "1.21";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -490,6 +490,14 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_21 Connect Module Version 1.21
+    - the error of a streaming call that is answered with an HTTP status other than 200 no longer waits for the end of
+      the answer: only a body with the media type \c application/json is read, in the time left of the read, and the
+      call is cancelled then; a Connect error in a body with another media type or without one is not used
+    - later calls of @ref Connect::ConnectClientStream::read() "ConnectClientStream::read()" raise the error of such a
+      call again, and @ref Connect::ConnectClientStream::finish() "ConnectClientStream::finish()" returns it also if
+      reading the body failed
 
     @section connect_v1_20 Connect Module Version 1.20
     - a streaming call that is answered with an HTTP status other than 200 gives an error, also for another success

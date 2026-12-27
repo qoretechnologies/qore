@@ -45,6 +45,7 @@ class ConnectHttpErrorStreamClosedTest inherits QUnit::Test {
     constructor() : Test("ConnectHttpErrorStreamClosedTest", "1.0", \ARGV) {
         addTestCase("HTTPCLIENT-STREAM-CLOSED during error body drain preserves HTTP error", \streamClosedTest());
         addTestCase("other exceptions during error body drain propagate unchanged", \otherExceptionTest());
+        addTestCase("a body that cannot be a Connect error is not read", \otherBodyTest());
         set_return_value(main());
     }
 
@@ -68,7 +69,7 @@ class ConnectHttpErrorStreamClosedTest inherits QUnit::Test {
 
         # Status 302 with empty body and immediate HTTPCLIENT-STREAM-CLOSED
         ClosingErrorStream stream302(
-            ({"status_code": 302, "headers": {"content-type": "text/plain"}},),
+            ({"status_code": 302, "headers": {"content-type": "application/json"}},),
             {"err": "HTTPCLIENT-STREAM-CLOSED", "desc": "stream closed"},
         );
         Connect::ConnectClientStream cs302(stream302, new Connect::JsonConnectCodec());
@@ -84,12 +85,21 @@ class ConnectHttpErrorStreamClosedTest inherits QUnit::Test {
 
     otherExceptionTest() {
         ClosingErrorStream stream(
-            ({"status_code": 500, "headers": {"content-type": "text/plain"}},),
+            ({"status_code": 500, "headers": {"content-type": "application/json"}},),
             {"err": "CUSTOM-ABORT", "desc": "must propagate"},
         );
         Connect::ConnectClientStream cs(stream, new Connect::JsonConnectCodec());
         assertThrows("CUSTOM-ABORT", "must propagate", sub () {
             cs.read(1s);
         }, NOTHING, "non-HTTPCLIENT-STREAM-CLOSED exception propagates unchanged");
+    }
+
+    otherBodyTest() {
+        ClosingErrorStream stream(
+            ({"status_code": 500, "headers": {"content-type": "text/plain"}},),
+            {"err": "CUSTOM-ABORT", "desc": "the body was read"},
+        );
+        Connect::ConnectClientStream cs(stream, new Connect::JsonConnectCodec());
+        assertThrows("CONNECT-ERROR", "HTTP 500", \cs.read(), 1s, "the body is not read");
     }
 }
