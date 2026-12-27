@@ -2283,9 +2283,6 @@
     - @ref mewsrestdataproviderintro "MewsRestDataProvider" providers created from constructor options or through the
       factory have the \c api child and the tables and check their REST client, as those created from a REST client
       (<a href="https://github.com/qoretechnologies/qore/issues/10244">issue 10244</a>)
-    - a @ref mailgundataproviderintro "MailgunDataProvider" provider created from options takes its keys, domain and
-      region from the given REST client or its options (see @ref mailgundataproviderv1_6 "MailgunDataProvider v1.6";
-      <a href="https://github.com/qoretechnologies/qore/issues/10244">issue 10244</a>)
     - a block that @ref DataProvider::DefaultBulkRecordInterface "DefaultBulkRecordInterface" builds from records that
       do not all have the same fields has one value per record in every column (@ref nothing for a missing field)
       instead of misaligning the values of later records
@@ -2404,9 +2401,6 @@
       setups of restricted code get the request without its credentials and without the objects of the server, such
       as its logger (@ref httpserverutil_request_credentials "The Credentials of a Request";
       <a href="https://github.com/qoretechnologies/qore/issues/7303">issue 7303</a>)
-    - @ref qoreocrutilsintro "QoreOcrUtils" document OCR keeps the readable text of a PDF document and reports blank,
-      partially readable and unreadable pages one by one, also when the optional PDF reader is not available
-      (<a href="https://github.com/qoretechnologies/qore/issues/6764">issue 6764</a>)
     - @ref Logger::LoggerWrapper::assertLog() "LoggerWrapper::assertLog()" of the @ref loggerintro "Logger" module logs
       a failed assertion at the \c ERROR level instead of raising \c METHOD-DOES-NOT-EXIST
       (<a href="https://github.com/qoretechnologies/qore/issues/7190">issue 7190</a>)
@@ -2533,8 +2527,7 @@
       else to that of the terminal, and are not shortened without one
       (<a href="https://github.com/qoretechnologies/qore/issues/7125">issue 7125</a>)
     - fixed \c qdp ending with an unhandled exception for an app action without its connection or a required option,
-      or with an unknown connection; these are usage errors that name the options, and the connection can also be
-      given with \c qorus_app_connection, the name of the option in Qorus
+      or with an unknown connection; these are usage errors that name the options
       (<a href="https://github.com/qoretechnologies/qore/issues/7126">issue 7126</a>)
     - fixed \c qdp \c listen ending with an unhandled \c TERMIOS-GET-ERROR exception when stdin was not a terminal; it
       then stops on its timeout or a signal instead of a keystroke, and the interactive mode ends with a usage error
