@@ -1031,6 +1031,23 @@ public class MistralDataProviderTest inherits QUnit::Test {
             assertEq((), (map $1, keys test[1], exists body{$1}), what);
         }
 
+        # audio in a message can be binary data or base64 text; both are sent as text
+        foreach data audio in ((<00ff10>, "AP8Q")) {
+            list<auto> spoken = ({"role": "user", "content": ({"type": "input_audio", "input_audio": audio},)},);
+            list<auto> sent = ({"role": "user", "content": ({"type": "input_audio", "input_audio": "AP8Q"},)},);
+            foreach list<auto> test in ((
+                ("chat-completion", {"model": "m", "messages": spoken}, {"messages": sent}),
+                ("agent-completion", {"agent_id": "a", "messages": spoken}, {"messages": sent}),
+                ("moderate-chat", {"model": "m", "input": spoken}, {"input": sent}),
+                ("classify-chat", {"model": "m", "input": {"messages": spoken}}, {"input": {"messages": sent}}),
+                ("create-embeddings", {"model": "m", "input": spoken[0].content}, {"input": sent[0].content}),
+            )) {
+                root.getChildProvider(test[0]).doRequest(test[1]);
+                hash<auto> body = parse_json(handler.getBody().toString());
+                assertEq(test[2].firstValue(), body{test[2].firstKey()}, test[0] + " " + audio.type());
+            }
+        }
+
         # a time is sent with its time zone
         root.getChildProvider("search-all-evaluation-runs").doRequest({"updated_since": 2026-12-01T08:00:00Z});
         assertEq(2026-12-01T08:00:00Z, date(parse_json(handler.getBody().toString()).updated_since));

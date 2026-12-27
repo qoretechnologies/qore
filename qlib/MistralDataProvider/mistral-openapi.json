@@ -33730,7 +33730,7 @@
               },
               {
                 "type": "string",
-                "contentMediaType": "application/octet-stream"
+                "format": "binary"
               }
             ],
             "title": "Input Audio"
@@ -78550,6 +78550,28 @@
                 "$ref": "#/components/schemas/CreateResponseResponse"
               }
             }
+          }
+        }
+      ]
+    },
+    {
+      "reason": "The document of 2026-12-27 writes the binary form of the audio of a message as contentMediaType instead of format: binary, which is only another notation (OpenAPI 3.1).  Keep the former one: the actions accept binary data for it and send it as base64 text, as before.",
+      "operations": [],
+      "add_parameters": [],
+      "replace_parameters": [],
+      "relax_oneof": [],
+      "replace_required": [],
+      "rename_paths": {},
+      "replace_values": [
+        {
+          "pointer": "#/components/schemas/AudioChunk/properties/input_audio/anyOf/1",
+          "expected": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream"
+          },
+          "replacement": {
+            "type": "string",
+            "format": "binary"
           }
         }
       ]
