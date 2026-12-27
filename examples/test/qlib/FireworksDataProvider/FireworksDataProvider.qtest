@@ -328,6 +328,23 @@ public class FireworksDataProviderTest inherits QUnit::Test {
             .getOperationEx("create-deployment").getRequestType().getFields();
         assertFalse(exists deployment_fields.state, "response-owned state is not an editable input");
         assertFalse(exists deployment_fields.region, "placement is configurable; the resolved region is output-only");
+        foreach string name in ("hideAcceleratorCount", "hideReplicaCount") {
+            assertFalse(exists deployment_fields{name}, name + ": only the vendor can set it");
+        }
+        # regions that the vendor's document does not have any more, but its documentation does, and a new one
+        hash<string, AbstractDataField> placement_fields = deployment_fields.placement.getType().getFields();
+        list<auto> regions = map $1.value, placement_fields.region.getAllowedValues();
+        foreach string region in ("EU_ICELAND_1", "US_GEORGIA_3", "US_OHIO_1", "AP_INDIA_1") {
+            assertTrue(inlist(region, regions), region);
+        }
+        hash<string, AbstractDataField> cost_fields = FireworksSchema::getActionSet("query-usage-costs")
+            .getOperationEx("query-usage-costs").getRequestType().getFields();
+        foreach string name in ("startTime", "endTime", "scope", "groupBy") {
+            assertTrue(cost_fields{name}.isMandatory(), name);
+        }
+        assertTrue(inlist("TRAINING_SESSION", map $1.value, cost_fields.groupBy.getElementAllowedValues()));
+        assertFalse(exists FireworksSchema::getActionSet("create-dataset").getOperationEx("create-dataset")
+            .getRequestType().getFields().filter);
         list<hash<AllowedValueInfo>> accelerator_values = deployment_fields.acceleratorType.getAllowedValues();
         assertTrue(accelerator_values.size() > 1, "accelerator choices are a finite set");
         foreach hash<AllowedValueInfo> value in (accelerator_values) {

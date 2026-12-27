@@ -33,7 +33,7 @@
 module FireworksDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for Fireworks AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -180,6 +180,13 @@ auto models = provider.getChildProvider("list-models").doRequest({
     to retrieve more results.
 
     @section FireworksDataProviderRelnotes Release Notes
+
+    @subsection FireworksDataProviderv1_4 FireworksDataProvider v1.4
+    - updated to the vendor's API descriptions of 2026-12-27: new options for training, batch inference, deployments,
+      usage costs and messages, and new regions and accelerators.  \c query-usage-costs requires \c startTime, \c endTime,
+      \c scope and \c groupBy; \c create-dataset has no \c filter any more, and \c create-supervised-fine-tuning-job and
+      \c estimate-supervised-fine-tuning-job-cost have no \c nodes, which the API ignored
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
 
     @subsection FireworksDataProviderv1_3 FireworksDataProvider v1.3
     - the API descriptions and their action sets are published for the whole process when they are built, so that all
