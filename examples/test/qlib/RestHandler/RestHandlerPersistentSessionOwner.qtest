@@ -254,7 +254,7 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
         owner_source = ReadOnlyFile::readTextFile(get_script_dir() + "RestHandlerPersistentSessionOwner.q");
 
         # the class of the session, the class of the next request, if both are of one owner
-        foreach list<auto> row in (
+        foreach auto row in (
             ("a", "b", False, "another owner's class"),
             ("b", "a", False, "another owner's class, the other way round"),
             ("a", "h", False, "a class of the host in a session of an owner"),
@@ -281,7 +281,7 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
                 (row[0], row[1], row[2]));
         }
         # forms of the path: the class of the session, the next path, if it is in the session, the code that answers
-        foreach list<auto> row in (
+        foreach auto row in (
             ("h", "/a", False, "a"),
             ("a", "/a", True, "a"),
             ("a", "//a/", True, "a"),
@@ -453,7 +453,7 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
 
     #! the handler's method serves only a path that starts with an empty name, on the thread of the class it leads to
     overridingHostTest() {
-        foreach list<auto> row in (("a", "//a", True), ("a", "//b", False), ("h", "//a", False), ("h", "//h2", True),
+        foreach auto row in (("a", "//a", True), ("a", "//b", False), ("h", "//a", False), ("h", "//h2", True),
                 ("a", "//h", False), ("h", "//", True), ("a", "//", False)) {
             OverridingHostRestHandler handler(new NullRestSchemaValidator());
             hash<OwnerSetup> env = start(NOTHING, False, NOTHING, handler);
@@ -529,7 +529,7 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
     basePathTest() {
         hash<OwnerSetup> env = start(new BasePathValidator());
         on_exit env.server.stop();
-        foreach list<auto> row in (("v1/a", "v1/a2", True), ("v1/a", "v1/b", False), ("v1/h", "v1/h2", True),
+        foreach auto row in (("v1/a", "v1/a2", True), ("v1/a", "v1/b", False), ("v1/h", "v1/h2", True),
                 ("v1/h", "v1/h/added", False), ("v1/h", "v1//a", False), ("v1/a", "v1//a", True)) {
             HTTPClient c = client(env.port);
             on_exit c.disconnect();
@@ -655,7 +655,7 @@ class RestHandlerPersistentSessionOwnerTest inherits QUnit::Test {
 
     #! the connection's thread is held between the end of its wait and the deregistration of its queue
     drainTest() {
-        foreach list<auto> row in (("a2", True), ("b", False)) {
+        foreach auto row in (("a2", True), ("b", False)) {
             Queue idle();
             Queue go();
             HoldingAppender appender("queued persistent idle timeout", sub () {
