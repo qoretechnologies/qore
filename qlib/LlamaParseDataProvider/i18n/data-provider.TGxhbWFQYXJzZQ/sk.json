@@ -917,7 +917,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmNHRnljMlV0Wm1sc1pROkF1dG9Nb2RlQ29uZmlndXJhdGlvbkVudHJ5IzQ2ZmU2ZmUwNDcxYjQ0YjIzODYzZGFlY2FlYWE0MmE5MDQ2ODk1MGNkNjkyZjE0ZmY5NTFjYTk0ODZkM2JhZjU.field.cGFyc2luZ19jb25m.desc": {
           "source": "Parsing configuration applied when auto mode triggers match.\n\nThese settings override the base configuration for pages where trigger conditions\nare satisfied. Only specify fields you want to override - unset fields inherit\nfrom the base configuration.",
-          "message": "Konfigurácia spracovania, ktorá sa aplikuje pri spustení automatického režimu.\n\nTieto nastavenia prepíšu základnú konfiguráciu pre stránky, kde sú splnené podmienky spúšťača. Zadajte len polia, ktoré chcete prepísať – nezadané polia dedí základnú konfiguráciu."
+          "message": "Konfigurácia analýzy, ktorá sa použije pri splnení podmienok automatického režimu.\n\nTieto nastavenia prepíšu základnú konfiguráciu pri stranách, ktoré spĺňajú\npodmienky spustenia. Zadajte iba polia, ktoré chcete prepísať. Nezadané polia prevezmú\nhodnoty zo základnej konfigurácie."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmNHRnljMlV0Wm1sc1pROkF1dG9Nb2RlUGFyc2luZ0NvbmYjMmIyZTk5OTc3ODJmNGVjMmZkYTc1Yzc4ZmY2NjE3NWIzZGZmOTgzNzYzZDhjZjY2MTYyMzMxM2Y2NDcyZTM2OQ.field.YWRhcHRpdmVfbG9uZ190YWJsZQ.display_name": {
           "source": "Adaptive long table",
@@ -2105,7 +2105,7 @@
         },
         "app.TGxhbWFQYXJzZQ.action.cGFyc2UtZmlsZQ.option.b3V0cHV0X29wdGlvbnM.field.c3BhdGlhbF90ZXh0.desc": {
           "source": "Spatial text output options for preserving document layout.\n\nSpatial text maintains the visual positioning of text elements, useful for\ndocuments where layout conveys meaning (forms, tables, multi-column layouts).",
-          "message": "Priestorový text zachováva vizuálne umiestnenie textových prvkov, čo je užitočné pre\ndokumenty, kde rozloženie prenáša význam (formuláre, tabuľky, viacstĺpcové rozloženia)."
+          "message": "Možnosti výstupu priestorového textu na zachovanie rozloženia dokumentu.\n\nPriestorový text zachováva polohu textových prvkov, čo sa hodí pri dokumentoch,\nv ktorých má rozloženie význam (formuláre, tabuľky, viacstĺpcové rozloženia)."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmNHRnljMlV0Wm1sc1pROipMbGFtYVBhcnNlU3BhdGlhbFRleHRPcHRpb25zIzE2OWVkM2MxN2IzNmYxMDJiZGNhNmZjYjNkMTQ4ZWJjOWQ0MWQ2Zjc5YjU5NWMxYjFiYWRjMDg5OGI4MTEyNGM.field.ZG9fbm90X3Vucm9sbF9jb2x1bW5z.display_name": {
           "source": "Do not unroll columns",
@@ -3361,11 +3361,11 @@
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbg.field.c2hlZXRfbmFtZXM.short_desc": {
           "source": "Optional worksheet names to extract when spreadsheet_mode is on",
-          "message": "Voliteľné názvy pracovných listov, ktoré sa extrahujú, keď je zapnutý režim tabuliek"
+          "message": "Voliteľné názvy hárkov na extrakciu pri zapnutom režime spreadsheet_mode"
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbg.field.c2hlZXRfbmFtZXM.desc": {
           "source": "Optional worksheet names to extract when spreadsheet_mode is on. Overrides target_pages for spreadsheets; omit to extract every sheet. Names are matched exactly (case-sensitive) — pass them as a list, e.g. [\"Sheet 1\", \"My Sheet\"].",
-          "message": "Voliteľné názvy pracovných listov, ktoré sa extrahujú, keď je zapnutý režim tabuliek. Prekryje target_pages pre tabuľky; vynechanie pre extrahovanie každého listu. Názvy sa zhodujú presne (rozlišujú veľké a malé písmená) – poskytnú sa ako zoznam, napr. [\"List 1\", \"Môj list\"]."
+          "message": "Voliteľné názvy hárkov na extrakciu pri zapnutom režime spreadsheet_mode. Pri tabuľkových súboroch má toto nastavenie prednosť pred target_pages. Na extrakciu všetkých hárkov pole vynechajte. Názvy sa musia presne zhodovať vrátane veľkosti písmen. Zadajte ich ako zoznam, napríklad [\"Hárok 1\", \"Môj hárok\"]."
         },
         "app.TGxhbWFQYXJzZQ.action.ZXh0cmFjdC1mcm9tLWRvY3VtZW50.option.Y29uZmlndXJhdGlvbg.field.c3ByZWFkc2hlZXRfbW9kZQ.display_name": {
           "source": "Spreadsheet mode",
@@ -4705,7 +4705,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmMzQnNhWFF0Wkc5amRXMWxiblE6KlNwbGl0U3RyYXRlZ3kjNjhhYzQ0Yjc0OGI3MjQxMzYzODIyNTM1OTBjMGZjNjRiNmE0ZjdmMTgyYjM1ZGFlZDhiMWNhOGNiODVmZWU2Yw.field.YWxsb3dfdW5jYXRlZ29yaXplZA.desc": {
           "source": "Controls handling of pages that don't match any category. 'include': pages can be grouped as 'uncategorized' and included in results. 'forbid': all pages must be assigned to a defined category. 'omit': pages can be classified as 'uncategorized' but are excluded from results.",
-          "message": "Ovláda správu stránok, ktoré nezodpovedajú žiadnej kategórii. 'include': stránky môžu byť zoskupené ako 'nezařazené' a zahrnuté do výsledkov. 'forbid': všetky stránky musia byť priradené k definovanej kategórii. 'omit': stránky môžu byť klasifikované ako 'nezařazené', ale sú vylúčené z výsledkov."
+          "message": "Určuje, ako spracovať strany, ktoré nezodpovedajú žiadnej kategórii. 'include': strany možno zoskupiť pod označením 'uncategorized' a zahrnúť do výsledkov. 'forbid': všetky strany musia byť priradené k definovanej kategórii. 'omit': strany možno označiť ako 'uncategorized', ale nezahrnú sa do výsledkov."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmMzQnNhWFF0Wkc5amRXMWxiblE6KlNwbGl0U3RyYXRlZ3kjNjhhYzQ0Yjc0OGI3MjQxMzYzODIyNTM1OTBjMGZjNjRiNmE0ZjdmMTgyYjM1ZGFlZDhiMWNhOGNiODVmZWU2Yw.field.YWxsb3dfdW5jYXRlZ29yaXplZA.allowed-value.c3RyaW5nOmluY2x1ZGU.display_name": {
           "source": "include",
@@ -5701,7 +5701,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.desc": {
           "source": "Controls handling of pages that don't match any category. 'include': pages can be grouped as 'uncategorized' and included in results. 'forbid': all pages must be assigned to a defined category. 'omit': pages can be classified as 'uncategorized' but are excluded from results.",
-          "message": "Ovláda správu stránok, ktoré nezodpovedajú žiadnej kategórii. 'include': stránky môžu byť zoskupené ako 'nezařazené' a zahrnuté do výsledkov. 'forbid': všetky stránky musia byť priradené k definovanej kategórii. 'omit': stránky môžu byť klasifikované ako 'nezařazené', ale sú vylúčené z výsledkov."
+          "message": "Určuje, ako spracovať strany, ktoré nezodpovedajú žiadnej kategórii. 'include': strany možno zoskupiť pod označením 'uncategorized' a zahrnúť do výsledkov. 'forbid': všetky strany musia byť priradené k definovanej kategórii. 'omit': strany možno označiť ako 'uncategorized', ale nezahrnú sa do výsledkov."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.allowed-value.c3RyaW5nOmluY2x1ZGU.display_name": {
           "source": "include",
@@ -5969,11 +5969,11 @@
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.RXh0cmFjdFYyUGFyYW1ldGVycyM3NDgzNzU1ZTQ5MTZhNDU1MzM2Nzc3NGNjNDg1MjFlYmRiN2QzMzEwY2ZlOTBiNzU5NTVjMmJjYWIxMjY4YWVm.field.c2hlZXRfbmFtZXM.short_desc": {
           "source": "Optional worksheet names to extract when spreadsheet_mode is on",
-          "message": "Voliteľné názvy pracovných listov, ktoré sa extrahujú, keď je zapnutý režim tabuliek"
+          "message": "Voliteľné názvy hárkov na extrakciu pri zapnutom režime spreadsheet_mode"
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.RXh0cmFjdFYyUGFyYW1ldGVycyM3NDgzNzU1ZTQ5MTZhNDU1MzM2Nzc3NGNjNDg1MjFlYmRiN2QzMzEwY2ZlOTBiNzU5NTVjMmJjYWIxMjY4YWVm.field.c2hlZXRfbmFtZXM.desc": {
           "source": "Optional worksheet names to extract when spreadsheet_mode is on. Overrides target_pages for spreadsheets; omit to extract every sheet. Names are matched exactly (case-sensitive) — pass them as a list, e.g. [\"Sheet 1\", \"My Sheet\"].",
-          "message": "Voliteľné názvy pracovných listov, ktoré sa extrahujú, keď je zapnutý režim tabuliek. Prekryje target_pages pre tabuľky; vynechanie pre extrahovanie každého listu. Názvy sa zhodujú presne (rozlišujú veľké a malé písmená) – poskytnú sa ako zoznam, napr. [\"List 1\", \"Môj list\"]."
+          "message": "Voliteľné názvy hárkov na extrakciu pri zapnutom režime spreadsheet_mode. Pri tabuľkových súboroch má toto nastavenie prednosť pred target_pages. Na extrakciu všetkých hárkov pole vynechajte. Názvy sa musia presne zhodovať vrátane veľkosti písmen. Zadajte ich ako zoznam, napríklad [\"Hárok 1\", \"Môj hárok\"]."
         },
         "app.TGxhbWFQYXJzZQ.action.Y3JlYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.RXh0cmFjdFYyUGFyYW1ldGVycyM3NDgzNzU1ZTQ5MTZhNDU1MzM2Nzc3NGNjNDg1MjFlYmRiN2QzMzEwY2ZlOTBiNzU5NTVjMmJjYWIxMjY4YWVm.field.c3ByZWFkc2hlZXRfbW9kZQ.display_name": {
           "source": "Spreadsheet mode",
@@ -6733,7 +6733,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqTGxhbWFQYXJzZU91dHB1dE9wdGlvbnMjNjE2NTEyMDVmYjYzMTE0ZDkxNzk3NDQ3OWJiM2JkNjBiODkxZDU1MDRjYjZmMTllZWIzYWYxMWQ0MmIxMjVhNw.field.c3BhdGlhbF90ZXh0.desc": {
           "source": "Spatial text output options for preserving document layout.\n\nSpatial text maintains the visual positioning of text elements, useful for\ndocuments where layout conveys meaning (forms, tables, multi-column layouts).",
-          "message": "Priestorový text zachováva vizuálne umiestnenie textových prvkov, čo je užitočné pre\ndokumenty, kde rozloženie prenáša význam (formuláre, tabuľky, viacstĺpcové rozloženia)."
+          "message": "Možnosti výstupu priestorového textu na zachovanie rozloženia dokumentu.\n\nPriestorový text zachováva polohu textových prvkov, čo sa hodí pri dokumentoch,\nv ktorých má rozloženie význam (formuláre, tabuľky, viacstĺpcové rozloženia)."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqTGxhbWFQYXJzZVNwYXRpYWxUZXh0T3B0aW9ucyMxNjllZDNjMTdiMzZmMTAyYmRjYTZmY2IzZDE0OGViYzlkNDFkNmY3OWI1OTVjMWIxYmFkYzA4OThiODExMjRj.field.ZG9fbm90X3Vucm9sbF9jb2x1bW5z.display_name": {
           "source": "Do not unroll columns",
@@ -7441,7 +7441,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.cGFyc2luZ19jb25m.desc": {
           "source": "Parsing configuration applied when auto mode triggers match.\n\nThese settings override the base configuration for pages where trigger conditions\nare satisfied. Only specify fields you want to override - unset fields inherit\nfrom the base configuration.",
-          "message": "Konfigurácia spracovania, ktorá sa aplikuje pri spustení automatického režimu.\n\nTieto nastavenia prepíšu základnú konfiguráciu pre stránky, kde sú splnené podmienky spúšťača. Zadajte len polia, ktoré chcete prepísať – nezadané polia dedí základnú konfiguráciu."
+          "message": "Konfigurácia analýzy, ktorá sa použije pri splnení podmienok automatického režimu.\n\nTieto nastavenia prepíšu základnú konfiguráciu pri stranách, ktoré spĺňajú\npodmienky spustenia. Zadajte iba polia, ktoré chcete prepísať. Nezadané polia prevezmú\nhodnoty zo základnej konfigurácie."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOlkzSmxZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZVBhcnNpbmdDb25mIzJiMmU5OTk3NzgyZjRlYzJmZGE3NWM3OGZmNjYxNzViM2RmZjk4Mzc2M2Q4Y2Y2NjE2MjMzMTNmNjQ3MmUzNjk.field.YWRhcHRpdmVfbG9uZ190YWJsZQ.display_name": {
           "source": "Adaptive long table",
@@ -8461,7 +8461,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.desc": {
           "source": "Controls handling of pages that don't match any category. 'include': pages can be grouped as 'uncategorized' and included in results. 'forbid': all pages must be assigned to a defined category. 'omit': pages can be classified as 'uncategorized' but are excluded from results.",
-          "message": "Ovláda správu stránok, ktoré nezodpovedajú žiadnej kategórii. 'include': stránky môžu byť zoskupené ako 'nezařazené' a zahrnuté do výsledkov. 'forbid': všetky stránky musia byť priradené k definovanej kategórii. 'omit': stránky môžu byť klasifikované ako 'nezařazené', ale sú vylúčené z výsledkov."
+          "message": "Určuje, ako spracovať strany, ktoré nezodpovedajú žiadnej kategórii. 'include': strany možno zoskupiť pod označením 'uncategorized' a zahrnúť do výsledkov. 'forbid': všetky strany musia byť priradené k definovanej kategórii. 'omit': strany možno označiť ako 'uncategorized', ale nezahrnú sa do výsledkov."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqU3BsaXRTdHJhdGVneSM2OGFjNDRiNzQ4YjcyNDEzNjM4MjI1MzU5MGMwZmM2NGI2YTRmN2YxODJiMzVkYWVkOGIxY2E4Y2I4NWZlZTZj.field.YWxsb3dfdW5jYXRlZ29yaXplZA.allowed-value.c3RyaW5nOmluY2x1ZGU.display_name": {
           "source": "include",
@@ -8729,11 +8729,11 @@
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KkV4dHJhY3RWMlBhcmFtZXRlcnMjYzBlOGM5OWMzNzMzZTJjNGUyMzEwMzM4MTY3NmRjZGUxOGYyYjcwMTAxZmE2NjZlMjc5ZDVhMzc1MDc1M2FlMw.field.c2hlZXRfbmFtZXM.short_desc": {
           "source": "Optional worksheet names to extract when spreadsheet_mode is on",
-          "message": "Voliteľné názvy pracovných listov, ktoré sa extrahujú, keď je zapnutý režim tabuliek"
+          "message": "Voliteľné názvy hárkov na extrakciu pri zapnutom režime spreadsheet_mode"
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KkV4dHJhY3RWMlBhcmFtZXRlcnMjYzBlOGM5OWMzNzMzZTJjNGUyMzEwMzM4MTY3NmRjZGUxOGYyYjcwMTAxZmE2NjZlMjc5ZDVhMzc1MDc1M2FlMw.field.c2hlZXRfbmFtZXM.desc": {
           "source": "Optional worksheet names to extract when spreadsheet_mode is on. Overrides target_pages for spreadsheets; omit to extract every sheet. Names are matched exactly (case-sensitive) — pass them as a list, e.g. [\"Sheet 1\", \"My Sheet\"].",
-          "message": "Voliteľné názvy pracovných listov, ktoré sa extrahujú, keď je zapnutý režim tabuliek. Prekryje target_pages pre tabuľky; vynechanie pre extrahovanie každého listu. Názvy sa zhodujú presne (rozlišujú veľké a malé písmená) – poskytnú sa ako zoznam, napr. [\"List 1\", \"Môj list\"]."
+          "message": "Voliteľné názvy hárkov na extrakciu pri zapnutom režime spreadsheet_mode. Pri tabuľkových súboroch má toto nastavenie prednosť pred target_pages. Na extrakciu všetkých hárkov pole vynechajte. Názvy sa musia presne zhodovať vrátane veľkosti písmen. Zadajte ich ako zoznam, napríklad [\"Hárok 1\", \"Môj hárok\"]."
         },
         "app.TGxhbWFQYXJzZQ.action.dXBkYXRlLWNvbmZpZ3VyYXRpb24.option.cGFyYW1ldGVycw.union.KkV4dHJhY3RWMlBhcmFtZXRlcnMjYzBlOGM5OWMzNzMzZTJjNGUyMzEwMzM4MTY3NmRjZGUxOGYyYjcwMTAxZmE2NjZlMjc5ZDVhMzc1MDc1M2FlMw.field.c3ByZWFkc2hlZXRfbW9kZQ.display_name": {
           "source": "Spreadsheet mode",
@@ -9493,7 +9493,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqTGxhbWFQYXJzZU91dHB1dE9wdGlvbnMjNjE2NTEyMDVmYjYzMTE0ZDkxNzk3NDQ3OWJiM2JkNjBiODkxZDU1MDRjYjZmMTllZWIzYWYxMWQ0MmIxMjVhNw.field.c3BhdGlhbF90ZXh0.desc": {
           "source": "Spatial text output options for preserving document layout.\n\nSpatial text maintains the visual positioning of text elements, useful for\ndocuments where layout conveys meaning (forms, tables, multi-column layouts).",
-          "message": "Priestorový text zachováva vizuálne umiestnenie textových prvkov, čo je užitočné pre\ndokumenty, kde rozloženie prenáša význam (formuláre, tabuľky, viacstĺpcové rozloženia)."
+          "message": "Možnosti výstupu priestorového textu na zachovanie rozloženia dokumentu.\n\nPriestorový text zachováva polohu textových prvkov, čo sa hodí pri dokumentoch,\nv ktorých má rozloženie význam (formuláre, tabuľky, viacstĺpcové rozloženia)."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDoqTGxhbWFQYXJzZVNwYXRpYWxUZXh0T3B0aW9ucyMxNjllZDNjMTdiMzZmMTAyYmRjYTZmY2IzZDE0OGViYzlkNDFkNmY3OWI1OTVjMWIxYmFkYzA4OThiODExMjRj.field.ZG9fbm90X3Vucm9sbF9jb2x1bW5z.display_name": {
           "source": "Do not unroll columns",
@@ -10201,7 +10201,7 @@
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZUNvbmZpZ3VyYXRpb25FbnRyeSM0NmZlNmZlMDQ3MWI0NGIyMzg2M2RhZWNhZWFhNDJhOTA0Njg5NTBjZDY5MmYxNGZmOTUxY2E5NDg2ZDNiYWY1.field.cGFyc2luZ19jb25m.desc": {
           "source": "Parsing configuration applied when auto mode triggers match.\n\nThese settings override the base configuration for pages where trigger conditions\nare satisfied. Only specify fields you want to override - unset fields inherit\nfrom the base configuration.",
-          "message": "Konfigurácia spracovania, ktorá sa aplikuje pri spustení automatického režimu.\n\nTieto nastavenia prepíšu základnú konfiguráciu pre stránky, kde sú splnené podmienky spúšťača. Zadajte len polia, ktoré chcete prepísať – nezadané polia dedí základnú konfiguráciu."
+          "message": "Konfigurácia analýzy, ktorá sa použije pri splnení podmienok automatického režimu.\n\nTieto nastavenia prepíšu základnú konfiguráciu pri stranách, ktoré spĺňajú\npodmienky spustenia. Zadajte iba polia, ktoré chcete prepísať. Nezadané polia prevezmú\nhodnoty zo základnej konfigurácie."
         },
         "app.TGxhbWFQYXJzZQ.type.YWN0aW9uOmRYQmtZWFJsTFdOdmJtWnBaM1Z5WVhScGIyNDpBdXRvTW9kZVBhcnNpbmdDb25mIzJiMmU5OTk3NzgyZjRlYzJmZGE3NWM3OGZmNjYxNzViM2RmZjk4Mzc2M2Q4Y2Y2NjE2MjMzMTNmNjQ3MmUzNjk.field.YWRhcHRpdmVfbG9uZ190YWJsZQ.display_name": {
           "source": "Adaptive long table",

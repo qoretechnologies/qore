@@ -1829,7 +1829,7 @@
         },
         "app.Q29oZXJl.action.dG9rZW5pemU.option.bW9kZWw.short_desc": {
           "source": "The input will be tokenized by the tokenizer that is used by this model",
-          "message": "The input will be tokenized by the tokenizer that is used by this model"
+          "message": "Вхідні дані буде розбито на токени токенізатором цієї моделі"
         },
         "app.Q29oZXJl.action.dG9rZW5pemU.option.bW9kZWw.desc": {
           "source": "The input will be tokenized by the tokenizer that is used by this model.",
@@ -1901,7 +1901,7 @@
         },
         "app.Q29oZXJl.action.cGFyc2U.short_desc": {
           "source": "Extract structured blocks or Markdown from a document image",
-          "message": "Extract structured blocks or Markdown from a document image"
+          "message": "Витягнути структуровані блоки або Markdown із зображення документа"
         },
         "app.Q29oZXJl.action.cGFyc2U.desc": {
           "source": "Extract text, tables, and image regions from a document image. Supply an image URL or data URI in `document.image_url`. Cohere currently accepts images, not PDF files. Choose `output_format` for Markdown or structured blocks.",
@@ -2285,7 +2285,7 @@
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.short_desc": {
           "source": "Upload data for embedding, batch inference, or fine-tuning",
-          "message": "Upload data for embedding, batch inference, or fine-tuning"
+          "message": "Передати дані для вбудовування, пакетного інференсу або донавчання"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.desc": {
           "source": "Upload a JSONL or CSV dataset for the selected task. `data` contains the file bytes; `eval_data` optionally supplies evaluation data. Check dataset validation before starting a job.",
@@ -2573,11 +2573,11 @@
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.short_desc": {
           "source": "The dataset type, which is used to validate the data",
-          "message": "The dataset type, which is used to validate the data"
+          "message": "Тип набору даних, за яким перевіряються дані"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.desc": {
           "source": "The dataset type, which is used to validate the data. The only valid type is `embed-input` used in conjunction with the Embed Jobs API.: The type of the dataset",
-          "message": "The dataset type, which is used to validate the data. The only valid type is `embed-input` used in conjunction with the Embed Jobs API.: The type of the dataset"
+          "message": "Тип набору даних, за яким перевіряються дані. Єдиний допустимий тип — `embed-input`, який використовується разом з Embed Jobs API"
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWRhdGFzZXQ.option.dHlwZQ.allowed-value.c3RyaW5nOmVtYmVkLWlucHV0.display_name": {
           "source": "Embed input",
@@ -2837,11 +2837,11 @@
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.dmFsaWRhdGlvblN0YXR1cw.short_desc": {
           "source": "optional filter by validation status: The validation status of the dataset",
-          "message": "optional filter by validation status: The validation status of the dataset"
+          "message": "Необов’язковий фільтр за станом перевірки набору даних"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.dmFsaWRhdGlvblN0YXR1cw.desc": {
           "source": "optional filter by validation status: The validation status of the dataset",
-          "message": "optional filter by validation status: The validation status of the dataset"
+          "message": "Необов’язковий фільтр за станом перевірки набору даних"
         },
         "app.Q29oZXJl.action.bGlzdC1kYXRhc2V0cw.option.dmFsaWRhdGlvblN0YXR1cw.allowed-value.c3RyaW5nOnVua25vd24.display_name": {
           "source": "Unknown",
@@ -2945,7 +2945,7 @@
         },
         "app.Q29oZXJl.action.Z2V0LWRhdGFzZXQtdXNhZ2U.desc": {
           "source": "Review dataset storage usage before uploading additional data.",
-          "message": "Review dataset storage usage before uploading additional data."
+          "message": "Перевірте, скільки місця займають набори даних, перш ніж передавати додаткові дані."
         },
         "app.Q29oZXJl.action.Z2V0LWRhdGFzZXQtdXNhZ2U.option.WC1DbGllbnQtTmFtZQ.display_name": {
           "source": "X client name",
@@ -3093,7 +3093,7 @@
         },
         "app.Q29oZXJl.action.bGlzdC1lbWJlZC1qb2Jz.desc": {
           "source": "List embedding jobs and inspect their current status.",
-          "message": "List embedding jobs and inspect their current status."
+          "message": "Перегляньте список завдань вбудовування та їхній поточний стан."
         },
         "app.Q29oZXJl.action.bGlzdC1lbWJlZC1qb2Jz.option.WC1DbGllbnQtTmFtZQ.display_name": {
           "source": "X client name",
@@ -3153,7 +3153,7 @@
         },
         "app.Q29oZXJl.action.Y2FuY2VsLWVtYmVkLWpvYg.desc": {
           "source": "Request cancellation of an embedding job that is still running.",
-          "message": "Request cancellation of an embedding job that is still running."
+          "message": "Надішліть запит на скасування завдання вбудовування, яке ще виконується."
         },
         "app.Q29oZXJl.action.Y2FuY2VsLWVtYmVkLWpvYg.option.aWQ.display_name": {
           "source": "ID",
@@ -3189,7 +3189,7 @@
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWJhdGNo.desc": {
           "source": "Submit a dataset for batch inference with the selected model. Give the batch a recognizable `name` so it can be found later.",
-          "message": "Submit a dataset for batch inference with the selected model. Give the batch a recognizable `name` so it can be found later."
+          "message": "Передайте набір даних для пакетного інференсу за допомогою вибраної моделі. Укажіть для пакета впізнавану назву в полі `name`, щоб його було легко знайти згодом."
         },
         "app.Q29oZXJl.action.Y3JlYXRlLWJhdGNo.option.bmFtZQ.display_name": {
           "source": "Name",
@@ -3269,7 +3269,7 @@
         },
         "app.Q29oZXJl.action.bGlzdC1iYXRjaGVz.option.cGFnZV90b2tlbg.short_desc": {
           "source": "A page token, received from a previous 'ListBatches' call",
-          "message": "A page token, received from a previous 'ListBatches' call"
+          "message": "Токен сторінки, отриманий під час попереднього виклику 'ListBatches'"
         },
         "app.Q29oZXJl.action.bGlzdC1iYXRjaGVz.option.cGFnZV90b2tlbg.desc": {
           "source": "A page token, received from a previous `ListBatches` call.\nProvide this to retrieve the subsequent page.",
@@ -3281,11 +3281,11 @@
         },
         "app.Q29oZXJl.action.bGlzdC1iYXRjaGVz.option.b3JkZXJfYnk.short_desc": {
           "source": "Batches can be ordered by creation time or last updated time",
-          "message": "Batches can be ordered by creation time or last updated time"
+          "message": "Пакети можна сортувати за часом створення або останнього оновлення"
         },
         "app.Q29oZXJl.action.bGlzdC1iYXRjaGVz.option.b3JkZXJfYnk.desc": {
           "source": "Batches can be ordered by creation time or last updated time.\nUse `created_at` for creation time or `updated_at` for last updated time.",
-          "message": "Batches can be ordered by creation time or last updated time.\nUse `created_at` for creation time or `updated_at` for last updated time."
+          "message": "Пакети можна сортувати за часом створення або останнього оновлення.\nВикористовуйте `created_at` для часу створення або `updated_at` для часу останнього оновлення."
         },
         "app.Q29oZXJl.action.bGlzdC1iYXRjaGVz.option.WC1DbGllbnQtTmFtZQ.display_name": {
           "source": "X client name",
@@ -3309,7 +3309,7 @@
         },
         "app.Q29oZXJl.action.Z2V0LWJhdGNo.desc": {
           "source": "Retrieve batch status, record counts, token usage, and the output dataset identifier.",
-          "message": "Retrieve batch status, record counts, token usage, and the output dataset identifier."
+          "message": "Отримайте стан пакета, кількість записів, відомості про використання токенів та ідентифікатор вихідного набору даних."
         },
         "app.Q29oZXJl.action.Z2V0LWJhdGNo.option.aWQ.display_name": {
           "source": "ID",
@@ -3345,7 +3345,7 @@
         },
         "app.Q29oZXJl.action.Y2FuY2VsLWJhdGNo.desc": {
           "source": "Request cancellation of a batch that is still running.",
-          "message": "Request cancellation of a batch that is still running."
+          "message": "Надішліть запит на скасування пакета, який ще виконується."
         },
         "app.Q29oZXJl.action.Y2FuY2VsLWJhdGNo.option.aWQ.display_name": {
           "source": "ID",

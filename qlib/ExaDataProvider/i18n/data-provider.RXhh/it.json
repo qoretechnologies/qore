@@ -1213,7 +1213,7 @@
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.ZGVjaXNpb25Qcm9tcHQ.desc": {
           "source": "Guidance applied to every question, such as which company the questions are about or which sources count as evidence. At most 5,000 characters.",
-          "message": "Indicazioni valide per ogni domanda, ad esempio l'azienda a cui si riferiscono o le fonti da accettare come prova. Al massimo 5.000 caratteri."
+          "message": "Indicazioni valide per ogni domanda, ad esempio l'azienda a cui si riferiscono o le fonti da accettare come prova. Al massimo 5000 caratteri."
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.cXVlc3Rpb25z.display_name": {
           "source": "Questions",
@@ -1225,7 +1225,7 @@
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.cXVlc3Rpb25z.desc": {
           "source": "1 to 100 named questions. Each answer is returned under the question's name. Names are 1 to 64 letters, digits, underscores or hyphens. A question's name, instructions and criteria together are at most 5,000 characters, and all questions' together at most 15,000.",
-          "message": "Da 1 a 100 domande con nome. Ogni risposta viene restituita sotto il nome della domanda. I nomi contengono da 1 a 64 lettere, cifre, trattini bassi o trattini. Nome, istruzioni e criteri di ogni domanda possono totalizzare al massimo 5.000 caratteri, con un limite complessivo di 15.000 caratteri."
+          "message": "Da 1 a 100 domande con nome. Ogni risposta viene restituita sotto il nome della domanda. I nomi contengono da 1 a 64 lettere, cifre, trattini bassi o trattini. Nome, istruzioni e criteri di ogni domanda possono totalizzare al massimo 5000 caratteri, con un limite complessivo di 15 000 caratteri."
         },
         "app.RXhh.action.c2VhcmNo.option.c3RyZWFt.display_name": {
           "source": "Stream",
@@ -1577,7 +1577,7 @@
         },
         "app.RXhh.action.Y29udGVudHM.option.dGV4dA.union.KnRleHRBbnlPZk9uZU9mIzI5ZTM5NTcxMTI0NjM3ZDAwYWIzYWFkNDdmOWExYTY0ZGViNjhiYjM3NTIzZTJlYTg4YTc5MjUyOWEwYjcyYzg.field.bWF4Q2hhcmFjdGVycw.desc": {
           "source": "Maximum character limit for the full page text. Useful for controlling response size and API costs. Defaults to 5,000,000.",
-          "message": "Numero massimo di caratteri per il testo completo della pagina. Utile per controllare le dimensioni della risposta e i costi dell'API. Il valore predefinito è 5.000.000."
+          "message": "Numero massimo di caratteri per il testo completo della pagina. Utile per controllare le dimensioni della risposta e i costi dell'API. Il valore predefinito è 5 000 000."
         },
         "app.RXhh.action.Y29udGVudHM.option.dGV4dA.union.KnRleHRBbnlPZk9uZU9mIzI5ZTM5NTcxMTI0NjM3ZDAwYWIzYWFkNDdmOWExYTY0ZGViNjhiYjM3NTIzZTJlYTg4YTc5MjUyOWEwYjcyYzg.field.dmVyYm9zaXR5.display_name": {
           "source": "Verbosity",
@@ -2781,7 +2781,7 @@
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.YnVkZ2V0.field.bWF4RHVyYXRpb25TZWNvbmRz.desc": {
           "source": "Soft wall-clock ceiling for the run in seconds. Accepts 300–10,800 (5 minutes to 3 hours) and applies only to `ultra`. As the run approaches the limit, the agent stops starting new work and returns what it has found with `stopReason: \"time_limit_reached\"`.",
-          "message": "Limite indicativo del tempo effettivo di esecuzione, in secondi. Accetta valori da 300 a 10.800 (da 5 minuti a 3 ore) e si applica solo a `ultra`. Quando si avvicina al limite, l'agente smette di avviare altre attività e restituisce quanto ha trovato con `stopReason: \"time_limit_reached\"`."
+          "message": "Limite indicativo del tempo effettivo di esecuzione, in secondi. Accetta valori da 300 a 10 800 (da 5 minuti a 3 ore) e si applica solo a `ultra`. Quando si avvicina al limite, l'agente smette di avviare altre attività e restituisce quanto ha trovato con `stopReason: \"time_limit_reached\"`."
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.dXNlcklkZW50aWZpZXI.display_name": {
           "source": "User identifier",
