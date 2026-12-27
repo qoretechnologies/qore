@@ -4420,6 +4420,7 @@ QoreHashNode* Http2Session::dbgGetStreamRecordCounts() const {
         h->setKeyValue(key, static_cast<int64>(count), nullptr);
     };
     set("streams", streams.size());
+    set("stream_data_holds", stream_data_holds.load(std::memory_order_acquire));
     set("peer_reset_streams", peer_reset_streams.size());
     set("pending_peer_reset_reports", pending_peer_reset_reports.size());
     set("response_send_watches", response_send_watches.size());

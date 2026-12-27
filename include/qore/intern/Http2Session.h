@@ -2225,7 +2225,8 @@ using Http2SessionPtr = std::shared_ptr<Http2Session>;
 //! Keeps buffered stream data from being reported by Http2Session::hasStreamData() while the object holds a session
 /** For an operation that has the socket for itself and reads no stream data: the data cannot be taken before the
     operation ends, and reporting it would make the I/O controller run the operation again and again without waiting for
-    the socket (qoretechnologies/qore#10124)
+    the socket (qoretechnologies/qore#10124).  The object has no lock of its own: if several threads can use it, its
+    owner must lock its calls
 */
 class Http2StreamDataHold {
 public:

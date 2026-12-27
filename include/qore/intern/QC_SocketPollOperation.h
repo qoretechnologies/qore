@@ -1557,6 +1557,8 @@ private:
     enum FlushState { H2F_FLUSHING, H2F_DONE };
     Http2SessionPtr h2_session;
     //! held while the operation has the socket, until it ends: no stream data can be read meanwhile (qore#10124)
+    /** Changed under the socket's lock, but for the destruction of the operation
+    */
     Http2StreamDataHold stream_data_hold;
     FlushState h2f_state = H2F_FLUSHING;
     bool initialized = false;

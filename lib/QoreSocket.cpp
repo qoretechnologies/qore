@@ -26409,12 +26409,15 @@ int SocketHttp2FlushPollOperation::initLocked(ExceptionSink* xsink) {
 
 QoreHashNode* SocketHttp2FlushPollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
+        AutoLocker al(sock->priv->m);
         stream_data_hold.release();
-        qore_socket_poll_claim::release(this);
+        qore_socket_poll_claim::releaseLocked(this);
     };
     // a step that fails ends the operation, also if the object is kept
     ON_BLOCK_EXIT([&]() {
         if (*xsink) {
+            // abort() can run in another thread
+            AutoLocker al(sock->priv->m);
             stream_data_hold.release();
         }
     });
