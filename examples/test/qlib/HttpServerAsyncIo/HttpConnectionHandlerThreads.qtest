@@ -167,10 +167,23 @@ class CodeHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A listener of a stream that puts its notifications in a queue
+class QueueListener {
+    public {
+        Queue q();
+    }
+
+    notifyIo() {
+        q.push(True);
+    }
+}
+
 #! Forwards to the server's target; the requests of the test wait in their handler
 class GateTarget inherits HttpAsyncTarget {
     public {
         HttpAsyncTarget d;
+        #! receives what the second listener of a stream on /release has got
+        Queue released();
         #! receives the path of each request in its handler
         Queue entered();
         #! receives the thread of each request on /gate/N
@@ -326,6 +339,9 @@ class GateTarget inherits HttpAsyncTarget {
             case "/tunnel": {
                 return tunnel(info);
             }
+            case "/release": {
+                return releasedStream(info);
+            }
             case "/late/close": {
                 return <HttpRequestResultInfo>{"close": True, "code": 400, "hdr": {"content-type": "text/plain"},
                     "body": "c"};
@@ -362,6 +378,29 @@ class GateTarget inherits HttpAsyncTarget {
         h.io_wake();
         entered.push("/answered");
         getGate("/answered").get(HangGuard);
+        return <HttpRequestResultInfo>{"dedicated": True};
+    }
+
+    #! Releases the stream after the client has reset it, and registers another listener then
+    private hash<HttpRequestResultInfo> releasedStream(hash<HttpConnectionInfo> info) {
+        hash<auto> h = info.header_info;
+        info.sock.submitQuicResponseStreaming(h.session_id, h.stream_id, 200, {"content-type": "text/plain"});
+        h.io_wake();
+        QueueListener first();
+        h.register_stream_listener(first);
+        entered.push(info.hdr.path);
+        first.q.get(HangGuard);
+        h.deregister_stream_listener();
+        info.sock.cleanupQuicStream(h.session_id, h.stream_id);
+        QueueListener second();
+        h.register_stream_listener(second);
+        try {
+            second.q.get(HangGuard);
+            released.push("notified");
+        } catch (hash<ExceptionInfo> ex) {
+            released.push(ex.err);
+        }
+        h.deregister_stream_listener();
         return <HttpRequestResultInfo>{"dedicated": True};
     }
 
@@ -510,6 +549,12 @@ class GateController inherits HttpAsyncSocketIoController {
         };
     }
 
+    #! Returns the number of resets that the poll operations of the connections remember
+    int getResets() {
+        return (foldl $1 + $2, (map $1.peer_closed, getHttp2StreamRegistrationInfo() + getQuicStreamRegistrationInfo()))
+            ?? 0;
+    }
+
     #! Returns the bytes counted for the bodies of requests that no thread has
     int getBodyBytes() {
         object sizes = Class::forName("HttpServerAsyncIo::HttpAsyncSocketIoController").getNormalMember(
@@ -579,6 +624,12 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
                 (p, {}, \longSessionTest()));
             addTestCase(p + ": handlers with and without a sandbox on one connection", \runDbg(),
                 (p, {"max_connection_handler_threads": 1}, \sandboxTest()));
+            addTestCase(p + ": the records of streams that were reset", \runDbg(), (p, o, \resetRecordsTest()));
+            addTestCase(p + ": the records of silent tunnels that were reset", \runDbg(),
+                (p, o, \tunnelRecordsTest()));
+            addTestCase(p + ": tunnels that wait and are refused", \runDbg(), (p, o, \refusedTunnelsTest()));
+            addTestCase(p + ": an event stream that was reset before it began", \run(), (p, o, \resetEventsTest()));
+            addTestCase(p + ": event streams whose connection ends", \run(), (p, o, \closedEventsTest()));
             addTestCase(p + ": the options of the server and its listeners", \optionTest(), (p,));
             # the next ones see the requests that wait, with a hook of a debug library
             addTestCase(p + ": reset streams count until their handlers return", \runDbg(), (p, o, \resetTest()));
@@ -634,12 +685,8 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
                 (p, {"max_connection_handler_threads": 1}, \canceledSessionTest()));
             addTestCase(p + ": a sandboxed session that starts a request", \runDbg(),
                 (p, {"max_connection_handler_threads": 3}, \sessionContextTest()));
-            # an HTTP/3 operation reports a reset only once, and its session is not asked: a request that is reset
-            # while a session takes requests can still get a handler
-            if (p == "h2") {
-                addTestCase(p + ": requests reset while a persistent session starts", \runDbg(),
-                    (p, {"max_connection_handler_threads": 10}, \resetAtSessionTest()));
-            }
+            addTestCase(p + ": requests reset while a persistent session starts", \runDbg(),
+                (p, {"max_connection_handler_threads": 10}, \resetAtSessionTest()));
             addTestCase(p + ": a stop when a request has its place", \runDbg(), (p, o, \stopAtStartTest()));
             addTestCase(p + ": a stop when a request with a collected body has its place", \runDbg(),
                 (p, o, \stopCollectedTest()));
@@ -664,6 +711,8 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
             addTestCase(p + ": a listener that is deleted", \runDbg(),
                 (p, o, \deletedListenerTest(), {"drain_timeout": 500ms}));
         }
+        addTestCase("h3: a listener that is registered after a reset stream was released", \runDbg(),
+            ("h3", o, \releasedListenerTest()));
         # requests that are dispatched whole
         hash<auto> whole = {"quic_headers_only": False};
         addTestCase("h3, whole requests: no more handlers than the limit", \run(), ("h3", o, \mostTest(), whole));
@@ -1445,6 +1494,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
         expect("release");
         checkPlaces(Limit - 1, 0);
         finish(h);
+        assertEq(0, ctrl.getResets(), "the operation remembers no reset");
     }
 
     private resetAtStartTest() {
@@ -1464,6 +1514,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
         assertEq(0, events.leave.size(), "the request did not wait any more");
         assertEq(0, gate.entered.size(), "a request that was reset has no handler");
         checkPlaces(Limit - 2, 0, "the request has given its place back");
+        assertEq(0, getRecords().peer_reset_streams, "the connection remembers no reset");
         finish(h);
     }
 
@@ -1584,7 +1635,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
         checkNoRecords();
     }
 
-    #! A waiting request with a complete body leaves also if the report of its end leaves the thread canceled
+    #! A request whose client leaves before its body is complete ends also if the report leaves the thread canceled
     private canceledAbortTest() {
         gate.at_return = \cancelThis();
         for (int i = 0; i < 5; ++i) {
@@ -1592,6 +1643,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
             s.sendData(strmul("x", 1000));
             checkServed();
             s.cancel();
+            # the end of the stream is reported here; the dispatch callback runs after that in the canceled thread
             assertEq("/late/collect", gate.aborted.get(HangGuard));
         }
         checkPlaces(0, 0);
@@ -2071,6 +2123,7 @@ bool sub register(code reg, string key, Queue q, code filter, string file) {
         assertEq(200, request("GET", "/in-session"));
         assertEq(200, readStatus(s), "the session ends");
         checkServed();
+        assertEq(0, getRecords().peer_reset_streams, "the connection remembers no reset");
     }
 
     private longSessionTest() {
@@ -2141,6 +2194,126 @@ AbstractHttpRequestHandler sub get(string file) { return new SandboxedHandler(fi
     private hash<auto> getRecords() {
         # debug-builtin-guard: runDbg() skips the cases that call this in a release build
         return call_function("dbg_socket_stream_records", gate.conn_sock, gate.conn_session);
+    }
+
+    #! The session tells a listener of the reset as long as the stream is open, also after the stream was released
+    private releasedListenerTest() {
+        for (int i = 0; i < 5; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = start("GET", "/release");
+            assertEq("/release", gate.entered.get(HangGuard));
+            assertEq(200, readHead(s));
+            s.cancel();
+            assertEq("notified", gate.released.get(HangGuard * 2), "the second listener is notified");
+        }
+        checkServed();
+        # the last ones can still be open
+        assertLe(1, getRecords().peer_reset_streams, "the records end with the streams");
+    }
+
+    private resetRecordsTest() {
+        foreach int n in (3, 30) {
+            for (int i = 0; i < n; ++i) {
+                hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(1);
+                cancel(h);
+                # the server has the reset before the next request, while the handler runs
+                checkServed();
+                open(h);
+                assertEq(0, ctrl.getActive().waitForZero(HangGuard), "the handlers have returned");
+            }
+            assertEq(0, ctrl.getResets(), sprintf("the operation remembers none of %d resets", n));
+            hash<auto> rec = getRecords();
+            # an HTTP/3 stream closes when the client has acknowledged the server's reset: the last one can be open
+            assertLe(protocol == "h3" ? 1 : 0, rec.peer_reset_streams,
+                sprintf("the connection remembers none of %d resets", n));
+            assertEq(0, rec.dispatched_requests ?? 0);
+        }
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    #! HTTP/2 keeps the last 100 resets of tunnels, as the next send on a tunnel reports its reset
+    private tunnelRecordsTest() {
+        foreach int n in (3, 130) {
+            for (int i = 0; i < n; ++i) {
+                HttpClientIo::HttpClientStreamHandle s = openTunnel("/tunnel");
+                assertEq(200, readHead(s), "a tunnel is opened");
+                # its dispatch has returned
+                expect("release");
+                s.cancel();
+                checkServed();
+                expect("release");
+            }
+            hash<auto> rec = getRecords();
+            if (protocol == "h2") {
+                assertEq(min(n, 100), rec.peer_reset_streams, sprintf("the resets of %d tunnels", n));
+            } else {
+                assertLe(1, rec.peer_reset_streams, sprintf("the resets of %d tunnels", n));
+            }
+        }
+        if (protocol == "h2") {
+            assertThrows("HTTP2-STREAM-RESET", \gate.conn_sock.sendHttp2StreamData(),
+                (gate.tunnel_stream, binary("x")), "a send on the last tunnel reports its reset");
+            assertThrows("HTTP2-STREAM-CLOSED", \gate.conn_sock.sendHttp2StreamData(),
+                (gate.first_tunnel, binary("x")), "a send on the first tunnel reports its end");
+        }
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
+    }
+
+    #! A tunnel that is refused has no dispatch that would release its records
+    private refusedTunnelsTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h = startRunning(Limit);
+        for (int i = 0; i < 5; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = openTunnel("/tunnel");
+            expect("wait");
+            # refuses the requests that wait, as a stop does; the connection lives on
+            ctrl.refuseWaiting();
+            expect("refuse");
+            assertEq(getRefusal(), readStatus(s), "the tunnel is refused");
+        }
+        finish(h);
+        checkServed();
+        checkServed();
+        hash<auto> rec = getRecords();
+        # the last ones can still be open
+        if (protocol == "h2") {
+            assertLe(1, rec.streams ?? 0, "the session remembers no tunnel that was refused");
+            assertEq(0, rec.peer_reset_streams);
+        } else {
+            assertLe(1, rec.cancelled_server_tunnels, "the session remembers no tunnel that was refused");
+            assertLe(1, rec.dispatched_requests);
+        }
+    }
+
+    #! The code that serves the event stream learns of a reset that arrived before it asked for one
+    private resetEventsTest() {
+        for (int i = 0; i < 10; ++i) {
+            HttpClientIo::HttpClientStreamHandle s = start("GET", "/gate/sse");
+            assertEq("/gate/sse", gate.entered.get(HangGuard));
+            s.cancel();
+            checkServed();
+            gate.getGate("/gate/sse").push(True);
+            events_ended.get(HangGuard);
+        }
+        assertEq(0, ctrl.getActive().waitForZero(HangGuard), "the handlers have returned");
+        assertEq(0, ctrl.getResets(), "the operation remembers no reset");
+    }
+
+    #! An HTTP/3 listener has one operation for all its connections: it keeps nothing of one that has ended
+    private closedEventsTest() {
+        for (int i = 0; i < 3; ++i) {
+            for (int j = 0; j < 3; ++j) {
+                HttpClientIo::HttpClientStreamHandle s = start("GET", "/gate/sse");
+                assertEq("/gate/sse", gate.entered.get(HangGuard));
+                gate.getGate("/gate/sse").push(True);
+                assertEq(200, readHead(s), "an event stream is opened");
+            }
+            delete mgr;
+            for (int j = 0; j < 3; ++j) {
+                events_ended.get(HangGuard);
+            }
+            mgr = getManager();
+            checkServed();
+            assertEq(0, ctrl.getResets(), "the operation remembers no reset");
+        }
     }
 
     private deletedWaitingTest() {

@@ -174,7 +174,9 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
     #! Returns the number of registrations of the connection's streams
     /** For diagnostics and tests, as Http3ServerPollOperation::getStreamRegistrationInfo() for HTTP/3.
 
-        @return a hash with the key \c listeners: the number of stream listeners (@ref registerStreamListener())
+        @return a hash with the keys \c listeners: the number of stream listeners (@ref registerStreamListener()), and
+        \c peer_closed: the streams with a listener that the client has reset, or that were closed already when the
+        listener was registered
 
         @since %HttpServerAsyncIo 1.4
     */
@@ -182,7 +184,7 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex slm_pin = stream_listener_mutex;
         AutoLock al(stream_listener_mutex);
-        return {"listeners": stream_listeners.size()};
+        return {"listeners": stream_listeners.size(), "peer_closed": getPeerClosedStreamCount()};
     }
 
     #! Registers a listener to be notified when stream data arrives
@@ -215,6 +217,8 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
             # a copy: see watchResponseSend()
             old = stream_listeners{stream_id};
             stream_listeners{stream_id} = listener;
+            # with the lock, so that the operation watches the streams that have a listener
+            watchStream(stream_id);
         }
         # The listener looks at the stream once by itself: onStreamData() drops a notification that comes before the
         # listener is registered, and a stream that the client has reset produces no other one.  The data is in the
@@ -240,6 +244,7 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         {
             AutoLock al(stream_listener_mutex);
             old = remove stream_listeners{stream_id};
+            unwatchStream(stream_id);
         }
     }
 

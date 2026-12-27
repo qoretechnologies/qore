@@ -485,6 +485,30 @@ public:
     */
     DLLLOCAL bool isQuicSessionClosedOrGone(int64_t session_id) const;
 
+    //! Returns true if nothing can reach the peer on the stream any more: it reset the stream, or the session is gone
+    /** See QuicSession::isStreamPeerReset(); takes the locks that isQuicSessionClosedOrGone() takes.
+
+        @param session_id the QUIC session
+        @param stream_id the QUIC stream
+    */
+    DLLLOCAL bool isQuicStreamPeerClosed(int64_t session_id, int64_t stream_id) const;
+
+    //! Returns true if nothing can reach the peer on the stream, also if the stream closed after its release
+    /** As @ref isQuicStreamPeerClosed(), but the session forgets the reset of a stream that the application has
+        released when the stream closes, so that a stream that was closed counts as well, but not one that the
+        client has not opened yet.
+
+        @param session_id the QUIC session
+        @param stream_id the QUIC stream
+    */
+    DLLLOCAL bool isQuicStreamGone(int64_t session_id, int64_t stream_id) const;
+
+    //! Returns true if the peer reset the HTTP/2 stream of a request whose dispatch has not ended
+    DLLLOCAL bool isHttp2StreamPeerReset(int32_t stream_id) const;
+
+    //! Returns true if the peer reset the HTTP/2 stream, or the stream of a request is closed; see isQuicStreamGone()
+    DLLLOCAL bool isHttp2StreamGone(int32_t stream_id) const;
+
     DLLLOCAL long verifyPeerCertificate(ExceptionSink* xsink);
 
     //! Sets the SSL verification mode, raising SOCKET-SSL-ERROR if a live TLS session cannot apply it (qore#8538)

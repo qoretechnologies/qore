@@ -1,7 +1,7 @@
 # Handler threads of one HTTP/2 or HTTP/3 connection
 
 The limit of the open streams (100) does not limit the handler threads of a connection: a stream ends when the client
-resets it, but its handler runs on. Two rules bound what one connection can take. The user documentation is in the
+resets it, but its handler runs on. Three rules bound what one connection can take. The user documentation is in the
 HttpServerAsyncIo module (`httpserverasyncio_connection_threads`).
 
 ## Places
@@ -74,6 +74,23 @@ A request that is handed over as a whole (`quic_headers_only` off, or a stream t
 was complete) has no such record: its credit is given back at the close, and only the places limit its handlers.
 
 nghttp2 has no equivalent for HTTP/2, where a reset stream stops counting at once; the places are the limit there.
+
+## Records of ended streams
+
+What a session or a poll operation remembers of a stream ends with the stream's dispatch, so a client that opens and
+ends streams on one connection adds nothing:
+
+- `peer_reset_streams` of a session keeps a reset by the client while the request's handler runs. The dispatch of every
+  request ends with `cleanupQuicStream()` or `cleanupHttp2Stream()`, which removes it. An HTTP/3 stream can stay open
+  after that, until the client acknowledges the server's own reset: the record is then removed when the stream closes,
+  so there are at most as many as the client can have open streams.
+- The poll operations record a reset only for a stream that has a listener. Everybody else asks the session, and a
+  listener that is registered after the reset learns of it from the session, also if the stream has closed since.
+- A tunnel (extended CONNECT) is served after its dispatch. HTTP/2 keeps a reset of it for the next send, which reports
+  it, but only the last 100 of them (`Http2Session::MaxTunnelResets`): a send on an older one reports
+  `HTTP2-STREAM-CLOSED` instead of `HTTP2-STREAM-RESET`. The record of an HTTP/2 tunnel stays also if its stream
+  closed before its dispatch returned. HTTP/3 removes the record when the tunnel is released and its stream has closed.
+- Code that takes requests from a persistent queue ends their streams itself, also of those that are left in the queue.
 
 ## Not done here
 

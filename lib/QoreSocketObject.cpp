@@ -6766,6 +6766,16 @@ bool qore_socket_object_private::isHttp2StreamBodyReceived(int32_t stream_id) co
     return !h2 || h2->isStreamRemoteClosed(stream_id) || h2->isStreamClosed(stream_id);
 }
 
+bool qore_socket_object_private::isHttp2StreamPeerReset(int32_t stream_id) const {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    return h2 && h2->isStreamPeerReset(stream_id);
+}
+
+bool qore_socket_object_private::isHttp2StreamGone(int32_t stream_id) const {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    return h2 && (h2->isStreamPeerReset(stream_id) || h2->isRequestStreamGone(stream_id));
+}
+
 bool qore_socket_object_private::isHttp2StreamRemoteClosedForAsyncPoll(int32_t stream_id) const {
     if (!qore_on_async_io_thread()) {
         return so->isHttp2StreamRemoteClosed(stream_id);
@@ -8398,6 +8408,17 @@ bool qore_socket_object_private::isQuicSessionClosedOrGone(int64_t session_id) c
     // a stream's session is in the map from before the stream exists until it is reaped after its close
     std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
     return !session || session->isClosed();
+}
+
+bool qore_socket_object_private::isQuicStreamPeerClosed(int64_t session_id, int64_t stream_id) const {
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
+    return !session || session->isClosed() || session->isStreamPeerReset(stream_id);
+}
+
+bool qore_socket_object_private::isQuicStreamGone(int64_t session_id, int64_t stream_id) const {
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
+    return !session || session->isClosed() || session->isStreamPeerReset(stream_id)
+        || session->isStreamFullyAcked(stream_id);
 }
 
 int qore_socket_object_private::watchQuicResponseSend(int64_t session_id, int64_t stream_id, ExceptionSink* xsink) {

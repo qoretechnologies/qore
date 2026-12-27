@@ -213,8 +213,37 @@ public:
     */
     DLLLOCAL bool isStreamPeerClosed(int32_t stream_id) const {
         AutoLocker al(op_lock);
+        // the operation has a record only of a watched stream; for the others, the session knows of the reset until the
+        // request's dispatch has ended (lock order: op_lock, then the socket's locks)
         return h2_state == H2ServerState::CLOSED
-            || peer_closed_streams.find(stream_id) != peer_closed_streams.end();
+            || peer_closed_streams.find(stream_id) != peer_closed_streams.end()
+            || (sock && qore_socket_object_private(sock).isHttp2StreamPeerReset(stream_id));
+    }
+
+    //! Records that a stream has an owner to notify when the peer resets it
+    /** The record of a reset that came before is taken from the session, so that it is kept when the session releases
+        its own at the end of the request's dispatch.  The session has no record of a reset that came after the handler
+        released the stream, but the stream is closed then, which is recorded as well.
+    */
+    DLLLOCAL void watchStream(int32_t stream_id) {
+        AutoLocker al(op_lock);
+        watched_streams.insert(stream_id);
+        if (sock && qore_socket_object_private(sock).isHttp2StreamGone(stream_id)) {
+            peer_closed_streams.insert(stream_id);
+        }
+    }
+
+    //! Ends watchStream() and drops the record of a reset
+    DLLLOCAL void unwatchStream(int32_t stream_id) {
+        AutoLocker al(op_lock);
+        watched_streams.erase(stream_id);
+        peer_closed_streams.erase(stream_id);
+    }
+
+    //! Returns the number of the streams whose end the operation has recorded
+    DLLLOCAL size_t getPeerClosedStreamCount() const {
+        AutoLocker al(op_lock);
+        return peer_closed_streams.size();
     }
 
     //! Ends a stream whose request was not processed: RST_STREAM with REFUSED_STREAM
@@ -649,7 +678,11 @@ private:
     //! Takes the transmission results of watched responses from the session (continuePoll(), under op_lock)
     DLLLOCAL void collectResponseSendResults();
 
-    //! Stream IDs the peer reset (RST_STREAM) on a still-open connection
+    //! Stream IDs with an owner to notify when the peer resets the stream (watchStream()); protected by @c op_lock
+    // keyed by stream ID (std::hash): bounded by the listeners of the connection's streams (qore#7750)
+    std::unordered_set<int32_t> watched_streams;
+
+    //! Watched stream IDs that the peer reset (RST_STREAM) on a still-open connection
     /** Written by @ref deliverPersistentSessionClose() on the I/O thread and
         read by @ref isStreamPeerClosed() from handler / worker threads, so
         access is serialized with @c op_lock (which continuePoll() already
@@ -657,10 +690,10 @@ private:
 
         Only streams the peer abandoned individually are recorded here; a
         connection-wide close is reported through the @c h2_state check in
-        @ref isStreamPeerClosed(), so this set stays bounded by the number of
-        resets seen on the connection.
+        @ref isStreamPeerClosed().  A reset of a stream that is not watched is not recorded: a client can reset any
+        number of streams on a connection.  Entries are dropped by @ref unwatchStream().
     */
-    // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
+    // keyed by stream ID (std::hash): a subset of watched_streams (qore#7750)
     std::unordered_set<int32_t> peer_closed_streams;
 
     //! Persistent-session close-delivery Queue for this connection, or nullptr.

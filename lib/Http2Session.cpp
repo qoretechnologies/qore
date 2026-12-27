@@ -2157,6 +2157,7 @@ BinaryNode* Http2Session::takeStreamData(int32_t stream_id, size_t max_bytes, Ex
     if (is_server && it->second->is_connect && it->second->tunnel_released && it->second->body.empty()
             && it->second->state == Http2StreamState::Closed) {
         printd(5, "takeStreamData(%d) removing the closed CONNECT tunnel\n", stream_id);
+        boundTunnelResetLocked(stream_id);
         streams.erase(it);
     }
     return rv;
@@ -2532,6 +2533,15 @@ bool Http2Session::isStreamClosed(int32_t stream_id) const {
     return it->second->state == Http2StreamState::Closed;
 }
 
+bool Http2Session::isRequestStreamGone(int32_t stream_id) const {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    // streams does not tell: without the headers-only mode, a request that was taken has no entry there although its
+    // response is still to be sent.  -1: nghttp2 has no such stream: it was closed, or the client has not opened it
+    return is_server && session && (stream_id & 1)
+        && stream_id <= nghttp2_session_get_last_proc_stream_id(session)
+        && nghttp2_session_get_stream_local_close(session, stream_id) == -1;
+}
+
 bool Http2Session::isStreamRemoteClosed(int32_t stream_id) const {
     std::lock_guard<std::recursive_mutex> lg(m);
     if (!session) {
@@ -2601,6 +2611,7 @@ void Http2Session::cleanupStream(int32_t stream_id) {
             // the record of a reset by the peer is kept: the tunnel is still served after its dispatch, and its next
             // send reports the reset (and removes the record)
             streams.erase(it);
+            boundTunnelResetLocked(stream_id);
             return;
         }
         if (it->second->is_connect) {
@@ -2630,8 +2641,11 @@ void Http2Session::cleanupStream(int32_t stream_id) {
         streams.erase(it);
     }
     // the handler is done with the stream, so it sends nothing more on it: the record of a reset by the peer is not
-    // needed any more (handlers that outlive their streams learn of resets from takePendingPeerResetReports())
-    peer_reset_streams.erase(stream_id);
+    // needed any more (handlers that outlive their streams learn of resets from takePendingPeerResetReports()); but for
+    // a tunnel, which is still served: its next send reports the reset, also if the stream closed before this
+    if (std::find(tunnel_resets.begin(), tunnel_resets.end(), stream_id) == tunnel_resets.end()) {
+        peer_reset_streams.erase(stream_id);
+    }
 }
 
 void Http2Session::setStreamBodyConsumer(int32_t stream_id) {
@@ -2667,7 +2681,25 @@ void Http2Session::releaseTunnelConsumer(int32_t stream_id) {
     it->second->body.clear();
     if (it->second->tunnel_released && it->second->state == Http2StreamState::Closed) {
         printd(5, "releaseTunnelConsumer(%d) removing the closed CONNECT tunnel\n", stream_id);
+        boundTunnelResetLocked(stream_id);
         streams.erase(it);
+    }
+}
+
+void Http2Session::boundTunnelResetLocked(int32_t stream_id) {
+    if (!peer_reset_streams.count(stream_id)) {
+        return;
+    }
+    try {
+        tunnel_resets.push_back(stream_id);
+    } catch (const std::bad_alloc&) {
+        peer_reset_streams.erase(stream_id);
+        return;
+    }
+    if (tunnel_resets.size() > MaxTunnelResets) {
+        // no effect if a send has reported the reset and removed its record
+        peer_reset_streams.erase(tunnel_resets.front());
+        tunnel_resets.pop_front();
     }
 }
 
@@ -3661,6 +3693,9 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
                 h2->pending_peer_reset_reports.push_back(stream_id);
             }
         }
+        // without the headers-only mode, a tunnel that was completed before is handed over as a copy, and its record is
+        // not marked as dispatched (takeCompletedStream())
+        const bool tunnel_completed = stream->is_connect && stream->marked_complete && !h2->headers_only_mode;
         // Mark as complete even if there was an error (including RST_STREAM without headers)
         stream->body_complete = true;
         h2->markStreamComplete(stream_id);
@@ -3684,6 +3719,19 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
                         ? (h2->is_server && (!info.dispatched || (info.tunnel_released && info.body.empty())))
                         : (!info.dispatched || (info.handler_done && !info.body_consumer))) {
                     h2->saveClientRecvProgressLocked(info);
+                    // the request of the stream is not handed over any more, so nobody releases the record of its
+                    // reset; that of a tunnel that was handed over as a copy is kept, as after a dispatch
+                    if (h2->is_server && !info.dispatched) {
+                        if (tunnel_completed) {
+                            h2->boundTunnelResetLocked(stream_id);
+                        } else {
+                            h2->peer_reset_streams.erase(stream_id);
+                        }
+                    }
+                    // the dispatch of a tunnel has returned; for one that was not dispatched, cleanupStream() does this
+                    if (info.is_connect && info.dispatched) {
+                        h2->boundTunnelResetLocked(stream_id);
+                    }
                     h2->streams.erase(it);
                 }
             }

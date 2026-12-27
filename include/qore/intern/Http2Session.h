@@ -44,6 +44,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -893,6 +894,26 @@ public:
     */
     DLLLOCAL bool isStreamClosed(int32_t stream_id) const;
 
+    //! Returns true if the client opened the stream and it is closed, so that nothing can be sent on it any more
+    /** Unlike isStreamClosed(), false for a request that the application has taken while its response can be sent.
+
+        @param stream_id the stream to check
+
+        @return false for a client session, for a stream that the client has not opened, and if there is no session
+    */
+    DLLLOCAL bool isRequestStreamGone(int32_t stream_id) const;
+
+    //! Returns true if the peer reset the stream of a request whose dispatch has not ended
+    /** Unlike the one-shot report (takePendingPeerResetReports()), the record is kept until the application releases
+        the stream (cleanupStream(), releaseStream()), and that of a server's tunnel after that (@ref tunnel_resets);
+        see @ref QuicSession::isStreamPeerReset().
+    */
+    DLLLOCAL bool isStreamPeerReset(int32_t stream_id) const {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        auto it = streams.find(stream_id);
+        return (it != streams.end() && it->second->reset) || peer_reset_streams.count(stream_id);
+    }
+
     //! Check if the remote peer has closed their side of the stream (sent END_STREAM)
     /** Uses nghttp2_session_get_stream_remote_close() to check if the remote peer
         has sent END_STREAM on the stream. This is distinct from isStreamComplete() which
@@ -1687,10 +1708,24 @@ private:
         An entry is removed by the first send that reports it, or when the
         application is done with its stream (releaseStream(), cleanupStream()),
         so a long-lived session does not keep one for every stream the peer
-        reset.  Mirrors @ref QuicSession::peer_reset_streams_.
+        reset; those of a server's tunnels stay after cleanupStream(), up to
+        @ref MaxTunnelResets.  Mirrors @ref QuicSession::peer_reset_streams_.
     */
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, uint32_t> peer_reset_streams;
+
+    //! The most records in @ref peer_reset_streams of a server's tunnels whose dispatch has returned
+    static constexpr size_t MaxTunnelResets = 100;
+
+    //! The tunnels of a server that the peer has reset and whose stream records were removed, oldest first
+    /** A tunnel is served after its dispatch has returned, and its next send reports the reset and removes the record
+        in @ref peer_reset_streams; nothing can be sent on it any more, so only the last ones are kept
+        (boundTunnelResetLocked()).  Protected by m.
+    */
+    std::deque<int32_t> tunnel_resets;
+
+    //! Keeps the record of the reset of a server's tunnel whose stream record is removed, and drops the oldest one
+    DLLLOCAL void boundTunnelResetLocked(int32_t stream_id);
 
     //! the streams that the application has reset whose RST_STREAM nghttp2 has not sent yet: stream ID -> error code
     /** Their send state was released by releaseResetStream(); an entry is removed when nghttp2 closes the stream

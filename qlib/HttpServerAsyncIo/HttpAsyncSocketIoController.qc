@@ -7151,12 +7151,6 @@ public class HttpAsyncSocketIoController {
             && request.headers.":protocol".val();
         bool is_websocket_connect = is_extended_connect
             && request.headers.":protocol" == "websocket";
-        # the session's record of a stream dispatched with its headers, and of an extended CONNECT stream (a tunnel,
-        # which is dispatched whole), is released once the request has been handled: the session keeps the record of
-        # a tunnel while its stream is open, so that the tunnel works after the dispatch has returned, and releases it
-        # when the stream closes; without this, a long-lived session kept the record of every tunnel that it served,
-        # and a drain or a GOAWAY never ended it (qore#7786)
-        bool cleanup_stream = request.hdr.toBool() || is_extended_connect;
         if (is_extended_connect) {
             logIntern(LoggerLevel::DEBUG, "HTTP/3 extended CONNECT (%s): session=%d stream=%d %s",
                 request.headers.":protocol", session_id, stream_id,
@@ -7378,24 +7372,22 @@ public class HttpAsyncSocketIoController {
                 # nobody waits for the answer: the request is not handled
                 if (b.endAborted()) {
                     # also if the report to the target left the thread canceled
-                    if (cleanup_stream) {
-                        defer_thread_cancel(sub () {
-                            try {
-                                listener.cleanupQuicStream(session_id, stream_id);
-                            } catch () {}
-                        });
-                    }
+                    defer_thread_cancel(sub () {
+                        try {
+                            listener.cleanupQuicStream(session_id, stream_id);
+                        } catch () {}
+                    });
                     return;
                 }
                 # a copy: the closure must not hold the body, which holds the closure
                 hash<HttpConnectionInfo> info = conn_info;
                 info.header_info.deferred_body = b;
-                ctrl.dispatchHttp3Request(new_cinfo, info, listener, uh, session_id, stream_id, cleanup_stream);
+                ctrl.dispatchHttp3Request(new_cinfo, info, listener, uh, session_id, stream_id);
             });
             body.start();
             return;
         }
-        dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id, cleanup_stream, to_session);
+        dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id, to_session);
     }
 
     #! Prepares an HTTP/3 request and submits it to the handler pool
@@ -7405,15 +7397,13 @@ public class HttpAsyncSocketIoController {
         @param uh the key of the listener's entry in \c connections
         @param session_id the request's QUIC session
         @param stream_id the request's stream
-        @param cleanup_stream @ref True if the session's record of the stream is released once the request has been
-        handled
         @param to_session gives the request to the connection's persistent session, if there is one now; not for a
         request whose body was collected
         @param place the request's place among the handler threads of its connection, if it has waited for one
     */
     private:internal dispatchHttp3Request(hash<HttpActiveConnectionInfo> new_cinfo, hash<HttpConnectionInfo> conn_info,
-            Socket listener, string uh, int session_id, int stream_id, bool cleanup_stream,
-            *code<bool()> to_session, *Priv::HttpRequestPlace place) {
+            Socket listener, string uh, int session_id, int stream_id, *code<bool()> to_session,
+            *Priv::HttpRequestPlace place) {
         string base_uh = get_object_unique_hash(listener);
         *HttpServer::DeferredRequestBody deferred = conn_info.header_info.deferred_body;
         if (!place) {
@@ -7438,7 +7428,7 @@ public class HttpAsyncSocketIoController {
                             new Priv::Http3WaitingStream(h3op, listener, session_id, stream_id), deferred, to_session,
                             sub (Priv::HttpRequestPlace p) {
                         ctrl.dispatchHttp3Request(new_cinfo, conn_info, listener, uh, session_id, stream_id,
-                            cleanup_stream, NOTHING, p);
+                            NOTHING, p);
                     });
                     return;
                 }
@@ -7459,13 +7449,11 @@ public class HttpAsyncSocketIoController {
             *hash<HttpRequestResultInfo> prepared_result = new_cinfo.target.prepareHttpRequest(conn_info);
             if (prepared_result) {
                 # also in a canceled thread
-                on_exit if (cleanup_stream) {
-                    defer_thread_cancel(sub () {
-                        try {
-                            listener.cleanupQuicStream(session_id, stream_id);
-                        } catch () {}
-                    });
-                }
+                on_exit defer_thread_cancel(sub () {
+                    try {
+                        listener.cleanupQuicStream(session_id, stream_id);
+                    } catch () {}
+                });
                 handleHttp3MultiplexedResult(uh, new_cinfo, session_id, stream_id,
                     prepared_result);
                 return;
@@ -7475,7 +7463,7 @@ public class HttpAsyncSocketIoController {
             defer_thread_cancel(sub () {
                 # the target was deleted after the test above, by another thread (qore#8067)
                 if (!new_cinfo.target) {
-                    refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id, cleanup_stream);
+                    refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id);
                     return;
                 }
                 logIntern(LoggerLevel::ERROR, "Error preparing HTTP/3 request session=%d stream=%d: %s",
@@ -7485,11 +7473,9 @@ public class HttpAsyncSocketIoController {
                         {"content-type": "text/plain"}, "Internal Server Error");
                 } catch () {}
                 wakeSocketIfPresent(listener, uh, "HTTP/3 preparation error response");
-                if (cleanup_stream) {
-                    try {
-                        listener.cleanupQuicStream(session_id, stream_id);
-                    } catch () {}
-                }
+                try {
+                    listener.cleanupQuicStream(session_id, stream_id);
+                } catch () {}
             });
             return;
         }
@@ -7519,10 +7505,14 @@ public class HttpAsyncSocketIoController {
                 # the stop of a destructor of the server that the release runs does not wait for this request
                 # (qore#7509)
                 *object request_hold;
-                # Clean up dispatched stream state after handler completes
-                # (applies to all headers-only dispatched streams, not just body_streaming)
-                # NOTE: on_exit must be at closure scope (not inside if-block), otherwise
-                # the cleanup fires immediately when the if-block exits
+                # The session's record of the stream is released once the request has been handled, also of a request
+                # that was dispatched whole, whose reset by the client the session records.  The session keeps the
+                # record of a tunnel (an extended CONNECT stream) while its stream is open, so that the tunnel works
+                # after the dispatch has returned, and releases it when the stream closes; without this, a long-lived
+                # session kept the record of every tunnel that it served, and a drain or a GOAWAY never ended it
+                # (qore#7786)
+                # NOTE: on_exit must be at closure scope (not inside if-block), otherwise the cleanup fires immediately
+                # when the if-block exits
                 on_exit {
                     # the connection is cleared last, also when the release of the hold raises an error
                     on_exit Priv::running_stream_conn = NOTHING;
@@ -7531,11 +7521,9 @@ public class HttpAsyncSocketIoController {
                         if (deferred) {
                             deferred.release();
                         }
-                        if (cleanup_stream) {
-                            try {
-                                listener.cleanupQuicStream(session_id, stream_id);
-                            } catch () {}
-                        }
+                        try {
+                            listener.cleanupQuicStream(session_id, stream_id);
+                        } catch () {}
                     });
                     remove request_hold;
                 }
@@ -7574,7 +7562,7 @@ public class HttpAsyncSocketIoController {
                         # stream is cleaned up when the task ends (qore#8091)
                         if (!new_cinfo.target) {
                             refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, get_object_unique_hash(listener),
-                                session_id, stream_id, cleanup_stream);
+                                session_id, stream_id);
                             return;
                         }
                         logIntern(LoggerLevel::ERROR, "Error handling HTTP/3 request session=%d stream=%d: %s",
@@ -7598,7 +7586,7 @@ public class HttpAsyncSocketIoController {
                 # a target that was deleted (no value) cannot take the task: the request is refused, and the listener
                 # stops accepting (qore#8091)
                 if (!new_cinfo.target) {
-                    refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id, cleanup_stream);
+                    refuseHttp3RequestOfDeletedTarget(uh, new_cinfo, base_uh, session_id, stream_id);
                     return;
                 }
                 logIntern(LoggerLevel::ERROR, "Failed to submit HTTP/3 handler for session=%d stream=%d: %s",
@@ -7620,11 +7608,9 @@ public class HttpAsyncSocketIoController {
                         "stream=%d: %s", session_id, stream_id, log_get_masked_exception_summary(ex2));
                 }
                 wakeSocketIfPresent(listener, uh, "HTTP/3 submit failure response");
-                if (cleanup_stream) {
-                    try {
-                        listener.cleanupQuicStream(session_id, stream_id);
-                    } catch () {}
-                }
+                try {
+                    listener.cleanupQuicStream(session_id, stream_id);
+                } catch () {}
             });
         }
     }
@@ -7670,12 +7656,10 @@ public class HttpAsyncSocketIoController {
         @param owner the hash that the listener is registered with
         @param session_id the request's QUIC session
         @param stream_id the request's stream
-        @param cleanup_stream @ref True if the session's record of the stream is released once the request has been
-        handled
     */
     private:internal refuseHttp3RequestOfDeletedTarget(string uh, hash<HttpActiveConnectionInfo> cinfo, string owner,
-            int session_id, int stream_id, bool cleanup_stream) {
-        on_exit if (cleanup_stream) {
+            int session_id, int stream_id) {
+        on_exit {
             try {
                 cinfo.sock.cleanupQuicStream(session_id, stream_id);
             } catch () {}
@@ -11831,8 +11815,8 @@ public class HttpAsyncSocketIoController {
                 resume_body_once);
             return;
         }
-        dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, request.hdr.toBool(),
-            claim_body_resume, resume_body_once, to_session);
+        dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id, claim_body_resume,
+            resume_body_once, to_session);
     }
 
     #! Returns True if the body of the request can be collected before the request is dispatched
@@ -11895,7 +11879,7 @@ public class HttpAsyncSocketIoController {
             # a copy: the closure must not hold the body, which holds the closure
             hash<HttpConnectionInfo> info = conn_info;
             info.header_info.deferred_body = b;
-            ctrl.dispatchHttp2Request(dispatch_cinfo, info, dispatch_uh, dispatch_stream_id, True, claim_body_resume,
+            ctrl.dispatchHttp2Request(dispatch_cinfo, info, dispatch_uh, dispatch_stream_id, claim_body_resume,
                 resume_body_once);
         });
         body.startTimer();
@@ -11936,7 +11920,6 @@ public class HttpAsyncSocketIoController {
         @param conn_info the request
         @param dispatch_uh the key of the connection
         @param dispatch_stream_id the stream of the request
-        @param headers_only True if the request was given with its headers
         @param claim_body_resume returns True for the first resume of the connection's reads; only for a request with a
         body
         @param resume_body_once resumes the connection's reads once; only for a request with a body
@@ -11945,7 +11928,7 @@ public class HttpAsyncSocketIoController {
         @param place the request's place among the handler threads of its connection, if it has waited for one
     */
     private:internal dispatchHttp2Request(hash<HttpActiveConnectionInfo> dispatch_cinfo,
-            hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id, bool headers_only,
+            hash<HttpConnectionInfo> conn_info, string dispatch_uh, int dispatch_stream_id,
             *code<bool()> claim_body_resume, *code<nothing()> resume_body_once, *code<bool()> to_session,
             *Priv::HttpRequestPlace place) {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -11976,14 +11959,12 @@ public class HttpAsyncSocketIoController {
                                     if (deferred) {
                                         deferred.release();
                                     }
-                                    if (headers_only) {
-                                        dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
-                                    }
+                                    dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
                                 });
                             return;
                         }
                         ctrl.dispatchHttp2Request(dispatch_cinfo, conn_info, dispatch_uh, dispatch_stream_id,
-                            headers_only, claim_body_resume, resume_body_once, NOTHING, p);
+                            claim_body_resume, resume_body_once, NOTHING, p);
                     });
                     return;
                 }
@@ -11995,21 +11976,19 @@ public class HttpAsyncSocketIoController {
             place.release();
         }
 
-        # Releases the session's record of a stream dispatched with its headers once the request has been handled
-        # (all headers-only dispatched streams, not just body_streaming ones, as on HTTP/3): the session keeps a
-        # dispatched stream for the handler until then, so without this a long-lived connection would keep one
-        # record for every request it served
+        # Releases the session's record of the stream once the request has been handled (as on HTTP/3): the session
+        # keeps a stream that was dispatched with its headers for the handler until then, and the record of a reset by
+        # the client for every stream, so without this a long-lived connection would keep one record for every request
+        # it served
         code<nothing()> cleanup_stream = sub () {
             # also in a canceled thread
             defer_thread_cancel(sub () {
                 if (deferred) {
                     deferred.release();
                 }
-                if (headers_only) {
-                    try {
-                        dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
-                    } catch () {}
-                }
+                try {
+                    dispatch_sock.cleanupHttp2Stream(dispatch_stream_id);
+                } catch () {}
             });
         };
 
@@ -13764,7 +13743,7 @@ class Http3WaitingStream inherits HttpWaitingStream {
     }
 
     bool stopWatch() {
-        # the end that the operation reports is reported only once; the session is not asked for it
+        # the end that the operation reports is reported only once; the session knows it until the dispatch has ended
         return h3op.deregisterStreamListener(session_id, stream_id) || isGone();
     }
 

@@ -6357,13 +6357,19 @@ void QuicSession::releaseCloseRecordLocked(int64_t stream_id) {
 }
 
 void QuicSession::releaseStreamRecordsLocked(int64_t stream_id) {
-    peer_reset_streams_.erase(stream_id);
     locally_cancelled_streams_.erase(stream_id);
     // a reset can still arrive while ngtcp2 has the stream open (a client's RESET_STREAM answering this server's
     // STOP_SENDING, for example): its record is released when ngtcp2 closes the stream
     if (open_bidi_streams_.count(stream_id)) {
         released_open_streams_.insert(stream_id);
+        // so is that of a reset by the client which has arrived already: ngtcp2 closes the stream only when the client
+        // acknowledges the server's own RESET_STREAM, and a listener registered until then learns of the reset here
+        auto pit = peer_reset_streams_.find(stream_id);
+        if (is_server_ && pit != peer_reset_streams_.end() && pit->second != NGHTTP3_H3_NO_ERROR) {
+            return;
+        }
     }
+    peer_reset_streams_.erase(stream_id);
 }
 
 void QuicSession::releaseStreamRecords(int64_t stream_id) {
@@ -6679,7 +6685,7 @@ void QuicSession::releaseServerTunnelLocked(int64_t stream_id) {
     }
     // the stream's record of a reset by the peer is released as for every stream that the application is done with,
     // so that the session's records stay bounded by the streams it has open (qore#7750): a later send on the tunnel
-    // reports the stream as closed
+    // reports the reset as long as the stream is open, and the stream as closed after that
     releaseStream(stream_id);
     // the H3 server poll operation releases its registrations of the stream (qore#7802); a failure to record it only
     // leaves them to the close of the session, as before
@@ -7830,7 +7836,13 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
         // lost during connection migration.
         {
             std::lock_guard<QuicSessionMutex> lock(session->mtx_);
-            session->open_bidi_streams_.erase(stream_id);
+            if (auto oit = session->open_bidi_streams_.find(stream_id); oit != session->open_bidi_streams_.end()) {
+                // no request of the stream was handed over, so nobody releases the record of its reset
+                if (session->is_server_ && !oit->second) {
+                    session->peer_reset_streams_.erase(stream_id);
+                }
+                session->open_bidi_streams_.erase(oit);
+            }
             session->stop_sending_streams_.erase(stream_id);
             session->cancelled_requests_.erase(stream_id);
             // a cancelled tunnel whose dispatch still runs is released by cleanupStream()
@@ -7907,6 +7919,8 @@ int QuicSession::streamCloseCallback(ngtcp2_conn* /* conn */, uint32_t flags,
             auto fit = session->streams_.find(stream_id);
             if (fit != session->streams_.end() && fit->second->fast_served) {
                 session->streams_.erase(fit);
+                std::lock_guard<QuicSessionMutex> lock(session->mtx_);
+                session->peer_reset_streams_.erase(stream_id);
             }
         }
 
@@ -8564,6 +8578,9 @@ int QuicSession::h3BeginHeadersCallback(nghttp3_conn* /* conn */, int64_t stream
     try {
         auto* session = static_cast<QuicSession*>(conn_user_data);
         session->getOrCreateStream(stream_id)->header_list_size = 0;
+        if (auto oit = session->open_bidi_streams_.find(stream_id); oit != session->open_bidi_streams_.end()) {
+            oit->second = true;
+        }
     } catch (...) {
         return NGHTTP3_ERR_CALLBACK_FAILURE;
     }
@@ -9236,6 +9253,7 @@ void QuicSession::recordPeerStreamReset(int64_t stream_id, uint64_t app_error_co
         it->second->peer_stop_sending = true;
         it->second->peer_close_error_code = app_error_code;
         it->second->state = QuicStreamState::Closed;
+        it->second->peer_reset_reported = true;
     }
     // Report the abort exactly once: RESET_STREAM and STOP_SENDING routinely
     // arrive together for the same stream, and nghttp3 then asks us to mirror

@@ -1241,28 +1241,19 @@ void Http3ServerPollOperationPriv::deliverSessionLifecycleEvents(Http3QueueRefLi
     // — would leave the stream registered on the server forever.
     for (auto& p : resets) {
         std::string skey = std::to_string(p.first) + ":" + std::to_string(p.second);
-        // a stream with a Queue also gets the NOTHING sentinel there, but the request can still wait for a handler, and
+        // Only a stream with a listener has an owner to wake, and only its reset is recorded, until the listener is
+        // removed.  A listener that registers later (the SSE setup registers its SseStreamCloseNotifier one step after
+        // the handler registers the connection) learns of the reset from the session, which keeps its record until the
+        // request's dispatch has ended (registerStreamCloseNotify()).  Every reset was recorded here before, so the
+        // set of a listener grew with each stream that a client reset, also after the end of its connection.
+        // A stream with a Queue also gets the NOTHING sentinel there, but the request can still wait for a handler, and
         // then nobody reads the Queue; its record is erased with the tunnel (takeStreamRelease())
-        // Record the reset whether or not a close-notify listener has registered yet.
-        // takeSessionLifecycleEvents() above drained the event and a reset stream produces
-        // no further ones, so requiring registration before recording dropped the reset
-        // permanently whenever it beat the listener: the SSE setup path registers its
-        // SseStreamCloseNotifier one step after the handler registers the connection, and a
-        // peer resetting in that window left the connection registered forever.  A listener
-        // that registers later now sees the truth via isStreamPeerClosed(), which
-        // registerStreamListener() consults to replay the notification.  Bounded by the
-        // number of non-queue-backed resets on the session (the same bound
-        // Http2PollOperationPriv accepts), and pruned by deregisterStreamCloseNotify().
-        peer_closed_streams.insert(skey);
-        // Only wake a stream that actually has a listener.  A wakeup for a stream nobody is
-        // listening to costs a controller worker dispatch and a pending_stream_data entry
-        // for nothing; the late-registration case is covered by the isStreamPeerClosed()
-        // replay above, not by a queued wakeup.
         bool listener_registered = close_notify_streams.find(skey) != close_notify_streams.end();
         ASYNC_IO_TRACE("Http3ServerPollOperationPriv::deliverSessionLifecycleEvents "
             "peer reset skey='%s' listener_registered=%d\n", skey.c_str(),
             (int)listener_registered);
         if (listener_registered) {
+            peer_closed_streams.insert(skey);
             data_ready_streams.push_back(skey);
         }
     }
@@ -2063,17 +2054,17 @@ nothing Http3ServerPollOperation::registerStreamListener(int session_id, int str
     // wakeup for this stream when its QUIC session dies (the QoreObject member
     // hash above is not reachable from closeSessionStreams()).
     // true if the session had closed when the listener registered (qore#7802)
-    bool closed_at_registration = priv->registerStreamCloseNotify(session_id, skey);
+    bool closed_at_registration = priv->registerStreamCloseNotify(session_id, stream_id, skey);
 
     // Replay a notification this listener was not yet registered to receive: either data
     // arrived / is queued (consumePendingOrQueueReady()), or the peer already reset the
     // stream, or its QUIC session closed.  The reset case is not covered by the pending flag — a
     // reset is a one-shot transport event with no further wakeups, so a listener registering
-    // afterwards would never hear about it; deliverSessionLifecycleEvents() records the reset for
-    // exactly this check, and registerStreamCloseNotify() records a session that closed before the
-    // listener registered (qore#6202).  Mirrors Http2PollOperation::registerStreamListener().
+    // afterwards would never hear about it; registerStreamCloseNotify() records a reset and a session
+    // that closed before the listener registered for exactly this check (qore#6202).  Mirrors
+    // Http2PollOperation::registerStreamListener().
     if (!*xsink && listener_obj
-            && (priv->consumePendingOrQueueReady(skey) || priv->isStreamPeerClosed(skey))) {
+            && (priv->consumePendingOrQueueReady(skey) || priv->isStreamPeerClosed(session_id, stream_id, skey))) {
         ASYNC_IO_TRACE("Http3ServerPollOperation::registerStreamListener REPLAY skey='%s' listener=%p\n",
             skey.c_str(), (void*)listener_obj);
         ValueHolder rv(listener_obj->evalMethod("notifyIo", nullptr, xsink), xsink);
@@ -2202,14 +2193,14 @@ nothing Http3ServerPollOperation::onStreamSendResult(string stream_key, bool sen
     @param session_id the QUIC session ID
     @param stream_id the QUIC stream ID
 
-    @return True if the stream was reset, its session closed, or the operation
-        is closed
+    @return True if the stream was reset, was closed already when its listener was
+        registered, its session closed, or the operation is closed
 
     @since %Qore 3.0
 */
 bool Http3ServerPollOperation::isStreamPeerClosed(int session_id, int stream_id) [flags=RET_VALUE_ONLY] {
     std::string skey = std::to_string((int64_t)session_id) + ":" + std::to_string((int64_t)stream_id);
-    return priv->isStreamPeerClosed(skey);
+    return priv->isStreamPeerClosed(session_id, stream_id, skey);
 }
 
 //! Ends the stream of a request that the server has not processed
