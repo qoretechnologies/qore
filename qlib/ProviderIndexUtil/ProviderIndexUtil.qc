@@ -6252,6 +6252,8 @@ qore -l ProviderIndexUtil -e 'ProviderIndexUtil::dumpIndexYaml(NOTHING, NOTHING,
                     installRawMetadata(data.result, data.keep, data.app);
                     return;
                 case "type-table":
+                    # the data can come from a caller: a class derived from this one can give a metadata cache chunk of
+                    # its own, so nothing of it is kept for the process, and the constructor only stores it
                     return new IndexedTypeTable(data.types, data.fields, data.type_graph);
                 case "context":
                     return initMetadataContext();

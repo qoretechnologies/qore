@@ -712,8 +712,8 @@ private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, 
 
     @section filelocationhandler_v3_19 FileLocationHandler v3.19
     - a handler module of \c QORE_FILE_LOCATION_HANDLERS that the code that needs a handler first cannot load, as its
-      sandbox is interrupted or refuses the module's file, or its thread is cancelled, is loaded for the next caller;
-      before, its handlers were missing for the whole process
+      sandbox is interrupted, reaches a limit or refuses the module's file, or its thread is cancelled, is loaded for
+      the next caller; before, its handlers were missing for the whole process
       (<a href="https://github.com/qoretechnologies/qore/issues/10220">issue 10220</a>)
 
     @section filelocationhandler_v3_18 FileLocationHandler v3.18

@@ -1577,7 +1577,7 @@ public class FileLocationHandler {
         #! Flag for dynamic initialization
         static bool dynamic_init;
 
-        #! The handler modules of the environment whose load error has been reported
+        #! The handler modules of the environment whose load error has been reported; see checkDynamicInit()
         static hash<string, bool> load_error_reported = {};
 
         #! The connection filter, if any; see setConnectionFilter()
@@ -2580,9 +2580,9 @@ hash<FileResourceResult> res = op.getOutput();
     /** @throw PARSE-ERROR the options cannot be read or have a value that is not a literal; no part of the options is
         given
         @throw LOCATION-ERROR the options are neither key-value pairs nor a single word
-        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, STACK-LIMIT-EXCEEDED,
-        OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was stopped or reached a limit while it read the options;
-        raised unchanged
+        @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, SANDBOX-ERROR,
+        STACK-LIMIT-EXCEEDED, PARSE-STACK-LIMIT-EXCEEDED, OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was
+        stopped or reached a limit while it read the options; raised unchanged
 
         @note any other error keeps its code, and its description gives no part of the options
     */
@@ -2654,7 +2654,10 @@ hash<FileResourceResult> res = op.getOutput();
                             rethrow;
                         }
                         failed = True;
-                        if (!load_error_reported{handler} && SandboxManager::isTerminalIoAllowed()) {
+                        # code that is not restricted loads the modules once for the process: its error can differ from
+                        # the refusal of a sandbox that was reported before
+                        if ((!load_error_reported{handler} || SandboxManager::isProcessWideRegistrationAllowed())
+                                && SandboxManager::isTerminalIoAllowed()) {
                             load_error_reported{handler} = True;
                             stderr.printf("error loading FileLocationHandler module %y: %s\n", handler,
                                 get_exception_string(ex));
@@ -2662,16 +2665,17 @@ hash<FileResourceResult> res = op.getOutput();
                     }
                 }
             }
+            # a module that is not library code, as one found through a module path that the application added, is read
+            # and initialized with the access of the calling code: what a sandbox refused is tried again by the next
+            # caller
+            if (failed && !SandboxManager::isProcessWideRegistrationAllowed()) {
+                dynamic_init = False;
+            }
         } catch (hash<ExceptionInfo> ex) {
             # the handlers are for the whole process: if the caller was stopped or reached a limit of its sandbox, the
             # next caller loads the modules that are still missing (qore#10220)
             dynamic_init = False;
             rethrow;
-        }
-        # a module that is not library code, as one found through a module path that the application added, is read and
-        # initialized with the access of the calling code: what a sandbox refused is tried again by the next caller
-        if (failed && !SandboxManager::isProcessWideRegistrationAllowed()) {
-            dynamic_init = False;
         }
     }
 }
@@ -2809,7 +2813,9 @@ const LocationOptionStopErrors = {
     "PROGRAM-INTERRUPTED": True,
     "SANDBOX-TIMEOUT": True,
     "SANDBOX-MEMORY-LIMIT": True,
+    "SANDBOX-ERROR": True,
     "STACK-LIMIT-EXCEEDED": True,
+    "PARSE-STACK-LIMIT-EXCEEDED": True,
     "OUT-OF-MEMORY": True,
     "MEMORY-ALLOCATION-ERROR": True,
 };
@@ -2827,9 +2833,9 @@ const LocationOptionStopErrors = {
     @throw PARSE-ERROR the text cannot be read or has a form that is not a literal value; the description is empty or
     has \c ": " and the reason, which gives no part of the text
     @throw LOCATION-ERROR the text is neither a hash nor a single word; the description is empty
-    @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, STACK-LIMIT-EXCEEDED,
-    OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was stopped or reached a limit while it read the text; raised
-    unchanged
+    @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, SANDBOX-ERROR,
+    STACK-LIMIT-EXCEEDED, PARSE-STACK-LIMIT-EXCEEDED, OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was
+    stopped or reached a limit while it read the text; raised unchanged
 
     @note any other error keeps its code and has an empty description, as its own could quote the text
 */
@@ -2871,9 +2877,9 @@ hash<auto> sub read_location_options(string text) {
 
     @throw PARSE-ERROR the options cannot be read or have a value that is not a literal; no part of the options is given
     @throw LOCATION-ERROR the options are neither key-value pairs nor a single word
-    @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, STACK-LIMIT-EXCEEDED,
-    OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was stopped or reached a limit while it read the options, which
-    can be valid
+    @throw THREAD-CANCELLED, PROGRAM-INTERRUPTED, SANDBOX-TIMEOUT, SANDBOX-MEMORY-LIMIT, SANDBOX-ERROR,
+    STACK-LIMIT-EXCEEDED, PARSE-STACK-LIMIT-EXCEEDED, OUT-OF-MEMORY or MEMORY-ALLOCATION-ERROR the thread was
+    stopped or reached a limit while it read the options, which can be valid
 
     @note Code that checks a location must not use it after any error of this function: the check has not seen the
     options.  An error that is not listed here keeps its code, and its description gives no part of the options.
