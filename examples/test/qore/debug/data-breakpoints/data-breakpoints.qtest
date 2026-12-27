@@ -180,7 +180,6 @@ sub moved() {
     try {
         on_error {
             int n = 0;
-            attach();
             while (n < 1 || (int v = more(n))) {
                 int b = n;
                 v = b + 10;
@@ -190,6 +189,7 @@ sub moved() {
                 }
             }
         }
+        attach();
         throw "MOVED-ERROR", "moved";
     } catch (hash<ExceptionInfo> ex) {
     }
@@ -1419,12 +1419,14 @@ class DataBreakpointTest inherits QUnit::Test {
 
     #! The data breakpoint of a local variable follows its slot
     /** The debugger is attached by the function that runs, as a call that starts with a debugger runs on the AST
-        interpreter. The IR interpreter instantiates the variables of the body of a handler that it runs on an exception
-        at their first use: the entry of the variable of the loop's head is above that of the variable of the loop's
-        body, and moves when the end of the body removes the lower one. The AST interpreter moves no entry
+        interpreter, and before the handler starts, as the IR interpreter makes the step events of a handler only if a
+        debugger is attached when it starts. The IR interpreter instantiates the variables of the body of a handler
+        that it runs on an exception at their first use: the entry of the variable of the loop's head is above that of
+        the variable of the loop's body, and moves when the end of the body removes the lower one. The AST interpreter
+        moves no entry
     */
     movedSlotTest(Qore::ExecMode mode) {
-        Program pgm(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        Program pgm(PO_MODERN | PO_ALLOW_DEBUGGER);
         pgm.setExecMode(mode);
         pgm.parse(Code, "data-breakpoints");
         pgm.run();
