@@ -201,14 +201,14 @@ class HttpServerDrainResponseSentTest inherits QUnit::Test {
         Queue<bool> sent = server.target.sent;
         # the response waits for its delay only when the hook has returned
         Counter deleted(1);
-        HttpAsyncSocketIoController::dbgSetConnectionUpdateHook(
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook",
             sub (HttpAsyncSocketIoController controller, string point, string uh) {
                 if (point == "response-delayed") {
                     delete server.target;
                     deleted.dec();
                 }
             });
-        on_exit HttpAsyncSocketIoController::dbgSetConnectionUpdateHook();
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook");
         Socket sock = getClient(port);
         sock.send("GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", HangTimeout);
         assertThrows("SOCKET-CLOSED", \sock.recv(), (1, HangTimeout));
@@ -259,7 +259,7 @@ class HttpServerDrainResponseSentTest inherits QUnit::Test {
         Queue calls();
         *hash<ExceptionInfo> err;
         # only the completion of the first response starts the stop, and waits until the drain counts its connection
-        HttpAsyncSocketIoController::dbgSetConnectionUpdateHook(
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook",
             sub (HttpAsyncSocketIoController controller, string point, string uh) {
                 if (point != "response-sent" || calls.size()) {
                     return;
@@ -279,14 +279,14 @@ class HttpServerDrainResponseSentTest inherits QUnit::Test {
                 }();
                 log.draining.waitForZero(HangTimeout);
             });
-        on_exit HttpAsyncSocketIoController::dbgSetConnectionUpdateHook();
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook");
         Queue timeouts();
-        HttpListener::dbgSetStopPhaseHook(sub (HttpListener l, string phase) {
+        call_static_method("HttpServer::HttpListener", "dbgSetStopPhaseHook", sub (HttpListener l, string phase) {
             if (phase == "drain-timeout") {
                 timeouts.push(phase);
             }
         });
-        on_exit HttpListener::dbgSetStopPhaseHook();
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetStopPhaseHook");
 
         Socket sock = getClient(port);
         assertEq(200, request(sock));
@@ -311,14 +311,14 @@ class HttpServerDrainResponseSentTest inherits QUnit::Test {
         TestServer server = getServer(log, \port, \lid);
         on_exit delete server;
         Counter closed(1);
-        HttpAsyncSocketIoController::dbgSetConnectionUpdateHook(
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook",
             sub (HttpAsyncSocketIoController controller, string point, string uh) {
                 if (point == "response-sent" && closed.getCount()) {
                     server.target.sock.close();
                     closed.dec();
                 }
             });
-        on_exit HttpAsyncSocketIoController::dbgSetConnectionUpdateHook();
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook");
         Socket sock = getClient(port);
         assertEq(200, request(sock));
         assertEq(0, closed.waitForZero(HangTimeout), "the server's socket is closed");
