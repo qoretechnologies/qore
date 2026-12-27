@@ -422,6 +422,23 @@ public class AbstractStreamContext {
         return -1;
     }
 
+    #! Returns the number of bytes of the stream's data that wait for the peer
+    /** On HTTP/2, the data in the stream's send buffer, which waits there until the peer grants flow-control credit
+        (@ref Qore::Socket::getHttp2StreamBufferedBytes() "Socket::getHttp2StreamBufferedBytes()"); on HTTP/3, the data
+        that the peer has not acknowledged (@ref Qore::Socket::getQuicStreamBufferedBytes()
+        "Socket::getQuicStreamBufferedBytes()"), where the call waits for the I/O thread.  The data of a send that waits
+        for room in the buffer is not included.
+
+        @return the number of bytes; 0 if the stream has ended, and on a transport that does not count them
+
+        @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+        @since AsyncSocketIo 3.6
+    */
+    int getBufferedBytes() {
+        return 0;
+    }
+
     #! Refuses every further WebSocket data frame on the stream with \c WEBSOCKET-CLOSING-ERROR
     /** Control frames, such as a close frame, are still sent.  The call cannot be undone.
 

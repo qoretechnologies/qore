@@ -4848,6 +4848,25 @@ int64_t Http2Session::streamTakenBytes(int32_t stream_id) {
     return taken;
 }
 
+int64_t Http2Session::streamBufferedBytes(int32_t stream_id) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    // as for streamTakenBytes()
+    if (isSessionClosed() || !session || !nghttp2_session_find_stream(session, stream_id)
+            || app_reset_unsent_streams.find(stream_id) != app_reset_unsent_streams.end()) {
+        return -1;
+    }
+    size_t rv = 0;
+    auto it = pending_body_data.find(stream_id);
+    if (it != pending_body_data.end()) {
+        rv = it->second.data.size() - it->second.offset;
+    }
+    auto pi = pending_pongs.find(stream_id);
+    if (pi != pending_pongs.end()) {
+        rv += pi->second.size();
+    }
+    return static_cast<int64_t>(rv);
+}
+
 int Http2Session::streamSendFlushed(int32_t stream_id) {
     std::lock_guard<std::recursive_mutex> lg(m);
     // nothing more is sent on a closed session, a stream that nghttp2 no longer has, or one that the application has

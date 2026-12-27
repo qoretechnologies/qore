@@ -1109,6 +1109,7 @@ public:
         DatagramSupported,
         FirstSessionStreamAcked,
         StreamAcked,
+        StreamBuffered,
         SetInputStreamSendBound,
         CheckStreamSendRate,
         //! an exporter value of the session's TLS connection (qore#9152)
@@ -1132,6 +1133,7 @@ public:
             case Action::DatagramSupported: return "DatagramSupported";
             case Action::FirstSessionStreamAcked: return "FirstSessionStreamAcked";
             case Action::StreamAcked: return "StreamAcked";
+            case Action::StreamBuffered: return "StreamBuffered";
             case Action::SetInputStreamSendBound: return "SetInputStreamSendBound";
             case Action::CheckStreamSendRate: return "CheckStreamSendRate";
             case Action::TlsExporter: return "TlsExporter";
@@ -1255,6 +1257,10 @@ public:
                 setStreamAcked();
                 break;
 
+            case Action::StreamBuffered:
+                setStreamBuffered();
+                break;
+
             case Action::SetInputStreamSendBound: {
                 std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
                 if (session) {
@@ -1321,6 +1327,7 @@ private:
             // as when there is no session: -1 (qore#8375)
             case Action::FirstSessionStreamAcked:
             case Action::StreamAcked:
+            case Action::StreamBuffered:
             case Action::CheckStreamSendRate:
                 return -1;
             case Action::GoawayReceived:
@@ -1359,6 +1366,11 @@ private:
     DLLLOCAL void setStreamAcked() {
         std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
         output = session ? session->streamAckedBytes(stream_id) : static_cast<int64_t>(-1);
+    }
+
+    DLLLOCAL void setStreamBuffered() {
+        std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(sock, session_id);
+        output = session ? session->streamBufferedBytes(stream_id) : static_cast<int64_t>(-1);
     }
 
     DLLLOCAL void setFirstSessionId(ExceptionSink* xsink) {
@@ -7903,6 +7915,15 @@ int64_t qore_socket_object_h2_stream_taken(QoreSocketObject* s, int64_t stream_i
 #endif
 }
 
+int64_t qore_socket_object_h2_stream_buffered(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
+    if (!h2) {
+        xsink->raiseException("HTTP2-ERROR", "no HTTP/2 session active");
+        return -1;
+    }
+    return h2->streamBufferedBytes(static_cast<int32_t>(stream_id));
+}
+
 int64_t qore_socket_object_quic_client_stream_acked(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink) {
     ValueHolder rv(qore_socket_object_exec_quic_query(s,
         new QoreSocketObjectQuicQueryPollOperation(s,
@@ -7960,6 +7981,18 @@ int64_t qore_socket_object_quic_stream_acked(QoreSocketObject* s, int64_t sessio
         new QoreSocketObjectQuicQueryPollOperation(s,
             QoreSocketObjectQuicQueryPollOperation::Action::StreamAcked, session_id, stream_id),
         "getQuicStreamAckedBytes", xsink), xsink);
+    if (*xsink) {
+        return -1;
+    }
+    return rv->getAsBigInt();
+}
+
+int64_t qore_socket_object_quic_stream_buffered(QoreSocketObject* s, int64_t session_id, int64_t stream_id,
+        ExceptionSink* xsink) {
+    ValueHolder rv(qore_socket_object_exec_quic_query(s,
+        new QoreSocketObjectQuicQueryPollOperation(s,
+            QoreSocketObjectQuicQueryPollOperation::Action::StreamBuffered, session_id, stream_id),
+        "getQuicStreamBufferedBytes", xsink), xsink);
     if (*xsink) {
         return -1;
     }

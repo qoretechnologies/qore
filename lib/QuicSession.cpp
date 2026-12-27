@@ -5070,6 +5070,26 @@ int64_t QuicSession::streamAckedBytes(int64_t stream_id) {
     return acked;
 }
 
+int64_t QuicSession::streamBufferedBytes(int64_t stream_id) {
+    std::lock_guard<QuicSessionMutex> lock(mtx_);
+    auto it = streaming_body_data_.find(stream_id);
+    // as for streamAckedBytes()
+    if (it == streaming_body_data_.end() || it->second.locally_cancelled
+            || closed_.load(std::memory_order_acquire) || isClosed() || isCancelledServerTunnelLocked(stream_id)) {
+        return -1;
+    }
+    const QuicStreamingBodyData& sbd = it->second;
+    size_t rv = sbd.data.size() + sbd.pending_pong.size();
+    for (const std::vector<uint8_t>& buf : sbd.sent_bufs) {
+        rv += buf.size();
+    }
+    if (!sbd.sent_bufs.empty()) {
+        assert(sbd.front_acked <= sbd.sent_bufs.front().size());
+        rv -= sbd.front_acked;
+    }
+    return static_cast<int64_t>(rv);
+}
+
 int QuicSession::streamSendFlushed(int64_t stream_id) {
     std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streaming_body_data_.find(stream_id);

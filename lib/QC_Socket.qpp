@@ -10536,6 +10536,39 @@ int Socket::getHttp2StreamTakenBytes(int stream_id) [flags=CONSTANT,NAMED_ARGS] 
     return qore_socket_object_h2_stream_taken(s, stream_id, xsink);
 }
 
+//! Returns the number of bytes that wait in the send buffer of an HTTP/2 stream
+/** The data waits there until the peer grants flow-control credit for it; the data that the connection has taken from
+    the buffer (see @ref getHttp2StreamTakenBytes()) is not included.
+
+    @par Example:
+    @code{.py}
+    int waiting = sock.getHttp2StreamBufferedBytes(stream_id);
+    @endcode
+
+    @param stream_id the stream ID
+
+    @return the byte count, or -1 if the session is closed or has no such stream (also a stream reset with
+    @ref resetHttp2Stream())
+
+    @throw HTTP2-ERROR no HTTP/2 session is active
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+    @see @ref getQuicStreamBufferedBytes()
+
+    @since %Qore 3.0
+*/
+int Socket::getHttp2StreamBufferedBytes(int stream_id) [flags=CONSTANT,NAMED_ARGS] {
+    SocketSyncPoll::assertNotOnIoThread("Socket", "getHttp2StreamBufferedBytes", xsink);
+    if (*xsink) {
+        return -1;
+    }
+    if (stream_id < 0) {
+        xsink->raiseException("HTTP2-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
+        return -1;
+    }
+    return qore_socket_object_h2_stream_buffered(s, stream_id, xsink);
+}
+
 //! Returns the number of bytes of a client-side HTTP/3 stream's data that the peer has acknowledged
 /** The count never decreases; a sender that waits for a full send buffer to drain (see
     @ref waitForQuicClientStreamDrain()) can tell from it whether the peer still takes the data: a wait during which
@@ -11594,6 +11627,45 @@ int Socket::getQuicStreamAckedBytes(int session_id, int stream_id) [guard=none; 
         return -1;
     }
     return qore_socket_object_quic_stream_acked(s, session_id, stream_id, xsink);
+}
+
+//! Returns the number of bytes of a server-side HTTP/3 stream's data that the peer has not acknowledged yet
+/** This is the data that waits in the stream's send buffer and the data that was handed to the connection and is not
+    acknowledged: a connection keeps both, and data that was handed to it can still be unsent when flow control blocks
+    the stream.  The count can therefore be more than 0 for a short time after all data was sent.
+
+    @par Example:
+    @code{.py}
+    int waiting = sock.getQuicStreamBufferedBytes(session_id, stream_id);
+    @endcode
+
+    @param session_id the QUIC session ID
+    @param stream_id the HTTP/3 stream ID
+
+    @return the byte count, or -1 if the stream has no data record, if the session's connection has closed or is
+    closing, or if there is no such QUIC session; see @ref getQuicStreamAckedBytes()
+
+    @throw QUIC-ERROR the session or stream ID is invalid
+    @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on the async I/O controller's I/O thread
+
+    @see @ref getHttp2StreamBufferedBytes()
+
+    @since %Qore 3.0
+*/
+int Socket::getQuicStreamBufferedBytes(int session_id, int stream_id) [guard=none; flags=CONSTANT,NAMED_ARGS] {
+    SocketSyncPoll::assertNotOnIoThread("Socket", "getQuicStreamBufferedBytes", xsink);
+    if (*xsink) {
+        return -1;
+    }
+    if (session_id <= 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid session_id %lld: must be > 0", (long long)session_id);
+        return -1;
+    }
+    if (stream_id < 0) {
+        xsink->raiseException("QUIC-ERROR", "invalid stream_id %lld: must be >= 0", (long long)stream_id);
+        return -1;
+    }
+    return qore_socket_object_quic_stream_buffered(s, session_id, stream_id, xsink);
 }
 
 //! Flushes pending HTTP/3 write data through the async I/O controller

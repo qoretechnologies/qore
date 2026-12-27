@@ -551,6 +551,10 @@ log("started listener on %s", lh.desc);
       sent when such a server is released is cut off, as before
     - a WebSocket connection whose handler is deleted while it starts the connection stays started; before, the server
       logged an \c OBJECT-ALREADY-DELETED error and reset the stream of an HTTP/2 or HTTP/3 connection
+    - the socket that a handler gets for an HTTP/2 or HTTP/3 request supports
+      @ref Qore::Socket::getHttp2StreamBufferedBytes() "Socket::getHttp2StreamBufferedBytes()" and
+      @ref Qore::Socket::getQuicStreamBufferedBytes() "Socket::getQuicStreamBufferedBytes()" for the stream of its
+      request
 
     @section http1_30 HttpServer 1.30
     - a handler that reads the body of an HTTP/3 request and does not catch the \c HTTP-BODY-INCOMPLETE error of a body
@@ -17711,6 +17715,11 @@ class Http3HandlerSocket inherits Qore::Socket {
         return rv;
     }
 
+    int getQuicStreamBufferedBytes(int session_id, int stream_id) {
+        checkStream(session_id, stream_id);
+        return real.getQuicStreamBufferedBytes(session_id, stream_id);
+    }
+
     int getQuicStreamAckedBytes(int session_id, int stream_id) {
         checkStream(session_id, stream_id);
         return real.getQuicStreamAckedBytes(session_id, stream_id);
@@ -18454,6 +18463,11 @@ class Http2HandlerSocket inherits Qore::Socket {
         return real.getHttp2StreamTrailers(stream_id);
     }
 
+    int getHttp2StreamBufferedBytes(int stream_id) {
+        checkStream(stream_id);
+        return real.getHttp2StreamBufferedBytes(stream_id);
+    }
+
     int getHttp2StreamTakenBytes(int stream_id) {
         checkStream(stream_id);
         return real.getHttp2StreamTakenBytes(stream_id);
@@ -19076,6 +19090,10 @@ class Http1HandlerSocket inherits Qore::Socket {
         refuse("getHttp2MaxRequestBodySize");
     }
 
+    int getHttp2StreamBufferedBytes(int stream_id) {
+        refuse("getHttp2StreamBufferedBytes");
+    }
+
     int getHttp2StreamTakenBytes(int stream_id) {
         refuse("getHttp2StreamTakenBytes");
     }
@@ -19126,6 +19144,10 @@ class Http1HandlerSocket inherits Qore::Socket {
 
     int getQuicSessionId() {
         refuse("getQuicSessionId");
+    }
+
+    int getQuicStreamBufferedBytes(int session_id, int stream_id) {
+        refuse("getQuicStreamBufferedBytes");
     }
 
     int getQuicStreamAckedBytes(int session_id, int stream_id) {
