@@ -95,7 +95,15 @@ static void TimeZone_deserializer(QoreObject& self, const QoreHashNode* sdata, Q
 
         val = sdata->getKeyValue("offset");
         if (val) {
-            const AbstractQoreZoneInfo* zone = QTZM.findCreateOffsetZone(val.getAsBigInt());
+            if (val.getType() != NT_INT) {
+                xsink->raiseException("DESERIALIZATION-ERROR", "TimeZone serialization key 'offset' has type '%s'; "
+                    "expecting 'int'", val.getTypeName());
+                return;
+            }
+            const AbstractQoreZoneInfo* zone = QTZM.findCreateDataOffsetZone(val.getAsBigInt(), xsink);
+            if (*xsink) {
+                return;
+            }
             self.setPrivate(CID_TIMEZONE, new TimeZoneData(zone));
             return;
         }
@@ -150,9 +158,14 @@ TimeZone::constructor(string region) [flags=NAMED_ARGS] {
     @code{.py}
 TimeZone tz(seconds_east: 3600);
     @endcode
+
+    @throw TZINFO-ERROR the offset is a day or more in either direction (since %Qore 3.0)
  */
 TimeZone::constructor(softint seconds_east) [flags=NAMED_ARGS] {
-    const AbstractQoreZoneInfo* zone = QTZM.findCreateOffsetZone(seconds_east);
+    const AbstractQoreZoneInfo* zone = QTZM.findCreateCheckedOffsetZone(seconds_east, xsink);
+    if (*xsink) {
+        return;
+    }
     self->setPrivate(CID_TIMEZONE, new TimeZoneData(zone));
 }
 
@@ -359,9 +372,14 @@ static nothing TimeZone::set(TimeZone[TimeZoneData] zone) [dom=LOCALE_CONTROL;fl
     @code{.py}
 TimeZone::setUTCOffset(seconds_east: 3600);
     @endcode
+
+    @throw TZINFO-ERROR the offset is a day or more in either direction (since %Qore 3.0)
  */
 static nothing TimeZone::setUTCOffset(softint seconds_east) [dom=LOCALE_CONTROL;flags=NAMED_ARGS] {
-    const AbstractQoreZoneInfo *zone = QTZM.findCreateOffsetZone(seconds_east);
+    const AbstractQoreZoneInfo* zone = QTZM.findCreateCheckedOffsetZone(seconds_east, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
     getProgram()->setTZ(zone);
 }
 

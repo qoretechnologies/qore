@@ -1209,6 +1209,25 @@ const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateOffsetZone(int seconds_
     return ozi;
 }
 
+const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateCheckedOffsetZone(int64 seconds_east,
+        ExceptionSink* xsink) {
+    if (seconds_east > QORE_MAX_UTC_OFFSET || seconds_east < -QORE_MAX_UTC_OFFSET) {
+        xsink->raiseException("TZINFO-ERROR", "invalid UTC offset " QLLD "; the offset must be less than a day: from "
+            "%d to %d seconds", seconds_east, -QORE_MAX_UTC_OFFSET, QORE_MAX_UTC_OFFSET);
+        return nullptr;
+    }
+    return findCreateOffsetZone(static_cast<int>(seconds_east));
+}
+
+const QoreOffsetZoneInfo* QoreTimeZoneManager::findCreateDataOffsetZone(int64 seconds_east, ExceptionSink* xsink) {
+    if (seconds_east > QORE_MAX_DATA_UTC_OFFSET || seconds_east < -QORE_MAX_DATA_UTC_OFFSET) {
+        xsink->raiseException("DESERIALIZATION-ERROR", "invalid UTC offset " QLLD " in serialized data; expecting an "
+            "offset from %d to %d seconds", seconds_east, -QORE_MAX_DATA_UTC_OFFSET, QORE_MAX_DATA_UTC_OFFSET);
+        return nullptr;
+    }
+    return findCreateOffsetZone(static_cast<int>(seconds_east));
+}
+
 int QoreTimeZoneManager::setLocalTZ(std::string fname, AbstractQoreZoneInfo* tzi) {
     localtz = tzi;
     tzmap[fname] = localtz;

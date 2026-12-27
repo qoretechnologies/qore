@@ -468,6 +468,14 @@ public:
 };
 #endif
 
+//! The largest UTC offset, in seconds each way, that code can give as a number: less than a day
+constexpr int QORE_MAX_UTC_OFFSET = 24 * 3600 - 1;
+
+//! The largest UTC offset, in seconds each way, that serialized data can have: that of a date written as "+99:99:99"
+/** Dates in text have two digits for each part of their offset, and such a date and its zone can be serialized
+*/
+constexpr int QORE_MAX_DATA_UTC_OFFSET = 99 * 3600 + 99 * 60 + 99;
+
 class QoreTimeZoneManager {
 public:
     //! returns the lock of the zone map, for the fork handlers (internal)
@@ -790,6 +798,22 @@ public:
 
     DLLLOCAL const QoreOffsetZoneInfo* findCreateOffsetZone(int seconds_east);
     DLLLOCAL const QoreOffsetZoneInfo* findCreateOffsetZone(const char* offset, ExceptionSink *xsink = 0);
+
+    //! Returns the zone for a UTC offset that code gives as a number
+    /** @param seconds_east the offset; its range is checked before it is converted to \c int
+        @param xsink TZINFO-ERROR is raised here if the offset is beyond QORE_MAX_UTC_OFFSET
+
+        @return the zone; nullptr for UTC or if an exception was raised
+    */
+    DLLLOCAL const QoreOffsetZoneInfo* findCreateCheckedOffsetZone(int64 seconds_east, ExceptionSink* xsink);
+
+    //! Returns the zone for a UTC offset in serialized data
+    /** @param seconds_east the offset; its range is checked before it is converted to \c int
+        @param xsink DESERIALIZATION-ERROR is raised here if the offset is beyond QORE_MAX_DATA_UTC_OFFSET
+
+        @return the zone; nullptr for UTC or if an exception was raised
+    */
+    DLLLOCAL const QoreOffsetZoneInfo* findCreateDataOffsetZone(int64 seconds_east, ExceptionSink* xsink);
 
     DLLLOCAL void init();
 

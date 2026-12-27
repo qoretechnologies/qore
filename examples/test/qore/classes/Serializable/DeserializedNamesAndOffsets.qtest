@@ -1,0 +1,201 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class DeserializedNamesAndOffsetsTest
+
+namespace DeserializedNames {
+hashdecl Info<V: any = int> {
+    V value;
+}
+}
+
+#! the names of types and the UTC offsets in serialized data have limits
+class DeserializedNamesAndOffsetsTest inherits QUnit::Test {
+    private {
+        #! the limits of the text of a type that is read; see type_limits in the reference
+        const MaxText = 65536;
+        const MaxLevels = 128;
+        #! names beyond this limit and beyond that of the length of a name are in the tests of qore/misc/type-limits
+        const MaxSoftLevels = 6;
+
+        #! the largest offset that a number in code can give
+        const MaxOffset = 86399;
+
+        #! the largest offset that data can have, which is that of a date with "+99:99:99"
+        const MaxDataOffset = 362439;
+
+        #! more than 32 bits, the low ones being 3600
+        const WideOffset = 4294970896;
+    }
+
+    constructor() : QUnit::Test("deserialized names and offsets", "1.0", \ARGV) {
+        addTestCase("the name of a Type", \typeTest());
+        addTestCase("the name of a TypedHash", \typedHashTest());
+        addTestCase("an offset given in code", \codeOffsetTest());
+        addTestCase("the offset of a TimeZone in data", \timeZoneTest());
+        addTestCase("the offset of a date in data", \dateTest());
+        set_return_value(main());
+    }
+
+    #! Returns "int" with the given levels of a type around it
+    private static string nested(string kind, int levels) {
+        return strmul(kind + "<", levels) + "int" + strmul(">", levels);
+    }
+
+    #! Returns the serialized object with another value for a key of its builtin data
+    private static hash<SerializationInfo> change(Serializable obj, string key, auto value) {
+        hash<SerializationInfo> info = Serializable::serializeToData(obj);
+        string cls = info._index."0"._class_data.firstKey();
+        info._index."0"._class_data{cls}{key} = value;
+        return info;
+    }
+
+    #! Checks that data is refused with the reason, and that the error does not repeat a long name
+    private assertRefused(string reason, hash<SerializationInfo> info, string label) {
+        try {
+            Serializable::deserialize(info);
+            fail(label + ": accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DESERIALIZATION-ERROR", ex.err, label);
+            assertRegex(reason, ex.desc, label);
+            assertLt(1000, ex.desc.size(), label + ": size of the description");
+        }
+    }
+
+    typeTest() {
+        Type t("int");
+        hash<string, string> accepted = {
+            "soft lists": nested("softlist", MaxSoftLevels),
+            "levels": nested("list", MaxLevels),
+            "text": "list<" + strmul(" ", MaxText - 9) + "int>",
+        };
+        assertEq(MaxText, accepted.text.size());
+        foreach hash<auto> i in (accepted.pairIterator()) {
+            object o = Serializable::deserialize(change(t, "type", i.value));
+            assertEq("Type", o.className(), i.key);
+        }
+        assertEq(accepted."soft lists", Serializable::deserialize(change(t, "type", accepted."soft lists")).getName());
+
+        assertRefused("^UNKNOWN-TYPE: .*nested too deeply.*at most 128 levels",
+            change(t, "type", nested("list", MaxLevels + 1)), "levels");
+        assertRefused("^UNKNOWN-TYPE: .*it is too long",
+            change(t, "type", "list<" + strmul(" ", MaxText - 8) + "int>"), "text");
+        assertRefused("^UNKNOWN-TYPE: cannot resolve 'NoSuchType' to any known type$",
+            change(t, "type", "NoSuchType"), "unknown");
+        assertRefused("^UNKNOWN-TYPE: cannot resolve 'x{200}\\.\\.\\.' to any known type$",
+            change(t, "type", strmul("x", 5000)), "long unknown name");
+    }
+
+    typedHashTest() {
+        TypedHash th = new Type("hash<DeserializedNames::Info<string>>").getTypedHash();
+        string name = "::DeserializedNames::Info<";
+        # the name is read as the type argument of a hash, which is one more level
+        string text = name + strmul(" ", MaxText - name.size() - 10) + "int>";
+        assertEq(MaxText, ("hash<" + text + ">").size());
+        hash<string, string> accepted = {
+            "soft lists": name + nested("softlist", MaxSoftLevels) + ">",
+            "levels": name + nested("list", MaxLevels - 2) + ">",
+            "text": text,
+        };
+        foreach hash<auto> i in (accepted.pairIterator()) {
+            TypedHash o = Serializable::deserialize(change(th, "path", i.value));
+            assertEq("Info", o.getName() =~ x/^(\w+)/[0], i.key);
+        }
+
+        assertRefused("^UNKNOWN-TYPE: .*nested too deeply.*at most 128 levels",
+            change(th, "path", name + nested("list", MaxLevels - 1) + ">"), "levels");
+        assertRefused("^UNKNOWN-TYPE: .*it is too long",
+            change(th, "path", name + strmul(" ", MaxText - name.size() - 9) + "int>"), "text");
+        # a name without type arguments is only looked up
+        assertRefused("^UNKNOWN-TYPED-HASH: cannot resolve typed hash \\(hashdecl\\) '::NoSuchHash'$",
+            change(th, "path", "::NoSuchHash"), "unknown");
+        assertRefused("^UNKNOWN-TYPED-HASH: cannot resolve typed hash \\(hashdecl\\) 'x{200}\\.\\.\\.'$",
+            change(th, "path", strmul("x", 5000)), "long unknown name");
+        # the name of a type that is not a hashdecl
+        assertRefused("^UNKNOWN-TYPED-HASH: cannot resolve typed hash \\(hashdecl\\) 'string, list<int>'$",
+            change(th, "path", "string, list<int>"), "no hashdecl");
+        assertRefused("^UNKNOWN-TYPED-HASH: cannot resolve typed hash \\(hashdecl\\) 'string, list< +\\.\\.\\.'$",
+            change(th, "path", "string, list<" + strmul(" ", 5000) + "int>"), "long name, no hashdecl");
+    }
+
+    codeOffsetTest() {
+        TimeZone orig = TimeZone::get();
+        on_exit TimeZone::set(orig);
+        Program p(PO_NEW_STYLE);
+        foreach int offset in (MaxOffset, -MaxOffset) {
+            assertEq(offset, (new TimeZone(offset)).UTCOffset());
+            TimeZone::setUTCOffset(offset);
+            assertEq(offset, TimeZone::get().UTCOffset());
+            p.setTimeZoneUTCOffset(offset);
+            assertEq(offset, p.getTimeZone().UTCOffset());
+        }
+        foreach int offset in (MaxOffset + 1, -MaxOffset - 1, WideOffset, -WideOffset) {
+            string label = offset.toString();
+            assertThrows("TZINFO-ERROR", "invalid UTC offset " + label, sub () { new TimeZone(offset); }, NOTHING, label);
+            assertThrows("TZINFO-ERROR", "invalid UTC offset " + label, \TimeZone::setUTCOffset(), offset, label);
+            assertThrows("TZINFO-ERROR", "invalid UTC offset " + label, \p.setTimeZoneUTCOffset(), offset, label);
+        }
+        # a refused offset changes nothing
+        assertEq(-MaxOffset, TimeZone::get().UTCOffset());
+        assertEq(-MaxOffset, p.getTimeZone().UTCOffset());
+    }
+
+    timeZoneTest() {
+        # the zone of a date is written and read, also if its offset is more than a day
+        foreach string text in ("+99:00", "+99:99:99", "-99:99:99", "+24:00", "+01:00") {
+            TimeZone tz = date("2026-01-01T00:00:00" + text).zone();
+            TimeZone copy = Serializable::deserialize(Serializable::serialize(tz));
+            assertEq(tz.UTCOffset(), copy.UTCOffset(), text);
+        }
+        TimeZone tz(3600);
+        foreach int offset in (MaxDataOffset, -MaxDataOffset) {
+            TimeZone copy = Serializable::deserialize(change(tz, "offset", offset));
+            assertEq(offset, copy.UTCOffset());
+        }
+        foreach int offset in (MaxDataOffset + 1, -MaxDataOffset - 1, WideOffset, -WideOffset) {
+            assertRefused("^invalid UTC offset " + offset.toString() + " in serialized data",
+                change(tz, "offset", offset), offset.toString());
+        }
+        assertRefused("'offset' has type 'string'", change(tz, "offset", "3600"), "string");
+    }
+
+    #! Returns a number as serialized data has it, in one of the two byte orders
+    private static string encode(int v, bool little) {
+        bool wide = v > 2147483647 || v < -2147483648;
+        string hex = wide ? sprintf("%016x", v) : sprintf("%08x", v & 0xffffffff);
+        if (little) {
+            hex = foldl $2 + $1, (map $1, (hex =~ x/(..)/g));
+        }
+        return (wide ? "0a" : "09") + hex;
+    }
+
+    dateTest() {
+        foreach string sign in ("+", "-") {
+            date d = date("2026-01-01T00:00:00" + sign + "99:99:99");
+            int offset = sign == "+" ? MaxDataOffset : -MaxDataOffset;
+            assertEq(offset, d.getUtcOffset());
+            binary data = Serializable::serialize(d);
+            date copy = Serializable::deserialize(data);
+            assertEq(d, copy);
+            assertEq(offset, copy.getUtcOffset());
+
+            string hex = make_hex_string(data);
+            bool little = hex.find(encode(offset, False)) < 0;
+            string old = encode(offset, little);
+            assertGe(0, hex.find(old), "the offset in the data");
+            foreach int bad in (offset + (offset <=> 0), offset > 0 ? WideOffset : -WideOffset) {
+                binary changed = parse_hex_string(replace(hex, old, encode(bad, little)));
+                assertThrows("DESERIALIZATION-ERROR", "invalid UTC offset " + bad.toString(),
+                    \Serializable::deserialize(), changed, bad.toString());
+            }
+        }
+    }
+}

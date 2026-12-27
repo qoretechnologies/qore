@@ -3863,6 +3863,8 @@ pgm.setTimeZoneUTCOffset(2h);
 pgm.setTimeZoneUTCOffset(PT2H);
     @endcode
 
+    @throw TZINFO-ERROR the offset is a day or more in either direction (since %Qore 3.0)
+
     @see TimeZone::setUTCOffset()
  */
 nothing Program::setTimeZoneUTCOffset(softint seconds_east) [flags=NAMED_ARGS] {
@@ -3870,8 +3872,11 @@ nothing Program::setTimeZoneUTCOffset(softint seconds_east) [flags=NAMED_ARGS] {
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
-   const AbstractQoreZoneInfo *zone = QTZM.findCreateOffsetZone(seconds_east);
-   p->setTZ(zone);
+    const AbstractQoreZoneInfo* zone = QTZM.findCreateCheckedOffsetZone(seconds_east, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    p->setTZ(zone);
 }
 
 //! Sets the default local time zone for the object
