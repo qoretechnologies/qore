@@ -40,7 +40,7 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.30";
+    version = "1.31";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -336,6 +336,11 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_31 PgsqlSqlUtilBase v1.31
+    - a single value given for all rows of a bulk insert is converted to the type of its column as the values of a
+      list are; PostgreSQL refused a string for a column of a type such as \c uuid, \c jsonb, \c numeric or \c inet
+      (<a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
 
     @section pgsqlsqlutilbasev1_30 PgsqlSqlUtilBase v1.30
     - the regular expression operators also take \c RE_Caseless as the option for a comparison without regard to upper
@@ -8624,8 +8629,13 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
                 push array_binds, {"^pgtype^": ntype + "[]", "^value^": prepareBulkArrayValues(i.value, ntype)};
                 ++unnest_col_idx;
             } else {
-                # constant value (e.g. bind hash from cval): use scalar expression in SELECT
-                select_exprs += "%v";
+                # constant value (e.g. bind hash from cval): use scalar expression in SELECT, cast to the target type as
+                # the elements of a list are: PostgreSQL gives a parameter of a SELECT the type of its value or "text",
+                # and does not convert "text" to types such as uuid or jsonb by itself
+                AbstractColumn col = columns{i.key};
+                # the information schema does not give the name of an enumeration or a composite type
+                select_exprs += col.native_type == "USER-DEFINED" ? "%v" : sprintf("%%v::%s",
+                    BulkCastTypes{col.native_type} ?? getBindCastType(col.getNativeTypeString()));
                 push scalar_binds, i.value;
             }
         }

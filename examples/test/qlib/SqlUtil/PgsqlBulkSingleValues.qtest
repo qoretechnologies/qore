@@ -1,0 +1,137 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# a single value for all rows of a bulk insert is converted as the values of a list are (issue #10275)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires SqlUtil
+%requires PgsqlSqlUtil
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class PgsqlBulkSingleValuesTest
+
+public class PgsqlBulkSingleValuesTest inherits QUnit::Test {
+    private {
+        const MyOpts = Opts + {
+            "connstr": "c,conn=s",
+        };
+
+        const OptionColumn = 22;
+
+        #! the column types and a value for each of them
+        const Values = {
+            "uuid": "00000000-0000-0000-0000-000000000001",
+            "jsonb": "{\"a\": 1}",
+            "json": "[1]",
+            "integer": 5,
+            "bigint": 5000000000,
+            "smallint": 3,
+            "numeric(10,2)": 1.5n,
+            "numeric": "12.25",
+            "real": 1.5,
+            "double precision": 2.5,
+            "boolean": True,
+            "varchar(3)": "abc",
+            "char(3)": "ab",
+            "text": "it's",
+            "bytea": <abcd>,
+            "date": 2001-02-03,
+            "timestamp": 2001-02-03T04:05:06.123456Z,
+            "timestamp with time zone": 2001-02-03T04:05:06Z,
+            "interval": 3h,
+            "inet": "10.0.0.1",
+            "macaddr": "08:00:2b:01:02:03",
+            "point": "(1,2)",
+            "xml": "<a/>",
+            "bit(3)": "101",
+            "varbit(5)": "101",
+            "positive": 4,
+        };
+
+        *Datasource ds;
+    }
+
+    constructor() : Test("PgsqlBulkSingleValues", "1.0", \ARGV, MyOpts) {
+        addTestCase("types", \typeTest());
+        addTestCase("lengths and checks", \assignmentTest());
+        addTestCase("enumerations", \enumTest());
+        set_return_value(main());
+    }
+
+    private usageIntern() {
+        TestReporter::usageIntern(OptionColumn);
+        printOption("-c,--conn=ARG", "the PostgreSQL connection string", OptionColumn);
+    }
+
+    globalSetUp() {
+        if (*string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_PGSQL) {
+            PgsqlRunSchema::setup(connstr, "PgsqlBulkSingleValues");
+            ds = new Datasource(connstr);
+        }
+    }
+
+    globalTearDown() {
+        if (ds) {
+            ds.rollback();
+            ds.close();
+        }
+        PgsqlRunSchema::teardown();
+    }
+
+    setUp() {
+        if (!ds) {
+            testSkip("no PostgreSQL connection; set QORE_DB_CONNSTR_PGSQL or use --conn");
+        }
+        ds.exec("create domain positive as integer check (value > 0)");
+        ds.exec("create type letter as enum ('a', 'b')");
+    }
+
+    tearDown() {
+        if (ds) {
+            ds.rollback();
+        }
+    }
+
+    #! inserts two rows and returns the values as text
+    private list<auto> getInserted(string type, auto value) {
+        ds.exec("create table single_values (id integer, v " + type + ")");
+        AbstractTable t = (new Table(ds, "single_values")).getTable();
+        t.insert({"id": (1, 2), "v": value});
+        list<auto> rv = map $1.v, ds.selectRows("select v::text as v from single_values order by id");
+        ds.exec("drop table single_values");
+        return rv;
+    }
+
+    typeTest() {
+        foreach hash<auto> i in (Values.pairIterator()) {
+            list<auto> rows = getInserted(i.key, (i.value, i.value));
+            assertEq(2, rows.size(), i.key);
+            assertTrue(rows[0].val(), i.key);
+            assertEq(rows, getInserted(i.key, i.value), i.key + ": as a list");
+            foreach auto v in ((NOTHING, NULL)) {
+                assertEq((NULL, NULL), getInserted(i.key, v), sprintf("%s: %y", i.key, v));
+            }
+        }
+    }
+
+    assignmentTest() {
+        # the conversion does not cut a value to the length of the column
+        foreach hash<auto> i in ({"varchar(3)": "abcd", "char(3)": "abcd", "bit(3)": "1010", "varbit(5)": "101010",
+                "positive": -1, "uuid": "x"}.pairIterator()) {
+            ds.exec("savepoint too_long");
+            assertThrows("DBI:PGSQL:ERROR", \getInserted(), (i.key, i.value), i.key);
+            ds.exec("rollback to savepoint too_long");
+        }
+    }
+
+    enumTest() {
+        # the name of the type is not known here, so the value is given as it is
+        assertEq((NULL, NULL), getInserted("letter", NOTHING));
+    }
+}
