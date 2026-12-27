@@ -944,8 +944,8 @@
           "message": "'true' para usar el título del pull request al fusionar con squash, o…"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.dXNlX3NxdWFzaF9wcl90aXRsZV9hc19kZWZhdWx0.desc": {
-          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
-          "message": "O bien `true` para permitir que las confirmaciones de squash-merge utilicen el título del pull request, o `false` para usar el mensaje de confirmación. **Esta propiedad dejará de utilizarse. Utilice `squash_merge_commit_title` en su lugar."
+          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
+          "message": "O bien `true` para permitir que las confirmaciones de squash-merge utilicen el título del pull request, o `false` para usar el mensaje de confirmación. **Esta propiedad dejará de utilizarse. Utilice `squash_merge_commit_title` en su lugar.**"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.c3F1YXNoX21lcmdlX2NvbW1pdF90aXRsZQ.display_name": {
           "source": "Squash merge commit title",
@@ -1988,8 +1988,8 @@
           "message": "'true' para usar el título del pull request al fusionar con squash, o…"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.dXNlX3NxdWFzaF9wcl90aXRsZV9hc19kZWZhdWx0.desc": {
-          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
-          "message": "O bien `true` para permitir que las confirmaciones de squash-merge utilicen el título del pull request, o `false` para usar el mensaje de confirmación. **Esta propiedad dejará de utilizarse. Utilice `squash_merge_commit_title` en su lugar."
+          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
+          "message": "O bien `true` para permitir que las confirmaciones de squash-merge utilicen el título del pull request, o `false` para usar el mensaje de confirmación. **Esta propiedad dejará de utilizarse. Utilice `squash_merge_commit_title` en su lugar.**"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.c3F1YXNoX21lcmdlX2NvbW1pdF90aXRsZQ.display_name": {
           "source": "Squash merge commit title",
@@ -2124,8 +2124,8 @@
           "message": "Especifica los tipos de repositorios que desea que se devuelvan"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.dHlwZQ.desc": {
-          "source": "Specifies the types of repositories you want returned.",
-          "message": "Especifica los tipos de repositorios que desea que se devuelvan."
+          "source": "Specifies the types of repositories you want returned.\n\n- `all`: All repositories the caller can access in the organization.\n- `public`: Public repositories.\n- `private`: Private repositories.\n- `forks`: Repositories that are forks of another repository.\n- `sources`: Repositories that are not forks.\n- `member`: Repositories that the authenticated user has access to through direct collaboration or organization permissions, such as team membership or organization ownership.\n\nThese filters can overlap. For example, a fork can be public or private, and either a fork or a source repository can be returned by `member`. Only one `type` value can be specified per request. All results are subject to the caller's access permissions.\n\nFor more information, see \"[Repository terminology](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology).\"",
+          "message": "Tipos de repositorios que se devolverán.\n\n- `all`: todos los accesibles para el solicitante en la organización.\n- `public`: públicos.\n- `private`: privados.\n- `forks`: bifurcaciones de otros repositorios.\n- `sources`: repositorios que no son bifurcaciones.\n- `member`: accesibles para el usuario autenticado por colaboración directa o permisos de la organización, como pertenecer a un equipo o ser propietario de la organización.\n\nLos filtros se pueden solapar. Una bifurcación puede ser pública o privada y `member` puede devolver tanto bifurcaciones como originales. Solo se admite un valor de `type` por solicitud. Todos los resultados dependen de los permisos del solicitante.\n\nConsulte [Terminología de repositorios](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology)."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.dHlwZQ.allowed-value.c3RyaW5nOmFsbA.display_name": {
           "source": "all",
@@ -3024,8 +3024,8 @@
           "message": "Filtros de campos de issues separados por comas en formato 'campo:valor'"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.aXNzdWVfZmllbGRfdmFsdWVz.desc": {
-          "source": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Issue fields are\nnot available for user-owned repositories, and field availability for\norganization-owned public repositories depends on the organization's\nvisibility settings. For example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
-          "message": "Una lista separada por comas de filtros de campos de incidencias en formato `field_slug:value`.\nSolo se devuelven las incidencias que coinciden con todos los valores de campo especificados.\nRequiere que los campos de incidencia estén habilitados para el repositorio. Los campos de incidencia no están\ndisponibles para repositorios propiedad de usuarios, y la disponibilidad de campos para\nrepositorios públicos propiedad de organizaciones depende de la configuración de visibilidad de la\norganización. Por ejemplo, `priority:Urgent,severity:High` filtra\nlas incidencias donde el campo `priority` es `Urgent` Y el campo `severity` es\n`High`."
+          "source": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Supports both\nuser-owned and organization-owned repositories. Field availability depends\non the owner's issue field visibility settings and the caller's access.\nFor example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
+          "message": "Filtros de campos de incidencia en formato `field_slug:value`, separados por comas. Solo se devuelven las incidencias que cumplen todos los filtros. Los campos deben estar habilitados para el repositorio, sea de un usuario o de una organización. Su disponibilidad depende de los ajustes de visibilidad del propietario y del acceso del solicitante. Por ejemplo, `priority:Urgent,severity:High` exige que `priority` sea `Urgent` y `severity` sea `High`."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.display_name": {
           "source": "List my issues",
@@ -3380,8 +3380,8 @@
           "message": "Una matriz de valores de campos de issue para establecer en este issue"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.desc": {
-          "source": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields are only available for organization-owned repositories with the feature enabled. Field values are silently dropped otherwise.",
-          "message": "Una matriz de valores de campo de issue para establecer en este issue. Cada valor de campo debe incluir el ID del campo y el valor a establecer. Los campos de issue solo están disponibles para repositorios pertenecientes a organizaciones con la función habilitada. De lo contrario, los valores de campo se descartan de forma silenciosa."
+          "source": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields must be enabled for the repository owner. Field values are silently dropped otherwise.",
+          "message": "Matriz de valores de campos para esta incidencia. Cada entrada debe incluir el ID del campo y su valor. Si el propietario del repositorio no tiene habilitados los campos de incidencia, se descartan los valores sin aviso."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.field.ZmllbGRfaWQ.display_name": {
           "source": "Field ID",
@@ -3700,12 +3700,12 @@
           "message": "ID de incidencia duplicada"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.short_desc": {
-          "source": "The ID of the issue to mark as the canonical duplicate when 'state_reason' is…",
-          "message": "ID del issue marcado como duplicado canónico cuando 'state_reason' sea…"
+          "source": "The ID of the issue that this issue duplicates, used when marking this issue…",
+          "message": "ID de la incidencia original al marcar esta como duplicada…"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.desc": {
-          "source": "The ID of the issue to mark as the canonical duplicate when `state_reason` is `duplicate`. The issue must exist and be accessible to the authenticated user. Ignored when `state_reason` is not `duplicate`.",
-          "message": "El ID de la incidencia que se marcará como duplicado canónico cuando `state_reason` sea `duplicate`. La incidencia debe existir y ser accesible para el usuario autenticado. Se ignora cuando `state_reason` no es `duplicate`."
+          "source": "The ID of the issue that this issue duplicates, used when marking this issue as a duplicate with `status: Duplicate` or `state_reason: duplicate`. The issue must exist and be accessible to the authenticated user.",
+          "message": "ID de la incidencia original al marcar esta como duplicada con `status: Duplicate` o `state_reason: duplicate`. La incidencia debe existir y ser accesible para el usuario autenticado."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.display_name": {
           "source": "Issue field values",
@@ -6126,6 +6126,86 @@
         "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
           "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
           "message": "Se activa cuando se realiza un comentario directamente en un commit.\n\nEste es un comentario en un **commit**, no en una incidencia ni en una revisión de pull request; esos son eventos de GitHub independientes a los que esta aplicación no se suscribe. La entrega transporta el `comment`, con el `commit_id` al que está adjunto y, para un comentario en una línea de diff, el `path` y `position`."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Algoritmo hash"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Algoritmo hash que se usará en este repositorio"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Algoritmo hash que se usará en este repositorio. No se puede cambiar después de crear el repositorio.\n\n- `sha1`: usar SHA-1.\n- `sha256`: usar SHA-256, que requiere Git 2.30 o posterior.\n\n> [!NOTE]\n> Los repositorios con SHA-256 están en versión preliminar y pueden cambiar."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Algoritmo hash"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Algoritmo hash que se usará en este repositorio"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Algoritmo hash que se usará en este repositorio. No se puede cambiar después de crear el repositorio.\n\n- `sha1`: usar SHA-1.\n- `sha256`: usar SHA-256, que requiere Git 2.30 o posterior.\n\n> [!NOTE]\n> Los repositorios con SHA-256 están en versión preliminar y pueden cambiar."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
+          "source": "moderate",
+          "message": "moderate"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Estado"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The initial status of the issue",
+          "message": "Estado inicial de la incidencia"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Estado inicial de la incidencia. Puede ser `Draft`, `Backlog`, `Todo`, `In progress` o `In review`. Si se omite, se usa `Backlog`. Sin permiso, se ignora el valor y se usa `Backlog`. No se admite `null` ni una cadena vacía. Se ignora si el repositorio no admite estados de incidencia. Esta función está en versión preliminar pública y puede cambiar."
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
+          "source": "Parent issue ID",
+          "message": "ID de la incidencia principal"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue",
+          "message": "ID de la incidencia a la que se añadirá esta como secundaria"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
+          "message": "ID de la incidencia a la que se añadirá esta como secundaria. _Nota: Solo se puede definir la incidencia principal con permisos de triaje en ambos repositorios._"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Estado"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The status to give the issue",
+          "message": "Estado que se asignará a la incidencia"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Estado que se asignará a la incidencia. Puede ser `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned` o `Duplicate`. Si se omite, se conserva el actual salvo que cambie `state` o `state_reason`. El estado también actualiza `state` y `state_reason` según corresponda. Si se indican, `state` y `state_reason` deben ser compatibles con el estado solicitado. `Duplicate` requiere `duplicate_issue_id`. No se admite `null` ni una cadena vacía. El estado y los demás cambios se guardan juntos. Si no se puede guardar el estado, se revierten los cambios. Se ignora si el repositorio no admite estados de incidencia. Esta función está en versión preliminar pública y puede cambiar."
         }
       }
     }

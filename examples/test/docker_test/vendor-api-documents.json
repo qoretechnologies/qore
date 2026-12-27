@@ -79,7 +79,7 @@
     },
     {
       "module": "AzureOpenAiDataProvider",
-      "url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/HEAD/specification/cognitiveservices/data-plane/AzureOpenAI/inference/preview/2025-04-01-preview/inference.json",
+      "url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/HEAD/specification/cognitiveservices/data-plane/OpenAIInference/preview/2025-04-01-preview/inference.json",
       "spec": "azure-openai-import.yaml",
       "actions": "AzureOpenAiSchema::getActionSets()[1]"
     },
@@ -312,29 +312,6 @@
       "recorded": "9c5f65722ea83c49c173608173ac8de5b79c13bbb65843b064b67fb33b6902bc",
       "date": "2026-12-27",
       "owner": "qore#10251 part 3",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "AzureOpenAiDataProvider",
-      "url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/HEAD/specification/cognitiveservices/data-plane/AzureOpenAI/inference/preview/2025-04-01-preview/inference.json",
-      "gone": true,
-      "recorded": "431bd065fda5fcd73f0e08eec37b3790a1dd266dcac2ebe1c0e5141a9fad4190",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 4",
-      "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
-    },
-    {
-      "module": "BitbucketDataProvider",
-      "url": "https://developer.atlassian.com/cloud/bitbucket/swagger.v3.json",
-      "sha256": "20aee2fcbae632108bb77ec728db1fb8a15d2d8ea8ddda6ae7e9b56635930354",
-      "differences": [
-        "searchAccount: \"GET /users/{selected_user}/search/code\" no longer resolves: path \"/users/{selected_user}/search/code\" is not declared in the schema",
-        "searchTeam: \"GET /teams/{username}/search/code\" no longer resolves: path \"/teams/{username}/search/code\" is not declared in the schema",
-        "searchWorkspace: \"GET /workspaces/{workspace}/search/code\" no longer resolves: path \"/workspaces/{workspace}/search/code\" is not declared in the schema"
-      ],
-      "recorded": "8c7911c0a9109be263a3528b0307f1f3418bf0fabac26bdd50d7f3841af94f89",
-      "date": "2026-12-27",
-      "owner": "qore#10251 part 4",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {

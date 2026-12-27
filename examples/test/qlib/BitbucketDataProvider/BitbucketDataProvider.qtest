@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema action requests over loopback HTTP
 
 /** BitbucketDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -23,6 +24,7 @@
 */
 
 %modern
+%requires ../../RestActionWire.qm
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
@@ -182,7 +184,7 @@ class TestBitbucketNewPullRequestProvider inherits BitbucketDataProvider::Bitbuc
 public class BitbucketDataProviderTest inherits QUnit::Test {
     public {
         #! The action IDs the TypeScript application this module replaces exported
-        /** These are what existing workflows call, so every one of them must still exist.  They are the
+        /** These are what existing workflows call, apart from the retired team and account searches.  They are the
             \c operationId of the vendored Swagger 2.0 document where it declared one, and the mangling of
             the path and method that application fell back to where it did not.
         */
@@ -209,8 +211,6 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
             "repositories_workspace_repo_slug_put",
             "repositories_workspace_repo_slug_post",
             "repositories_workspace_repo_slug_delete",
-            "searchTeam",
-            "searchAccount",
             "searchWorkspace",
             "workspaces_get",
             "workspaces_workspace_get",
@@ -247,6 +247,7 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
     constructor() : Test("BitbucketDataProviderTest", "1.0") {
         aset = BitbucketSchema::getActionSet();
 
+        addTestCase("updated action fields over HTTP", \vendorWireTest());
         addTestCase("provenance", \provenanceTest());
         addTestCase("drift agreement", \driftTest());
         addTestCase("action identity", \actionIdentityTest());
@@ -265,6 +266,45 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
         addTestCase("read-only record tables", \readOnlyTableTest());
         addTestCase("numbers in a filter", \filterNumberTest());
         set_return_value(main());
+    }
+
+    private vendorWireTest() {
+        hash<auto> body = {
+            "query": {"search_term": "sample", "filters": {"attribute": "language", "eq": "go"}},
+            "config": {"max_results": 10},
+            "request_id": "sample-id",
+            "pagination": {"next_cursor": "next"},
+        };
+        hash<auto> req = RestActionWire::record(aset, "searchWorkspace", body + {"workspace": "team"},
+            {"id": "sample-id", "matched_files": (), "pagination": {"has_more": False}});
+        assertEq("POST", req.method);
+        assertEq("/2.0/workspaces/team/codesearch", req.path);
+        assertEq(body, req.body);
+
+        hash<auto> repo = {"workspace": "team", "repo_slug": "demo"};
+        string prefix = "repositories_workspace_repo_slug_";
+        foreach string verb in (("get", "post", "put")) {
+            string action = prefix + verb;
+            assertFalse(exists aset.getActionInfo("Bitbucket", action).options.enforced_signed_commits);
+            req = RestActionWire::record(aset, action, repo, {"enforced_signed_commits": True});
+            assertTrue(req.answer.enforced_signed_commits);
+            if (verb != "get") {
+                assertFalse(exists req.body.enforced_signed_commits);
+            }
+
+            action = prefix + "pullrequests_" + (verb == "post" ? "" : "pull_request_id_") + verb;
+            hash<auto> args = repo + (verb == "post" ? {"title": "demo", "source": "branch"}
+                : {"pull_request_id": 7});
+            assertFalse(exists aset.getActionInfo("Bitbucket", action).options.closed_on);
+            req = RestActionWire::record(aset, action, args, {"closed_on": "2026-10-01T10:00:00Z"});
+            assertTrue(exists req.answer.closed_on);
+            if (verb != "get") {
+                assertFalse(exists req.body.closed_on);
+            }
+        }
+        req = RestActionWire::record(aset, "workspaces_workspace_get", {"workspace": "team"},
+            {"enforced_signed_commits": True});
+        assertTrue(req.answer.enforced_signed_commits);
     }
 
     private provenanceTest() {
@@ -299,17 +339,20 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
                 missing += action;
             }
         }
-        assertEq((), missing, "every action the TypeScript application exported is still exported");
+        assertEq((), missing, "all supported TypeScript actions remain");
         assertTrue(actions{ExpectedAddedAction}, "the branch listing was added");
         assertEq(ExpectedTsActions.size() + 1, (keys actions).size(),
             "one action was added, and nothing else");
 
-        # the five IDs Bitbucket's document actually names are checked for drift; the mangled ones have
+        assertFalse(exists actions.searchAccount);
+        assertFalse(exists actions.searchTeam);
+
+        # the two IDs Bitbucket's document actually names are checked for drift; the mangled ones have
         # no operationId to check against, and must not claim one
         hash<string, *string> opids = {};
         map opids{$1.action} = $1.operation_id, BitbucketManifest::Manifest;
         assertEq("getReportsForCommit", opids.getReportsForCommit);
-        assertEq("searchWorkspace", opids.searchWorkspace);
+        assertNothing(opids.searchWorkspace);
         assertNothing(opids.workspaces_get,
             "an action whose operation the document does not name records no operationId");
     }
@@ -355,13 +398,14 @@ public class BitbucketDataProviderTest inherits QUnit::Test {
         # the artifact says how it differs from the document it came from
         hash<auto> doc = parse_json(File::readTextFile(BitbucketSchema::getSchemaPath()));
         list<auto> repairs = doc{RestSchemaImporter::NormalizationMarker};
-        assertEq(1, repairs.size(), "the committed document records the repair applied to it");
+        assertEq(2, repairs.size());
+        assertRegex("code search", repairs[1].reason);
         assertRegex("pagelen", repairs[0].reason);
         assertEq(("page", "pagelen"), repairs[0].add_parameters);
         assertEq(RepairedCollections.size(), repairs[0].operations.size());
 
         # ... and the repair is what makes paging reachable at all: without it Bitbucket's description
-        # declares these parameters on the code-search endpoints alone
+        # omits these parameters from the collections
         foreach string action in (RepairedCollections) {
             hash<DataProviderActionInfo> info = aset.getActionInfo("Bitbucket", action);
             assertTrue(exists info.options.page, sprintf("%y can ask for a page", action));

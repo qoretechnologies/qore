@@ -2588,8 +2588,8 @@
           "message": "사이트의 공간 나열"
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.desc": {
-          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects archived spaces as well as current ones.",
-          "message": "공간을 나열합니다.\n\n`type`은(는) 개인 공간과 글로벌 공간을 구분하며, `status`은(는) 현재 공간뿐만 아니라 보관된 공간도 선택합니다."
+          "source": "Lists spaces.\n\n`type` separates a personal space from a global one, and `status` selects current, archived or trashed spaces.",
+          "message": "공간 목록을 표시합니다.\n\n`type`은 개인 공간과 전역 공간을 구분하고 `status`는 현재 공간, 보관된 공간 또는 휴지통의 공간을 선택합니다."
         },
         "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.a2V5cw.display_name": {
           "source": "Keys",
@@ -3730,6 +3730,10 @@
         "app.Q29uZmx1ZW5jZQ.action.bmV3X2F0dGFjaG1lbnQ.desc": {
           "source": "Fires for each new attachment.\n\nThe event carries the attachment record Confluence returns: its ID, file name, media type, size and the content it is attached to. **List Attachments** reads the same records, which the application this module replaces could not do at all.",
           "message": "새 첨부 파일마다 트리거됩니다.\n\n이 이벤트는 Confluence가 반환하는 첨부 파일 레코드(ID, 파일 이름, 미디어 유형, 크기 및 첨부된 콘텐츠)를 전달합니다. **List Attachments**는 동일한 레코드를 읽으며, 이 모듈이 대체하는 애플리케이션에서는 전혀 지원되지 않던 기능입니다."
+        },
+        "app.Q29uZmx1ZW5jZQ.action.Z2V0U3BhY2Vz.option.c3RhdHVz.allowed-value.c3RyaW5nOnRyYXNoZWQ.display_name": {
+          "source": "trashed",
+          "message": "trashed"
         }
       }
     }

@@ -944,8 +944,8 @@
           "message": "Buď 'true' na použitie názvu PR pre squash-merge commity, alebo…"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.dXNlX3NxdWFzaF9wcl90aXRsZV9hc19kZWZhdWx0.desc": {
-          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
-          "message": "Buď `true` na povolenie squash-merge commitom použiť názov pull requestu, alebo `false` na použitie správy commitu. **Podpora tejto vlastnosti končí. Použite namiesto toho `squash_merge_commit_title`."
+          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
+          "message": "Buď `true` na povolenie squash-merge commitom použiť názov pull requestu, alebo `false` na použitie správy commitu. **Podpora tejto vlastnosti končí. Použite namiesto toho `squash_merge_commit_title`.**"
         },
         "app.R2l0aHVi.action.cmVwb3MtdXBkYXRl.option.c3F1YXNoX21lcmdlX2NvbW1pdF90aXRsZQ.display_name": {
           "source": "Squash merge commit title",
@@ -1988,8 +1988,8 @@
           "message": "Buď 'true' na použitie názvu PR pre squash-merge commity, alebo…"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.dXNlX3NxdWFzaF9wcl90aXRsZV9hc19kZWZhdWx0.desc": {
-          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.",
-          "message": "Buď `true` na povolenie squash-merge commitom použiť názov pull requestu, alebo `false` na použitie správy commitu. **Podpora tejto vlastnosti končí. Použite namiesto toho `squash_merge_commit_title`."
+          "source": "Either `true` to allow squash-merge commits to use pull request title, or `false` to use commit message. **This property is closing down. Please use `squash_merge_commit_title` instead.**",
+          "message": "Buď `true` na povolenie squash-merge commitom použiť názov pull requestu, alebo `false` na použitie správy commitu. **Podpora tejto vlastnosti končí. Použite namiesto toho `squash_merge_commit_title`.**"
         },
         "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.c3F1YXNoX21lcmdlX2NvbW1pdF90aXRsZQ.display_name": {
           "source": "Squash merge commit title",
@@ -2124,8 +2124,8 @@
           "message": "Určuje typy repozitárov, ktoré chcete vrátiť"
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.dHlwZQ.desc": {
-          "source": "Specifies the types of repositories you want returned.",
-          "message": "Určuje typy repozitárov, ktoré chcete vrátiť."
+          "source": "Specifies the types of repositories you want returned.\n\n- `all`: All repositories the caller can access in the organization.\n- `public`: Public repositories.\n- `private`: Private repositories.\n- `forks`: Repositories that are forks of another repository.\n- `sources`: Repositories that are not forks.\n- `member`: Repositories that the authenticated user has access to through direct collaboration or organization permissions, such as team membership or organization ownership.\n\nThese filters can overlap. For example, a fork can be public or private, and either a fork or a source repository can be returned by `member`. Only one `type` value can be specified per request. All results are subject to the caller's access permissions.\n\nFor more information, see \"[Repository terminology](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology).\"",
+          "message": "Určuje typy vrátených repozitárov.\n\n- `all`: všetky repozitáre organizácie prístupné volajúcemu.\n- `public`: verejné.\n- `private`: súkromné.\n- `forks`: forky iných repozitárov.\n- `sources`: repozitáre, ktoré nie sú forkmi.\n- `member`: prístupné prihlásenému používateľovi vďaka priamej spolupráci alebo oprávneniam v organizácii, napríklad členstvu v tíme či vlastníctvu organizácie.\n\nFiltre sa môžu prekrývať. Fork môže byť verejný aj súkromný a `member` môže vrátiť fork aj pôvodný repozitár. V požiadavke možno zadať len jednu hodnotu `type`. Všetky výsledky podliehajú oprávneniam volajúceho.\n\nPozrite si [Terminológia repozitárov](https://docs.github.com/repositories/creating-and-managing-repositories/about-repositories#repository-terminology)."
         },
         "app.R2l0aHVi.action.cmVwb3MtbGlzdC1mb3Itb3Jn.option.dHlwZQ.allowed-value.c3RyaW5nOmFsbA.display_name": {
           "source": "all",
@@ -3024,8 +3024,8 @@
           "message": "Čiarkami oddelený zoznam filtrov polí issue vo formáte 'field_slug:value'"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3QtZm9yLXJlcG8.option.aXNzdWVfZmllbGRfdmFsdWVz.desc": {
-          "source": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Issue fields are\nnot available for user-owned repositories, and field availability for\norganization-owned public repositories depends on the organization's\nvisibility settings. For example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
-          "message": "Čiarkami oddelený zoznam filtrov polí issue vo formáte `field_slug:value`.\nVrátia sa iba issues zodpovedajúce všetkým zadaným hodnotám polí.\nVyžaduje, aby boli polia issue povolené pre repozitár. Polia issue nie sú\ndostupné pre repozitáre vlastnené používateľom a dostupnosť polí pre\nverejné repozitáre vlastnené organizáciou závisí od nastavení\nviditeľnosti organizácie. Napríklad `priority:Urgent,severity:High` filtruje\nissues, kde pole `priority` má hodnotu `Urgent` A pole `severity` má hodnotu\n`High`."
+          "source": "A comma-separated list of issue field filters in `field_slug:value` format.\nOnly issues matching all specified field values are returned.\nRequires issue fields to be enabled for the repository. Supports both\nuser-owned and organization-owned repositories. Field availability depends\non the owner's issue field visibility settings and the caller's access.\nFor example, `priority:Urgent,severity:High` filters\nissues where the `priority` field is `Urgent` AND the `severity` field is\n`High`.",
+          "message": "Filtre polí úloh oddelené čiarkami vo formáte `field_slug:value`. Vrátia sa len úlohy zodpovedajúce všetkým hodnotám. Polia úloh musia byť v repozitári povolené. Podporované sú repozitáre používateľov aj organizácií. Dostupnosť polí závisí od nastavení viditeľnosti vlastníkom a oprávnení volajúceho. Napríklad `priority:Urgent,severity:High` vyžaduje `priority` rovnú `Urgent` a zároveň `severity` rovnú `High`."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWxpc3Q.display_name": {
           "source": "List my issues",
@@ -3380,8 +3380,8 @@
           "message": "Pole hodnôt polí issue, ktoré sa majú nastaviť pre túto issue"
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.desc": {
-          "source": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields are only available for organization-owned repositories with the feature enabled. Field values are silently dropped otherwise.",
-          "message": "Pole hodnôt polí issue, ktoré sa majú nastaviť pre túto issue. Každá hodnota poľa musí obsahovať ID poľa a hodnotu na nastavenie. Polia issue sú k dispozícii iba pre repozitáre vlastnené organizáciou s povolenou funkciou. V opačnom prípade sa hodnoty polí potichu zahodia."
+          "source": "An array of issue field values to set on this issue. Each field value must include the field ID and the value to set. Issue fields must be enabled for the repository owner. Field values are silently dropped otherwise.",
+          "message": "Pole hodnôt pre túto úlohu. Každá položka musí obsahovať ID poľa a jeho hodnotu. Ak vlastník repozitára nemá povolené polia úloh, hodnoty sa bez upozornenia zahodia."
         },
         "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.field.ZmllbGRfaWQ.display_name": {
           "source": "Field ID",
@@ -3700,12 +3700,12 @@
           "message": "ID duplicitnej issue"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.short_desc": {
-          "source": "The ID of the issue to mark as the canonical duplicate when 'state_reason' is…",
-          "message": "ID issue, ktoré sa má označiť ako kánonický duplikát, keď je 'state_reason'…"
+          "source": "The ID of the issue that this issue duplicates, used when marking this issue…",
+          "message": "ID pôvodnej úlohy pri označení tejto úlohy ako duplicitnej…"
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.ZHVwbGljYXRlX2lzc3VlX2lk.desc": {
-          "source": "The ID of the issue to mark as the canonical duplicate when `state_reason` is `duplicate`. The issue must exist and be accessible to the authenticated user. Ignored when `state_reason` is not `duplicate`.",
-          "message": "ID issue, ktorá sa má označiť ako kanonický duplikát, keď je `state_reason` nastavené na `duplicate`. Issue musí existovať a byť prístupná overenému používateľovi. Ignoruje sa, keď `state_reason` nie je `duplicate`."
+          "source": "The ID of the issue that this issue duplicates, used when marking this issue as a duplicate with `status: Duplicate` or `state_reason: duplicate`. The issue must exist and be accessible to the authenticated user.",
+          "message": "ID pôvodnej úlohy pri označení tejto úlohy ako duplicitnej pomocou `status: Duplicate` alebo `state_reason: duplicate`. Úloha musí existovať a byť prístupná prihlásenému používateľovi."
         },
         "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.aXNzdWVfZmllbGRfdmFsdWVz.display_name": {
           "source": "Issue field values",
@@ -6126,6 +6126,86 @@
         "app.R2l0aHVi.action.bmV3X2NvbW1pdF9jb21tZW50.desc": {
           "source": "Fires when a comment is made directly on a commit.\n\nThis is a comment on a **commit**, not on an issue or in a pull request review - those are separate GitHub events this application does not subscribe to. The delivery carries the `comment`, with the `commit_id` it is attached to and, for a comment on a diff line, the `path` and `position`.",
           "message": "Spúšťa sa pri vytvorení komentára priamo k commitu.\n\nToto je komentár k **commitu**, nie k issue alebo v rámci recenzie pull requestu – to sú samostatné udalosti GitHubu, ktoré táto aplikácia neodoberá. Doručenie obsahuje `comment`, spolu s `commit_id`, ku ktorému je pripojený, a pri komentári k riadku diffu aj `path` a `position`."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Hašovací algoritmus"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Hašovací algoritmus pre tento repozitár"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Hašovací algoritmus pre tento repozitár. Po vytvorení repozitára ho nemožno zmeniť.\n\n- `sha1` – Použiť SHA-1.\n- `sha256` – Použiť SHA-256, ktorý vyžaduje Git 2.30 alebo novší.\n\n> [!NOTE]\n> Repozitáre so SHA-256 sú v režime ukážky a môžu sa zmeniť."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWZvci1hdXRoZW50aWNhdGVkLXVzZXI.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.display_name": {
+          "source": "Hash algorithm",
+          "message": "Hašovací algoritmus"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.short_desc": {
+          "source": "The hash algorithm to be used for this repository",
+          "message": "Hašovací algoritmus pre tento repozitár"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.desc": {
+          "source": "The hash algorithm to be used for this repository.  This value cannot be changed after repository creation.\n\n- `sha1` - Use the SHA-1 hash algorithm.\n- `sha256` - Use the SHA-256 hash algorithm, which requires Git 2.30 or newer.\n\n> [!NOTE]\n> Repositories with the SHA-256 hash algorithm are in preview and subject to change.",
+          "message": "Hašovací algoritmus pre tento repozitár. Po vytvorení repozitára ho nemožno zmeniť.\n\n- `sha1` – Použiť SHA-1.\n- `sha256` – Použiť SHA-256, ktorý vyžaduje Git 2.30 alebo novší.\n\n> [!NOTE]\n> Repozitáre so SHA-256 sú v režime ukážky a môžu sa zmeniť."
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTE.display_name": {
+          "source": "sha1",
+          "message": "sha1"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtY3JlYXRlLWluLW9yZw.option.aGFzaF9hbGdvcml0aG0.allowed-value.c3RyaW5nOnNoYTI1Ng.display_name": {
+          "source": "sha256",
+          "message": "sha256"
+        },
+        "app.R2l0aHVi.action.cmVwb3MtbGlzdC1jb2xsYWJvcmF0b3Jz.option.cGVybWlzc2lvbg.allowed-value.c3RyaW5nOm1vZGVyYXRl.display_name": {
+          "source": "moderate",
+          "message": "moderate"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Stav"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The initial status of the issue",
+          "message": "Počiatočný stav úlohy"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The initial status of the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, or `In review`. If omitted, the issue starts in `Backlog`. If you do not have permission to set the status, the supplied value is ignored and the issue starts in `Backlog`. Cannot be `null` or an empty string. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Počiatočný stav úlohy. Možnosti sú `Draft`, `Backlog`, `Todo`, `In progress` alebo `In review`. Pri vynechaní sa použije `Backlog`. Bez oprávnenia sa hodnota ignoruje a použije sa `Backlog`. Nemožno zadať `null` ani prázdny reťazec. Ak repozitár neponúka stavy úloh, hodnota sa ignoruje. Funkcia je vo verejnej ukážke a môže sa zmeniť."
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.display_name": {
+          "source": "Parent issue ID",
+          "message": "ID nadradenej úlohy"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.short_desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue",
+          "message": "ID úlohy, ku ktorej sa táto úloha pridá ako podúloha"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLWNyZWF0ZQ.option.cGFyZW50X2lzc3VlX2lk.desc": {
+          "source": "The id of the parent issue to add this issue to as a sub-issue. _NOTE: Only users with triage access to both the parent issue's repository and this repository can set the parent issue._",
+          "message": "ID úlohy, ku ktorej sa táto úloha pridá ako podúloha. _Poznámka: Nadradenú úlohu môžu nastaviť len používatelia s oprávnením na triedenie v oboch repozitároch._"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.display_name": {
+          "source": "Status",
+          "message": "Stav"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.short_desc": {
+          "source": "The status to give the issue",
+          "message": "Stav, ktorý sa má priradiť úlohe"
+        },
+        "app.R2l0aHVi.action.aXNzdWVzLXVwZGF0ZQ.option.c3RhdHVz.desc": {
+          "source": "The status to give the issue. Can be `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned`, or `Duplicate`. If omitted, the current status is preserved unless `state` or `state_reason` changes. Setting a status also updates `state` and `state_reason` as needed. If provided, `state` and `state_reason` must be consistent with the requested status. Changing the status to `Duplicate` requires `duplicate_issue_id`. Cannot be `null` or an empty string. The status and other applied field changes are saved together. If the status cannot be saved, those field changes are rolled back. Ignored when issue statuses aren't available in the repository. Issue statuses are in public preview and subject to change.",
+          "message": "Stav, ktorý sa má priradiť úlohe. Možnosti sú `Draft`, `Backlog`, `Todo`, `In progress`, `In review`, `Done`, `Not planned` alebo `Duplicate`. Pri vynechaní sa stav zachová, ak sa nezmení `state` alebo `state_reason`. Nastavenie stavu podľa potreby upraví aj `state` a `state_reason`. Zadané hodnoty `state` a `state_reason` musia zodpovedať požadovanému stavu. `Duplicate` vyžaduje `duplicate_issue_id`. Nemožno zadať `null` ani prázdny reťazec. Stav sa ukladá spolu s ostatnými zmenami polí. Ak sa ho nepodarí uložiť, zmeny sa vrátia späť. Ak repozitár neponúka stavy úloh, hodnota sa ignoruje. Funkcia je vo verejnej ukážke a môže sa zmeniť."
         }
       }
     }
