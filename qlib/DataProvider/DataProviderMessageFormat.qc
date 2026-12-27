@@ -267,8 +267,8 @@ public class DataProviderMessageFormat {
         }
         for (int i = 0; i < parts.size(); ++i) {
             string required_role = i + 1 == parts.size() ? role : "container";
-            if (!type || opt.sensitive || (opt.readonly && role != "eligibility") || opt.disabled
-                    || opt.ui_type == "password" || opt.metadata.message_role !== required_role) {
+            if (!type || opt.sensitive || opt.sensitive_entries || (opt.readonly && role != "eligibility")
+                    || opt.disabled || opt.ui_type == "password" || opt.metadata.message_role !== required_role) {
                 throw "MESSAGE-FORMAT-ERROR", sprintf("%s: %s lacks a usable %s declaration", id, path,
                     required_role);
             }

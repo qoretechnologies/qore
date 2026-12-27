@@ -28,7 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
-%requires(reexport) DataProvider >= 3.44
+%requires(reexport) DataProvider >= 3.64
 %requires(reexport) RestSchemaDataProvider
 %requires(reexport) OpenApi3 >= 1.12
 %requires(reexport) RestClient >= 2.32
@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.11";
+    version = "1.12";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -477,6 +477,10 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_12 RestSchemaActions v1.12
+    - the options of actions and record tables keep the declaration of the sensitive entries of a field (see
+      @ref dataprovider_sensitive_entries)
 
     @section restschemaactionsv1_11 RestSchemaActions v1.11
     - @ref RestSchemaActions::RestSchemaDrift "RestSchemaDrift" also reports members of the objects in an option that

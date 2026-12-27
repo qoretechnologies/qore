@@ -58,7 +58,7 @@ public hashdecl SensitiveOptionFinding {
       @ref DescriptiveLastWords: a word that makes the name describe something about a credential rather than hold
       one (\c token_url, \c ssl_key_location, \c auth_method, \c token_type, \c key_id); words are matched whole,
       so \c keyspace, \c author, \c passive and \c master_keyspace do not match (see qore#8811 for the false
-      positives of matching substrings)
+      positives of matching substrings), but without the digits at their ends too (\c password2, \c apiKey1)
     - by its name whatever its last word: consecutive words joined are one of @ref CredentialValueCompounds, names
       whose last word would describe something else but whose value holds the credential (\c auth_header,
       \c sas_url, \c session_id)
@@ -263,7 +263,21 @@ public class SensitiveOptionAudit {
                 return True;
             }
         }
-        return SensitiveOptionAudit::hasCompound(words, CredentialCompounds);
+        if (SensitiveOptionAudit::hasCompound(words, CredentialCompounds)) {
+            return True;
+        }
+        # the same words without the digits at their ends: password2, apiKey1
+        list<string> plain = (select (map regex_subst($1, "[0-9]+$", ""), words), $1.val()) ?? ();
+        if (plain == words) {
+            return False;
+        }
+        foreach string word in (plain) {
+            if (CredentialWords{word}) {
+                return True;
+            }
+        }
+        return SensitiveOptionAudit::hasCompound(plain, CredentialValueCompounds)
+            || SensitiveOptionAudit::hasCompound(plain, CredentialCompounds);
     }
 
     #! Returns @ref True if the type of an option says that it holds a credential
@@ -419,11 +433,16 @@ public class SensitiveOptionAudit {
     */
     private static bool hasCompound(list<string> words, list<string> compounds) {
         hash<string, bool> set = map {$1: True}, compounds;
+        # no longer text is joined, so that the work grows only with the length of the name
+        int longest = max(map $1.length(), compounds);
         int n = words.size();
         for (int i = 0; i < n; ++i) {
             string joined = words[i];
             for (int j = i + 1; j < n; ++j) {
                 joined += words[j];
+                if (joined.length() > longest) {
+                    break;
+                }
                 if (set{joined}) {
                     return True;
                 }
