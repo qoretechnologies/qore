@@ -1,0 +1,459 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires HttpServer
+%requires Mime
+%requires ../../LiveProviderTest.qm
+%requires ../../TestInterpreter.qm
+%try-module json
+%define NoJson
+%endtry
+
+%exec-class AgentRagExampleTest
+
+%ifndef NoJson
+#! Stands in for the five services that the example calls
+class Services inherits AbstractHttpRequestHandler {
+    public {
+        #! What the web search finds
+        list<hash<auto>> pages = ({"title": "Bikes", "url": "https://example.com/bikes"},);
+
+        #! The markdown of the page
+        string markdown;
+
+        #! The number of the page's records that each search can find, one after the other; then all of them
+        list<int> visible = ();
+
+        #! The number of searches after an upsert that still find the records from before it
+        int late = 0;
+
+        #! The records of the vector database by ID
+        hash<string, hash<auto>> records;
+
+        #! The requests: \c path, \c hdr, and the decoded \c body
+        list<hash<auto>> requests = ();
+    }
+
+    private {
+        #! The records from before the last upsert
+        hash<string, hash<auto>> old_records;
+
+        Mutex m();
+    }
+
+    constructor(string markdown) {
+        self.markdown = markdown;
+        # a record of another program in the same index
+        records.other = {"id": "other", "values": (1.0,), "metadata": {"title": "not from this program"}};
+    }
+
+    #! Returns the bodies of the requests to a path
+    list<auto> sent(string path) {
+        AutoLock al(m);
+        return map $1.body, requests, $1.path == path;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        AutoLock al(m);
+        string path = "/" + cx.raw_path;
+        path =~ s/^\/+/\//;
+        *hash<auto> req = body ? parse_json(body.toString()) : NOTHING;
+        push requests, {"path": path, "hdr": hdr, "body": req};
+        try {
+            return reply(200, answer(path, req, body ? body.size() : 0));
+        } catch (hash<ExceptionInfo> ex) {
+            return reply(400, {"message": ex.err + ": " + ex.desc});
+        }
+    }
+
+    private hash<HttpHandlerResponseInfo> reply(int code, hash<auto> h) {
+        return <HttpHandlerResponseInfo>{
+            "code": code,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(h),
+        };
+    }
+
+    private hash<auto> answer(string path, *hash<auto> req, int size) {
+        switch (path) {
+            case "/search":
+                return {"results": pages};
+
+            case "/api/v2/parse":
+                return {"id": "job-1"};
+
+            case "/api/v2/parse/job-1":
+                return {"job": {"id": "job-1", "status": "COMPLETED"}};
+
+            case "/api/v2/parse/job-1?expand=markdown":
+                return {
+                    "job": {"id": "job-1", "status": "COMPLETED"},
+                    "markdown": {"pages": ({"page_number": 1, "markdown": markdown},)},
+                };
+
+            case "/v2/embed":
+                if (req.texts.size() > 96) {
+                    throw "TOO-MANY-TEXTS", "at most 96 texts";
+                }
+                return {"embeddings": {"float": map vector($#), req.texts}};
+
+            case "/vectors/upsert":
+                return upsert(req.vectors, size);
+
+            case "/query":
+                return search(req);
+
+            case "/v2/rerank":
+                # the last documents fit best
+                return {
+                    "results": map ("index": req.documents.size() - 1 - $1, "relevance_score": 0.9 - $1 / 10.0),
+                        xrange(min(req.top_n, req.documents.size())),
+                };
+        }
+        if (path =~ /^\/model\/.*\/converse$/) {
+            return {
+                "output": {"message": {"role": "assistant", "content": ({"text": "They have two wheels."},)}},
+                "stopReason": "end_turn",
+                "usage": {"inputTokens": 1, "outputTokens": 1, "totalTokens": 2},
+            };
+        }
+        throw "UNKNOWN-PATH", path;
+    }
+
+    #! A vector of the dimension that the model has, with the digits that Cohere sends
+    private list<float> vector(int n) {
+        return map ($1 + n) * 0.0000312347 - 0.0163421, xrange(1024);
+    }
+
+    #! Refuses what Pinecone refuses
+    private hash<auto> upsert(list<auto> vectors, int size) {
+        if (size > 2 * 1024 * 1024) {
+            throw "TOO-LARGE", sprintf("%d bytes are more than 2 MB", size);
+        }
+        foreach hash<auto> v in (vectors) {
+            foreach hash<auto> i in (v.metadata.pairIterator()) {
+                if (!exists i.value || i.value === NULL) {
+                    throw "NULL-METADATA", sprintf("the metadata value of %y is null", i.key);
+                }
+            }
+        }
+        old_records = records;
+        map records{$1.id} = $1, vectors;
+        return {"upsertedCount": vectors.size()};
+    }
+
+    private hash<auto> search(hash<auto> req) {
+        list<hash<auto>> l = (late-- > 0 ? old_records : records).values();
+        foreach hash<auto> i in ((req.filter ?? {}).pairIterator()) {
+            l = select l, $1.metadata{i.key} == i.value."$eq";
+        }
+        if (visible) {
+            int n = shift visible;
+            l = n ? l[0..(n - 1)] : ();
+        }
+        return {"matches": map ("id": $1.id, "score": 0.5, "metadata": $1.metadata), l[0..(req.topK - 1)]};
+    }
+}
+%endif
+
+#! Runs the example program examples/agent-rag-e2e.qr against a server that stands in for the services
+/** The example's clients are the real ones; AgentRagExampleStandIns.qm leads them to the server.
+*/
+class AgentRagExampleTest inherits QUnit::Test {
+    public {
+        #! The settings of the example
+        const Settings = {
+            "TAVILY_API_KEY": "tavily-test",
+            "LLAMAPARSE_API_KEY": "llamaparse-test",
+            "COHERE_API_KEY": "cohere-test",
+            "PINECONE_API_KEY": "pinecone-test",
+            "PINECONE_INDEX": "test-index",
+            "AWS_ACCESS_KEY_ID": "AKIDTEST",
+            "AWS_SECRET_ACCESS_KEY": "aws-test",
+            "BEDROCK_MODEL_ID": "us.anthropic.claude-sonnet-5-5",
+        };
+
+        #! The other variables that the example reads
+        const Optional = ("AWS_REGION", "AWS_DEFAULT_REGION", "QUERY");
+
+        #! A page with text before the first heading, and a heading without text
+        const Page = "All about bikes.\n\n# Bikes\n\n## Wheels\n\nA bike has two wheels.\n\n## Brakes\n\n"
+            "Most bikes have two brakes.\n\n## Light\n\nA light helps at night.\n";
+
+        #! The parts of the page with text
+        const Parts = (
+            "All about bikes.", "A bike has two wheels.", "Most bikes have two brakes.", "A light helps at night.",
+        );
+    }
+
+    private {
+        string root = realpath(get_script_dir() + "/../../../..");
+    }
+
+    constructor() : QUnit::Test("AgentRagExampleTest", "1.0", \ARGV) {
+        addTestCase("missing settings", \testMissingSettings());
+        addTestCase("the answer", \testAnswer());
+        addTestCase("the AWS region", \testRegion());
+        addTestCase("a second run", \testSecondRun());
+        addTestCase("a page that has become shorter", \testShorterPage());
+        addTestCase("a page with another text of the same length", \testEditedPage());
+        addTestCase("records that are found later", \testLateRecords());
+        addTestCase("records that are never found", \testNoRecords());
+        addTestCase("a long page", \testLongPage());
+        addTestCase("nothing to read", \testNothingToRead());
+        set_return_value(main());
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    #! Runs a program with only the given settings of the example set
+    /** @return \c rc: the exit code, and the text of \c out and \c err
+    */
+    private hash<auto> runProgram(string program, hash<auto> settings) {
+        TmpDir tmp();
+        # the example uses the modules of this source tree, and the binary modules that the test run was given
+        string module_dir = root + "/qlib";
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        string cmd = "env " + (map "-u " + $1, keys Settings + Optional).join(" ");
+        cmd += " " + (map $1.key + "=" + quote($1.value), (settings + {"QORE_MODULE_DIR": module_dir})
+            .pairIterator()).join(" ");
+        cmd += sprintf(" %s %s %s > %s 2> %s", quote(realpath(TestInterpreter::qore_interpreter())),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), quote(program),
+            quote(tmp.path + "/out"), quote(tmp.path + "/err"));
+        int rc = system(cmd);
+        return {
+            "rc": rc,
+            "out": File::readTextFile(tmp.path + "/out"),
+            "err": File::readTextFile(tmp.path + "/err"),
+        };
+    }
+
+%ifndef NoJson
+    #! Runs the example against the given services
+    private hash<auto> run(Services services, *hash<auto> settings) {
+        HttpServer server(<HttpServerOptionInfo>{"idle_threads": 1});
+        on_exit server.stop();
+        server.setDefaultHandler("services", services);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+
+        # the program as it is, but for the module that leads its clients to the server, and the names of the two
+        # clients that it creates itself
+        string src = File::readTextFile(root + "/examples/agent-rag-e2e.qr");
+        hash<string, string> changes = {
+            "%exec-class AgentRagE2E\n":
+                sprintf("%%requires %s/AgentRagExampleStandIns.qm\n%%exec-class AgentRagE2E\n",
+                    realpath(get_script_dir())),
+            " TavilyRestClient::TavilyRestClientIo ": " AgentRagExampleStandIns::TavilyRestClientIo ",
+            " LlamaParseRestClient::LlamaParseRestClientIo ": " AgentRagExampleStandIns::LlamaParseRestClientIo ",
+        };
+        foreach hash<auto> i in (changes.pairIterator()) {
+            # without the change, the program would call the service itself
+            if (src.split(i.key).size() != 2) {
+                throw "EXAMPLE-ERROR", sprintf("the example must have %y once", i.key);
+            }
+            src = replace(src, i.key, i.value);
+        }
+        TmpDir tmp();
+        string program = tmp.path + "/agent-rag-e2e.qr";
+        File f();
+        f.open2(program, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        f.write(src);
+        f.close();
+        return runProgram(program, Settings + settings + {
+            "AGENT_RAG_STAND_IN_URL": sprintf("http://127.0.0.1:%d", port),
+            # LiveProviderTest.qm has removed the host's AWS credentials from this process; in the program, it must
+            # leave the made-up ones above, with which only the test's server is called
+            "QORE_TEST_LIVE_PROVIDERS": "aws",
+        });
+    }
+%endif
+
+    private checkModules() {
+%ifdef NoJson
+        testSkip("the json module is not available");
+%endif
+    }
+
+    testMissingSettings() {
+        checkModules();
+        string example = root + "/examples/agent-rag-e2e.qr";
+        hash<auto> h = runProgram(example, {});
+        assertEq(1, h.rc, h.err);
+        assertEq("", h.out);
+        map assertRegex("\\b" + $1 + "\\b", h.err), keys Settings;
+
+        # one that is not set, and one that is empty; the others are not named
+        foreach hash<auto> settings in (Settings - "PINECONE_INDEX", Settings + {"PINECONE_INDEX": ""}) {
+            h = runProgram(example, settings);
+            assertEq(1, h.rc, h.err);
+            assertEq("", h.out);
+            assertRegex("PINECONE_INDEX", h.err);
+            assertNRegex("API_KEY|AWS|BEDROCK", h.err);
+        }
+    }
+
+    testAnswer() {
+        checkModules();
+%ifndef NoJson
+        Services services(Page);
+        hash<auto> h = run(services, {"QUERY": "How many wheels does a bike have?"});
+        assertEq(0, h.rc, h.err);
+        assertRegex("^Query: How many wheels does a bike have\\?\n", h.out);
+        assertRegex("--- Answer ---\nThey have two wheels.\n$", h.out);
+
+        # the first page that the search finds is read
+        assertEq("How many wheels does a bike have?", services.sent("/search")[0].query);
+        assertEq("https://example.com/bikes", services.sent("/api/v2/parse")[0].source_url);
+
+        # the parts with text are embedded as documents, and the question as a query
+        list<auto> embed = services.sent("/v2/embed");
+        assertEq((Parts, ("How many wheels does a bike have?",)), (map $1.texts, embed));
+        assertEq(("search_document", "search_query"), (map $1.input_type, embed));
+
+        # each part is stored with its text, its page and its heading, if it has one
+        list<auto> vectors = services.sent("/vectors/upsert")[0].vectors;
+        assertEq(Parts, (map $1.metadata.content, vectors));
+        assertEq(4, (select vectors, $1.metadata.source_url == "https://example.com/bikes").size());
+        assertEq((NOTHING, "Wheels", "Brakes", "Light"), (map $1.metadata.section, vectors));
+        assertEq(1, services.sent("/query").size());
+
+        # only the parts of the page are ranked, and the model gets the best 3 in their order
+        assertEq(Parts, services.sent("/v2/rerank")[0].documents);
+        hash<auto> chat = services.sent("/model/us.anthropic.claude-sonnet-5-5/converse")[0];
+        assertRegex("only the supplied context", chat.system[0].text);
+        assertEq("Context:\n" + (Parts[3], Parts[2], Parts[1]).join("\n\n---\n\n")
+            + "\n\nQuestion: How many wheels does a bike have?", chat.messages[0].content[0].text);
+        # the default region is a part of the signature
+        assertRegex("/us-east-1/bedrock/", services.requests.last().hdr.authorization);
+%endif
+    }
+
+    testRegion() {
+        checkModules();
+%ifndef NoJson
+        # an empty variable is one that is not set
+        foreach hash<auto> i in ({"": "us-east-1", "eu-central-1": "eu-central-1"}.pairIterator()) {
+            Services services("# Wheels\n\nA bike has two wheels.\n");
+            services.records = {};
+            hash<auto> h = run(services, {"AWS_REGION": i.key});
+            assertEq(0, h.rc, h.err);
+            assertRegex("Credential=AKIDTEST/[0-9]+/" + i.value + "/bedrock/",
+                services.requests.last().hdr.authorization);
+        }
+%endif
+    }
+
+    testSecondRun() {
+        checkModules();
+%ifndef NoJson
+        Services services(Page);
+        assertEq(0, run(services).rc);
+        list<string> ids = keys services.records;
+        assertEq(5, ids.size());
+        # there is a default question
+        assertRegex("\\?$", services.sent("/search")[0].query);
+        assertEq(0, run(services).rc);
+        assertEq(ids, keys services.records);
+        # the records of another page are added
+        services.pages[0].url = "https://example.com/other";
+        assertEq(0, run(services).rc);
+        assertEq(9, services.records.size());
+        assertEq(Parts, services.sent("/v2/rerank").last().documents);
+%endif
+    }
+
+    testShorterPage() {
+        checkModules();
+%ifndef NoJson
+        # the last records of the old text are still in the index
+        Services services(Page);
+        assertEq(0, run(services).rc);
+        services.markdown = "Bikes are now sold out.\n";
+        hash<auto> h = run(services);
+        assertEq(0, h.rc, h.err);
+        assertEq(("Bikes are now sold out.",), services.sent("/v2/rerank").last().documents);
+%endif
+    }
+
+    testEditedPage() {
+        checkModules();
+%ifndef NoJson
+        # as many parts as before, and the old records are found at first
+        Services services(Page);
+        assertEq(0, run(services).rc);
+        services.markdown = replace(Page, "bike", "tandem");
+        services.late = 2;
+        hash<auto> h = run(services);
+        assertEq(0, h.rc, h.err);
+        assertEq((map replace($1, "bike", "tandem"), Parts), services.sent("/v2/rerank").last().documents);
+        assertEq(4, services.sent("/query").size());
+        # the new records have replaced the old ones
+        assertEq(5, services.records.size());
+%endif
+    }
+
+    testLateRecords() {
+        checkModules();
+%ifndef NoJson
+        Services services(Page);
+        services.visible = (0, 2);
+        hash<auto> h = run(services);
+        assertEq(0, h.rc, h.err);
+        assertEq(3, services.sent("/query").size());
+        assertEq(Parts, services.sent("/v2/rerank")[0].documents);
+%endif
+    }
+
+    testNoRecords() {
+        checkModules();
+%ifndef NoJson
+        Services services(Page);
+        services.visible = map 0, xrange(100);
+        hash<auto> h = run(services);
+        assertEq(1, h.rc);
+        assertRegex("does not find the new records", h.err);
+        # the number of searches is limited, and no model is asked without a text
+        assertEq(10, services.sent("/query").size());
+        assertEq("/query", services.requests.last().path);
+%endif
+    }
+
+    testLongPage() {
+        checkModules();
+%ifndef NoJson
+        Services services((map sprintf("## Part %d\n\n%s", $1, strmul("text ", 200)), xrange(150)).join("\n\n"));
+        hash<auto> h = run(services);
+        assertEq(0, h.rc, h.err);
+        assertEq(50, services.sent("/vectors/upsert")[0].vectors.size());
+        assertEq(1, services.sent("/query").size());
+        assertEq(10, services.sent("/v2/rerank")[0].documents.size());
+%endif
+    }
+
+    testNothingToRead() {
+        checkModules();
+%ifndef NoJson
+        Services services(Page);
+        services.pages = ();
+        hash<auto> h = run(services);
+        assertEq(1, h.rc);
+        assertEq("No web page found.\n", h.err);
+        assertEq(1, services.requests.size());
+
+        # only a heading
+        services = new Services("# Bikes\n");
+        h = run(services);
+        assertEq(1, h.rc);
+        assertEq("The page has no text.\n", h.err);
+        assertEq((), services.sent("/v2/embed"));
+%endif
+    }
+}
