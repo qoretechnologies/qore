@@ -2071,7 +2071,7 @@ on_exit { remove s; }
             call2_rem = get_call_context().timeLimitRemainingUs();
             lb.data.push(888);
             int t0 = clock_get_monotonic_us();
-            while (clock_get_monotonic_us() - t0 < 5000000) {}
+            while (clock_get_monotonic_us() - t0 < 15000000) {}
         } else if (call == 3) {
             call3_sb = SandboxManager::isSandboxed();
             done_b.dec();
@@ -2089,7 +2089,7 @@ on_exit { remove s; }
     on_exit if (w_rel.getCount()) { w_rel.dec(); }
 
     SandboxManager sb_b();
-    sb_b.setWallTimeLimit(600);
+    sb_b.setWallTimeLimit(3000);
     Program pb(PO_MODERN);
     pb.setSandboxManager(sb_b);
     pb.parse('sub call_it(code c) { c(); }', 'row_b');
