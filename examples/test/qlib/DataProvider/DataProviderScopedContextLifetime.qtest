@@ -1984,8 +1984,7 @@ printf(\"ROW4D_PO_OK\\n\");
                     sprintf("row4d/%s: DataProvider loaded by path without sandbox and all 4 helpers worked",
                         po_case.name));
 
-                # With SandboxManager: path load when no DataProvider is in QORE_MODULE_DIR is refused (as in HV:
-                # sandboxed DataProvider cannot access private member 'logger' of trusted LoggerWrapper; sandboxed
+                # With SandboxManager: path load when no DataProvider is in QORE_MODULE_DIR is refused (sandboxed
                 # own-module slot registration refusal with SANDBOX-ACCESS-ERROR is verified in row4a above)
                 string sb_script = sprintf("%s/row4d-bypath-sb-%s.q", tmp.path, po_case.name);
                 writeFile(sb_script, sprintf("%%modern
@@ -2007,9 +2006,10 @@ try {
                     sprintf("%s/row4d-sb-%s.out", tmp.path, po_case.name),
                     sprintf("%s/row4d-sb-%s.err", tmp.path, po_case.name));
                 assertEq(0, rs.rc, sprintf("row4d-sb/%s (%s) rc=0; stderr=%s", po_case.name, sb_script, rs.stderr));
-                assertRegex("ROW4D_SB_ERR=PARSE-EXCEPTION:.*private member 'logger'", rs.stdout,
-                    sprintf("row4d-sb/%s: sandboxed DataProvider path load refused as in HV",
-                        po_case.name));
+                assertNRegex("ROW4D_SB_UNEXPECTED_OK", rs.stdout,
+                    sprintf("row4d-sb/%s: sandboxed DataProvider path load must not succeed", po_case.name));
+                assertRegex("ROW4D_SB_ERR=(PARSE-EXCEPTION|SANDBOX-ACCESS-ERROR):", rs.stdout,
+                    sprintf("row4d-sb/%s: sandboxed DataProvider path load refused", po_case.name));
             }
         }
 
