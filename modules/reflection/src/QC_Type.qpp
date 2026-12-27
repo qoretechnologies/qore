@@ -106,8 +106,10 @@ static void Type_deserializer(QoreObject& self, const QoreHashNode* sdata, QoreD
         }
         QoreStringValueHelper type_name(val);
         QoreProgram* lookup_pgm = get_reflection_lookup_program(runtime_cfg);
+        // the limits for the text of a type are checked before anything is made of it
         const QoreTypeInfo* type = qore_reflection_get_type_from_string(lookup_pgm, type_name->c_str(), *xsink);
         if (*xsink) {
+            qore_reflection_rename_deserialization_error(xsink);
             return;
         }
         assert(type);

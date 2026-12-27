@@ -46,7 +46,8 @@ QoreReflectionTypedHash::QoreReflectionTypedHash(ExceptionSink* xsink, const cha
     th = qore_reflection_find_hashdecl(pgm, path, ns);
 
     if (!th) {
-        xsink->raiseException("UNKNOWN-TYPED-HASH", "cannot resolve typed hash (hashdecl) '%s'", path);
+        xsink->raiseException("UNKNOWN-TYPED-HASH", "cannot resolve typed hash (hashdecl) '%s'",
+            qore_reflection_get_name_shown(path).c_str());
         return;
     }
     // the handle keeps the hashdecl (see ~QoreReflectionTypedHash())
@@ -91,14 +92,16 @@ static void TypedHash_deserializer(QoreObject& self, const QoreHashNode* sdata, 
     ReferenceHolder<QoreReflectionTypedHash> th(xsink);
     if (strchr(path->c_str(), '<')) {
         // an instantiated generic hashdecl is resolved through its type, which instantiates it with the given
-        // type arguments
+        // type arguments; the limits for the text of a type are checked before anything is made of it, and the error
+        // has the reason if the text is refused
         QoreStringMaker type_str("hash<%s>", path->c_str());
         const QoreTypeInfo* type = qore_reflection_get_type_from_string(lookup_pgm, type_str.c_str(), *xsink);
         const TypedHashDecl* hd = *xsink ? nullptr : typeInfoGetTypedHash(type);
-        if (!hd) {
-            xsink->clear();
+        if (*xsink) {
+            // the exception is renamed below
+        } else if (!hd) {
             xsink->raiseException("UNKNOWN-TYPED-HASH", "cannot resolve typed hash (hashdecl) '%s'",
-                path->c_str());
+                qore_reflection_get_name_shown(path->c_str()).c_str());
         } else {
             th = new QoreReflectionTypedHash(lookup_pgm, hd);
         }
@@ -107,10 +110,7 @@ static void TypedHash_deserializer(QoreObject& self, const QoreHashNode* sdata, 
         th = new QoreReflectionTypedHash(xsink, path->c_str(), lookup_pgm, ns);
     }
     if (*xsink) {
-        QoreStringValueHelper err(xsink->getExceptionErr());
-        QoreStringValueHelper edesc(xsink->getExceptionDesc());
-        QoreStringMaker desc("%s: %s", err->c_str(), edesc->c_str());
-        xsink->renamePrependLastException("DESERIALIZATION-ERROR", "%s", desc.c_str());
+        qore_reflection_rename_deserialization_error(xsink);
         return;
     }
     self.setPrivate(CID_TYPEDHASH, th.release());

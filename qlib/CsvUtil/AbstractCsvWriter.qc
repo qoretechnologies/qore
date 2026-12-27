@@ -236,6 +236,7 @@ public namespace CsvUtil {
             @param n_opts0 @ref csvwriter_options
 
             @throw CSV<errname>WRITER-ERROR in the case of incorrect options
+            @throw TZINFO-ERROR a field's \c "timezone" attribute is an integer UTC offset of a day or more
          */
         constructor(string n_errname, *hash<auto> n_opts0): CsvHelper(sprintf("CSV%sWRITER-ERROR", n_errname)) {
             # a caller's literal may be narrowed (e.g. hash<string, hash<string, string>> for {"fields": {...}}),
@@ -282,6 +283,7 @@ public namespace CsvUtil {
             @param n_opts @ref csvwriter_options
 
             @throw CSV<errname>WRITER-ERROR in the case of incorrect options
+            @throw TZINFO-ERROR a field's \c "timezone" attribute is an integer UTC offset of a day or more
          */
         constructor(string n_errname, hash<auto> spec, hash<auto> n_opts): CsvHelper(sprintf("CSV%sWRITER-ERROR", n_errname)) {
             m_specs = getSpec2(spec);

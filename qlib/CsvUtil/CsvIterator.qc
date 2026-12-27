@@ -40,6 +40,7 @@ public class CsvIterator inherits CsvUtil::AbstractCsvIterator {
 
         @throw ABSTRACTCSVITERATOR-ERROR invalid or unknown option; invalid data type for option; \c "header_names" is
         @ref True "True" and \c "header_lines" is 0 or \c "headers" is also present; unknown field type
+        @throw TZINFO-ERROR a \c "timezone" option or field attribute is an integer UTC offset of a day or more
     */
     constructor(Qore::AbstractLineIterator li, *hash<auto> opts) : AbstractCsvIterator(li, opts) {
     }
@@ -52,6 +53,7 @@ public class CsvIterator inherits CsvUtil::AbstractCsvIterator {
 
         @throw ABSTRACTCSVITERATOR-ERROR invalid or unknown option; invalid data type for option; \c "header_names" is
         @ref True "True" and \c "header_lines" is 0 or \c "headers" is also present; unknown field type
+        @throw TZINFO-ERROR a \c "timezone" option or field attribute is an integer UTC offset of a day or more
     */
     constructor(Qore::AbstractLineIterator li, hash<auto> spec, hash<auto> opts)
             : AbstractCsvIterator(li, spec, opts) {
@@ -64,6 +66,7 @@ public class CsvIterator inherits CsvUtil::AbstractCsvIterator {
 
         @throw ABSTRACTCSVITERATOR-ERROR invalid or unknown option; invalid data type for option; \c "header_names" is
         @ref True "True" and \c "header_lines" is 0 or \c "headers" is also present; unknown field type
+        @throw TZINFO-ERROR a \c "timezone" option or field attribute is an integer UTC offset of a day or more
     */
     constructor(Qore::InputStream input, string encoding = "UTF-8", *hash<auto> opts)
             : AbstractCsvIterator(CsvByteOrderMark::getLineIterator(input, encoding, opts.eol, opts.encoding_errors),
@@ -79,6 +82,7 @@ public class CsvIterator inherits CsvUtil::AbstractCsvIterator {
 
         @throw ABSTRACTCSVITERATOR-ERROR invalid or unknown option; invalid data type for option; \c "header_names" is
         @ref True "True" and \c "header_lines" is 0 or \c "headers" is also present; unknown field type
+        @throw TZINFO-ERROR a \c "timezone" option or field attribute is an integer UTC offset of a day or more
     */
     constructor(Qore::InputStream input, string encoding = "UTF-8", hash<auto> spec, hash<auto> opts)
             : AbstractCsvIterator(CsvByteOrderMark::getLineIterator(input, encoding, opts.eol, opts.encoding_errors),

@@ -5939,6 +5939,13 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
             }
             int64_t epoch_us = readI64(ptr);
             int64_t utc_offset = readI64(ptr);
+            // the offset has the limit of serialized data
+            if (utc_offset > QORE_MAX_DATA_UTC_OFFSET || utc_offset < -QORE_MAX_DATA_UTC_OFFSET) {
+                error = "invalid UTC offset " + std::to_string(utc_offset) + " in absolute date value; expecting an "
+                    "offset from -" + std::to_string(QORE_MAX_DATA_UTC_OFFSET) + " to "
+                    + std::to_string(QORE_MAX_DATA_UTC_OFFSET) + " seconds";
+                return QoreValue();
+            }
             // Reconstruct zone from UTC offset
             const AbstractQoreZoneInfo* zone = nullptr;
             if (utc_offset != 0) {

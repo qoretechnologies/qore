@@ -40,6 +40,7 @@ public namespace CsvUtil {
             @param opts @ref csvwriter_options
 
             @throw CSVSTRINGITER-ERROR in the case of incorrect options
+            @throw TZINFO-ERROR a field's \c "timezone" attribute is an integer UTC offset of a day or more
         */
         constructor(*hash opts) : AbstractCsvWriter("STRING", opts) {
             initContent();
@@ -51,6 +52,7 @@ public namespace CsvUtil {
             @param opts @ref csvwriter_options
 
             @throw CSVSTRINGITER-ERROR in the case of incorrect options
+            @throw TZINFO-ERROR a field's \c "timezone" attribute is an integer UTC offset of a day or more
         */
         constructor(hash spec, hash opts) : AbstractCsvWriter("STRING", spec, opts) {
             initContent();

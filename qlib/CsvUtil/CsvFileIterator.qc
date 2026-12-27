@@ -43,6 +43,7 @@ public namespace CsvUtil {
             @param opts a hash of optional options; see @ref abstractcsviterator_options for more information
 
             @throw ABSTRACTCSVITERATOR-ERROR invalid or unknown option; invalid data type for option; \c "header_names" is @ref True "True" and \c "header_lines" is 0 or \c "headers" is also present; unknown field type
+            @throw TZINFO-ERROR a \c "timezone" option or field attribute is an integer UTC offset of a day or more
 
             @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
                 from the file system cannot create the object; an object that unrestricted code created works for the

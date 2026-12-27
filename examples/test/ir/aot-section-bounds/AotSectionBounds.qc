@@ -25,7 +25,8 @@ hashdecl AotSection {
       reference gives an empty string, and a namespace whose name reference gives the path of a nested namespace or
       whose path reference gives a string that is not a path (qore#7358), and a member of a hashdecl, an enum or a
       class, a static variable or a class constant whose name reference gives the name of another, also through the
-      end of another string, or no name (qore#9129), which must be refused; a namespace and an
+      end of another string, or no name (qore#9129), which must be refused; an absolute date with a UTC offset
+      beyond the limit, which must be refused, and at the limit, which must load; a namespace and an
       embedded source section cut short, their counts set to 0xFFFFFFFF and a string pool without its terminator,
       which must give their errors;
     - the required sections cut in half, in every execution mode, which must be refused;
@@ -286,6 +287,9 @@ class AotSectionBoundsBase inherits QUnit::Test {
             case 4:
             case 5:
                 return pos + 9;
+            # VT_ABS_DATE: the time in microseconds and the UTC offset in seconds
+            case 6:
+                return pos + 17;
         }
         throw "VALUE-ERROR", sprintf("value tag %d at %d is not one of the test module's", qmod[pos], pos);
     }
@@ -403,6 +407,11 @@ class AotSectionBoundsBase inherits QUnit::Test {
         b += binary(chr(v & 0xff) + chr((v >> 8) & 0xff) + chr((v >> 16) & 0xff) + chr((v >> 24) & 0xff));
         b += data.substr(pos + 4);
         return b;
+    }
+
+    #! returns a copy of the module with the 8 bytes at pos set to v (little-endian)
+    private static binary patch64(binary data, int pos, int v) {
+        return patch32(patch32(data, pos, v & 0xffffffff), pos + 4, (v >> 32) & 0xffffffff);
     }
 
     #! returns a copy of the module with the byte at pos set to v
@@ -571,6 +580,24 @@ class AotSectionBoundsBase inherits QUnit::Test {
             "enum member with a null name": {"data": patch32(qmod, en_green, 0xffffffff),
                 "err": "enum 'Color' has a member without a name"},
         };
+        # the UTC offset of an absolute date is a 64-bit integer in seconds and can be at most that of "+99:99:99"
+        # each way; a larger one is refused as it is, not cut to 32 bits
+        int date_pos = memberNamePos(HashdeclsSection, "Stamp", "at") + 9;
+        assertEq(6, qmod[date_pos], "the default value is an absolute date");
+        int offset_pos = date_pos + 9;
+        assertEq(5 * 3600 + 43 * 60, u32(offset_pos), "the UTC offset of the default value");
+        foreach int offset in (362440, -362440, 0x100000000, 0x100000000 + 3600, -0x100000000) {
+            cases{sprintf("UTC offset %d", offset)} = {
+                "data": patch64(qmod, offset_pos, offset),
+                "err": sprintf("invalid UTC offset %d in absolute date value", offset),
+            };
+        }
+        foreach int offset in (362439, -362439) {
+            string label = sprintf("UTC offset %d", offset);
+            hash<auto> r = load(patch64(qmod, offset_pos, offset));
+            checkClean(label, r);
+            assertTrue(r.out =~ /(^|\n)loaded\n/, label + ": loaded: " + r.out);
+        }
         # metadata patched without its checksum set again is refused at the checksum, before it is read (qore#6451)
         foreach string mode in (ExecModeHarness::ExecModes) {
             string label = sprintf("patched without its checksum (%s)", mode);

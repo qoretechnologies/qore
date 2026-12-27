@@ -263,7 +263,8 @@ module FixedLengthUtil {
     - \c "number_format": the default number format for \c "int", \c "float" or \c "number" fields (see
       @ref Qore::parse_int(), @ref Qore::parse_number() and @ref Qore::parse_float() for the value in these cases, and
       @ref fixedlengthnumericvalues)
-    - \c "timezone": a string giving a time zone region name or an integer offset in seconds east of UTC
+    - \c "timezone": a string giving a time zone region name or an integer offset in seconds east of UTC;
+      an integer offset of a day or more in either direction raises \c TZINFO-ERROR
     - \c "truncate": The flag controls whether to truncate an output field value if its bigger than its specified \a length. Default is \c "False".
     - \c "tab2space": Controls whether to replace tabs with spaces and its value determines how many spaces to output in place of one tab character.
 

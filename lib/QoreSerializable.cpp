@@ -3796,7 +3796,10 @@ DateTimeNode* QoreSerializable::deserializeAbsDateFromStream(StreamReader& reade
             return nullptr;
         }
 
-        zone = QTZM.findCreateOffsetZone(seconds_east);
+        zone = QTZM.findCreateDataOffsetZone(seconds_east, xsink);
+        if (*xsink) {
+            return nullptr;
+        }
     } else {
         // read string data type code
 #ifdef DEBUG
