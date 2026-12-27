@@ -70,6 +70,14 @@ printf("%s %s\n", lmt.format("YYYY-MM-DD HH:mm:SS Z"), lmt.currentZoneName());
 2100-07-01 12:00:00 +02:00 CEST
 1800-01-01 12:00:00 +00:57:44 LMT@endverbatim
 
+    @subsection time_zones_without_files UTC Without Zoneinfo Files
+
+    The regions \c "UTC", \c "Etc/UTC" and \c "GMT" have no rules and can be used on a system without zoneinfo files,
+    such as a small container image or Alpine Linux without the \c tzdata package.  Such a time zone is the same as with
+    the files: it has the same name, abbreviation and UTC offset.  If the file exists, it is used, and a file that is not
+    a valid zoneinfo file or cannot be read raises an exception as for any other region.  All other regions need their
+    files (\c tzdata on Debian, Ubuntu, Fedora and Alpine Linux).
+
     @subsection time_zone_region_spellings Region Name Spellings
 
     A region name is normally the name of an entry in the zoneinfo directory (ex: \c "Europe/Prague", \c "UTC" or

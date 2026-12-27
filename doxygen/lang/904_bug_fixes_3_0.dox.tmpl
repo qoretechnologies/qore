@@ -1045,6 +1045,8 @@
       mode, with the \c + and \c - operators (a \c softint or \c int operand is still seconds)
     - zoneinfo files are read with their 64-bit data and footer rule (RFC 9636), fixing "slim" files, times after 2037
       and many times before 1970 (see @ref zoneinfo_files)
+    - the time zone regions \c "UTC", \c "Etc/UTC" and \c "GMT" could not be used on a system without zoneinfo files (see
+      @ref time_zones_without_files)
     - @ref Qore::date(string) "date(string)" and @ref Qore::TimeZone::date(string) "TimeZone::date(string)" read a
       zone designator after a time without seconds, a lower-case \c z and a decimal comma (see
       @ref date_string_conversion "conversion of strings to dates")

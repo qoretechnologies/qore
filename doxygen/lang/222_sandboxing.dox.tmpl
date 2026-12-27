@@ -5067,7 +5067,8 @@ string text = ReadOnlyFile::readTextFile(path);  # raises FILE-OPEN2-ERROR
     @ref Qore::TimeZone::constructor() "TimeZone::constructor()",
     @ref Qore::TimeZone::setRegion() "TimeZone::setRegion()",
     @ref Qore::Program::setTimeZoneRegion() "Program::setTimeZoneRegion()", the
-    @ref set-time-zone "%set-time-zone" parse directive and to deserialized dates.
+    @ref set-time-zone "%set-time-zone" parse directive and to deserialized dates.  \c "UTC", \c "Etc/UTC" and
+    \c "GMT" can also be used if their files do not exist (see @ref time_zones_without_files).
 
     @note The zoneinfo directory and its subdirectories must not be writable by code that is not trusted: a file or
     a hard link put there would be read as a region.
