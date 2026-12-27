@@ -5238,6 +5238,23 @@ static QoreAOTContext* buildContextFromSlotMap(
                             fcn->setTypeParamInstantiation(std::move(type_param_instantiation));
                         }
                     }
+                    // the explicit type arguments of the call (NS::f<T>() made by name in another source, when the
+                    // name was not known as a function there) belong to the function call, as when it is parsed
+                    // (qore#10164)
+                    if (!qore_aot_apply_explicit_type_args(*fcn, method_ref, pgm,
+                            uvb ? uvb->getUserSignature() : nullptr)) {
+                        setAOTExprSlotResolveError(i, expr_kind_name,
+                            "cannot apply the explicit type arguments recorded for the call to '"
+                                + describeAOTStaticCallTarget(ref1, method_name) + "'");
+                        ctx->call_targets[i].func = nullptr;
+                        ctx->call_targets[i].variant = nullptr;
+                        ctx->call_targets[i].uvb = nullptr;
+                        delete fcn;
+                        has_unsupported = true;
+                        continue;
+                    }
+                    ctx->call_targets[i].explicit_type_param_instantiation =
+                        fcn->getExplicitTypeParamInstantiation();
                     if (pln) {
                         fcn->resolveParseArgs();
                     }

@@ -18,15 +18,54 @@
     by the name of the function: the explicit type arguments of the call cannot be given then.  Every form of such a
     call is therefore refused when the source is compiled, with the same parse error (qore#10164): \c f<int>(),
     \c NS::f<int>() and the call reference \c \\NS::f<int>(); the interpreter uses the type arguments in every form.
+
+    A call \c NS::f<int>() of a name that the manifest does not list is completed when the program is linked, as a
+    function or a static method, and keeps its type arguments; a call reference with type arguments to a name that
+    is not declared when the source is compiled is refused, as a reference to a method never takes them.
 */
 class AOTDeferredExplicitTypeArgsTest inherits QUnit::Test {
     public {
         #! the source that declares the functions: each returns its argument as the type that the call gives it
         const ProviderCode = 'T sub conv<T>(auto v) { return v; }
+sub other() {}
 namespace NS {
     public T sub conv<T>(auto v) { return v; }
+    public class Cl {
+        static T sconv<T>(auto v) { return v; }
+    }
 }
 ';
+
+        #! the manifest of the calls above: it lists the functions that they call
+        const FunctionLines = ("function\tconv", "function\tNS::conv");
+
+        #! a manifest that lists another function only: the calls below are made by name, as a function or a static
+        #! method, and resolved when the program is linked
+        const OtherLines = ("function\tother",);
+
+        #! the references refused with the manifests that do not list the function, with the error of each
+        const UnlistedReferences = (
+            {"name": "function reference", "lines": OtherLines,
+                "code": "auto sub use() { code c = \\NS::conv<int>(); return c(\"7\"); }",
+                "error": "cannot defer unresolved call reference '\\NS::conv()' with explicit type arguments"},
+            {"name": "method reference", "lines": OtherLines,
+                "code": "auto sub use() { code c = \\NS::Cl::sconv<int>(); return c(\"7\"); }",
+                "error": "cannot defer unresolved call reference '\\NS::Cl::sconv()' with explicit type arguments"},
+            {"name": "method reference of a listed class", "lines": ("class\tNS::Cl",),
+                "code": "auto sub use() { code c = \\NS::Cl::sconv<int>(); return c(\"7\"); }",
+                "error": "explicit type arguments are not supported in the call reference '\\NS::Cl::sconv()' to a "
+                    "method"},
+        );
+
+        #! the calls made by name with a manifest that does not list them, with the output of the executable
+        const LinkedCalls = (
+            {"name": "function, int", "code": "auto sub use() { return NS::conv<int>(7); }",
+                "stdout": "value=7 type=integer\n"},
+            {"name": "function, refused string", "code": "auto sub use() { return NS::conv<int>(\"7\"); }",
+                "error": "RUNTIME-TYPE-ERROR"},
+            {"name": "static method, refused string", "code": "auto sub use() { return NS::Cl::sconv<int>(\"7\"); }",
+                "error": "RUNTIME-TYPE-ERROR"},
+        );
 
         #! the calls of the consumer, each in a source of its own, with the result that the interpreter gives
         const Calls = (
@@ -67,6 +106,8 @@ namespace NS {
         addTestCase("the interpreter uses the type arguments", \testInterpreted());
         addTestCase("a deferred call with type arguments is refused in every form", \testRefused());
         addTestCase("a deferred call without type arguments runs", \testUntyped());
+        addTestCase("a reference with type arguments to an unlisted name is refused", \testUnlistedReferences());
+        addTestCase("a call by name of an unlisted name keeps its type arguments", \testLinkedCalls());
         set_return_value(main());
     }
 
@@ -137,6 +178,61 @@ namespace NS {
         }
     }
 
+    testUnlistedReferences() {
+        TmpDir tmp("qore-aot-deferred-unlisted-refs-");
+        string provider = writeSource(tmp.path, "provider.qc", ProviderCode);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        int n = 0;
+        foreach hash<auto> call in (UnlistedReferences) {
+            string dir = tmp.path + DirSep + "ref-" + (++n);
+            mkdir(dir);
+            string manifest = writeManifest(dir, provider, call.lines);
+            string consumer = writeSource(dir, "consumer.qc", call.code);
+            string obj = dir + DirSep + "consumer.qo";
+            hash<auto> r = run(sprintf("%s %s -c --source-symbol-manifest=%s -o %s %s", env(), qcc_bin, manifest,
+                obj, consumer));
+            assertNeq(0, r.rc, call.name + ": " + r.out);
+            assertRegex("PARSE-EXCEPTION", r.out, call.name);
+            assertNeq(-1, r.out.find(call.error), call.name + ": " + r.out);
+            assertFalse(is_file(obj), call.name);
+        }
+    }
+
+    testLinkedCalls() {
+        TmpDir tmp("qore-aot-deferred-linked-");
+        string provider = writeSource(tmp.path, "provider.qc", ProviderCode);
+        string main = writeSource(tmp.path, "main.qr", MainCode);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        int n = 0;
+        foreach hash<auto> call in (LinkedCalls) {
+            string lib = tmp.path + DirSep + "lib-" + (++n);
+            mkdir(lib);
+            string manifest = writeManifest(lib, provider, OtherLines);
+            string consumer = writeSource(tmp.path, "consumer-" + n + ".qc", call.code);
+            hash<auto> r = run(sprintf("%s %s -c -o %s/provider.qo %s", env(), qcc_bin, lib, provider));
+            assertTrue(is_file(lib + "/provider.qo"), call.name + ": provider: " + r.out);
+            # without the provider's declarations: the manifest is active, but does not list the name
+            r = run(sprintf("%s %s -c --source-symbol-manifest=%s -o %s/consumer.qo %s", env(), qcc_bin, manifest,
+                lib, consumer));
+            assertTrue(is_file(lib + "/consumer.qo"), call.name + ": consumer: " + r.out);
+            r = run(sprintf("%s %s -c -L %s -o %s/main.qo %s", env(), qcc_bin, lib, lib, main));
+            assertTrue(is_file(lib + "/main.qo"), call.name + ": main: " + r.out);
+            string exe = tmp.path + DirSep + "linked-" + n;
+            r = run(sprintf("%s %s -o %s %s/*.qo", env(), qcc_bin, exe, lib));
+            assertTrue(is_file(exe), call.name + ": link: " + r.out);
+            r = run(sprintf("%s %s", env(), exe));
+            if (call.stdout) {
+                assertEq(0, r.rc, call.name + ": " + r.out);
+                assertEq(call.stdout, r.stdout, call.name);
+            } else {
+                # the type argument int is used: the function does not convert the string, as in the interpreter
+                assertNeq(0, r.rc, call.name + ": " + r.out);
+                assertRegex(call.error, r.out, call.name);
+                assertEq(-1, r.stdout.find("value="), call.name + ": " + r.out);
+            }
+        }
+    }
+
     private static string writeSource(string dir, string name, string body) {
         string path = dir + DirSep + name;
         File f();
@@ -146,9 +242,10 @@ namespace NS {
         return path;
     }
 
-    private static string writeManifest(string dir, string provider) {
-        return writeSource(dir, "symbols.manifest", sprintf("format=1\nfunction\tconv\t%s\nfunction\tNS::conv\t%s\n",
-            provider, provider));
+    #! writes a manifest whose lines (kind and name) place the names in the provider's source
+    private static string writeManifest(string dir, string provider, list<string> lines = FunctionLines) {
+        return writeSource(dir, "symbols.manifest", "format=1\n"
+            + (foldl $1 + $2, (map sprintf("%s\t%s\n", $1, provider), lines)));
     }
 
     private string env() {
