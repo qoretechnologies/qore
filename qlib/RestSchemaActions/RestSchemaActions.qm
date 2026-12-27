@@ -42,7 +42,7 @@
 module RestSchemaActions {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.9";
+    version = "1.10";
     desc = "user module for registering data provider app actions from REST schemas";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -437,6 +437,12 @@ module RestSchemaActions {
 */
 
 /** @page restschemaactionsrelnotes Release Notes
+
+    @section restschemaactionsv1_10 RestSchemaActions v1.10
+    - fixed the values of an object inside an object that are both merged into the one that contains them with
+      @ref RestSchemaActions::RestSchemaFieldOverlayInfo::merge "merge": the type had the inner properties in the
+      enclosing object, but the value kept them in the inner one
+      (<a href="https://github.com/qoretechnologies/qore/issues/10251">issue 10251</a>)
 
     @section restschemaactionsv1_9 RestSchemaActions v1.9
     - the import of a vendor's document can keep operations that a new document does not declare any more (see

@@ -330,6 +330,7 @@ public class RestSchemaActionSetTest inherits QUnit::Test {
         addTestCase("a body lifted out of an envelope", \requestUnwrapTest());
         addTestCase("a grouping object published as options", \liftTest());
         addTestCase("a response envelope merged into what carries it", \mergeTest());
+        addTestCase("an envelope inside a merged envelope", \nestedMergeTest());
         addTestCase("a request host resolved per object", \hostRoutingTest());
         addTestCase("a resolved host is checked before it is used", \hostSuffixTest());
         addTestCase("host source manifest errors", \hostSourceManifestTest());
@@ -2019,6 +2020,100 @@ public class RestSchemaActionSetTest inherits QUnit::Test {
                     "response_fields": {"id": <RestSchemaFieldOverlayInfo>{"merge": True}},
                 },));
             });
+    }
+
+    #! An envelope inside another one: both are merged into the object that carries the outer one
+    private nestedMergeTest() {
+        code<RestSchemaActionOperation (*hash<auto>, *hash<auto>)> get_op
+                = RestSchemaActionOperation sub (*hash<auto> outer, *hash<auto> detail_fields) {
+            hash<auto> detail = {
+                "type": "object",
+                "properties": {"color": {"type": "string"}} + detail_fields,
+            };
+            hash<auto> definition = {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "created": {"type": "integer"}, "detail": detail},
+            };
+            hash<auto> attributes = {
+                "type": "object",
+                "properties": {"state": {"type": "string"}, "definition": definition},
+            };
+            hash<auto> job = {
+                "type": "object",
+                "properties": {"id": {"type": "string"}, "attributes": attributes} + outer,
+            };
+            hash<auto> doc = {
+                "openapi": "3.0.1",
+                "info": {"title": "t", "version": "1"},
+                "paths": {
+                    "/jobs": {
+                        "post": {
+                            "operationId": "set_job",
+                            "requestBody": {
+                                "content": {
+                                    MimeTypeJson: {"schema": {"type": "object", "properties": {"job": job}}},
+                                },
+                            },
+                            "responses": {
+                                "200": {"description": "ok", "content": {MimeTypeJson: {"schema": job}}},
+                            },
+                        },
+                    },
+                },
+            };
+            hash<auto> overlay = {
+                "attributes": <RestSchemaFieldOverlayInfo>{
+                    "merge": True,
+                    "fields": {
+                        "definition": <RestSchemaFieldOverlayInfo>{
+                            "merge": True,
+                            "fields": {
+                                "created": <RestSchemaFieldOverlayInfo>{"codec": RestSchemaActionCodecs::UnixSeconds},
+                                "detail": <RestSchemaFieldOverlayInfo>{"merge": True},
+                            },
+                        },
+                    },
+                },
+            };
+            return new RestSchemaActionSet(OpenApi3::OpenApi3Loader::fromString(make_json(doc), True),
+                (<RestSchemaActionInfo>{
+                    "action": "set_job",
+                    "method": "POST",
+                    "path": "/jobs",
+                    "display_name": "Set Job",
+                    "short_desc": "x",
+                    "desc": "x",
+                    "fields": {"job": <RestSchemaFieldOverlayInfo>{"fields": overlay}},
+                    "response_fields": overlay,
+                },)).getOperationEx("set_job");
+        };
+
+        RestSchemaActionOperation op = get_op();
+        assertEq(("color", "created", "id", "name", "state"), sort(keys op.getResponseType().getFields()));
+        # the values are where the type declares them; a level that is missing takes nothing else with it
+        list<list<hash<auto>>> rows = (
+            ({"id": "1", "attributes": {"state": "on",
+                "definition": {"name": "n", "created": 5, "detail": {"color": "red"}}}},
+                {"id": "1", "state": "on", "name": "n", "created": 1970-01-01T00:00:05Z, "color": "red"}),
+            ({"id": "1", "attributes": {"definition": {"detail": {"color": "red"}}}}, {"id": "1", "color": "red"}),
+            ({"id": "1", "attributes": {"definition": {"name": "n"}}}, {"id": "1", "name": "n"}),
+            ({"id": "1", "attributes": {"state": "on"}}, {"id": "1", "state": "on"}),
+            ({"id": "1"}, {"id": "1"}),
+        );
+        foreach list<hash<auto>> row in (rows) {
+            assertEq(row[1], op.processResponse(row[0]), sprintf("%y", row[0]));
+            hash<auto> wire = op.unflatten({"job": row[1]});
+            assertEq({"job": row[0]}, wire.req.body, "a request puts each value back at its level");
+            assertEq({"job": row[1]}, op.flatten(wire));
+        }
+
+        # an own property with the name of an inner envelope would be lost when that is opened
+        assertThrows("REST-SCHEMA-ACTION-ERROR", "has a property named \"definition\" as well", get_op,
+            ({"definition": {"type": "string"}},));
+        assertThrows("REST-SCHEMA-ACTION-ERROR", "has a property named \"detail\" as well", get_op,
+            ({"detail": {"type": "string"}},));
+        assertThrows("REST-SCHEMA-ACTION-ERROR", "two properties named \"name\"", get_op,
+            (NOTHING, {"name": {"type": "string"}}));
     }
 
     private liftTest() {

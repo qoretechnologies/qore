@@ -458,6 +458,7 @@ public hashdecl RestSchemaFieldOverlayInfo {
         Setting this publishes those properties beside \c id and \c type instead, and the value is
         reassembled when a request carries the same shape, so the conversion is reversible in both
         directions.  A property that collides with one the enclosing object already has is reported.
+        An object inside the merged one can be merged as well, with an overlay for it in @ref fields.
 
         Use it through @ref RestSchemaActions::RestSchemaActionInfo::response_fields "response_fields",
         including nested inside a list of records - the element type is what a collection's overlay

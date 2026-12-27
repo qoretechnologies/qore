@@ -2034,6 +2034,14 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
             throw "REST-SCHEMA-ACTION-ERROR", sprintf("the overlay renames nested %s field(s) %y; nested fields "
                 "cannot be renamed, because the wire name would be lost", ctx, sort(keys renamed));
         }
+        # an envelope inside a merged one is opened at this level, where a property of its name would be lost
+        foreach hash<auto> m in (merged) {
+            if (m.inside && exists new_fields{m.name}) {
+                throw "REST-SCHEMA-ACTION-ERROR", sprintf("cannot merge %s field %y with its field %y into the "
+                    "object that contains it: the result has a property named %y as well", ctx, m.inside, m.name,
+                    m.name);
+            }
+        }
         if (conv) {
             node.fields = conv;
         }
@@ -2086,10 +2094,14 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
         # the merged properties sit at the enclosing level now, so any conversion declared for one of them
         # is re-keyed there too, and the tree stays a description of the shape it is applied to
         map conv{$1.key} = $1.value, (fnode.fields ?? {}).pairIterator();
+        # an envelope that was merged into this one is opened after it, from the enclosing level, and is put back
+        # before it (see closeMerged()), when it is a property of this one again
+        list<hash<auto>> inner = map $1 + {"inside": key}, (fnode.merge ?? ());
         merged += {
             "name": key,
-            "fields": keys mfields,
+            "fields": keys mfields + (map $1.name, inner),
         };
+        merged += inner;
     }
 
     #! Rebuilds a field with overridden descriptions and example value
@@ -2260,7 +2272,8 @@ public class RestSchemaActionOperation inherits DataProvider::PublishedSchemaObj
     */
     private static hash<auto> closeMerged(hash<auto> value, list<hash<auto>> merged) {
         hash<auto!> rv = value;
-        foreach hash<auto> m in (merged) {
+        # in the reverse order: an envelope inside another one is put back before the one that holds it
+        foreach hash<auto> m in (reverse(merged)) {
             hash<auto!> inner = {};
             foreach string name in (m.fields) {
                 if (rv.hasKey(name)) {
