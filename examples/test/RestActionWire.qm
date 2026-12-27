@@ -1,0 +1,65 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires RestSchemaActions
+%requires json
+%requires ./TestConnectionCount.qm
+
+module RestActionWire {
+    version = "1.0";
+    desc = "Loopback request recorder for REST schema actions";
+    author = "David Nichols <david@qore.org>";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace RestActionWire {
+    public class ActionHandler inherits AbstractHttpRequestHandler {
+        private {
+            Queue requests();
+            *string response;
+            int status;
+        }
+
+        constructor(auto result, int status) {
+            self.status = status;
+            if (status != 204) {
+                response = make_json(result);
+            }
+        }
+
+        hash handleRequest(hash cx, hash hdr, *data body) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return <HttpResponseInfo>{"code": 404};
+            }
+            string ct = hdr."content-type" ?? hdr."Content-Type" ?? "";
+            requests.push({"path": cx.raw_path, "method": hdr.method, "body": !body ? NOTHING
+                : ct.startsWith("multipart/") ? body.toString() : parse_json(body.toString())});
+            return status == 204 ? makeResponse(204, NOTHING)
+                : makeResponse(status, response, {"Content-Type": "application/json"});
+        }
+
+        hash<auto> request() {
+            return requests.get(5s);
+        }
+    }
+
+    #! Executes the actual action against a fresh loopback server and returns the request and decoded response.
+    public hash<auto> sub record(RestSchemaActionSet actions, string name, hash<auto> options, auto result,
+            *hash<auto> headers = NOTHING, int status = 200) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit delete server;
+        ActionHandler handler(result, status);
+        server.setDefaultHandler("test", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RestClientIo::RestClientIo client({"url": sprintf("http://127.0.0.1:%d", port),
+            "http_version": "1.1", "headers": headers ?? {}});
+        RestSchemaActionDataProvider provider(actions, actions.getOperationEx(name), client);
+        auto answer = provider.doRequest(options);
+        return handler.request() + {"answer": answer};
+    }
+}

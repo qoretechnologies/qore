@@ -34,7 +34,7 @@
 module ExaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing a data provider API for Exa neural-search services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -46,7 +46,7 @@ module ExaDataProvider {
             "name": ExaDataProvider::AppName,
             "presentation_source_locale": "en",
             "display_name": "Exa",
-            "short_desc": "Exa neural web search, research agents, batches and search monitors",
+            "short_desc": "Exa neural web search, research agents, batches and monitors",
             "desc": "Provides access to [Exa](https://exa.ai) (formerly Metaphor) — a search API "
                 "built for programs rather than for people: the query is meaning, not keywords, and "
                 "the result can be the answer itself rather than a list of links.\n\n"
@@ -58,8 +58,8 @@ module ExaDataProvider {
                 "returning prose or data shaped by a JSON schema you supply\n"
                 "- **Batches**: run a large workload asynchronously in one job rather than one "
                 "request per item\n"
-                "- **Search monitors**: re-run a search on a schedule and have only what is new "
-                "delivered to a webhook, de-duplicated — a query becomes a feed\n\n"
+                "- **Monitors** deliver new search results or changes to selected pages "
+                "to a webhook on a schedule.\n\n"
                 "**Where this earns its place**: keyword search cannot express \"companies like "
                 "this one\" or \"papers arguing the opposite\", and a team that needs an answer "
                 "rather than ten tabs ends up writing the reading step itself.  Exa does both, and "
@@ -119,7 +119,7 @@ module ExaDataProvider {
     |Contents|fetch the text, the matching passages or a written summary of pages Exa knows
     |Research Agent|start, read, stop and delete runs of an agent that searches and reasons until it can answer
     |Batches|enqueue many requests to run asynchronously in one job and download the results
-    |Search Monitors|re-run a search on a schedule and deliver only what is new to a webhook
+    |Search Monitors|deliver new search results or changes to selected pages to a webhook
 
     @section exadataproviderpicking Which Action to Use
 
@@ -149,7 +149,7 @@ map printf("  %s\n", $1.url), answer.citations;
 
 # a question that needs real research runs asynchronously
 hash<auto> run = exa.getChildProviderEx("create-agent-run").doRequest({
-    "instructions": "compare the licensing terms of the three largest commercial alternatives",
+    "query": "compare the licensing terms of the three largest commercial alternatives",
     "effort": "medium",
 });
 hash<auto> result = exa.getChildProviderEx("get-agent-run").doRequest({"id": run.id});
@@ -157,10 +157,9 @@ hash<auto> result = exa.getChildProviderEx("get-agent-run").doRequest({"id": run
 
     @section exadataprovidermonitors Turning a Query Into a Feed
 
-    A search monitor is a search Exa re-runs on a schedule, delivering what is new to a webhook.  Exa
-    filters by date since the last run and removes near-duplicates, so the receiver gets new results
-    rather than the same page every cycle — which is the part a caller would otherwise have to build
-    and maintain itself.
+    A search monitor repeats a search on a schedule and delivers new results to a webhook.  Exa
+    filters by date since the last run and removes near-duplicates.  To watch particular pages,
+    set \c type to \c url and pass a single \c url or a list of \c urls to \c create-monitor.
 
     \c batch-monitors applies one action to every monitor matching a filter; a filter is required, so
     a mistyped request cannot act on the whole account, and \c dry_run defaults to \c True so the
