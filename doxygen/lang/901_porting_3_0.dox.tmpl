@@ -1915,6 +1915,11 @@
     \c TYPE-VALUE-ERROR (<tt>error in field "count" with value ...</tt>) or \c STRING-TOO-LONG (see
     @ref mapperv1_13 "Mapper v1.13"; <a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>).
 
+    @par Mapper Checks the Number of Values of Fields That Are Copied
+    \c mapBulk() and \c queueData() raise \c MAPPER-FIELD-LIST-ERROR if a field such as <tt>"count": True</tt> has
+    another number of values than there are records, or with the \c "ignore_missing_input" option, as for every other
+    field (see @ref mapperv1_13 "Mapper v1.13").
+
     @par Data Provider Labels Are in Sentence Case
     @ref DataProvider::AbstractDataField::getDisplayName() "AbstractDataField::getDisplayName()" renders a display name
     in sentence case in English and without a locale (ex: \c "max_tokens_per_request" -> \c "Max tokens per request"),

@@ -956,8 +956,9 @@ table_mapper.setRowCode(rowcode);
                 # queueData() (unlike consth).
 
                 # first copy all 1:1 mappings to the output hash
-                if (identl)
-                    dh += rec{identl};
+                if (identl) {
+                    dh += getPlainFields(rec, rec_list_size);
+                }
 
                 # copy all runtime mappings to the output hash
                 map dh{$1.key} = m_runtime{$1.value}, rconsth.pairIterator();

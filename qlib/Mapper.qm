@@ -361,6 +361,10 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
     - a default value in @ref Mapper::Mapper::mapBulk() "Mapper::mapBulk()" for a field without a type is used if it has
       another type than the values of the input, or if there is no value at all; \c RUNTIME-TYPE-ERROR was raised
       (<a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>)
+    - many records in one call with a different number of values in a field that takes the input field with its own name
+      raise \c MAPPER-FIELD-LIST-ERROR, as for every other field, and so does the \c "ignore_missing_input" option for
+      such a field; the values were copied, so the result had fields with different numbers of values
+      (<a href="https://github.com/qoretechnologies/qore/issues/10333">issue 10333</a>)
 
     @section mapperv1_12 Mapper v1.12
     - fixed @ref Mapper::Mapper "Mapper" with \c output_provider_bulk losing the last block of records in a
@@ -2241,6 +2245,46 @@ Mapper mapv(DataMap);
         return v;
     }
 
+    #! Checks that a list of values of an output field can be used for a batch of records
+    /** @param key the name of the output field
+        @param v the values
+        @param list_size the number of records in the batch
+
+        @throw MAPPER-FIELD-LIST-ERROR the number of values is not the number of records, or the
+        \c "ignore_missing_input" option is set
+
+        @since %Mapper 1.13
+    */
+    private checkFieldList(string key, list<auto> v, int list_size) {
+        if (list_size != v.size()) {
+            error2("MAPPER-FIELD-LIST-ERROR", "field %s value passed is the list %s with length %d - the "
+                "input batch length expected is %d", DataProvider::AbstractDataProvider::getErrorName(key),
+                DataProvider::AbstractDataProvider::getErrorValue(v), v.size(), list_size);
+        }
+        if (ignore_missing_input) {
+            error2("MAPPER-FIELD-LIST-ERROR", "cannot use the \"ignore_missing_input\" option with bulk input");
+        }
+    }
+
+    #! Returns the fields of a batch of records that are copied as they are
+    /** @param rec the input records
+        @param list_size the number of records in \a rec
+
+        @return the values of the fields that are copied
+
+        @throw MAPPER-FIELD-LIST-ERROR see @ref checkFieldList()
+
+        @since %Mapper 1.13
+    */
+    private *hash<auto> getPlainFields(hash<auto> rec, int list_size) {
+        foreach string k in (identl) {
+            if (rec{k}.typeCode() == NT_LIST) {
+                checkFieldList(k, rec{k}, list_size);
+            }
+        }
+        return rec{identl};
+    }
+
     #! Maps all fields that are not copied or constant
     /** @param h the output record or records
         @param rec the input record or records
@@ -2254,7 +2298,9 @@ Mapper mapv(DataMap);
         if (do_list) {
             foreach hash<auto> i in (directh.pairIterator()) {
                 auto v = rec{i.key};
-                if (v.typeCode() == NT_LIST && (v = Mapper::getDirectList(v, i.value, direct_maxlen{i.key}))) {
+                # a list that is refused for its size or the options is processed below, which raises the error
+                if (v.typeCode() == NT_LIST && v.size() == list_size && !ignore_missing_input
+                    && (v = Mapper::getDirectList(v, i.value, direct_maxlen{i.key}))) {
                     h{i.key} = v;
                 } else {
                     single{i.key} = True;
@@ -2949,6 +2995,8 @@ Mapper mapv(DataMap);
         - flushOutput()
         - discardOutput()
 
+        @throw MAPPER-FIELD-LIST-ERROR a field has another number of values than the batch has records, or the
+        \c "ignore_missing_input" or \c "submapper" option is used with a list of values
         @throw TYPE-VALUE-ERROR a field marked mandatory is missing, or a value is refused by its type
         @throw STRING-TOO-LONG a field value exceeds the maximum value and the 'trunc' key is not set
         @throw INVALID-NUMBER the field is marked as numeric but the input value contains non-numeric data
@@ -3002,8 +3050,9 @@ Mapper mapv(DataMap);
             # mapBulk() (unlike consth).
 
             # first copy all 1:1 mappings to the output hash
-            if (identl)
-                dh += rec{identl};
+            if (identl) {
+                dh += getPlainFields(rec, rec_list_size);
+            }
 
             # copy all runtime mappings to the output hash
             map dh{$1.key} = m_runtime{$1.value}, rconsth.pairIterator();
@@ -3262,15 +3311,7 @@ Mapper mapv(DataMap);
         bool v_is_list = v.typeCode() == NT_LIST;
         if (v_is_list) {
             if (do_list) {
-                if (list_size != v.size()) {
-                    error2("MAPPER-FIELD-LIST-ERROR", "field %s value passed is the list %s with length %d - the "
-                        "input batch length expected is %d", DataProvider::AbstractDataProvider::getErrorName(key),
-                        DataProvider::AbstractDataProvider::getErrorValue(v), v.size(), list_size);
-                }
-                if (ignore_missing_input) {
-                    error2("MAPPER-FIELD-LIST-ERROR", "cannot use the \"ignore_missing_input\" option with bulk "
-                        "input");
-                }
+                checkFieldList(key, v, list_size);
             } else {
                 v_is_list = False;
             }

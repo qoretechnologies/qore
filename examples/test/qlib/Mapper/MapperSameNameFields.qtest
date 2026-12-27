@@ -23,6 +23,7 @@ class MapperSameNameFieldsTest inherits QUnit::Test {
         addTestCase("required and optional values", \requiredTest());
         addTestCase("default values of many records", \bulkDefaultTest());
         addTestCase("missing input", \missingInputTest());
+        addTestCase("the number of values", \listSizeTest());
         addTestCase("fields with only a name", \plainTest());
         addTestCase("keys of the mapping", \keysTest());
         set_return_value(main());
@@ -230,6 +231,34 @@ class MapperSameNameFieldsTest inherits QUnit::Test {
             hash<auto> h = m.mapData({"id": 1, input: NOTHING});
             assertTrue(h.hasKey("x"));
             assertEq(NOTHING, h.x);
+        }
+    }
+
+    #! All fields of many records must have a value for each record, whatever their mapping and values are
+    listSizeTest() {
+        foreach auto field in (({"name": "x", "type": "string"}, {"name": "other", "type": "string"}, "x", "other",
+            True, {"name": "x"}, {"name": "x", "type": "string", "maxlen": 5}, {"name": "x", "type": "int"},
+            {"name": "x", "type": "date"})) {
+            string input = field === "other" || field.name === "other" ? "other" : "x";
+            list<auto> values = field.type === "int" ? (1, 2, 3)
+                : (field.type === "date" ? (2026-01-01, 2026-01-02, 2026-01-03) : ("a", "b", "c"));
+            string desc = sprintf("%y", field);
+            Mapper m({"a": "a", "x": field});
+            assertEq({"a": (1, 2, 3), "x": values}, m.mapBulk({"a": (1, 2, 3), input: values}), desc);
+            assertEq({"a": (1,), "x": (values[0],)}, m.mapBulk({"a": (1,), input: (values[0],)}), desc);
+            foreach hash<auto> rec in (({"a": (1, 2, 3), input: values[0..1]}, {"a": (1, 2), input: values},
+                {"a": (1, 2), input: ()}, {input: values, "a": (1, 2)})) {
+                assertThrows("MAPPER-FIELD-LIST-ERROR", "length", sub () { m.mapBulk(rec); });
+            }
+            # nothing was counted for the calls that failed
+            assertEq(4, m.getCount(), desc);
+            # one value for all records
+            assertEq(values[0], m.mapBulk({"a": (1, 2), input: values[0]}).x, desc);
+
+            Mapper ignore({"a": {"constant": 1}, "x": field}, {"ignore_missing_input": True});
+            assertEq({"a": 1, "x": values[0]}, ignore.mapData({input: values[0]}), desc);
+            assertThrows("MAPPER-FIELD-LIST-ERROR", "ignore_missing_input",
+                sub () { ignore.mapBulk({input: values}); });
         }
     }
 

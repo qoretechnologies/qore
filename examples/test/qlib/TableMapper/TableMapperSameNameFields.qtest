@@ -22,6 +22,7 @@
 class TableMapperSameNameFieldsTest inherits QUnit::Test {
     constructor() : QUnit::Test("TableMapperSameNameFieldsTest", "1.0", \ARGV) {
         addTestCase("one record and many records", \insertTest());
+        addTestCase("the number of values in a block", \blockSizeTest());
         set_return_value(main());
     }
 
@@ -56,5 +57,48 @@ class TableMapperSameNameFieldsTest inherits QUnit::Test {
             ds.rollback();
         }
 %endif
+    }
+
+    #! A block with a wrong number of values in one column is refused and leaves the waiting records as they are
+    blockSizeTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%else
+        TmpDir dir("tablemapper-same-name");
+        Datasource ds("sqlite3:@" + dir.path + "/test.db");
+        on_exit {
+            ds.rollback();
+            ds.close();
+        }
+        ds.exec("create table same_name (id integer primary key, n integer)");
+        ds.commit();
+        Table table(ds, "same_name");
+        foreach auto field in (("n", {"name": "n"}, True, "other")) {
+            string input = field === "other" ? "other" : "n";
+            string desc = sprintf("%y", field.type());
+            BlockTableMapper mapper(table, {"id": "id", "n": field});
+            on_exit {
+                mapper.discard();
+            }
+            mapper.queueData({"id": (1, 2), input: (5, 6)});
+            assertThrows("MAPPER-FIELD-LIST-ERROR", \mapper.queueData(), {"id": (3, 4), input: (7,)});
+            assertThrows("MAPPER-FIELD-LIST-ERROR", \mapper.queueData(), {"id": (3,), input: (7, 8)});
+            assertEq({"id": (1, 2), "n": (5, 6)}, mapper.getWaiting(), desc);
+            mapper.queueData({"id": (3,), input: (7,)});
+            assertEq({"id": (1, 2, 3), "n": (5, 6, 7)}, mapper.getWaiting(), desc);
+            assertEq(3, mapper.getCount(), desc);
+        }
+%endif
+    }
+}
+
+#! Collects blocks of records as with a driver that inserts them with one call
+class BlockTableMapper inherits InboundTableMapper {
+    constructor(Table table, hash<auto> mapv) : InboundTableMapper(table, mapv) {
+        insert_block = 100;
+    }
+
+    hash<auto> getWaiting() {
+        return hbuf;
     }
 }
