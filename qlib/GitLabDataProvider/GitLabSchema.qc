@@ -67,11 +67,11 @@ public hashdecl GitLabSchemaProvenanceInfo {
 
 #! Loads and holds the vendored GitLab schema
 /** The schema is pruned to the exported operations and the transitive closure of everything they
-    reference.  That is not only a size reduction: the full upstream document is 3.3 MB describing 1284
-    paths and 1752 operations, and parsing it takes several seconds, which is not a cost worth paying on
+    reference.  That is not only a size reduction: the full upstream document is 5.6 MiB describing 1458
+    paths and 1987 operations, and parsing it takes several seconds, which is not a cost worth paying on
     every data provider construction for an application exposing 68 of them.
 
-    Only 70 of 865 component schemas survive pruning - a much sharper reduction than Paddle's or Stripe's,
+    Only 80 of 1279 component schemas survive pruning - a much sharper reduction than Paddle's or Stripe's,
     because GitLab's description inlines most response shapes rather than referencing shared entity types.
 
     @section gitlabschema_generated Why This Document
@@ -84,15 +84,9 @@ public hashdecl GitLabSchemaProvenanceInfo {
 
     @section gitlabschema_defect One Operation Is Not Generated From This Schema
 
-    \c "POST /api/v4/projects/{id}/repository/commits" - creating a commit - is declared upstream with a
-    \c multipart/form-data body whose only property is \c file, which is not the API GitLab documents or
-    implements: the real request is a JSON body carrying \c branch, \c commit_message and an \c actions
-    array.  15 of the document's 656 request bodies carry the same generated placeholder.
-
-    An overlay must never be used for structural repair, and inventing the missing fields here would be
-    exactly that, so this one action is <b>hand-written</b> instead - see
-    @ref GitLabDataProvider::GitLabCreateCommitDataProvider "GitLabCreateCommitDataProvider".  It keeps its
-    action ID, so nothing calling it can tell the difference.
+    GitLab 19.8 describes the JSON body for creating a commit, including the list of changes and
+    the option to allow an empty commit. The provider keeps the typed file changes and reference data
+    of @ref GitLabDataProvider::GitLabCreateCommitDataProvider "GitLabCreateCommitDataProvider".
 
     The schema is parsed once, when the module loads and registers its actions, whose options are derived from
     the requests; each action's output type is built when it is first needed (see
@@ -103,13 +97,13 @@ public class GitLabSchema {
         #! Where the vendored schema came from
         const Provenance = <GitLabSchemaProvenanceInfo>{
             "source_url": "https://gitlab.com/gitlab-org/gitlab/-/raw/master/doc/api/openapi/openapi_v3.yaml",
-            "source_sha256": "1c16d4750bd37b52386a7ea58216398434152f2789e9405a3f60af3c41e63b1b",
-            "source_size": 3490770,
-            "gitlab_version": "19.3.0-pre",
-            "imported": 2026-08-10,
-            "source_paths": 1284,
-            "source_operations": 1752,
-            "source_schemas": 865,
+            "source_sha256": "223e01ded8f993e1e35f5429bd2db3b26a549bc0ca6e8ff92c7ec0de1afdd39b",
+            "source_size": 5859577,
+            "gitlab_version": "19.8",
+            "imported": 2026-12-27,
+            "source_paths": 1458,
+            "source_operations": 1987,
+            "source_schemas": 1279,
             "source_webhooks": 0,
         };
 

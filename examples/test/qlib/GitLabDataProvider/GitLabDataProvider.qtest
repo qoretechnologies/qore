@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - schema action requests over loopback HTTP
 
 /** GitLabDataProvider.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -27,6 +28,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../RestActionWire.qm
 %requires DataProvider
 %requires ConnectionProvider
 %requires GitLabDataProvider
@@ -319,6 +321,7 @@ public class GitLabDataProviderTest inherits QUnit::Test {
     constructor() : Test("GitLabDataProviderTest", "1.0") {
         aset = GitLabSchema::getActionSet();
 
+        addTestCase("updated action fields over HTTP", \vendorWireTest());
         addTestCase("provenance", \provenanceTest());
         addTestCase("drift agreement", \driftTest());
         addTestCase("manifest coverage", \manifestCoverageTest());
@@ -338,6 +341,93 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         addTestCase("dates in record tables", \recordTableDateTest());
         addTestCase("the last activity of projects", \lastActivityTest());
         set_return_value(main());
+    }
+
+    # Both the deployment filter and the merge schedule are date-time values in GitLab 19.8.
+    private assertWireTime(string value) {
+        assertRegex("^2026-03-01T12:00:00([.]0+)?(Z|[+]00:00)$", value);
+        assertEq(2026-03-01T12:00:00Z, date(value));
+    }
+
+    private vendorWireTest() {
+        # Group details now declare scalar, record and list types for previously loose fields.
+        hash<string, AbstractDataField> group_fields =
+            aset.getOperationEx("getApiV4GroupsId").getResponseType().getFields();
+        assertEq(NT_DATE, group_fields.created_at.getType().getBaseTypeCode());
+        assertEq(NT_INT, group_fields.parent_id.getType().getBaseTypeCode());
+        assertEq(NT_BOOLEAN, group_fields.allow_personal_snippets.getType().getBaseTypeCode());
+        assertEq(NT_HASH, group_fields.default_branch_protection_defaults.getType().getBaseTypeCode());
+        assertEq(NT_LIST, group_fields.custom_attributes.getType().getBaseTypeCode());
+
+        # GitLab now declares the array around each listing's records.
+        foreach string action in ((
+            "getApiV4Users", "getApiV4ProjectsIdMilestones", "getApiV4ProjectsIdWikis", "getApiV4Topics",
+            "getApiV4Projects", "getApiV4ProjectsIdUsers", "getApiV4ProjectsIdMergeRequests",
+            "getApiV4GroupsIdMembers", "getApiV4ProjectsIdMembers", "getApiV4Issues", "getApiV4ProjectsIdIssues",
+            "getApiV4GroupsIdVariables", "getApiV4ProjectsIdDeployKeys", "getApiV4ProjectsIdRepositoryCommits",
+            "getApiV4ProjectsIdRepositoryCommitsShaComments", "getApiV4ProjectsIdVariables", "getApiV4Groups",
+            "getApiV4ProjectsIdRepositoryBranches",
+        )) {
+            hash<auto!> options = action =~ /Id/ ? {"id": 7} : {};
+            if (action == "getApiV4ProjectsIdRepositoryCommitsShaComments") {
+                options.sha = "abcdef";
+            } else if (action == "getApiV4ProjectsIdMilestones") {
+                options.search_title = "demo";
+            } else if (action == "getApiV4ProjectsIdMergeRequests") {
+                options.deployed_after = 2026-03-01T12:00:00Z;
+            }
+            assertTrue(aset.getOperationEx(action).getResponseType().getElementType().getFields().val(), action);
+            hash<auto> listing = RestActionWire::record(aset, action, options, ());
+            assertEq((), listing.answer, action);
+            if (options.search_title) {
+                assertRegex("search_title=demo", listing.path);
+            } else if (options.deployed_after) {
+                list<string> matches = listing.path =~ x/[?&]deployed_after=([^&]+)(?:&|$)/;
+                assertEq(1, matches.size());
+                assertWireTime(decode_url(matches[0]));
+            }
+        }
+
+        hash<auto> req = RestActionWire::record(aset, "postApiV4ProjectsIdRepositoryBranches",
+            {"id": 7, "branch": "demo", "ref": "main", "skip_ci": True}, {"name": "demo"}, NOTHING, 201);
+        assertTrue(req.body.skip_ci);
+        req = RestActionWire::record(aset, "postApiV4ProjectsIdRepositoryCommitsShaComments",
+            {"id": 7, "sha": "abcdef", "note": "sample"}, {});
+        assertFalse(exists req.body.line_type);
+        req = RestActionWire::record(aset, "putApiV4ProjectsIdIssuesIssueIid",
+            {"id": 7, "issue_iid": 2, "title": "demo", "lock_version": 3}, {});
+        assertEq(3, req.body.lock_version);
+        foreach string action in (("postApiV4ProjectsIdMergeRequests", "putApiV4ProjectsIdMergeRequestsMergeRequestIid")) {
+            bool create = action.startsWith("post");
+            hash<auto> args = {"id": 7, "title": "demo", "merge_after": 2026-03-01T12:00:00Z};
+            args += create ? {"source_branch": "demo", "target_branch": "main"}
+                : {"merge_request_iid": 2, "lock_version": 3};
+            assertFalse(exists aset.getActionInfo("Gitlab", action).options.approval_rules_attributes);
+            req = RestActionWire::record(aset, action, args, {}, NOTHING, create ? 201 : 200);
+            assertWireTime(req.body.merge_after);
+            if (!create) {
+                assertEq(3, req.body.lock_version);
+            }
+        }
+
+        foreach string scope in (("Groups", "Projects")) {
+            string del = "deleteApiV4" + scope + "IdVariablesKey";
+            assertNothing(aset.getOperationEx(del).getResponseType());
+            req = RestActionWire::record(aset, del, {"id": 7, "key": "DEMO"}, NOTHING, NOTHING, 204);
+            assertEq("DELETE", req.method);
+            foreach bool create in ((True, False)) {
+                string action = (create ? "postApiV4" : "putApiV4") + scope + (create ? "" : "Id");
+                hash<auto!> args = create ? {"name": "demo", "path": "demo"} : {"id": 7};
+                string field = scope == "Groups" ? "duo_auto_mode_availability" : "duo_code_review_decisions_enabled";
+                args{field} = scope == "Groups" ? "default_off" : True;
+                req = RestActionWire::record(aset, action, args, {}, NOTHING, create ? 201 : 200);
+                if (req.body.typeCode() == NT_STRING) {
+                    assertRegex(field, req.body);
+                } else {
+                    assertEq(args{field}, req.body{field});
+                }
+            }
+        }
     }
 
     private provenanceTest() {
@@ -372,7 +462,7 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         foreach hash<RestSchemaActionInfo> info in (GitLabManifest::Manifest) {
             exported{info.method.upr() + " " + info.path} = True;
         }
-        # the hand-written action covers the one operation the schema cannot generate
+        # the hand-written action keeps the typed list of changes
         exported{"POST /api/v4/projects/{id}/repository/commits"} = True;
 
         # every operation the superseded application exported is still exported: an existing workflow
@@ -606,10 +696,10 @@ public class GitLabDataProviderTest inherits QUnit::Test {
 
         AbstractDataProviderType rt = cc.getRequestType();
         hash<string, AbstractDataField> fields = rt.getFields();
-        # the fields GitLab documents, which its own description does not declare
+        # the commit action includes the optional empty commit flag
         map assertTrue(exists fields{$1}, sprintf("the request declares %y", $1)),
             ("id", "branch", "commit_message", "actions", "start_branch", "start_sha", "start_project",
-             "author_email", "author_name", "force");
+             "author_email", "author_name", "force", "allow_empty");
 
         rest.push_response({"body": {"id": "abc123", "title": "chore: update"}});
         auto res = cc.doRequest({
@@ -640,6 +730,13 @@ public class GitLabDataProviderTest inherits QUnit::Test {
             "actions": ({"action": "update", "file_path": "README.md", "content": "hello"},),
         });
         assertEq("/api/v4/projects/4711/repository/commits", rest.last().path);
+
+        hash<auto> empty = {"id": "4711", "branch": "main", "commit_message": "test"};
+        assertThrows("INVALID-REQUEST", "actions", \cc.doRequest(), empty);
+        assertThrows("INVALID-REQUEST", "actions", \cc.doRequest(), empty + {"allow_empty": False});
+        rest.push_response({"body": {"id": "empty"}});
+        cc.doRequest(empty + {"allow_empty": True});
+        assertTrue(rest.lastBody().allow_empty);
 
         # the dropdowns it offers are the action set's, not a second copy
         assertEq({
