@@ -55,8 +55,4 @@ public class FlexibleTypeHandlingHelper {
 # private / internal namespace
 namespace Priv {
 our *int FlexibleTypeSlot;
-
-bool sub getFlexibleTypeHandling() {
-    return exists FlexibleTypeSlot ? (SandboxManager::getScopedThreadValue(FlexibleTypeSlot) ?? False) : False;
-}
 }
