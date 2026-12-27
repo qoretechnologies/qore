@@ -476,6 +476,9 @@ public:
     //! Ends a stream whose request was not processed: both sides are reset with H3_REQUEST_REJECTED
     DLLLOCAL void refuseStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
 
+    //! Returns the number of the session's request streams that have closed while their dispatch runs
+    DLLLOCAL int64_t getHeldStreamCount(int64_t session_id) const;
+
     //! Lets the unread data of a request that waits for a handler use only its stream's window
     DLLLOCAL void creditWaitingStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
 

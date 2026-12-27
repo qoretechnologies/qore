@@ -8380,6 +8380,11 @@ void qore_socket_object_private::setQuicWebSocketMessageLimit(int64_t session_id
     }
 }
 
+int64_t qore_socket_object_private::getQuicHeldStreamCount(int64_t session_id) const {
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(so, session_id);
+    return session ? static_cast<int64_t>(session->getHeldStreamCount()) : 0;
+}
+
 void qore_socket_object_private::creditQuicWaitingStream(int64_t session_id, int64_t stream_id,
         ExceptionSink* xsink) {
     if (auto session = qore_socket_object_get_quic_session(so, session_id)) {

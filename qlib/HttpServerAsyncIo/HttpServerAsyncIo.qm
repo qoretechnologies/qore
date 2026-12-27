@@ -235,6 +235,10 @@ module HttpServerAsyncIo {
     A client reaches the default only if handlers run on after their streams have ended: the client has ended the
     requests, or the handlers go on working after they have sent the whole response.
 
+    With HTTP/3, a stream counts against the 100 streams until its handler has returned, also after its end, so that a
+    client that ends requests early can open the next streams only when handlers return.  One warning is logged for a
+    connection when its client has used all streams in this way.
+
     @par Many users on one connection
     A proxy can send the requests of many users over one connection.  If some of them give up while their handlers run
     on, the requests of the others can have to wait.  Use a higher limit, or 0, for a listener behind such a proxy.

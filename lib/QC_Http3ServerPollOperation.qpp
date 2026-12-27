@@ -167,6 +167,10 @@ void Http3ServerPollOperationPriv::refuseStream(int64_t session_id, int64_t stre
     qore_socket_object_private(sock_obj).refuseQuicStreamAsync(session_id, stream_id, xsink);
 }
 
+int64_t Http3ServerPollOperationPriv::getHeldStreamCount(int64_t session_id) const {
+    return sock_obj ? qore_socket_object_private(sock_obj).getQuicHeldStreamCount(session_id) : 0;
+}
+
 void Http3ServerPollOperationPriv::creditWaitingStream(int64_t session_id, int64_t stream_id,
         ExceptionSink* xsink) {
     qore_socket_object_private(sock_obj).creditQuicWaitingStream(session_id, stream_id, xsink);
@@ -2222,6 +2226,28 @@ bool Http3ServerPollOperation::isStreamPeerClosed(int session_id, int stream_id)
 */
 nothing Http3ServerPollOperation::refuseStream(int session_id, int stream_id) {
     priv->refuseStream(session_id, stream_id, xsink);
+}
+
+//! Returns the greatest number of request streams that a client can have open on a connection
+/** A stream counts until it has closed and its handler has returned (see @ref Socket::cleanupQuicStream()).
+
+    @since %Qore 3.0
+*/
+static int Http3ServerPollOperation::getMaxClientStreams() [flags=CONSTANT] {
+    return QuicSession::QUIC_INITIAL_MAX_STREAMS_BIDI;
+}
+
+//! Returns the number of streams of a connection that have closed while their handlers run
+/** They count against the streams that the client can have open (see getMaxClientStreams()).
+
+    @param session_id the QUIC session ID
+
+    @return the number of these streams; 0 if the session is gone
+
+    @since %Qore 3.0
+*/
+int Http3ServerPollOperation::getHeldStreamCount(int session_id) [flags=RET_VALUE_ONLY] {
+    return priv->getHeldStreamCount(session_id);
 }
 
 //! Lets the body data of a request that waits for a handler use only the flow control window of its own stream

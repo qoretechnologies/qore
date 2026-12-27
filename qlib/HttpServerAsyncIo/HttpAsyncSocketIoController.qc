@@ -3628,8 +3628,8 @@ public class HttpAsyncSocketIoController {
 
         @note The code that takes an HTTP/2 or HTTP/3 request from the queue ends the request's stream when it is done
         with the request, with @ref Qore::Socket::cleanupHttp2Stream() "Socket::cleanupHttp2Stream()" or
-        @ref Qore::Socket::cleanupQuicStream() "Socket::cleanupQuicStream()"; this includes the requests that are still
-        in the queue when the session ends
+        @ref Qore::Socket::cleanupQuicStream() "Socket::cleanupQuicStream()": an HTTP/3 stream counts as open for the
+        client until then; this includes the requests that are still in the queue when the session ends
     */
     registerPersistentQueue(string key, Queue q, *code<bool(hash<auto>)> filter, *object owner) {
         # pinned for the method: see @ref httpasyncio_lock_pin
@@ -7424,7 +7424,13 @@ public class HttpAsyncSocketIoController {
                     place.release();
                 }
                 place = places.take(conn, max, listener);
-                if (!place) {
+                if (place) {
+                    # streams that the client has reset count until their handlers have returned, so that its next
+                    # requests can wait at the client, where this server does not see them
+                    if (place.number >= Http3ServerPollOperation::getMaxClientStreams()) {
+                        logStreamLimit(cast<Http3ServerPollOperation>(new_cinfo.stream_op), session_id, place);
+                    }
+                } else {
                     # the operation holds this controller while the request waits
                     HttpAsyncSocketIoController ctrl @= self;
                     Http3ServerPollOperation h3op = cast<Http3ServerPollOperation>(new_cinfo.stream_op);
@@ -7621,6 +7627,22 @@ public class HttpAsyncSocketIoController {
                 }
             });
         }
+    }
+
+    #! Logs that the client of an HTTP/3 connection can open no more streams, once for a connection
+    /** Raises no exception, also in a canceled thread: the request goes on
+    */
+    private:internal logStreamLimit(Http3ServerPollOperation h3op, int session_id, Priv::HttpRequestPlace place) {
+        defer_thread_cancel(sub () {
+            try {
+                if (h3op.getHeldStreamCount(session_id)) {
+                    if (*string msg = places.getStreamLimitMessage(place)) {
+                        logIntern(LoggerLevel::WARN, "%s", msg);
+                    }
+                }
+            } catch () {
+            }
+        });
     }
 
     #! Returns the connection entry of a request of an HTTP/3 listener whose target was deleted (qore#8016)
@@ -13770,6 +13792,8 @@ class HttpRequestPlace {
         string id;
         #! changed only with the lock of the HttpConnectionPlaces object
         HttpRequestPlaceState state = HttpRequestPlaceState::Waiting;
+        #! the number of requests with a place on the connection when this one got its place at its arrival
+        int number = 0;
         #! True while a thread sets the waiting request up (see HttpConnectionPlaces::setUp()): only that thread uses
         #! the request's stream, and does afterwards what the others have decided; changed as the state is
         bool busy = False;
@@ -14075,6 +14099,7 @@ class HttpConnectionPlaces {
         }
         taken{conn} = n + 1;
         rv.state = HttpRequestPlaceState::Taken;
+        rv.number = n + 1;
         return rv;
     }
 
@@ -14357,6 +14382,12 @@ class HttpConnectionPlaces {
             "taken": taken,
             "waiting": map {$1.key: $1.value.size()}, waiting.pairIterator(),
         };
+    }
+
+    #! Returns a message for the log if the client of a connection can open no more streams, once for a connection
+    *string getStreamLimitMessage(HttpRequestPlace place) {
+        AutoLock al(lck);
+        return getLogMessage(place.conn, place.number, "the streams that its client can have open");
     }
 
     #! Returns the message for the first request of a connection that waits, or nothing; called with the lock held

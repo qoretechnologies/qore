@@ -1,7 +1,7 @@
 # Handler threads of one HTTP/2 or HTTP/3 connection
 
 The limit of the open streams (100) does not limit the handler threads of a connection: a stream ends when the client
-resets it, but its handler runs on. This rule bounds what one connection can take. The user documentation is in the
+resets it, but its handler runs on. Two rules bound what one connection can take. The user documentation is in the
 HttpServerAsyncIo module (`httpserverasyncio_connection_threads`).
 
 ## Places
@@ -62,6 +62,18 @@ target, and a task that the pool cancels. `HttpRequestPlaceState` makes a second
   again.
 
 No code is called and no other lock is taken while the lock of the places is held.
+
+## HTTP/3 streams
+
+An HTTP/3 server gives the client the credit for a new request stream when the stream has closed *and* the dispatch of
+its request has ended (`QuicSession::dispatched_requests_`, `cleanupStream()`). The credit can be given by another
+thread than the I/O thread; it is given under the session's lock, and the I/O thread is woken, as the connection can be
+silent. A stream that never gets a dispatch gives its credit back when it closes.
+
+A request that is handed over as a whole (`quic_headers_only` off, or a stream that was reset before its header section
+was complete) has no such record: its credit is given back at the close, and only the places limit its handlers.
+
+nghttp2 has no equivalent for HTTP/2, where a reset stream stops counting at once; the places are the limit there.
 
 ## Not done here
 

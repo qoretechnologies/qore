@@ -472,6 +472,9 @@ public:
     //! Configures the receive limit of the WebSocket on this QUIC stream before CONNECT is accepted.
     DLLLOCAL void setQuicWebSocketMessageLimit(int64_t session_id, int64_t stream_id, size_t size);
 
+    //! Returns QuicSession::getHeldStreamCount(), or 0 if the session is gone
+    DLLLOCAL int64_t getQuicHeldStreamCount(int64_t session_id) const;
+
     //! Calls QuicSession::creditWaitingStream() and wakes the I/O thread, which sends the credit
     DLLLOCAL void creditQuicWaitingStream(int64_t session_id, int64_t stream_id, ExceptionSink* xsink);
 

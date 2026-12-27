@@ -52,10 +52,10 @@ const HangGuard = 60s;
 
 #! the limit of most of the servers in this test
 const Limit = 4;
-#! the most streams that a client can have open on a connection
-const MaxStreams = 100;
 #! the size of the answer to a request on /late/collect/prepared, more than a client takes at once
 const LateAnswerSize = 3000000;
+#! the most streams that a client can have open on a connection
+const MaxStreams = 100;
 
 #! the size of a request body that the server collects before the request waits
 /** A smaller body can be complete when the server takes the request; it is not collected then, but stays with its
@@ -572,6 +572,9 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
             addTestCase(p + ": a target that its handler deletes", \run(), (p, o, \deletedTargetTest()));
             addTestCase(p + ": idle WebSockets and event streams have no place", \run(), (p, o, \idleTest()));
             addTestCase(p + ": resets at the return of the handler", \run(), (p, o, \resetAtReturnTest()));
+            if (p == "h3") {
+                addTestCase("h3: the next stream when a handler has returned", \run(), (p, {}, \streamCreditTest()));
+            }
             addTestCase(p + ": more requests in a persistent session than a connection can have streams", \run(),
                 (p, {}, \longSessionTest()));
             addTestCase(p + ": handlers with and without a sandbox on one connection", \runDbg(),
@@ -926,13 +929,62 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
     }
 
     private noLimitTest() {
-        startAndCancel(140);
-        assertEq(140, ctrl.getActive().getCount(), "the handler threads of the connection");
+        # with HTTP/3, a stream counts as open until its handler has returned
+        int n = protocol == "h2" ? 140 : MaxStreams;
+        startAndCancel(n);
+        assertEq(n, ctrl.getActive().getCount(), "the handler threads of the connection");
         assertEq((), recorder.getWarnings(), "no request waits");
+    }
+
+    #! HTTP/3: a client can open the next stream when a handler has returned
+    private streamCreditTest() {
+        hash<string, HttpClientIo::HttpClientStreamHandle> h;
+        for (int i = 0; i < MaxStreams; ++i) {
+            assertEq((), recorder.getWarnings());
+            hash<string, HttpClientIo::HttpClientStreamHandle> h0 = startRunning(1);
+            h += h0;
+            cancel(h0);
+        }
+        # the connection has no traffic but what the return of a handler causes
+        for (int i = 0; i < 3; ++i) {
+            Queue started();
+            background sub () {
+                try {
+                    started.push(startGated(1));
+                } catch (hash<ExceptionInfo> ex) {
+                    started.push(ex);
+                }
+            }();
+            assertEq(MaxStreams, ctrl.getActive().getCount(), "all streams have a handler");
+            assertEq(0, gate.entered.size(), "the next request has no handler");
+            string path = h.firstKey();
+            remove h{path};
+            gate.getGate(path).push(True);
+            hash<auto> next = started.get(HangGuard);
+            assertEq(next.firstKey(), gate.entered.get(HangGuard), "the next request has its handler");
+            h += next;
+            cancel(cast<hash<string, HttpClientIo::HttpClientStreamHandle>>(next));
+        }
+        assertEq(MaxStreams, gate.most, "the handlers that ran at a time");
+        assertEq(1, recorder.getWarnings().size(), "one message for the connection");
+        # streams that never get a handler count until they close
+        openAll();
+        for (int i = 0; i < 2 * MaxStreams; ++i) {
+            gate.fail_next_prepare = True;
+            assertEq(500, request("GET", "/none"));
+        }
+        assertEq(1, gate.getPortCount(), "the test uses one connection");
     }
 
     private defaultLimitTest() {
         assertEq(128, HttpServer::DefaultMaxConnectionHandlerThreads);
+        if (protocol == "h3") {
+            # the client can open no more streams
+            startAndCancel(MaxStreams);
+            assertEq(MaxStreams, gate.most);
+            openAll();
+            return;
+        }
         startAndCancel(128);
         hash<string, HttpClientIo::HttpClientStreamHandle> more = startGated(10);
         hash<string, HttpClientIo::HttpClientStreamHandle> next = startGated(1);
@@ -1595,6 +1647,7 @@ class HttpConnectionHandlerThreadsTest inherits QUnit::Test {
         checkServed();
         assertEq(0, ctrl.getActive().waitForZero(HangGuard), "the handler has returned");
         hash<auto> rec = getRecords();
+        assertEq(0, rec.dispatched_requests ?? 0, "no dispatch is recorded");
         # that of the last request can still be there
         assertLe(1, rec.streams ?? 0, "the connection has no record of the streams");
         assertEq(1, gate.getPortCount(), "the test uses one connection");

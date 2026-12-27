@@ -52,6 +52,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
@@ -2088,6 +2089,13 @@ public:
             && !remote_enable_connect_protocol_.load(std::memory_order_acquire);
     }
 
+    //! Returns the number of request streams that have closed while their dispatch runs (server)
+    DLLLOCAL size_t getHeldStreamCount() const {
+        std::lock_guard<QuicSessionMutex> lock(mtx_);
+        return std::count_if(dispatched_requests_.begin(), dispatched_requests_.end(),
+            [] (const auto& i) { return i.second; });
+    }
+
     //! Cancel a QUIC stream (send RESET_STREAM + STOP_SENDING)
     /** @param stream_id the stream to cancel
         @param app_error_code application error code (e.g. NGHTTP3_H3_REQUEST_CANCELLED)
@@ -2706,6 +2714,16 @@ private:
             }
         }
     }
+
+    //! Lets the client open one more request stream (server); must be called with mtx_ held
+    DLLLOCAL void creditBidiStreamLocked();
+
+    //! Records that the dispatch of a request has returned, or that it is not dispatched (server)
+    /** Must be called with mtx_ held
+
+        @return true if the client got the credit for another stream, which the I/O thread must send
+    */
+    DLLLOCAL bool endRequestDispatchLocked(int64_t stream_id);
 
     //! Records a new request stream of a client whose application releases its streams; must be called with mtx_ held
     DLLLOCAL void noteApplicationStreamLocked(int64_t stream_id) {
@@ -3725,6 +3743,14 @@ private:
 
     //! the bidirectional streams that the client may have opened so far (server); protected by mtx_
     int64_t client_bidi_stream_limit_ = QUIC_INITIAL_MAX_STREAMS_BIDI;
+
+    //! the request streams whose dispatch runs (server), with true if the stream has closed; protected by mtx_
+    /** The client may open another stream when one has closed and its handler has returned: otherwise a client that
+        resets each request at once could have any number of handlers run at the same time.  Bounded by
+        @ref QUIC_INITIAL_MAX_STREAMS_BIDI, as a stream with an entry still counts as one of the client's streams.
+        Keyed by stream ID (std::hash), as @ref open_bidi_streams_
+    */
+    std::unordered_map<int64_t, bool> dispatched_requests_;
 
     //! Per-stream handler-registered Qore Queue for async datagram delivery (RFC 9221/9297)
     /** When an entry exists for a stream_id, @ref recvDatagramCallback pushes the datagram
