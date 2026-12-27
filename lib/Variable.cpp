@@ -3013,6 +3013,9 @@ int LValueHelper::markWeakRegisteredCopies() noexcept {
         for (const WeakRegisteredWrite::Entry& e : w.entries) {
             if (e.root) {
                 walk->addValue(QoreValue(e.copy));
+                // a weak reference that the original held before the change can designate what the rest of the
+                // registered value holds, which the walk does not read (qore#9599)
+                walk->acceptWeakTargetsOfOriginal(QoreValue(e.orig), true);
             }
         }
         // the commit counts of the originals, compared after a wait
@@ -3707,8 +3710,8 @@ void LValueHelper::pinWeakTarget() {
     // that a registered closure captured, a registered or published object, or a list or a hash that one reaches):
     // its target is marked as the walk of the registration would have marked it, as it may have been stored there
     // after the walk ran (qore#6948); if a registered cell or object of the path holds it, it is also a pinned
-    // container of a registered graph (qore#8936), and a registration that holds it only through a weak reference is
-    // accepted (see checkWeakTargets() in QoreSandboxManager.cpp)
+    // container of a registered graph (qore#8936), whose changes through a weak reference follow the rule of its owner;
+    // the mark does not make a registration that holds it only through a weak reference accepted (qore#9599)
     // held: the path starts at a registered cell or passes a registered or published object, which holds the target
     // through the path (a list or a hash with the mark of its own may be a copy that unregistered code holds)
     bool held = cold_flags & ColdRegisteredCell;
@@ -5629,6 +5632,9 @@ int LValueHelper::markRegisteredWrite(RegisteredMemberWrite& rw) {
     }
     QoreRegisteredWaitBound bound;
     for (;;) {
+        // and one that the member's value held before the change (qore#9599); the value is another one if the member
+        // was changed while the thread waited
+        rw.walk->acceptWeakTargetsOfOriginal(rw.orig, false);
         // the thread holds the object's lock: the walk takes no lock that another thread holds
         int rc = rw.walk->run(rw.obj, true);
         if (!rc) {
@@ -5993,6 +5999,9 @@ int LValueHelper::markRegisteredCellWrite(RegisteredCellWrite& rw) {
     if (!rw.walk) {
         rw.walk = qore_registered_mark_walk_new(false, false, what.c_str(), nullptr, true);
         rw.walk->addValue(rw.temp);
+        // a weak reference that the variable's value held before the change can designate what the rest of the
+        // registered value holds, such as another variable that a closure captured (qore#9599)
+        rw.walk->acceptWeakTargetsOfOriginal(rw.orig, false);
         // the walk does not follow a weak reference to a list or hash: the containers that the write changed through
         // such references are walked as values of their own
         for (const QoreValue& t : rw.weak_targets) {
@@ -7767,12 +7776,19 @@ void LValueHelper::lockWeakAssignmentSource(QoreValue& n) {
     // room for the save first, before the container is locked (qore#8081)
     reserveTemp();
     QoreValue target;
+    // the weak reference stored is made from this one, whose record it takes over (qore#9599)
     switch (n.getType()) {
         case NT_WEAKREF_HASH:
             target = n.get<const WeakHashReferenceNode>()->lock();
+            if (n.get<const WeakHashReferenceNode>()->isSandboxMade()) {
+                weak_source_sandbox_made = true;
+            }
             break;
         case NT_WEAKREF_LIST:
             target = n.get<const WeakListReferenceNode>()->lock();
+            if (n.get<const WeakListReferenceNode>()->isSandboxMade()) {
+                weak_source_sandbox_made = true;
+            }
             break;
         default:
             return;
@@ -8046,8 +8062,8 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
                     QoreValue target = qore_weak_source_container(old);
                     saveTemp(target);
                     n = target.getType() == NT_HASH
-                        ? QoreValue(new WeakHashReferenceNode(target.get<QoreHashNode>()))
-                        : QoreValue(new WeakListReferenceNode(target.get<QoreListNode>()));
+                        ? QoreValue(new WeakHashReferenceNode(target.get<QoreHashNode>(), weak_source_sandbox_made))
+                        : QoreValue(new WeakListReferenceNode(target.get<QoreListNode>(), weak_source_sandbox_made));
                 }
             } else {
                 // an opaque reference keeps the strong reference the value already carries but stores it in

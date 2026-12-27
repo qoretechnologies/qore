@@ -4461,6 +4461,21 @@ bool qore_object_program_is_restricted(const QoreObject* obj) {
     return qore_program_is_restricted(obj->getProgram());
 }
 
+bool qore_weak_reference_by_sandbox_intern() {
+    return qore_caller_is_sandboxed() || qore_calling_class_is_restricted();
+}
+
+bool qore_weak_reference_is_sandbox_made(const QoreValue v) {
+    switch (v.getType()) {
+        case NT_WEAKREF_LIST:
+            return v.get<const WeakListReferenceNode>()->isSandboxMade();
+        case NT_WEAKREF_HASH:
+            return v.get<const WeakHashReferenceNode>()->isSandboxMade();
+        default:
+            return false;
+    }
+}
+
 bool qore_calling_class_is_restricted() {
     const qore_class_private* cls = qore_innermost_frame_is_builtin() ? runtime_get_caller_class()
         : runtime_get_class();
@@ -6627,17 +6642,16 @@ public:
     //! calls it once every value of the registration or publication is checked
     bool checkWeakTargets() {
         for (const void* p : weak_targets) {
-            // or a list or a hash that a registered graph holds (qore#8936; see
-            // QoreRegisteredGraphMarker::checkWeakTargets())
-            if (!visited.count(p) && !qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
+            // also refused if another registered value holds it: the mark of its registered graph is not proof, as it
+            // stays when the list or hash leaves the graph (qore#9599)
+            if (!visited.count(p)) {
                 return fail("a weak reference to a hash or a list that the value does not also hold through a strong "
                     "reference");
             }
         }
         // the ones that the values of declarations hold: what the value or the values of the declarations hold
         for (const void* p : decl_weak_targets) {
-            if (!visited.count(p) && !decl_visited.count(p)
-                    && !qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
+            if (!visited.count(p) && !decl_visited.count(p)) {
                 return fail("a weak reference to a hash or a list that the value does not also hold through a strong "
                     "reference");
             }
@@ -6918,6 +6932,10 @@ private:
             return true;
         }
         held.values.back() = QoreValue(n);
+        // the code of a sandbox that made it can hold the list or hash as well, wherever the value holds it (qore#9599)
+        if (qore_weak_reference_is_sandbox_made(v)) {
+            return fail("a weak reference to a hash or a list that code that a sandbox governs made");
+        }
         weak_targets.push_back(n);
         return true;
     }
@@ -8150,6 +8168,18 @@ public:
         roots.back() = v.refSelf();
     }
 
+    //! gives the walk the registered object \a obj that a store of \a member, or a merge of the members of the hashes
+    //! of \a values (\a member nullptr), changes with no lock held: its members are read when the walk ends, under its
+    //! lock, as those of a locked object are (see acceptWeakTargetsOfLockedObject() and acceptWeakTargetsOfOriginal());
+    //! the caller keeps the object, \a member and \a values until then (qore#9599)
+    void acceptWeakTargetsOfStore(const qore_object_private* obj, const char* member, const QoreValue* values,
+            size_t count) {
+        store_obj = obj;
+        store_member = member;
+        store_values = values;
+        store_count = count;
+    }
+
     //! the values that stores recorded on the pins of the objects marked are given to \a out once they are read,
     //! referenced (qore#9569)
     void setRecordedOut(std::vector<QoreValue>* out) {
@@ -8213,13 +8243,13 @@ public:
                     return 1;
                 }
             }
+            // a weak reference to a list or a hash whose target the walk did not reach through a strong reference
+            // refuses the value (qore#6948)
+            if (!checkWeakTargets()) {
+                return -1;
+            }
         } catch (...) {
             setFailure(QRMR_OUT_OF_MEMORY, nullptr);
-            return -1;
-        }
-        // a weak reference to a list or a hash whose target the walk did not reach through a strong reference
-        // refuses the value (qore#6948)
-        if (!checkWeakTargets()) {
             return -1;
         }
         // the whole graph is marked: every object that the walk read is done now, as everything that it holds is
@@ -8332,10 +8362,24 @@ private:
     //! the lists and hashes that weak references of the walk designate (kept referenced in keep; see
     //! checkWeakTargets())
     std::vector<const void*> weak_targets;
+    //! as weak_targets, for the weak references that code that a sandbox governs made (qore#9599)
+    std::vector<const void*> sandbox_weak_targets;
     //! the member of the locked object whose change the walk checks, whose other members may hold the targets of weak
     //! references strongly (acceptWeakTargetsOfLockedObject())
     std::string weak_holder_member;
     bool weak_holder_set = false;
+    //! the value that the change replaces, which the caller keeps referenced (see acceptWeakTargetsOfOriginal())
+    QoreValue original;
+    //! further values that it replaces: apart, so that a change of one value allocates no memory for it
+    std::vector<QoreValue> more_originals;
+    //! the registered object that a store or a merge made with no lock held changes, or nullptr (see
+    //! acceptWeakTargetsOfStore())
+    const qore_object_private* store_obj = nullptr;
+    //! the member that the store changes, or nullptr for a merge: the keys of the hashes of store_values
+    const char* store_member = nullptr;
+    //! the values that the store or merge was given, which the caller keeps until the walk ends
+    const QoreValue* store_values = nullptr;
+    size_t store_count = 0;
     //! the object whose lock another thread holds, referenced, see run()
     QoreObject* blocked_obj = nullptr;
     //! the variable that a closure captured whose lock another thread holds (the closure is kept referenced), see
@@ -8718,44 +8762,50 @@ private:
             return;
         }
         keep.back() = QoreValue(n);
-        weak_targets.push_back(n);
+        (qore_weak_reference_is_sandbox_made(v) ? sandbox_weak_targets : weak_targets).push_back(n);
     }
 
     //! returns true if the walk reached the list or hash that each weak reference that it found designates through a
     //! strong reference as well: it is then marked as the rest of the graph is, whatever the order in which the
     //! references were found; or, for a change of a member of a registered object (see
-    //! acceptWeakTargetsOfLockedObject()), if another member of the object holds it through a strong reference; records
-    //! the failure otherwise (qore#6948); may throw std::bad_alloc
+    //! acceptWeakTargetsOfLockedObject()), if another member of the object holds it through a strong reference; or, for
+    //! a change of a registered value, if the value had a weak reference to it before the change (see
+    //! acceptWeakTargetsOfOriginal()) and the change of a member does not drop it; records the failure otherwise
+    //! (qore#6948).  A list or a hash that only another registered value holds is refused: its mark
+    //! (qore_weak_target_mark_registered()) is not proof that a registered graph holds it, as the mark stays when it
+    //! leaves the graph (qore#9599); may throw std::bad_alloc
     bool checkWeakTargets() {
         std::unordered_set<const void*> held;
         // the lists and hashes of the member that the change replaces, which it drops
         std::unordered_set<const void*> dropped;
-        bool held_read = false;
+        // the lists and hashes that weak references of the value designated before the change
+        std::unordered_set<const void*> designated;
+        bool read = false;
+        // reads the three sets once, only if a weak reference needs them
+        auto read_sets = [&] () -> bool {
+            if (read) {
+                return true;
+            }
+            read = true;
+            return readHolderSets(held, dropped, designated);
+        };
+        // one that code that a sandbox governs made: that code can hold the list or hash as well, so that the value
+        // holds it is not enough; accepted only if the value had a weak reference to it already
+        for (const void* p : sandbox_weak_targets) {
+            if (!read_sets() || !designated.count(p) || dropped.count(p)) {
+                setFailure(QRMR_WEAK_SANDBOX_MADE, nullptr);
+                return false;
+            }
+        }
         for (const void* p : weak_targets) {
             if (visited.count(p)) {
                 continue;
             }
-            if (weak_holder_set && locked) {
-                if (!held_read) {
-                    held_read = true;
-                    if (!readLockedHolders(held, dropped)) {
-                        setFailure(QRMR_WEAK_TARGET, nullptr);
-                        return false;
-                    }
-                }
-                if (held.count(p)) {
-                    continue;
-                }
-                // a list or hash of the value that the change replaces: nothing would hold it any more
-                if (dropped.count(p)) {
-                    setFailure(QRMR_WEAK_TARGET, nullptr);
-                    return false;
-                }
+            if (!read_sets()) {
+                setFailure(QRMR_WEAK_TARGET, nullptr);
+                return false;
             }
-            // a list or hash that a registered graph holds (qore#8936): its owner is registered, so a change of it,
-            // through the owner or through a weak reference, follows the rule of the owner; the weak reference does
-            // not take it out of the registered values (qore#6948)
-            if (qore_weak_target_is_graph_registered(static_cast<const AbstractQoreNode*>(p))) {
+            if (held.count(p) || (designated.count(p) && !dropped.count(p))) {
                 continue;
             }
             setFailure(QRMR_WEAK_TARGET, nullptr);
@@ -8769,44 +8819,118 @@ private:
         weak_holder_set = true;
     }
 
-    //! adds the lists and hashes that the members of the locked object other than weak_holder_member hold through
-    //! strong references of lists and hashes to \a held (the thread holds the object's lock: its members are read in
-    //! place, and no object is entered), and those of weak_holder_member, which the change replaces, to \a dropped;
-    //! false if they are nested too deeply or too many (refused, fail-closed); may throw std::bad_alloc
-    bool readLockedHolders(std::unordered_set<const void*>& held, std::unordered_set<const void*>& dropped) {
-        if (!locked->data) {
-            return true;
+    void acceptWeakTargetsOfOriginal(const QoreValue v, bool more) override {
+        if (more) {
+            more_originals.push_back(v);
+            return;
         }
-        std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
-        ConstHashIterator i(locked->data);
-        while (i.next()) {
-            const QoreValue v = i.get();
-            if (weak_holder_member == i.getKey()) {
-                if ((v.getType() == NT_LIST || v.getType() == NT_HASH)
-                        && !readHeldContainers(v.getInternalNode(), dropped)) {
-                    return false;
-                }
-                continue;
-            }
-            if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
-                todo.emplace_back(v.getInternalNode(), 0);
-            }
-        }
-        return readHeldContainers(todo, held);
+        original = v;
+        more_originals.clear();
     }
 
-    //! adds \a n and the lists and hashes that it holds through strong references of lists and hashes to \a held;
-    //! false if they are nested too deeply or too many; may throw std::bad_alloc
-    static bool readHeldContainers(const AbstractQoreNode* n, std::unordered_set<const void*>& held) {
+    //! returns true if the change replaces the member \a key of the object that readHolders() reads
+    bool replacesMember(const char* key) const {
+        if (!store_obj) {
+            return weak_holder_member == key;
+        }
+        if (store_member) {
+            return !strcmp(store_member, key);
+        }
+        for (size_t i = 0; i < store_count; ++i) {
+            if (store_values[i].getType() == NT_HASH && store_values[i].get<const QoreHashNode>()->existsKey(key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    //! reads the sets that checkWeakTargets() compares the targets with: \a held and \a dropped, see readHolders();
+    //! \a designated: the targets of the weak references of the values that the change replaces; false to refuse the
+    //! value; may throw std::bad_alloc
+    bool readHolderSets(std::unordered_set<const void*>& held, std::unordered_set<const void*>& dropped,
+            std::unordered_set<const void*>& designated) {
+        if (store_obj) {
+            // the walk holds no lock.  A member that another thread changes after this and before the store has the
+            // same result as one that it changes after the store
+            QoreSafeVarRWReadLocker sl(store_obj->rml);
+            return store_obj->status != OS_DELETED && readHolders(store_obj, held, dropped, &designated);
+        }
+        if (weak_holder_set && locked && !readHolders(locked, held, dropped)) {
+            return false;
+        }
+        return readOriginalWeakTargets(designated);
+    }
+
+    //! adds the lists and hashes that the members of \a o that the change does not replace hold through strong
+    //! references of lists and hashes to \a held, also those of its private:internal members,
+    //! and those of the members that it replaces to \a dropped, with those of a member of another class context that
+    //! has the same name (refused, fail-closed); \a designated, if not nullptr, gets the targets of the weak
+    //! references of the members replaced.  The thread holds the object's lock: its members are read in place, and no
+    //! object is entered.  False if they are nested too deeply or too many (refused, fail-closed); may throw
+    //! std::bad_alloc
+    bool readHolders(const qore_object_private* o, std::unordered_set<const void*>& held,
+            std::unordered_set<const void*>& dropped, std::unordered_set<const void*>* designated = nullptr) {
         std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
-        todo.emplace_back(n, 0);
-        return readHeldContainers(todo, held);
+        std::vector<std::pair<const AbstractQoreNode*, size_t>> todo_dropped;
+        auto add = [this, &todo, &todo_dropped, designated] (const QoreHashNode* h) {
+            ConstHashIterator i(h);
+            while (i.next()) {
+                const QoreValue v = i.get();
+                bool replaced = replacesMember(i.getKey());
+                if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
+                    (replaced ? todo_dropped : todo).emplace_back(v.getInternalNode(), 0);
+                } else if (replaced && designated) {
+                    addWeakTarget(v, *designated);
+                }
+            }
+        };
+        if (o->data) {
+            add(o->data);
+        }
+        if (o->internal_data) {
+            o->internal_data->forEach([&add] (qore_classid_t, const QoreHashNode* h) {
+                add(h);
+                return false;
+            });
+        }
+        return readHeldContainers(todo, held) && readHeldContainers(todo_dropped, dropped, designated);
+    }
+
+    //! adds the lists and hashes that the values that the change replaces (acceptWeakTargetsOfOriginal()) designate
+    //! through weak references, in themselves or in the lists and hashes that they hold through strong references, to
+    //! \a targets; false if they are nested too deeply or too many (refused, fail-closed); may throw std::bad_alloc
+    bool readOriginalWeakTargets(std::unordered_set<const void*>& targets) {
+        std::vector<std::pair<const AbstractQoreNode*, size_t>> todo;
+        auto add = [&todo, &targets] (const QoreValue v) {
+            if (v.getType() == NT_LIST || v.getType() == NT_HASH) {
+                todo.emplace_back(v.getInternalNode(), 0);
+            } else {
+                addWeakTarget(v, targets);
+            }
+        };
+        add(original);
+        for (const QoreValue& v : more_originals) {
+            add(v);
+        }
+        std::unordered_set<const void*> read;
+        return readHeldContainers(todo, read, &targets);
+    }
+
+    //! adds the list or hash that \a v designates, if it is a weak reference to one, to \a targets: compared by address
+    //! only, with targets that the walk keeps referenced
+    static void addWeakTarget(const QoreValue v, std::unordered_set<const void*>& targets) {
+        if (v.getType() == NT_WEAKREF_LIST) {
+            targets.insert(v.get<const WeakListReferenceNode>()->borrow());
+        } else if (v.getType() == NT_WEAKREF_HASH) {
+            targets.insert(v.get<const WeakHashReferenceNode>()->borrow());
+        }
     }
 
     //! adds the lists and hashes of \a todo and those that they hold through strong references of lists and hashes to
-    //! \a held; false if they are nested too deeply or too many; may throw std::bad_alloc
+    //! \a held, and, if \a targets is not nullptr, the lists and hashes that weak references in them designate to
+    //! \a targets; false if they are nested too deeply or too many; may throw std::bad_alloc
     static bool readHeldContainers(std::vector<std::pair<const AbstractQoreNode*, size_t>>& todo,
-            std::unordered_set<const void*>& held) {
+            std::unordered_set<const void*>& held, std::unordered_set<const void*>* targets = nullptr) {
         size_t count = 0;
         while (!todo.empty()) {
             const AbstractQoreNode* n = todo.back().first;
@@ -8818,9 +8942,11 @@ private:
             if (++count > QoreDetachedValueCheck::maxNodes() || depth > QoreDetachedValueCheck::MaxDepth) {
                 return false;
             }
-            auto add = [&todo, depth] (const QoreValue e) {
+            auto add = [&todo, depth, targets] (const QoreValue e) {
                 if (e.getType() == NT_LIST || e.getType() == NT_HASH) {
                     todo.emplace_back(e.getInternalNode(), depth + 1);
+                } else if (targets) {
+                    addWeakTarget(e, *targets);
                 }
             };
             if (n->getType() == NT_LIST) {
@@ -10748,7 +10874,11 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
             return "the value holds a weak reference to a hash or a list that it does not also hold through a strong "
                 "reference, so the hash or list cannot be marked as registered, and a change made to it through "
                 "another reference would not be checked; a weak reference is accepted only to a hash or a list of the "
-                "value itself";
+                "value itself or, for a write of a member of a registered object, of another member of the object";
+        case QRMR_WEAK_SANDBOX_MADE:
+            return "the value holds a weak reference to a hash or a list that code that a sandbox governs made: that "
+                "code can hold the hash or list as well, and a change made to it through the weak reference or another "
+                "reference would not be checked";
         case QRMR_REFERENCE:
             return std::string("the value holds a reference to ") + (fail.reference_storage
                 ? fail.reference_storage : "storage that cannot be determined") + " (as an element, a member, or "
@@ -10844,7 +10974,7 @@ namespace {
 int qore_mark_registered_values_intern(const QoreValue* values, size_t count, bool governed,
         QoreRegisteredMarkFailure& fail, ExceptionSink* xsink, bool no_wait, bool checked, const char* what,
         const char* class_name, bool publication, std::vector<QoreValue>* recorded = nullptr,
-        bool host_store = false) noexcept {
+        bool host_store = false, const QoreRegisteredStoreTarget& target = {}) noexcept {
     try {
         QoreRegisteredGraphMarker* marker = new QoreRegisteredGraphMarker(governed, checked, what, class_name,
             publication);
@@ -10853,6 +10983,10 @@ int qore_mark_registered_values_intern(const QoreValue* values, size_t count, bo
             marker->setHostStore();
         }
         marker->setRecordedOut(recorded);
+        if (target.obj) {
+            assert(!no_wait);
+            marker->acceptWeakTargetsOfStore(target.obj, target.member, values, count);
+        }
         for (size_t i = 0; i < count; ++i) {
             walk->addValue(values[i]);
         }
@@ -10882,13 +11016,14 @@ int qore_sandbox_mark_registered_values(const QoreValue* values, size_t count, b
 }
 
 int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed, const char* what,
-        const char* class_name, ExceptionSink* xsink, bool no_wait, bool task) noexcept {
+        const char* class_name, ExceptionSink* xsink, const QoreRegisteredStoreTarget& target, bool no_wait,
+        bool task) noexcept {
     QoreRegisteredMarkFailure fail;
     // a store of code that no sandbox governs in a registered object makes the check of its registration (qore#9346);
     // an exempted submission of work does not, as its task records the sandbox of the caller that the code acts for,
     // and runs under it (qore#8245)
     if (qore_mark_registered_values_intern(values, count, governed, fail, xsink, no_wait, false, what, class_name,
-            false, nullptr, !governed && !task)) {
+            false, nullptr, !governed && !task, target)) {
         qore_registered_raise_mark_error(fail, what, class_name, xsink);
         return -1;
     }

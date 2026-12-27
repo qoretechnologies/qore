@@ -553,6 +553,8 @@ enum QoreRegisteredMarkReason : int {
     //! reference: the list or hash cannot be marked, so a change made to it through another reference would not be
     //! checked (qore#6948)
     QRMR_WEAK_TARGET,
+    //! the value holds a weak reference to a list or a hash that code that a sandbox governs made (qore#9599)
+    QRMR_WEAK_SANDBOX_MADE,
     //! the value is or holds an object of a class that sandboxed code declared, which no registration accepts, also
     //! one of host code: its methods run the code of a sandboxed Program (qore#6948)
     QRMR_SANDBOX_CLASS,
@@ -617,6 +619,15 @@ public:
     //! through a strong reference of lists and hashes: the object is registered, so the target is part of the
     //! registered graph, whose changes are checked (qore#6948); may throw std::bad_alloc
     DLLLOCAL virtual void acceptWeakTargetsOfLockedObject(const std::string& member) = 0;
+
+    //! Accepts a weak reference of the values walked to a list or a hash that \a v, the registered value that the
+    //! change replaces, or a list or a hash that it holds, designates through a weak reference already (qore#9599)
+    /** The registration or the write that stored that weak reference checked it; the walk reads the new value only, not
+        the rest of the registered value, which can hold the target.  \a v is not referenced: the caller keeps it while
+        run() uses it, and serializes its changes; \a more: in addition to the values given before, which \a v replaces
+        otherwise; may throw std::bad_alloc
+    */
+    DLLLOCAL virtual void acceptWeakTargetsOfOriginal(const QoreValue v, bool more) = 0;
 
     //! Walks and marks
     /** @param locked the object whose write lock the thread holds (an lvalue write of a member of it), or nullptr; it
@@ -713,17 +724,38 @@ DLLLOCAL int qore_sandbox_mark_registered_values(const QoreValue* values, size_t
         const char* what = nullptr, const char* class_name = nullptr,
         std::vector<QoreValue>* recorded = nullptr, bool host_store = false) noexcept;
 
+//! The members of a registered object that a change stores values in; no target if \a obj is nullptr (qore#9599)
+/** A weak reference in the values to a list or a hash that another member of the object holds, or that the members
+    replaced had a weak reference to, is accepted as for an assignment to a member.  A type of its own, as a pointer
+    converts to the bool parameters beside it without a warning.
+*/
+struct QoreRegisteredStoreTarget {
+    const qore_object_private* obj = nullptr;
+    //! the member stored, or nullptr for a merge of the members that the hashes of the values have
+    const char* member = nullptr;
+
+    QoreRegisteredStoreTarget() = default;
+
+    explicit QoreRegisteredStoreTarget(const qore_object_private* obj, const char* member = nullptr) : obj(obj),
+            member(member) {
+    }
+};
+
 //! Marks the graphs of \a values before a change stores them in a registered object of class \a class_name, or a
 //! registration registers them (\a class_name nullptr); see qore_sandbox_mark_registered_values() (qore#7882)
-/** A store of code that no sandbox governs also refuses the values that a registration of that code refuses
+/** The thread holds no lock of an object.
+
+    \a target: the registered object whose members the change stores the values in, if any (qore#9599)
+
+    A store of code that no sandbox governs also refuses the values that a registration of that code refuses
     (qore#9346), but for \a task: the values of a submission of work in an update scope that exempts it (see
     qore_object_private::registeredCallerDecision()), whose task runs under the sandbox that it captured (qore#8245)
 
     @return 0 if the graphs are marked, -1 with SANDBOX-REGISTRATION-ERROR raised if not (the change is not made)
 */
 DLLLOCAL int qore_registered_mark_before_store(const QoreValue* values, size_t count, bool governed,
-        const char* what, const char* class_name, ExceptionSink* xsink, bool no_wait = false,
-        bool task = false) noexcept;
+        const char* what, const char* class_name, ExceptionSink* xsink, const QoreRegisteredStoreTarget& target = {},
+        bool no_wait = false, bool task = false) noexcept;
 
 //! Returns true if the calling code may change \a p as if no registration had accepted it as a handle (qore#9790)
 /** That is code that no sandbox governs, the code of an update scope of \a self (the Program object, or nullptr), and the

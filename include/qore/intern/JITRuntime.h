@@ -693,8 +693,9 @@ void qore_rt_sync_local(LocalVar* var, uint64_t value);
 
 //! Wrap an object/hash/list value in a weak reference for weak assignment.
 //! Returns an owned value: a new weak-reference node for supported weak types,
-//! or an extra reference to unsupported node values.
-uint64_t qore_rt_make_weak_value(uint64_t value, ExceptionSink* xsink);
+//! or an extra reference to unsupported node values.  \a source is the operand of the assignment, which the statement
+//! holds: if it is a weak reference that code that a sandbox governs made, the new one is recorded as such (qore#9599).
+uint64_t qore_rt_make_weak_value_from(uint64_t value, uint64_t source, ExceptionSink* xsink);
 
 //! Convert an object/hash/list value to the opaque representation for opaque assignment.
 //! Returns an owned value: an opaque reference (which owns its target) for supported types,

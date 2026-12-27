@@ -24,7 +24,7 @@
 # whatever was not Normal as a weak reference:
 #
 #   - the IR interpreter's StoreLocal passed a literal AssignmentMode::Weak to LValueHelper::assign()
-#   - the LLVM lowering called qore_rt_make_weak_value() for any non-Normal StoreLocal, StoreGlobal,
+#   - the LLVM lowering called the weak value helper for any non-Normal StoreLocal, StoreGlobal,
 #     StoreThreadLocal and StoreClosure
 #   - the LLVM lowering passed `mode != Normal ? 1 : 0` to qore_rt_self_member_assign(), which then
 #     read it back through assignment_mode_from_weak()

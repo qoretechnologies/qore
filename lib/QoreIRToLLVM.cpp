@@ -67,7 +67,7 @@ static const char* qore_assignment_mode_value_helper(AssignmentMode mode) {
     assert(mode == AssignmentMode::Weak || mode == AssignmentMode::Opaque);
     return mode == AssignmentMode::Opaque
         ? "qore_rt_make_opaque_value"
-        : "qore_rt_make_weak_value";
+        : "qore_rt_make_weak_value_from";
 }
 
 //! Returns true if a store in the given mode builds its representation with qore_assignment_mode_value_helper()
@@ -2351,8 +2351,8 @@ void QoreIRToLLVM::declareRuntimeHelpers(llvm::Module& module) {
     // Boxing helpers
     module.getOrInsertFunction("qore_rt_box_big_int",
             llvm::FunctionType::get(i64_type, {i64_type}, false));
-    module.getOrInsertFunction("qore_rt_make_weak_value",
-            llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+    module.getOrInsertFunction("qore_rt_make_weak_value_from",
+            llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
     module.getOrInsertFunction("qore_rt_make_opaque_value",
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
     module.getOrInsertFunction("qore_rt_weak_source_container",
@@ -12000,6 +12000,20 @@ bool QoreIRToLLVM::dominates(llvm::BasicBlock* candidate, llvm::BasicBlock* targ
         cur = next;
     }
     return false;
+}
+
+// documented in QoreIRToLLVM.h
+llvm::Value* QoreIRToLLVM::emitAssignmentModeValue(AssignmentMode mode, llvm::Value* value, llvm::Value* operand,
+        llvm::Module& module) {
+    const char* helper = qore_assignment_mode_value_helper(mode);
+    if (mode == AssignmentMode::Weak) {
+        auto weak_fn = module.getOrInsertFunction(helper,
+                llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
+        return builder->CreateCall(weak_fn, {value, operand, xsink_arg});
+    }
+    auto opaque_fn = module.getOrInsertFunction(helper,
+            llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
+    return builder->CreateCall(opaque_fn, {value, xsink_arg});
 }
 
 // documented in QoreIRToLLVM.h
@@ -30440,6 +30454,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 llvm::BasicBlock* through_done_bb_outer = nullptr;
                 llvm::AllocaInst* through_cleanup_outer = nullptr;
                 llvm::Value* original_outer = boxed;
+                // the operand before any conversion, which the statement holds until its end (see
+                // emitAssignmentModeValue())
+                llvm::Value* const weak_operand = boxed;
                 if (store_through_reference(needs_plain_any_outer)) {
                     through_cleanup_outer = create_store_through_cleanup("through_cleanup_outer");
                     llvm::Value* holds_ref = emit_local_holds_reference();
@@ -30548,10 +30565,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         track_owned_value_cleanup(source, "weak_source_cleanup_outer");
                         boxed = source;
                     }
-                    auto weak_fn = module.getOrInsertFunction(
-                            qore_assignment_mode_value_helper(linst->mode),
-                            llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
-                    llvm::Value* weak_boxed = builder->CreateCall(weak_fn, {boxed, xsink_arg});
+                    llvm::Value* weak_boxed = emitAssignmentModeValue(linst->mode, boxed, weak_operand, module);
                     track_owned_value_cleanup(weak_boxed, "weak_cleanup_outer");
                     // neither the value assigned nor its conversion is consumed: a temporary lives until the end of
                     // the statement, which releases it, so that the weak reference designates it until then
@@ -30969,6 +30983,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 && !is_ir_only && modeStoreMayAssignThroughReference(key);
             // the operand's own NaN-boxed value, which an IR-only store can take over (see below)
             llvm::Value* operand_bits = nanboxed_values.count(inst->operands[0].id) ? boxed : nullptr;
+            // the operand before any conversion, which the statement holds until its end (see
+            // emitAssignmentModeValue())
+            llvm::Value* const weak_operand = boxed;
             // the value of a weak or opaque assignment: the value assigned, converted to the local's type (qore#7084)
             llvm::Value* assigned = nullptr;
             // Type handling before storing to the local alloca.
@@ -31291,10 +31308,7 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     }
                     boxed = source;
                 }
-                auto weak_fn = module.getOrInsertFunction(
-                        qore_assignment_mode_value_helper(linst->mode),
-                        llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
-                llvm::Value* weak_boxed = builder->CreateCall(weak_fn, {boxed, xsink_arg});
+                llvm::Value* weak_boxed = emitAssignmentModeValue(linst->mode, boxed, weak_operand, module);
                 llvm::AllocaInst* weak_cleanup = track_owned_value_cleanup(weak_boxed, "weak_cleanup");
                 if (block_scoped_locals.count(key)) {
                     local_cleanup_allocas[key].push_back(weak_cleanup);

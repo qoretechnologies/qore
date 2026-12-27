@@ -870,9 +870,9 @@
 
     @par Registered Objects
     The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
-    changes them only with plain data or registered objects, also through a reference that it kept, other code assigns
-    elements of their lists and hashes in place, and no registration accepts a %Program that governed code imported or
-    loaded code into (@ref sandbox_registered_objects, @ref sandbox_registered_element_writes "changes of elements of registered objects"; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>, <a href="https://github.com/qoretechnologies/qore/issues/9408">issue 9408</a>, <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>, <a href="https://github.com/qoretechnologies/qore/issues/9569">issue 9569</a>).
+    changes them only with plain data or registered objects; other code assigns elements of their lists and hashes in
+    place; no registration accepts a %Program that governed code imported or loaded code into, or a weak reference to
+    a list or a hash that the value does not hold too or that sandboxed code made (@ref sandbox_registered_objects, @ref sandbox_registered_element_writes "changes of elements of registered objects"; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>, <a href="https://github.com/qoretechnologies/qore/issues/9408">issue 9408</a>, <a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>, <a href="https://github.com/qoretechnologies/qore/issues/9569">issue 9569</a>).
 
     @par Published Objects
     @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and

@@ -35,12 +35,16 @@
 
 class WeakListReferenceNode : public AbstractQoreNode {
 public:
-    DLLLOCAL WeakListReferenceNode(QoreListNode* l) : AbstractQoreNode(NT_WEAKREF_LIST, false, true), l(l) {
+    //! \a sandbox_made: true if the weak reference is made from another one that code that a sandbox governs made
+    DLLLOCAL WeakListReferenceNode(QoreListNode* l, bool sandbox_made = false)
+            : AbstractQoreNode(NT_WEAKREF_LIST, false, true), l(l),
+            sandbox_made(sandbox_made || qore_weak_reference_by_sandbox()) {
         l->weakRef();
         qore_weak_holder(l, 1);
     }
 
-    DLLLOCAL WeakListReferenceNode(const WeakListReferenceNode& old) : AbstractQoreNode(old), l(old.l) {
+    DLLLOCAL WeakListReferenceNode(const WeakListReferenceNode& old) : AbstractQoreNode(old), l(old.l),
+            sandbox_made(old.sandbox_made) {
         l->weakRef();
         qore_weak_holder(l, 1);
     }
@@ -68,8 +72,18 @@ public:
         return l->getTypeInfo();
     }
 
+    //! Returns true if code that a sandbox governs made the weak reference, or the one that it was made from
+    /** A registration of host code, and a later change of a registered value by it, refuses such a weak reference: the
+        sandboxed code can hold the list as well (qore#9599).
+    */
+    DLLLOCAL bool isSandboxMade() const {
+        return sandbox_made;
+    }
+
 protected:
     QoreListNode* l;
+    //! see isSandboxMade(); decided when the weak reference is made, and kept by its copies
+    const bool sandbox_made;
 
     static QoreString& nstr;
 

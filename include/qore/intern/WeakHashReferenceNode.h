@@ -35,12 +35,16 @@
 
 class WeakHashReferenceNode : public AbstractQoreNode {
 public:
-    DLLLOCAL WeakHashReferenceNode(QoreHashNode* h) : AbstractQoreNode(NT_WEAKREF_HASH, false, true), h(h) {
+    //! \a sandbox_made: true if the weak reference is made from another one that code that a sandbox governs made
+    DLLLOCAL WeakHashReferenceNode(QoreHashNode* h, bool sandbox_made = false)
+            : AbstractQoreNode(NT_WEAKREF_HASH, false, true), h(h),
+            sandbox_made(sandbox_made || qore_weak_reference_by_sandbox()) {
         h->weakRef();
         qore_weak_holder(h, 1);
     }
 
-    DLLLOCAL WeakHashReferenceNode(const WeakHashReferenceNode& old) : AbstractQoreNode(old), h(old.h) {
+    DLLLOCAL WeakHashReferenceNode(const WeakHashReferenceNode& old) : AbstractQoreNode(old), h(old.h),
+            sandbox_made(old.sandbox_made) {
         h->weakRef();
         qore_weak_holder(h, 1);
     }
@@ -68,8 +72,18 @@ public:
         return h->getTypeInfo();
     }
 
+    //! Returns true if code that a sandbox governs made the weak reference, or the one that it was made from
+    /** A registration of host code, and a later change of a registered value by it, refuses such a weak reference: the
+        sandboxed code can hold the hash as well (qore#9599).
+    */
+    DLLLOCAL bool isSandboxMade() const {
+        return sandbox_made;
+    }
+
 protected:
     QoreHashNode* h;
+    //! see isSandboxMade(); decided when the weak reference is made, and kept by its copies
+    const bool sandbox_made;
 
     static QoreString& nstr;
 

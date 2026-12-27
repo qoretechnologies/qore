@@ -970,6 +970,23 @@ struct QoreWeakSourceWord {
 //! raises (\a dt = 1) or releases (\a dt = -1) the count of the weak references that designate the list or hash
 //! \a n (qore#7342)
 DLLLOCAL void qore_weak_holder(const AbstractQoreNode* n, int dt);
+//! documented in QoreClassIntern.h
+DLLLOCAL extern std::atomic<bool> qore_sandbox_seen_flag;
+//! the decision of qore_weak_reference_by_sandbox() in a process that has seen a sandbox
+DLLLOCAL bool qore_weak_reference_by_sandbox_intern();
+//! returns true if the weak reference to a list or a hash that the thread makes now is made for code that a sandbox
+//! governs (qore#9599)
+/** Any sandbox counts, also a trusted one, and also if the code of the host that the sandboxed code called makes the
+    weak reference.  Fails closed: true if the governing sandbox cannot be resolved.
+*/
+static inline bool qore_weak_reference_by_sandbox() {
+    // inline: no sandbox was ever seen in most processes, and one load decides (see qore_sandbox_seen())
+    return __builtin_expect(qore_sandbox_seen_flag.load(std::memory_order_acquire), 0)
+        && qore_weak_reference_by_sandbox_intern();
+}
+//! returns true if \a v is a weak reference to a list or a hash that was made for code that a sandbox governs, or that
+//! was made from such a weak reference (qore#9599)
+DLLLOCAL bool qore_weak_reference_is_sandbox_made(const QoreValue v);
 //! raises the count of the weak references that designate the list or hash \a n for a weak assignment from the
 //! variable that holds it, and returns true if it is designated through the variable (QoreWeakSourceWord::Designated,
 //! qore#9615)
@@ -1177,9 +1194,6 @@ DLLLOCAL void qore_weak_target_pin_copy(const AbstractQoreNode* orig, const Abst
     bool registered_path);
 //! returns true if \a n is a list or a hash that a weak reference pinned (qore#7318)
 DLLLOCAL bool qore_weak_target_is_pinned(const AbstractQoreNode* n);
-//! returns true if \a n is a list or a hash that a weak reference pinned and that a registered graph holds (or held):
-//! its weak_registered mark (qore#8936); a write through a weak reference to it follows the rule of its owner
-DLLLOCAL bool qore_weak_target_is_graph_registered(const AbstractQoreNode* n);
 //! marks every pinned list and hash of the value \a v as part of a registered graph (qore#8936), not following
 //! objects or weak references; may throw std::bad_alloc, with the containers that it reached marked
 DLLLOCAL void qore_weak_target_mark_pinned_graph(const QoreValue& v);

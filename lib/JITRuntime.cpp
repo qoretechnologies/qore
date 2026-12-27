@@ -328,7 +328,7 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_assign_local_throwing", reinterpret_cast<void*>(&qore_rt_assign_local_throwing) },
     { "qore_rt_assign_local_no_coerce_throwing",
         reinterpret_cast<void*>(&qore_rt_assign_local_no_coerce_throwing) },
-    { "qore_rt_make_weak_value", reinterpret_cast<void*>(&qore_rt_make_weak_value) },
+    { "qore_rt_make_weak_value_from", reinterpret_cast<void*>(&qore_rt_make_weak_value_from) },
     { "qore_rt_make_opaque_value", reinterpret_cast<void*>(&qore_rt_make_opaque_value) },
     { "qore_rt_weak_source_container", reinterpret_cast<void*>(&qore_rt_weak_source_container) },
     { "qore_rt_weak_share_copy", reinterpret_cast<void*>(&qore_rt_weak_share_copy) },
@@ -4122,7 +4122,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_weak_share_copy_store(uint64_t value, uint
     return qore_rt_weak_share_copy(value, xsink);
 }
 
-extern "C" DLLEXPORT uint64_t qore_rt_make_weak_value(uint64_t value, ExceptionSink* xsink) {
+extern "C" DLLEXPORT uint64_t qore_rt_make_weak_value_from(uint64_t value, uint64_t source, ExceptionSink* xsink) {
     if (xsink && *xsink) {
         return toBits(QoreValue());
     }
@@ -4136,16 +4136,18 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_weak_value(uint64_t value, ExceptionS
         case NT_OBJECT:
             return toBits(QoreValue(new WeakReferenceNode(val.get<QoreObject>())));
         case NT_HASH:
-            return toBits(QoreValue(new WeakHashReferenceNode(val.get<QoreHashNode>())));
+            return toBits(QoreValue(new WeakHashReferenceNode(val.get<QoreHashNode>(),
+                qore_weak_reference_is_sandbox_made(fromBits(source)))));
         case NT_LIST:
-            return toBits(QoreValue(new WeakListReferenceNode(val.get<QoreListNode>())));
+            return toBits(QoreValue(new WeakListReferenceNode(val.get<QoreListNode>(),
+                qore_weak_reference_is_sandbox_made(fromBits(source)))));
         default:
             return toBits(val.refSelf());
     }
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_make_opaque_value(uint64_t value, ExceptionSink* xsink) {
-    // The opaque counterpart of qore_rt_make_weak_value(), with the same contract: the value
+    // The opaque counterpart of qore_rt_make_weak_value_from(), with the same contract: the value
     // returned is owned by the caller and the input keeps its own reference.  An opaque reference
     // needs no wrapper node -- the representation is a tag in the QoreValue -- but it does take a
     // reference of its own, because unlike ':=' it owns its target.
@@ -4154,7 +4156,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_make_opaque_value(uint64_t value, Exceptio
     }
     QoreValue val = fromBits(value);
     if (!val.hasNode()) {
-        // as in qore_rt_make_weak_value(): an enum member or an opaque reference owns a reference (qore#7781)
+        // as in qore_rt_make_weak_value_from(): an enum member or an opaque reference owns a reference (qore#7781)
         return toBits(val.refSelf());
     }
     switch (val.getType()) {
