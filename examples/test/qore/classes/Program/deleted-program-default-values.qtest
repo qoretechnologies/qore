@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DeletedProgramDefaultValuesTest
+
+#! The default values of a method of a class whose Program has been deleted are not evaluated: the call is refused first
+/** Each default value first sets an environment variable of its own with a builtin function, which runs in every
+    Program and so shows that the default value has run at all, and then calls a function of the class's Program that
+    stores a mark in the thread's data there.  A mark alone would show nothing once the Program has been deleted, as
+    the function that stores it raises the same error as the method.
+*/
+class DeletedProgramDefaultValuesTest inherits QUnit::Test {
+    private {
+        const Source = "
+%modern
+
+bool sub mark() {
+    save_thread_data({\"default-value\": True});
+    return True;
+}
+
+*bool sub marked() {
+    return remove_thread_data(\"default-value\").\"default-value\";
+}
+
+class CountIterator inherits AbstractIterator<int> {
+    private {
+        int i = 0;
+    }
+
+    bool next() {
+        return ++i < 4;
+    }
+
+    int getValue() {
+        return i;
+    }
+
+    bool valid() {
+        return i > 0 && i < 4;
+    }
+}
+
+class MarkGate {
+    string memberGate(string name, bool m = setenv(\"DELETED_PROGRAM_GATE\", \"1\") == 0 && mark()) {
+        return \"gate \" + name;
+    }
+}
+
+public class Base {
+    string method(bool m = setenv(\"DELETED_PROGRAM_METHOD\", \"1\") == 0 && mark()) {
+        return \"base\";
+    }
+
+    static string staticMethod(bool m = setenv(\"DELETED_PROGRAM_STATIC_METHOD\", \"1\") == 0 && mark()) {
+        return \"static\";
+    }
+}
+
+CountIterator sub get_iterator() {
+    return new CountIterator();
+}
+
+MarkGate sub get_gate() {
+    return new MarkGate();
+}
+
+#! returns a Program that inherits the public class Base from this one
+Program sub get_derived_program(string source) {
+    Program p(PO_NEW_STYLE);
+    p.parse(source, \"derived-program\");
+    return p;
+}
+";
+
+        const DerivedSource = "
+%modern
+
+class Derived inherits Base {
+}
+
+#! returns the object with the reference, as a method reference does not keep its object alive
+hash<auto> sub get_object_and_reference() {
+    Derived d();
+    return {
+        \"obj\": d,
+        \"ref\": \\d.method(),
+    };
+}
+
+code sub get_static_reference() {
+    return \\Base::staticMethod();
+}
+";
+    }
+
+    constructor() : QUnit::Test("DeletedProgramDefaultValues", "1.0") {
+        addTestCase("iterator", \iteratorTest());
+        addTestCase("memberGate()", \memberGateTest());
+        addTestCase("references to inherited and static methods", \referenceTest());
+        set_return_value(main());
+    }
+
+    private Program getProgram(string source) {
+        Program p(PO_NEW_STYLE);
+        p.parse(source, "class-program");
+        return p;
+    }
+
+    #! the default value that sets \a variable ran, in the Program \a p of the class
+    private checkEvaluated(Program p, string variable, string label) {
+        assertEq("1", getenv(variable), label + ": the default value has run");
+        unsetenv(variable);
+        assertTrue(p.callFunction("marked"), label + ": in the Program of the class");
+    }
+
+    #! the default value that sets \a variable did not run, in whichever Program
+    private checkNotEvaluated(string variable, string label) {
+        assertEq(NOTHING, getenv(variable), label + ": no default value has run");
+        unsetenv(variable);
+    }
+
+    #! a guard: the methods of the iterator have no default values, and their bodies have a check of their own
+    iteratorTest() {
+        Program p = getProgram(Source);
+        AbstractIterator it = p.callFunction("get_iterator");
+        list<int> l = ();
+        foreach int i in (it) {
+            l += i;
+        }
+        assertEq((1, 2, 3), l, "the Program exists");
+
+        it = p.callFunction("get_iterator");
+        l = ();
+        assertThrows("PROGRAM-ERROR", "already been deleted", sub () {
+            foreach int i in (it) {
+                l += i;
+                delete p;
+            }
+        });
+        assertEq((1,), l, "the iteration ends when the Program has been deleted");
+    }
+
+    memberGateTest() {
+        Program p = getProgram(Source);
+        object o = p.callFunction("get_gate");
+        assertEq("gate x", o.x, "the Program exists");
+        checkEvaluated(p, "DELETED_PROGRAM_GATE", "the Program exists");
+        delete p;
+        assertThrows("PROGRAM-ERROR", "already been deleted", auto sub () { return o.x; });
+        checkNotEvaluated("DELETED_PROGRAM_GATE", "the Program has been deleted");
+    }
+
+    #! the reference names the Program that created it, which still exists
+    referenceTest() {
+        Program p = getProgram(Source);
+        Program p2 = p.callFunction("get_derived_program", DerivedSource);
+        hash<auto> derived = p2.callFunction("get_object_and_reference");
+        hash<string, code> refs = {
+            "METHOD": derived.ref,
+            "STATIC_METHOD": p2.callFunction("get_static_reference"),
+        };
+        hash<string, string> results = {"METHOD": "base", "STATIC_METHOD": "static"};
+        foreach hash<auto> i in (refs.pairIterator()) {
+            code c = i.value;
+            assertEq(results{i.key}, c(), i.key + ": the Program exists");
+            checkEvaluated(p, "DELETED_PROGRAM_" + i.key, i.key + ": the Program exists");
+        }
+        delete p;
+        foreach hash<auto> i in (refs.pairIterator()) {
+            code c = i.value;
+            assertThrows("PROGRAM-ERROR", "already been deleted", auto sub () { return c(); });
+            checkNotEvaluated("DELETED_PROGRAM_" + i.key, i.key + ": the Program has been deleted");
+        }
+    }
+}

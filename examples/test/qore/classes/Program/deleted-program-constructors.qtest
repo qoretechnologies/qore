@@ -1,0 +1,200 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class DeletedProgramConstructorsTest
+
+#! Objects of subclasses of a class whose Program has been deleted cannot be created, and none of its code runs
+/** Each default value first sets an environment variable of its own with a builtin function, which runs in every
+    Program and so shows that the default value has run at all, and then calls a function of the class's Program that
+    stores a mark in the thread's data there.  A mark alone would show nothing once the Program has been deleted, as
+    the function that stores it raises the same error as the call.
+
+    A class without a constructor runs the constructors of its base classes in its own Program, so they do not run
+    either once that Program has been deleted, also if their own Programs still exist.
+*/
+class DeletedProgramConstructorsTest inherits QUnit::Test {
+    private {
+        const Source = "
+%modern
+
+bool sub mark() {
+    save_thread_data({\"default-value\": True});
+    return True;
+}
+
+*bool sub marked() {
+    return remove_thread_data(\"default-value\").\"default-value\";
+}
+
+public class BaseWithConstructor {
+    public {
+        int n;
+    }
+
+    constructor(bool m = setenv(\"DELETED_PROGRAM_CONSTRUCTOR\", \"1\") == 0 && mark()) {
+        n = 1;
+    }
+}
+
+public class BaseWithInitializer {
+    public {
+        bool m = setenv(\"DELETED_PROGRAM_INITIALIZER\", \"1\") == 0 && mark();
+    }
+}
+
+#! returns a Program that inherits the public classes from this one
+Program sub get_derived_program(string source) {
+    Program p(PO_NEW_STYLE);
+    p.parse(source, \"derived-program\");
+    return p;
+}
+";
+
+        #! a Program with a class that has no constructor; its base class belongs to the Program that creates it
+        const MiddleSource = "
+%modern
+
+public class Middle inherits Root {
+}
+
+Program sub get_derived_program(string source) {
+    Program p(PO_NEW_STYLE);
+    p.parse(source, \"derived-program\");
+    return p;
+}
+";
+
+        const RootSource = "
+%modern
+
+public class Root {
+    public {
+        int n;
+    }
+
+    constructor() {
+        setenv(\"DELETED_PROGRAM_BASE_CONSTRUCTOR\", \"1\");
+        n = 1;
+    }
+}
+
+int sub construct_root() {
+    return new Root().n;
+}
+
+Program sub get_middle_program(string source) {
+    Program p(PO_NEW_STYLE);
+    p.parse(source, \"middle-program\");
+    return p;
+}
+";
+
+        const LeafSource = "
+%modern
+
+class Leaf inherits Middle {
+}
+
+int sub construct() {
+    return new Leaf().n;
+}
+
+string sub other() {
+    return \"other\";
+}
+";
+
+        const DerivedSource = "
+%modern
+
+class DerivedWithConstructor inherits BaseWithConstructor {
+}
+
+class DerivedWithInitializer inherits BaseWithInitializer {
+}
+
+int sub construct() {
+    return new DerivedWithConstructor().n;
+}
+
+bool sub initialize() {
+    return new DerivedWithInitializer().m;
+}
+
+string sub other() {
+    return \"other\";
+}
+";
+    }
+
+    constructor() : QUnit::Test("DeletedProgramConstructors", "1.0") {
+        addTestCase("constructor of a base class", \constructorTest());
+        addTestCase("member initializer of a base class", \initializerTest());
+        addTestCase("class without a constructor between two classes", \noConstructorTest());
+        set_return_value(main());
+    }
+
+    private Program getProgram(string source) {
+        Program p(PO_NEW_STYLE);
+        p.parse(source, "class-program");
+        return p;
+    }
+
+    #! the default value that sets \a variable ran, in the Program \a p of the class
+    private checkEvaluated(Program p, string variable, string label) {
+        assertEq("1", getenv(variable), label + ": the default value has run");
+        unsetenv(variable);
+        assertTrue(p.callFunction("marked"), label + ": in the Program of the class");
+    }
+
+    #! the code that sets \a variable did not run, in whichever Program
+    private checkNotEvaluated(string variable, string label) {
+        assertEq(NOTHING, getenv(variable), label + ": the code has not run");
+        unsetenv(variable);
+    }
+
+    constructorTest() {
+        checkFunction("construct", 1, "DELETED_PROGRAM_CONSTRUCTOR");
+    }
+
+    #! a guard: the initializers of a new object have a check of their own in the library
+    initializerTest() {
+        checkFunction("initialize", True, "DELETED_PROGRAM_INITIALIZER");
+    }
+
+    #! the constructors of the base classes of a class without a constructor run in the Program of that class
+    noConstructorTest() {
+        string variable = "DELETED_PROGRAM_BASE_CONSTRUCTOR";
+        Program root = getProgram(RootSource);
+        Program p = root.callFunction("get_middle_program", MiddleSource);
+        Program p2 = p.callFunction("get_derived_program", LeafSource);
+        assertEq(1, p2.callFunction("construct"), "the Program exists");
+        assertEq("1", getenv(variable), "the Program exists: the constructor of the base class has run");
+        unsetenv(variable);
+        delete p;
+        assertThrows("PROGRAM-ERROR", "already been deleted", auto sub () { return p2.callFunction("construct"); });
+        checkNotEvaluated(variable, "the Program has been deleted");
+        assertEq("other", p2.callFunction("other"), "the second Program can still be called");
+        assertEq(1, root.callFunction("construct_root"), "the Program of the base class can still create its objects");
+        unsetenv(variable);
+    }
+
+    #! calls \a name of a second Program, which creates an object of a subclass there, before and after the deletion
+    private checkFunction(string name, auto expected, string variable) {
+        Program p = getProgram(Source);
+        Program p2 = p.callFunction("get_derived_program", DerivedSource);
+        assertEq(expected, p2.callFunction(name), "the Program exists");
+        checkEvaluated(p, variable, "the Program exists");
+        delete p;
+        assertThrows("PROGRAM-ERROR", "already been deleted", auto sub () { return p2.callFunction(name); });
+        checkNotEvaluated(variable, "the Program has been deleted");
+        assertEq("other", p2.callFunction("other"), "the second Program can still be called");
+    }
+}
