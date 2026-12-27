@@ -217,6 +217,7 @@ public:
     DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const {
         return map->expTypeInfo;
     }
+    QoreElementCancelCheck cancel;
 };
 
 template <bool StrictBoolean>
@@ -265,6 +266,7 @@ public:
     DLLLOCAL virtual const QoreTypeInfo* getValueTypeImpl() const {
         return map->expTypeInfo;
     }
+    QoreElementCancelCheck cancel;
 };
 
 template <bool StrictBoolean>

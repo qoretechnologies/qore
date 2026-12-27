@@ -1,0 +1,1637 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class MapUnionTypeParametersTest
+
+#! qore#9859: a source of a union with a type parameter can be a list, an iterator or a single value
+/** Map in methods of a generic class over parameters, local variables, list elements and hash values of such types,
+    with every kind of value.
+*/
+class MapUnionTypeParametersTest inherits QUnit::Test {
+    private {
+        #! the script; each expression is in a function, so that it runs as native code when the function is compiled
+        const Script = '%modern
+%disable-all-warnings
+
+class ItemIterator inherits AbstractIterator {
+    private { int i = 0; }
+    bool next() { if (++i > 2) { i = 0; } return i > 0; }
+    auto getValue() { return i; }
+    bool valid() { return i > 0; }
+}
+class Box<T> {
+    public { *T m; }
+}
+our int calls = 0;
+auto sub act(auto v) { ++calls; return v.typeCode() == NT_OBJECT ? "<" + v.className() + ">" : v; }
+auto sub inc(auto v) { ++calls; return v.typeCode() == NT_INT ? v + 1 : act(v); }
+string sub str(auto v) {
+    switch (v.typeCode()) {
+        case NT_OBJECT: return "<" + v.className() + ">";
+        case NT_LIST: return "[" + (foldl $1 + " " + $2, (map str($1), v)) + "]";
+        case NT_HASH: return "{" + (foldl $1 + " " + $2, (map $1.key + "=" + str($1.value), v.pairIterator())) + "}";
+    }
+    return sprintf("%y", v);
+}
+sub show(string name, code c, code make) {
+    string r;
+    for (int i = 0; i < 2; ++i) {
+        calls = 0;
+        try {
+            r = str(c(make()));
+        } catch (hash<ExceptionInfo> ex) {
+            r = ex.err;
+        }
+    }
+    printf("%s: %s, %d calls\n", name, r, calls);
+}
+
+class Pair<A, B> {
+    auto m0_0(union<A, B> x) {
+        return map inc($1), x;
+    }
+    auto m0_1(union<A, B> x) {
+        return {"r": (map $1, x)};
+    }
+    auto m0_2(union<A, B> x) {
+        return (0, (map $1, x));
+    }
+    auto m0_3(union<A, B> x) {
+        return map inc($1), x, True;
+    }
+    auto m0_4(union<A, B> x) {
+        map inc($1), x; return calls;
+    }
+    auto m0_5(union<A, B> x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m0_6(union<A, B> x) {
+        union<A, B> y = x; return map inc($1), y;
+    }
+    auto m0_7(union<A, B> x) {
+        list<union<A, B>> l = (x,); return map inc($1), l[0];
+    }
+    auto m0_8(union<A, B> x) {
+        hash<string, union<A, B>> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m0_9(union<A, B> x) {
+        return map {str($1): 1}, x;
+    }
+    auto m1_0(*union<A, B> x) {
+        return map inc($1), x;
+    }
+    auto m1_1(*union<A, B> x) {
+        return {"r": (map $1, x)};
+    }
+    auto m1_2(*union<A, B> x) {
+        return (0, (map $1, x));
+    }
+    auto m1_3(*union<A, B> x) {
+        return map inc($1), x, True;
+    }
+    auto m1_4(*union<A, B> x) {
+        map inc($1), x; return calls;
+    }
+    auto m1_5(*union<A, B> x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m1_6(*union<A, B> x) {
+        *union<A, B> y = x; return map inc($1), y;
+    }
+    auto m1_7(*union<A, B> x) {
+        list<*union<A, B>> l = (x,); return map inc($1), l[0];
+    }
+    auto m1_8(*union<A, B> x) {
+        hash<string, *union<A, B>> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m1_9(*union<A, B> x) {
+        return map {str($1): 1}, x;
+    }
+    auto m2_0(union<A, B, nothing> x) {
+        return map inc($1), x;
+    }
+    auto m2_1(union<A, B, nothing> x) {
+        return {"r": (map $1, x)};
+    }
+    auto m2_2(union<A, B, nothing> x) {
+        return (0, (map $1, x));
+    }
+    auto m2_3(union<A, B, nothing> x) {
+        return map inc($1), x, True;
+    }
+    auto m2_4(union<A, B, nothing> x) {
+        map inc($1), x; return calls;
+    }
+    auto m2_5(union<A, B, nothing> x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m2_6(union<A, B, nothing> x) {
+        union<A, B, nothing> y = x; return map inc($1), y;
+    }
+    auto m2_7(union<A, B, nothing> x) {
+        list<union<A, B, nothing>> l = (x,); return map inc($1), l[0];
+    }
+    auto m2_8(union<A, B, nothing> x) {
+        hash<string, union<A, B, nothing>> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m2_9(union<A, B, nothing> x) {
+        return map {str($1): 1}, x;
+    }
+    auto m3_0(union<A, int> x) {
+        return map inc($1), x;
+    }
+    auto m3_1(union<A, int> x) {
+        return {"r": (map $1, x)};
+    }
+    auto m3_2(union<A, int> x) {
+        return (0, (map $1, x));
+    }
+    auto m3_3(union<A, int> x) {
+        return map inc($1), x, True;
+    }
+    auto m3_4(union<A, int> x) {
+        map inc($1), x; return calls;
+    }
+    auto m3_5(union<A, int> x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m3_6(union<A, int> x) {
+        union<A, int> y = x; return map inc($1), y;
+    }
+    auto m3_7(union<A, int> x) {
+        list<union<A, int>> l = (x,); return map inc($1), l[0];
+    }
+    auto m3_8(union<A, int> x) {
+        hash<string, union<A, int>> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m3_9(union<A, int> x) {
+        return map {str($1): 1}, x;
+    }
+    auto m4_0(union<string, A> x) {
+        return map inc($1), x;
+    }
+    auto m4_1(union<string, A> x) {
+        return {"r": (map $1, x)};
+    }
+    auto m4_2(union<string, A> x) {
+        return (0, (map $1, x));
+    }
+    auto m4_3(union<string, A> x) {
+        return map inc($1), x, True;
+    }
+    auto m4_4(union<string, A> x) {
+        map inc($1), x; return calls;
+    }
+    auto m4_5(union<string, A> x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m4_6(union<string, A> x) {
+        union<string, A> y = x; return map inc($1), y;
+    }
+    auto m4_7(union<string, A> x) {
+        list<union<string, A>> l = (x,); return map inc($1), l[0];
+    }
+    auto m4_8(union<string, A> x) {
+        hash<string, union<string, A>> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m4_9(union<string, A> x) {
+        return map {str($1): 1}, x;
+    }
+    auto m5_0(union<union<A, int>, float> x) {
+        return map inc($1), x;
+    }
+    auto m5_1(union<union<A, int>, float> x) {
+        return {"r": (map $1, x)};
+    }
+    auto m5_2(union<union<A, int>, float> x) {
+        return (0, (map $1, x));
+    }
+    auto m5_3(union<union<A, int>, float> x) {
+        return map inc($1), x, True;
+    }
+    auto m5_4(union<union<A, int>, float> x) {
+        map inc($1), x; return calls;
+    }
+    auto m5_5(union<union<A, int>, float> x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m5_6(union<union<A, int>, float> x) {
+        union<union<A, int>, float> y = x; return map inc($1), y;
+    }
+    auto m5_7(union<union<A, int>, float> x) {
+        list<union<union<A, int>, float>> l = (x,); return map inc($1), l[0];
+    }
+    auto m5_8(union<union<A, int>, float> x) {
+        hash<string, union<union<A, int>, float>> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m5_9(union<union<A, int>, float> x) {
+        return map {str($1): 1}, x;
+    }
+    auto m6_0(union<hash<string, A>, B> x) {
+        return map inc($1), x;
+    }
+    auto m6_1(union<hash<string, A>, B> x) {
+        return {"r": (map $1, x)};
+    }
+    auto m6_2(union<hash<string, A>, B> x) {
+        return (0, (map $1, x));
+    }
+    auto m6_3(union<hash<string, A>, B> x) {
+        return map inc($1), x, True;
+    }
+    auto m6_4(union<hash<string, A>, B> x) {
+        map inc($1), x; return calls;
+    }
+    auto m6_5(union<hash<string, A>, B> x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m6_6(union<hash<string, A>, B> x) {
+        union<hash<string, A>, B> y = x; return map inc($1), y;
+    }
+    auto m6_7(union<hash<string, A>, B> x) {
+        list<union<hash<string, A>, B>> l = (x,); return map inc($1), l[0];
+    }
+    auto m6_8(union<hash<string, A>, B> x) {
+        hash<string, union<hash<string, A>, B>> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m6_9(union<hash<string, A>, B> x) {
+        return map {str($1): 1}, x;
+    }
+    auto m7_0(union<Box<A>, B> x) {
+        return map inc($1), x;
+    }
+    auto m7_1(union<Box<A>, B> x) {
+        return {"r": (map $1, x)};
+    }
+    auto m7_2(union<Box<A>, B> x) {
+        return (0, (map $1, x));
+    }
+    auto m7_3(union<Box<A>, B> x) {
+        return map inc($1), x, True;
+    }
+    auto m7_4(union<Box<A>, B> x) {
+        map inc($1), x; return calls;
+    }
+    auto m7_5(union<Box<A>, B> x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m7_6(union<Box<A>, B> x) {
+        union<Box<A>, B> y = x; return map inc($1), y;
+    }
+    auto m7_7(union<Box<A>, B> x) {
+        list<union<Box<A>, B>> l = (x,); return map inc($1), l[0];
+    }
+    auto m7_8(union<Box<A>, B> x) {
+        hash<string, union<Box<A>, B>> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m7_9(union<Box<A>, B> x) {
+        return map {str($1): 1}, x;
+    }
+    auto m8_0(hash<string, A> x) {
+        return map inc($1), x;
+    }
+    auto m8_1(hash<string, A> x) {
+        return {"r": (map $1, x)};
+    }
+    auto m8_2(hash<string, A> x) {
+        return (0, (map $1, x));
+    }
+    auto m8_3(hash<string, A> x) {
+        return map inc($1), x, True;
+    }
+    auto m8_4(hash<string, A> x) {
+        map inc($1), x; return calls;
+    }
+    auto m8_5(hash<string, A> x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m8_6(hash<string, A> x) {
+        hash<string, A> y = x; return map inc($1), y;
+    }
+    auto m8_7(hash<string, A> x) {
+        list<hash<string, A>> l = (x,); return map inc($1), l[0];
+    }
+    auto m8_8(hash<string, A> x) {
+        hash<string, hash<string, A>> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m8_9(hash<string, A> x) {
+        return map {str($1): 1}, x;
+    }
+    auto m9_0(A x) {
+        return map inc($1), x;
+    }
+    auto m9_1(A x) {
+        return {"r": (map $1, x)};
+    }
+    auto m9_2(A x) {
+        return (0, (map $1, x));
+    }
+    auto m9_3(A x) {
+        return map inc($1), x, True;
+    }
+    auto m9_4(A x) {
+        map inc($1), x; return calls;
+    }
+    auto m9_5(A x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m9_6(A x) {
+        A y = x; return map inc($1), y;
+    }
+    auto m9_7(A x) {
+        list<A> l = (x,); return map inc($1), l[0];
+    }
+    auto m9_8(A x) {
+        hash<string, A> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m9_9(A x) {
+        return map {str($1): 1}, x;
+    }
+    auto m10_0(*A x) {
+        return map inc($1), x;
+    }
+    auto m10_1(*A x) {
+        return {"r": (map $1, x)};
+    }
+    auto m10_2(*A x) {
+        return (0, (map $1, x));
+    }
+    auto m10_3(*A x) {
+        return map inc($1), x, True;
+    }
+    auto m10_4(*A x) {
+        map inc($1), x; return calls;
+    }
+    auto m10_5(*A x) {
+        return map inc($1), (map inc($1), x);
+    }
+    auto m10_6(*A x) {
+        *A y = x; return map inc($1), y;
+    }
+    auto m10_7(*A x) {
+        list<*A> l = (x,); return map inc($1), l[0];
+    }
+    auto m10_8(*A x) {
+        hash<string, *A> h = {"a": x}; return map inc($1), h.a;
+    }
+    auto m10_9(*A x) {
+        return map {str($1): 1}, x;
+    }
+}
+sub run0() {
+    show("union<A, B> of list<int>, string, (1, 2, 3): map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m0_0(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, B> of ItemIterator, int, new ItemIterator(): map", auto sub (auto v) {
+        Pair<ItemIterator, int> p();
+        return p.m0_0(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B> of int, string, 5: map", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m0_0(v);
+    }, auto sub () { return 5; });
+    show("union<A, B> of *int, string, NOTHING: map", auto sub (auto v) {
+        Pair<*int, string> p();
+        return p.m0_0(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B> of hash<auto>, int, {a: 1}: map", auto sub (auto v) {
+        Pair<hash<auto>, int> p();
+        return p.m0_0(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<A, B> of list<int>, string, (1, 2, 3): map in a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m0_1(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, B> of ItemIterator, int, new ItemIterator(): map in a hash", auto sub (auto v) {
+        Pair<ItemIterator, int> p();
+        return p.m0_1(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B> of int, string, 5: map in a hash", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m0_1(v);
+    }, auto sub () { return 5; });
+    show("union<A, B> of *int, string, NOTHING: map in a hash", auto sub (auto v) {
+        Pair<*int, string> p();
+        return p.m0_1(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B> of hash<auto>, int, {a: 1}: map in a hash", auto sub (auto v) {
+        Pair<hash<auto>, int> p();
+        return p.m0_1(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<A, B> of list<int>, string, (1, 2, 3): map in a list", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m0_2(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, B> of ItemIterator, int, new ItemIterator(): map in a list", auto sub (auto v) {
+        Pair<ItemIterator, int> p();
+        return p.m0_2(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B> of int, string, 5: map in a list", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m0_2(v);
+    }, auto sub () { return 5; });
+    show("union<A, B> of *int, string, NOTHING: map in a list", auto sub (auto v) {
+        Pair<*int, string> p();
+        return p.m0_2(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B> of hash<auto>, int, {a: 1}: map in a list", auto sub (auto v) {
+        Pair<hash<auto>, int> p();
+        return p.m0_2(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<A, B> of list<int>, string, (1, 2, 3): map with a condition", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m0_3(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, B> of ItemIterator, int, new ItemIterator(): map with a condition", auto sub (auto v) {
+        Pair<ItemIterator, int> p();
+        return p.m0_3(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B> of int, string, 5: map with a condition", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m0_3(v);
+    }, auto sub () { return 5; });
+    show("union<A, B> of *int, string, NOTHING: map with a condition", auto sub (auto v) {
+        Pair<*int, string> p();
+        return p.m0_3(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B> of hash<auto>, int, {a: 1}: map with a condition", auto sub (auto v) {
+        Pair<hash<auto>, int> p();
+        return p.m0_3(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<A, B> of list<int>, string, (1, 2, 3): map not used", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m0_4(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, B> of ItemIterator, int, new ItemIterator(): map not used", auto sub (auto v) {
+        Pair<ItemIterator, int> p();
+        return p.m0_4(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B> of int, string, 5: map not used", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m0_4(v);
+    }, auto sub () { return 5; });
+    show("union<A, B> of *int, string, NOTHING: map not used", auto sub (auto v) {
+        Pair<*int, string> p();
+        return p.m0_4(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B> of hash<auto>, int, {a: 1}: map not used", auto sub (auto v) {
+        Pair<hash<auto>, int> p();
+        return p.m0_4(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<A, B> of list<int>, string, (1, 2, 3): map of map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m0_5(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, B> of ItemIterator, int, new ItemIterator(): map of map", auto sub (auto v) {
+        Pair<ItemIterator, int> p();
+        return p.m0_5(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B> of int, string, 5: map of map", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m0_5(v);
+    }, auto sub () { return 5; });
+    show("union<A, B> of *int, string, NOTHING: map of map", auto sub (auto v) {
+        Pair<*int, string> p();
+        return p.m0_5(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B> of hash<auto>, int, {a: 1}: map of map", auto sub (auto v) {
+        Pair<hash<auto>, int> p();
+        return p.m0_5(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<A, B> of list<int>, string, (1, 2, 3): map over a local variable", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m0_6(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, B> of ItemIterator, int, new ItemIterator(): map over a local variable", auto sub (auto v) {
+        Pair<ItemIterator, int> p();
+        return p.m0_6(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B> of int, string, 5: map over a local variable", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m0_6(v);
+    }, auto sub () { return 5; });
+    show("union<A, B> of *int, string, NOTHING: map over a local variable", auto sub (auto v) {
+        Pair<*int, string> p();
+        return p.m0_6(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B> of hash<auto>, int, {a: 1}: map over a local variable", auto sub (auto v) {
+        Pair<hash<auto>, int> p();
+        return p.m0_6(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<A, B> of list<int>, string, (1, 2, 3): map over an element", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m0_7(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, B> of int, string, 5: map over an element", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m0_7(v);
+    }, auto sub () { return 5; });
+    show("union<A, B> of *int, string, NOTHING: map over an element", auto sub (auto v) {
+        Pair<*int, string> p();
+        return p.m0_7(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B> of hash<auto>, int, {a: 1}: map over an element", auto sub (auto v) {
+        Pair<hash<auto>, int> p();
+        return p.m0_7(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<A, B> of list<int>, string, (1, 2, 3): map over a hash value", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m0_8(v);
+    }, auto sub () { return (1, 2, 3); });
+}
+sub run40() {
+    show("union<A, B> of ItemIterator, int, new ItemIterator(): map over a hash value", auto sub (auto v) {
+        Pair<ItemIterator, int> p();
+        return p.m0_8(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B> of int, string, 5: map over a hash value", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m0_8(v);
+    }, auto sub () { return 5; });
+    show("union<A, B> of *int, string, NOTHING: map over a hash value", auto sub (auto v) {
+        Pair<*int, string> p();
+        return p.m0_8(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B> of hash<auto>, int, {a: 1}: map over a hash value", auto sub (auto v) {
+        Pair<hash<auto>, int> p();
+        return p.m0_8(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<A, B> of list<int>, string, (1, 2, 3): map to a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m0_9(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, B> of ItemIterator, int, new ItemIterator(): map to a hash", auto sub (auto v) {
+        Pair<ItemIterator, int> p();
+        return p.m0_9(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B> of int, string, 5: map to a hash", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m0_9(v);
+    }, auto sub () { return 5; });
+    show("union<A, B> of *int, string, NOTHING: map to a hash", auto sub (auto v) {
+        Pair<*int, string> p();
+        return p.m0_9(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B> of hash<auto>, int, {a: 1}: map to a hash", auto sub (auto v) {
+        Pair<hash<auto>, int> p();
+        return p.m0_9(v);
+    }, auto sub () { return {"a": 1}; });
+    show("*union<A, B> of list<int>, string, (1, 2, 3): map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m1_0(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("*union<A, B> of ItemIterator, string, NOTHING: map", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m1_0(v);
+    }, auto sub () { return NOTHING; });
+    show("*union<A, B> of list<int>, string, (1, 2, 3): map in a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m1_1(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("*union<A, B> of ItemIterator, string, NOTHING: map in a hash", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m1_1(v);
+    }, auto sub () { return NOTHING; });
+    show("*union<A, B> of list<int>, string, (1, 2, 3): map in a list", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m1_2(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("*union<A, B> of ItemIterator, string, NOTHING: map in a list", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m1_2(v);
+    }, auto sub () { return NOTHING; });
+    show("*union<A, B> of list<int>, string, (1, 2, 3): map with a condition", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m1_3(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("*union<A, B> of ItemIterator, string, NOTHING: map with a condition", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m1_3(v);
+    }, auto sub () { return NOTHING; });
+    show("*union<A, B> of list<int>, string, (1, 2, 3): map not used", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m1_4(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("*union<A, B> of ItemIterator, string, NOTHING: map not used", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m1_4(v);
+    }, auto sub () { return NOTHING; });
+    show("*union<A, B> of list<int>, string, (1, 2, 3): map of map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m1_5(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("*union<A, B> of ItemIterator, string, NOTHING: map of map", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m1_5(v);
+    }, auto sub () { return NOTHING; });
+    show("*union<A, B> of list<int>, string, (1, 2, 3): map over a local variable", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m1_6(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("*union<A, B> of ItemIterator, string, NOTHING: map over a local variable", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m1_6(v);
+    }, auto sub () { return NOTHING; });
+    show("*union<A, B> of list<int>, string, (1, 2, 3): map over an element", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m1_7(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("*union<A, B> of ItemIterator, string, NOTHING: map over an element", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m1_7(v);
+    }, auto sub () { return NOTHING; });
+    show("*union<A, B> of list<int>, string, (1, 2, 3): map over a hash value", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m1_8(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("*union<A, B> of ItemIterator, string, NOTHING: map over a hash value", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m1_8(v);
+    }, auto sub () { return NOTHING; });
+    show("*union<A, B> of list<int>, string, (1, 2, 3): map to a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m1_9(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("*union<A, B> of ItemIterator, string, NOTHING: map to a hash", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m1_9(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m2_0(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B, nothing> of int, string, NOTHING: map", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m2_0(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map in a hash", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m2_1(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B, nothing> of int, string, NOTHING: map in a hash", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m2_1(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map in a list", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m2_2(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B, nothing> of int, string, NOTHING: map in a list", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m2_2(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map with a condition", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m2_3(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B, nothing> of int, string, NOTHING: map with a condition", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m2_3(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map not used", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m2_4(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B, nothing> of int, string, NOTHING: map not used", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m2_4(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map of map", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m2_5(v);
+    }, auto sub () { return new ItemIterator(); });
+}
+sub run80() {
+    show("union<A, B, nothing> of int, string, NOTHING: map of map", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m2_5(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map over a local variable",
+        auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m2_6(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B, nothing> of int, string, NOTHING: map over a local variable", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m2_6(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B, nothing> of int, string, NOTHING: map over an element", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m2_7(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map over a hash value", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m2_8(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B, nothing> of int, string, NOTHING: map over a hash value", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m2_8(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map to a hash", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m2_9(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, B, nothing> of int, string, NOTHING: map to a hash", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m2_9(v);
+    }, auto sub () { return NOTHING; });
+    show("union<A, int> of list<int>, string, (1, 2, 3): map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_0(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, int> of list<int>, string, 5: map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_0(v);
+    }, auto sub () { return 5; });
+    show("union<A, int> of ItemIterator, string, new ItemIterator(): map", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m3_0(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, int> of list<int>, string, (1, 2, 3): map in a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_1(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, int> of list<int>, string, 5: map in a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_1(v);
+    }, auto sub () { return 5; });
+    show("union<A, int> of ItemIterator, string, new ItemIterator(): map in a hash", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m3_1(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, int> of list<int>, string, (1, 2, 3): map in a list", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_2(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, int> of list<int>, string, 5: map in a list", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_2(v);
+    }, auto sub () { return 5; });
+    show("union<A, int> of ItemIterator, string, new ItemIterator(): map in a list", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m3_2(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, int> of list<int>, string, (1, 2, 3): map with a condition", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_3(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, int> of list<int>, string, 5: map with a condition", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_3(v);
+    }, auto sub () { return 5; });
+    show("union<A, int> of ItemIterator, string, new ItemIterator(): map with a condition", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m3_3(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, int> of list<int>, string, (1, 2, 3): map not used", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_4(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, int> of list<int>, string, 5: map not used", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_4(v);
+    }, auto sub () { return 5; });
+    show("union<A, int> of ItemIterator, string, new ItemIterator(): map not used", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m3_4(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, int> of list<int>, string, (1, 2, 3): map of map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_5(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, int> of list<int>, string, 5: map of map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_5(v);
+    }, auto sub () { return 5; });
+    show("union<A, int> of ItemIterator, string, new ItemIterator(): map of map", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m3_5(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, int> of list<int>, string, (1, 2, 3): map over a local variable", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_6(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, int> of list<int>, string, 5: map over a local variable", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_6(v);
+    }, auto sub () { return 5; });
+    show("union<A, int> of ItemIterator, string, new ItemIterator(): map over a local variable", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m3_6(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, int> of list<int>, string, (1, 2, 3): map over an element", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_7(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, int> of list<int>, string, 5: map over an element", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_7(v);
+    }, auto sub () { return 5; });
+    show("union<A, int> of list<int>, string, (1, 2, 3): map over a hash value", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_8(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, int> of list<int>, string, 5: map over a hash value", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_8(v);
+    }, auto sub () { return 5; });
+    show("union<A, int> of ItemIterator, string, new ItemIterator(): map over a hash value", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m3_8(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<A, int> of list<int>, string, (1, 2, 3): map to a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_9(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<A, int> of list<int>, string, 5: map to a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m3_9(v);
+    }, auto sub () { return 5; });
+    show("union<A, int> of ItemIterator, string, new ItemIterator(): map to a hash", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m3_9(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<string, A> of list<int>, int, (1, 2, 3): map", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_0(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<string, A> of list<int>, int, seven b: map", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_0(v);
+    }, auto sub () { return "seven b"; });
+    show("union<string, A> of list<int>, int, (1, 2, 3): map in a hash", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_1(v);
+    }, auto sub () { return (1, 2, 3); });
+}
+sub run120() {
+    show("union<string, A> of list<int>, int, seven b: map in a hash", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_1(v);
+    }, auto sub () { return "seven b"; });
+    show("union<string, A> of list<int>, int, (1, 2, 3): map in a list", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_2(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<string, A> of list<int>, int, seven b: map in a list", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_2(v);
+    }, auto sub () { return "seven b"; });
+    show("union<string, A> of list<int>, int, (1, 2, 3): map with a condition", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_3(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<string, A> of list<int>, int, seven b: map with a condition", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_3(v);
+    }, auto sub () { return "seven b"; });
+    show("union<string, A> of list<int>, int, (1, 2, 3): map not used", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_4(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<string, A> of list<int>, int, seven b: map not used", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_4(v);
+    }, auto sub () { return "seven b"; });
+    show("union<string, A> of list<int>, int, (1, 2, 3): map of map", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_5(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<string, A> of list<int>, int, seven b: map of map", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_5(v);
+    }, auto sub () { return "seven b"; });
+    show("union<string, A> of list<int>, int, (1, 2, 3): map over a local variable", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_6(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<string, A> of list<int>, int, seven b: map over a local variable", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_6(v);
+    }, auto sub () { return "seven b"; });
+    show("union<string, A> of list<int>, int, (1, 2, 3): map over an element", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_7(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<string, A> of list<int>, int, seven b: map over an element", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_7(v);
+    }, auto sub () { return "seven b"; });
+    show("union<string, A> of list<int>, int, (1, 2, 3): map over a hash value", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_8(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<string, A> of list<int>, int, seven b: map over a hash value", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_8(v);
+    }, auto sub () { return "seven b"; });
+    show("union<string, A> of list<int>, int, (1, 2, 3): map to a hash", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_9(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<string, A> of list<int>, int, seven b: map to a hash", auto sub (auto v) {
+        Pair<list<int>, int> p();
+        return p.m4_9(v);
+    }, auto sub () { return "seven b"; });
+    show("union<union<A, int>, float> of list<int>, string, (1, 2, 3): map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_0(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<union<A, int>, float> of list<int>, string, 2.5: map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_0(v);
+    }, auto sub () { return 2.5; });
+    show("union<union<A, int>, float> of list<int>, string, (1, 2, 3): map in a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_1(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<union<A, int>, float> of list<int>, string, 2.5: map in a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_1(v);
+    }, auto sub () { return 2.5; });
+    show("union<union<A, int>, float> of list<int>, string, (1, 2, 3): map in a list", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_2(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<union<A, int>, float> of list<int>, string, 2.5: map in a list", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_2(v);
+    }, auto sub () { return 2.5; });
+    show("union<union<A, int>, float> of list<int>, string, (1, 2, 3): map with a condition", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_3(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<union<A, int>, float> of list<int>, string, 2.5: map with a condition", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_3(v);
+    }, auto sub () { return 2.5; });
+    show("union<union<A, int>, float> of list<int>, string, (1, 2, 3): map not used", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_4(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<union<A, int>, float> of list<int>, string, 2.5: map not used", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_4(v);
+    }, auto sub () { return 2.5; });
+    show("union<union<A, int>, float> of list<int>, string, (1, 2, 3): map of map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_5(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<union<A, int>, float> of list<int>, string, 2.5: map of map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_5(v);
+    }, auto sub () { return 2.5; });
+    show("union<union<A, int>, float> of list<int>, string, (1, 2, 3): map over a local variable", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_6(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<union<A, int>, float> of list<int>, string, 2.5: map over a local variable", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_6(v);
+    }, auto sub () { return 2.5; });
+    show("union<union<A, int>, float> of list<int>, string, (1, 2, 3): map over an element", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_7(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<union<A, int>, float> of list<int>, string, 2.5: map over an element", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_7(v);
+    }, auto sub () { return 2.5; });
+    show("union<union<A, int>, float> of list<int>, string, (1, 2, 3): map over a hash value", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_8(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<union<A, int>, float> of list<int>, string, 2.5: map over a hash value", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_8(v);
+    }, auto sub () { return 2.5; });
+    show("union<union<A, int>, float> of list<int>, string, (1, 2, 3): map to a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_9(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<union<A, int>, float> of list<int>, string, 2.5: map to a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m5_9(v);
+    }, auto sub () { return 2.5; });
+    show("union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_0(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<hash<string, A>, B> of int, list<int>, {a: 1}: map", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_0(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map in a hash", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_1(v);
+    }, auto sub () { return (1, 2, 3); });
+}
+sub run160() {
+    show("union<hash<string, A>, B> of int, list<int>, {a: 1}: map in a hash", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_1(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map in a list", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_2(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<hash<string, A>, B> of int, list<int>, {a: 1}: map in a list", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_2(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map with a condition", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_3(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<hash<string, A>, B> of int, list<int>, {a: 1}: map with a condition", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_3(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map not used", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_4(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<hash<string, A>, B> of int, list<int>, {a: 1}: map not used", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_4(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map of map", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_5(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<hash<string, A>, B> of int, list<int>, {a: 1}: map of map", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_5(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map over a local variable", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_6(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<hash<string, A>, B> of int, list<int>, {a: 1}: map over a local variable", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_6(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map over an element", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_7(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<hash<string, A>, B> of int, list<int>, {a: 1}: map over an element", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_7(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map over a hash value", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_8(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<hash<string, A>, B> of int, list<int>, {a: 1}: map over a hash value", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_8(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map to a hash", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_9(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<hash<string, A>, B> of int, list<int>, {a: 1}: map to a hash", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m6_9(v);
+    }, auto sub () { return {"a": 1}; });
+    show("union<Box<A>, B> of int, list<int>, (1, 2, 3): map", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m7_0(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map", auto sub (auto v) {
+        Pair<int, ItemIterator> p();
+        return p.m7_0(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<Box<A>, B> of int, list<int>, (1, 2, 3): map in a hash", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m7_1(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map in a hash", auto sub (auto v) {
+        Pair<int, ItemIterator> p();
+        return p.m7_1(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<Box<A>, B> of int, list<int>, (1, 2, 3): map in a list", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m7_2(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map in a list", auto sub (auto v) {
+        Pair<int, ItemIterator> p();
+        return p.m7_2(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<Box<A>, B> of int, list<int>, (1, 2, 3): map with a condition", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m7_3(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map with a condition", auto sub (auto v) {
+        Pair<int, ItemIterator> p();
+        return p.m7_3(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<Box<A>, B> of int, list<int>, (1, 2, 3): map not used", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m7_4(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map not used", auto sub (auto v) {
+        Pair<int, ItemIterator> p();
+        return p.m7_4(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<Box<A>, B> of int, list<int>, (1, 2, 3): map of map", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m7_5(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map of map", auto sub (auto v) {
+        Pair<int, ItemIterator> p();
+        return p.m7_5(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<Box<A>, B> of int, list<int>, (1, 2, 3): map over a local variable", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m7_6(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map over a local variable", auto sub (auto v) {
+        Pair<int, ItemIterator> p();
+        return p.m7_6(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<Box<A>, B> of int, list<int>, (1, 2, 3): map over an element", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m7_7(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<Box<A>, B> of int, list<int>, (1, 2, 3): map over a hash value", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m7_8(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map over a hash value", auto sub (auto v) {
+        Pair<int, ItemIterator> p();
+        return p.m7_8(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("union<Box<A>, B> of int, list<int>, (1, 2, 3): map to a hash", auto sub (auto v) {
+        Pair<int, list<int>> p();
+        return p.m7_9(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map to a hash", auto sub (auto v) {
+        Pair<int, ItemIterator> p();
+        return p.m7_9(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("hash<string, A> of int, string, {a: 1}: map", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m8_0(v);
+    }, auto sub () { return {"a": 1}; });
+    show("hash<string, A> of int, string, {a: 1}: map in a hash", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m8_1(v);
+    }, auto sub () { return {"a": 1}; });
+    show("hash<string, A> of int, string, {a: 1}: map in a list", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m8_2(v);
+    }, auto sub () { return {"a": 1}; });
+    show("hash<string, A> of int, string, {a: 1}: map with a condition", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m8_3(v);
+    }, auto sub () { return {"a": 1}; });
+}
+sub run200() {
+    show("hash<string, A> of int, string, {a: 1}: map not used", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m8_4(v);
+    }, auto sub () { return {"a": 1}; });
+    show("hash<string, A> of int, string, {a: 1}: map of map", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m8_5(v);
+    }, auto sub () { return {"a": 1}; });
+    show("hash<string, A> of int, string, {a: 1}: map over a local variable", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m8_6(v);
+    }, auto sub () { return {"a": 1}; });
+    show("hash<string, A> of int, string, {a: 1}: map over an element", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m8_7(v);
+    }, auto sub () { return {"a": 1}; });
+    show("hash<string, A> of int, string, {a: 1}: map over a hash value", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m8_8(v);
+    }, auto sub () { return {"a": 1}; });
+    show("hash<string, A> of int, string, {a: 1}: map to a hash", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m8_9(v);
+    }, auto sub () { return {"a": 1}; });
+    show("A of list<int>, string, (1, 2, 3): map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m9_0(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("A of int, string, 5: map", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m9_0(v);
+    }, auto sub () { return 5; });
+    show("A of list<int>, string, (1, 2, 3): map in a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m9_1(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("A of int, string, 5: map in a hash", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m9_1(v);
+    }, auto sub () { return 5; });
+    show("A of list<int>, string, (1, 2, 3): map in a list", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m9_2(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("A of int, string, 5: map in a list", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m9_2(v);
+    }, auto sub () { return 5; });
+    show("A of list<int>, string, (1, 2, 3): map with a condition", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m9_3(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("A of int, string, 5: map with a condition", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m9_3(v);
+    }, auto sub () { return 5; });
+    show("A of list<int>, string, (1, 2, 3): map not used", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m9_4(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("A of int, string, 5: map not used", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m9_4(v);
+    }, auto sub () { return 5; });
+    show("A of list<int>, string, (1, 2, 3): map of map", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m9_5(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("A of int, string, 5: map of map", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m9_5(v);
+    }, auto sub () { return 5; });
+    show("A of list<int>, string, (1, 2, 3): map over a local variable", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m9_6(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("A of int, string, 5: map over a local variable", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m9_6(v);
+    }, auto sub () { return 5; });
+    show("A of list<int>, string, (1, 2, 3): map over an element", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m9_7(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("A of int, string, 5: map over an element", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m9_7(v);
+    }, auto sub () { return 5; });
+    show("A of list<int>, string, (1, 2, 3): map over a hash value", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m9_8(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("A of int, string, 5: map over a hash value", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m9_8(v);
+    }, auto sub () { return 5; });
+    show("A of list<int>, string, (1, 2, 3): map to a hash", auto sub (auto v) {
+        Pair<list<int>, string> p();
+        return p.m9_9(v);
+    }, auto sub () { return (1, 2, 3); });
+    show("A of int, string, 5: map to a hash", auto sub (auto v) {
+        Pair<int, string> p();
+        return p.m9_9(v);
+    }, auto sub () { return 5; });
+    show("*A of ItemIterator, string, new ItemIterator(): map", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m10_0(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("*A of ItemIterator, string, new ItemIterator(): map in a hash", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m10_1(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("*A of ItemIterator, string, new ItemIterator(): map in a list", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m10_2(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("*A of ItemIterator, string, new ItemIterator(): map with a condition", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m10_3(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("*A of ItemIterator, string, new ItemIterator(): map not used", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m10_4(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("*A of ItemIterator, string, new ItemIterator(): map of map", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m10_5(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("*A of ItemIterator, string, new ItemIterator(): map over a local variable", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m10_6(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("*A of ItemIterator, string, new ItemIterator(): map over a hash value", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m10_8(v);
+    }, auto sub () { return new ItemIterator(); });
+    show("*A of ItemIterator, string, new ItemIterator(): map to a hash", auto sub (auto v) {
+        Pair<ItemIterator, string> p();
+        return p.m10_9(v);
+    }, auto sub () { return new ItemIterator(); });
+}
+run0();
+run40();
+run80();
+run120();
+run160();
+run200();
+';
+
+        const Expected = 'union<A, B> of list<int>, string, (1, 2, 3): map: [2 3 4], 3 calls
+union<A, B> of ItemIterator, int, new ItemIterator(): map: [2 3], 2 calls
+union<A, B> of int, string, 5: map: 6, 1 calls
+union<A, B> of *int, string, NOTHING: map: null, 0 calls
+union<A, B> of hash<auto>, int, {a: 1}: map: {a=1}, 2 calls
+union<A, B> of list<int>, string, (1, 2, 3): map in a hash: {r=[1 2 3]}, 0 calls
+union<A, B> of ItemIterator, int, new ItemIterator(): map in a hash: {r=[1 2]}, 0 calls
+union<A, B> of int, string, 5: map in a hash: {r=5}, 0 calls
+union<A, B> of *int, string, NOTHING: map in a hash: {r=null}, 0 calls
+union<A, B> of hash<auto>, int, {a: 1}: map in a hash: {r={a=1}}, 0 calls
+union<A, B> of list<int>, string, (1, 2, 3): map in a list: [0 [1 2 3]], 0 calls
+union<A, B> of ItemIterator, int, new ItemIterator(): map in a list: [0 [1 2]], 0 calls
+union<A, B> of int, string, 5: map in a list: [0 5], 0 calls
+union<A, B> of *int, string, NOTHING: map in a list: [0 null], 0 calls
+union<A, B> of hash<auto>, int, {a: 1}: map in a list: [0 {a=1}], 0 calls
+union<A, B> of list<int>, string, (1, 2, 3): map with a condition: [2 3 4], 3 calls
+union<A, B> of ItemIterator, int, new ItemIterator(): map with a condition: [2 3], 2 calls
+union<A, B> of int, string, 5: map with a condition: 6, 1 calls
+union<A, B> of *int, string, NOTHING: map with a condition: null, 0 calls
+union<A, B> of hash<auto>, int, {a: 1}: map with a condition: {a=1}, 2 calls
+union<A, B> of list<int>, string, (1, 2, 3): map not used: 3, 3 calls
+union<A, B> of ItemIterator, int, new ItemIterator(): map not used: 2, 2 calls
+union<A, B> of int, string, 5: map not used: 1, 1 calls
+union<A, B> of *int, string, NOTHING: map not used: 0, 0 calls
+union<A, B> of hash<auto>, int, {a: 1}: map not used: 2, 2 calls
+union<A, B> of list<int>, string, (1, 2, 3): map of map: [3 4 5], 6 calls
+union<A, B> of ItemIterator, int, new ItemIterator(): map of map: [3 4], 4 calls
+union<A, B> of int, string, 5: map of map: 7, 2 calls
+union<A, B> of *int, string, NOTHING: map of map: null, 0 calls
+union<A, B> of hash<auto>, int, {a: 1}: map of map: {a=1}, 4 calls
+union<A, B> of list<int>, string, (1, 2, 3): map over a local variable: [2 3 4], 3 calls
+union<A, B> of ItemIterator, int, new ItemIterator(): map over a local variable: [2 3], 2 calls
+union<A, B> of int, string, 5: map over a local variable: 6, 1 calls
+union<A, B> of *int, string, NOTHING: map over a local variable: null, 0 calls
+union<A, B> of hash<auto>, int, {a: 1}: map over a local variable: {a=1}, 2 calls
+union<A, B> of list<int>, string, (1, 2, 3): map over an element: [2 3 4], 3 calls
+union<A, B> of int, string, 5: map over an element: 6, 1 calls
+union<A, B> of *int, string, NOTHING: map over an element: null, 0 calls
+union<A, B> of hash<auto>, int, {a: 1}: map over an element: {a=1}, 2 calls
+union<A, B> of list<int>, string, (1, 2, 3): map over a hash value: [2 3 4], 3 calls
+union<A, B> of ItemIterator, int, new ItemIterator(): map over a hash value: [2 3], 2 calls
+union<A, B> of int, string, 5: map over a hash value: 6, 1 calls
+union<A, B> of *int, string, NOTHING: map over a hash value: null, 0 calls
+union<A, B> of hash<auto>, int, {a: 1}: map over a hash value: {a=1}, 2 calls
+union<A, B> of list<int>, string, (1, 2, 3): map to a hash: {1=1 2=1 3=1}, 0 calls
+union<A, B> of ItemIterator, int, new ItemIterator(): map to a hash: {1=1 2=1}, 0 calls
+union<A, B> of int, string, 5: map to a hash: {5=1}, 0 calls
+union<A, B> of *int, string, NOTHING: map to a hash: null, 0 calls
+union<A, B> of hash<auto>, int, {a: 1}: map to a hash: {{a=1}=1}, 0 calls
+*union<A, B> of list<int>, string, (1, 2, 3): map: [2 3 4], 3 calls
+*union<A, B> of ItemIterator, string, NOTHING: map: null, 0 calls
+*union<A, B> of list<int>, string, (1, 2, 3): map in a hash: {r=[1 2 3]}, 0 calls
+*union<A, B> of ItemIterator, string, NOTHING: map in a hash: {r=null}, 0 calls
+*union<A, B> of list<int>, string, (1, 2, 3): map in a list: [0 [1 2 3]], 0 calls
+*union<A, B> of ItemIterator, string, NOTHING: map in a list: [0 null], 0 calls
+*union<A, B> of list<int>, string, (1, 2, 3): map with a condition: [2 3 4], 3 calls
+*union<A, B> of ItemIterator, string, NOTHING: map with a condition: null, 0 calls
+*union<A, B> of list<int>, string, (1, 2, 3): map not used: 3, 3 calls
+*union<A, B> of ItemIterator, string, NOTHING: map not used: 0, 0 calls
+*union<A, B> of list<int>, string, (1, 2, 3): map of map: [3 4 5], 6 calls
+*union<A, B> of ItemIterator, string, NOTHING: map of map: null, 0 calls
+*union<A, B> of list<int>, string, (1, 2, 3): map over a local variable: [2 3 4], 3 calls
+*union<A, B> of ItemIterator, string, NOTHING: map over a local variable: null, 0 calls
+*union<A, B> of list<int>, string, (1, 2, 3): map over an element: [2 3 4], 3 calls
+*union<A, B> of ItemIterator, string, NOTHING: map over an element: null, 0 calls
+*union<A, B> of list<int>, string, (1, 2, 3): map over a hash value: [2 3 4], 3 calls
+*union<A, B> of ItemIterator, string, NOTHING: map over a hash value: null, 0 calls
+*union<A, B> of list<int>, string, (1, 2, 3): map to a hash: {1=1 2=1 3=1}, 0 calls
+*union<A, B> of ItemIterator, string, NOTHING: map to a hash: null, 0 calls
+union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map: [2 3], 2 calls
+union<A, B, nothing> of int, string, NOTHING: map: null, 0 calls
+union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map in a hash: {r=[1 2]}, 0 calls
+union<A, B, nothing> of int, string, NOTHING: map in a hash: {r=null}, 0 calls
+union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map in a list: [0 [1 2]], 0 calls
+union<A, B, nothing> of int, string, NOTHING: map in a list: [0 null], 0 calls
+union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map with a condition: [2 3], 2 calls
+union<A, B, nothing> of int, string, NOTHING: map with a condition: null, 0 calls
+union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map not used: 2, 2 calls
+union<A, B, nothing> of int, string, NOTHING: map not used: 0, 0 calls
+union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map of map: [3 4], 4 calls
+union<A, B, nothing> of int, string, NOTHING: map of map: null, 0 calls
+union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map over a local variable: [2 3], 2 calls
+union<A, B, nothing> of int, string, NOTHING: map over a local variable: null, 0 calls
+union<A, B, nothing> of int, string, NOTHING: map over an element: null, 0 calls
+union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map over a hash value: [2 3], 2 calls
+union<A, B, nothing> of int, string, NOTHING: map over a hash value: null, 0 calls
+union<A, B, nothing> of ItemIterator, string, new ItemIterator(): map to a hash: {1=1 2=1}, 0 calls
+union<A, B, nothing> of int, string, NOTHING: map to a hash: null, 0 calls
+union<A, int> of list<int>, string, (1, 2, 3): map: [2 3 4], 3 calls
+union<A, int> of list<int>, string, 5: map: 6, 1 calls
+union<A, int> of ItemIterator, string, new ItemIterator(): map: [2 3], 2 calls
+union<A, int> of list<int>, string, (1, 2, 3): map in a hash: {r=[1 2 3]}, 0 calls
+union<A, int> of list<int>, string, 5: map in a hash: {r=5}, 0 calls
+union<A, int> of ItemIterator, string, new ItemIterator(): map in a hash: {r=[1 2]}, 0 calls
+union<A, int> of list<int>, string, (1, 2, 3): map in a list: [0 [1 2 3]], 0 calls
+union<A, int> of list<int>, string, 5: map in a list: [0 5], 0 calls
+union<A, int> of ItemIterator, string, new ItemIterator(): map in a list: [0 [1 2]], 0 calls
+union<A, int> of list<int>, string, (1, 2, 3): map with a condition: [2 3 4], 3 calls
+union<A, int> of list<int>, string, 5: map with a condition: 6, 1 calls
+union<A, int> of ItemIterator, string, new ItemIterator(): map with a condition: [2 3], 2 calls
+union<A, int> of list<int>, string, (1, 2, 3): map not used: 3, 3 calls
+union<A, int> of list<int>, string, 5: map not used: 1, 1 calls
+union<A, int> of ItemIterator, string, new ItemIterator(): map not used: 2, 2 calls
+union<A, int> of list<int>, string, (1, 2, 3): map of map: [3 4 5], 6 calls
+union<A, int> of list<int>, string, 5: map of map: 7, 2 calls
+union<A, int> of ItemIterator, string, new ItemIterator(): map of map: [3 4], 4 calls
+union<A, int> of list<int>, string, (1, 2, 3): map over a local variable: [2 3 4], 3 calls
+union<A, int> of list<int>, string, 5: map over a local variable: 6, 1 calls
+union<A, int> of ItemIterator, string, new ItemIterator(): map over a local variable: [2 3], 2 calls
+union<A, int> of list<int>, string, (1, 2, 3): map over an element: [2 3 4], 3 calls
+union<A, int> of list<int>, string, 5: map over an element: 6, 1 calls
+union<A, int> of list<int>, string, (1, 2, 3): map over a hash value: [2 3 4], 3 calls
+union<A, int> of list<int>, string, 5: map over a hash value: 6, 1 calls
+union<A, int> of ItemIterator, string, new ItemIterator(): map over a hash value: [2 3], 2 calls
+union<A, int> of list<int>, string, (1, 2, 3): map to a hash: {1=1 2=1 3=1}, 0 calls
+union<A, int> of list<int>, string, 5: map to a hash: {5=1}, 0 calls
+union<A, int> of ItemIterator, string, new ItemIterator(): map to a hash: {1=1 2=1}, 0 calls
+union<string, A> of list<int>, int, (1, 2, 3): map: [2 3 4], 3 calls
+union<string, A> of list<int>, int, seven b: map: "seven b", 2 calls
+union<string, A> of list<int>, int, (1, 2, 3): map in a hash: {r=[1 2 3]}, 0 calls
+union<string, A> of list<int>, int, seven b: map in a hash: {r="seven b"}, 0 calls
+union<string, A> of list<int>, int, (1, 2, 3): map in a list: [0 [1 2 3]], 0 calls
+union<string, A> of list<int>, int, seven b: map in a list: [0 "seven b"], 0 calls
+union<string, A> of list<int>, int, (1, 2, 3): map with a condition: [2 3 4], 3 calls
+union<string, A> of list<int>, int, seven b: map with a condition: "seven b", 2 calls
+union<string, A> of list<int>, int, (1, 2, 3): map not used: 3, 3 calls
+union<string, A> of list<int>, int, seven b: map not used: 2, 2 calls
+union<string, A> of list<int>, int, (1, 2, 3): map of map: [3 4 5], 6 calls
+union<string, A> of list<int>, int, seven b: map of map: "seven b", 4 calls
+union<string, A> of list<int>, int, (1, 2, 3): map over a local variable: [2 3 4], 3 calls
+union<string, A> of list<int>, int, seven b: map over a local variable: "seven b", 2 calls
+union<string, A> of list<int>, int, (1, 2, 3): map over an element: [2 3 4], 3 calls
+union<string, A> of list<int>, int, seven b: map over an element: "seven b", 2 calls
+union<string, A> of list<int>, int, (1, 2, 3): map over a hash value: [2 3 4], 3 calls
+union<string, A> of list<int>, int, seven b: map over a hash value: "seven b", 2 calls
+union<string, A> of list<int>, int, (1, 2, 3): map to a hash: {1=1 2=1 3=1}, 0 calls
+union<string, A> of list<int>, int, seven b: map to a hash: {"seven b"=1}, 0 calls
+union<union<A, int>, float> of list<int>, string, (1, 2, 3): map: [2 3 4], 3 calls
+union<union<A, int>, float> of list<int>, string, 2.5: map: 2.5, 2 calls
+union<union<A, int>, float> of list<int>, string, (1, 2, 3): map in a hash: {r=[1 2 3]}, 0 calls
+union<union<A, int>, float> of list<int>, string, 2.5: map in a hash: {r=2.5}, 0 calls
+union<union<A, int>, float> of list<int>, string, (1, 2, 3): map in a list: [0 [1 2 3]], 0 calls
+union<union<A, int>, float> of list<int>, string, 2.5: map in a list: [0 2.5], 0 calls
+union<union<A, int>, float> of list<int>, string, (1, 2, 3): map with a condition: [2 3 4], 3 calls
+union<union<A, int>, float> of list<int>, string, 2.5: map with a condition: 2.5, 2 calls
+union<union<A, int>, float> of list<int>, string, (1, 2, 3): map not used: 3, 3 calls
+union<union<A, int>, float> of list<int>, string, 2.5: map not used: 2, 2 calls
+union<union<A, int>, float> of list<int>, string, (1, 2, 3): map of map: [3 4 5], 6 calls
+union<union<A, int>, float> of list<int>, string, 2.5: map of map: 2.5, 4 calls
+union<union<A, int>, float> of list<int>, string, (1, 2, 3): map over a local variable: [2 3 4], 3 calls
+union<union<A, int>, float> of list<int>, string, 2.5: map over a local variable: 2.5, 2 calls
+union<union<A, int>, float> of list<int>, string, (1, 2, 3): map over an element: [2 3 4], 3 calls
+union<union<A, int>, float> of list<int>, string, 2.5: map over an element: 2.5, 2 calls
+union<union<A, int>, float> of list<int>, string, (1, 2, 3): map over a hash value: [2 3 4], 3 calls
+union<union<A, int>, float> of list<int>, string, 2.5: map over a hash value: 2.5, 2 calls
+union<union<A, int>, float> of list<int>, string, (1, 2, 3): map to a hash: {1=1 2=1 3=1}, 0 calls
+union<union<A, int>, float> of list<int>, string, 2.5: map to a hash: {2.5=1}, 0 calls
+union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map: [2 3 4], 3 calls
+union<hash<string, A>, B> of int, list<int>, {a: 1}: map: {a=1}, 2 calls
+union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map in a hash: {r=[1 2 3]}, 0 calls
+union<hash<string, A>, B> of int, list<int>, {a: 1}: map in a hash: {r={a=1}}, 0 calls
+union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map in a list: [0 [1 2 3]], 0 calls
+union<hash<string, A>, B> of int, list<int>, {a: 1}: map in a list: [0 {a=1}], 0 calls
+union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map with a condition: [2 3 4], 3 calls
+union<hash<string, A>, B> of int, list<int>, {a: 1}: map with a condition: {a=1}, 2 calls
+union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map not used: 3, 3 calls
+union<hash<string, A>, B> of int, list<int>, {a: 1}: map not used: 2, 2 calls
+union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map of map: [3 4 5], 6 calls
+union<hash<string, A>, B> of int, list<int>, {a: 1}: map of map: {a=1}, 4 calls
+union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map over a local variable: [2 3 4], 3 calls
+union<hash<string, A>, B> of int, list<int>, {a: 1}: map over a local variable: {a=1}, 2 calls
+union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map over an element: [2 3 4], 3 calls
+union<hash<string, A>, B> of int, list<int>, {a: 1}: map over an element: {a=1}, 2 calls
+union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map over a hash value: [2 3 4], 3 calls
+union<hash<string, A>, B> of int, list<int>, {a: 1}: map over a hash value: {a=1}, 2 calls
+union<hash<string, A>, B> of int, list<int>, (1, 2, 3): map to a hash: {1=1 2=1 3=1}, 0 calls
+union<hash<string, A>, B> of int, list<int>, {a: 1}: map to a hash: {{a=1}=1}, 0 calls
+union<Box<A>, B> of int, list<int>, (1, 2, 3): map: [2 3 4], 3 calls
+union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map: [2 3], 2 calls
+union<Box<A>, B> of int, list<int>, (1, 2, 3): map in a hash: {r=[1 2 3]}, 0 calls
+union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map in a hash: {r=[1 2]}, 0 calls
+union<Box<A>, B> of int, list<int>, (1, 2, 3): map in a list: [0 [1 2 3]], 0 calls
+union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map in a list: [0 [1 2]], 0 calls
+union<Box<A>, B> of int, list<int>, (1, 2, 3): map with a condition: [2 3 4], 3 calls
+union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map with a condition: [2 3], 2 calls
+union<Box<A>, B> of int, list<int>, (1, 2, 3): map not used: 3, 3 calls
+union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map not used: 2, 2 calls
+union<Box<A>, B> of int, list<int>, (1, 2, 3): map of map: [3 4 5], 6 calls
+union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map of map: [3 4], 4 calls
+union<Box<A>, B> of int, list<int>, (1, 2, 3): map over a local variable: [2 3 4], 3 calls
+union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map over a local variable: [2 3], 2 calls
+union<Box<A>, B> of int, list<int>, (1, 2, 3): map over an element: [2 3 4], 3 calls
+union<Box<A>, B> of int, list<int>, (1, 2, 3): map over a hash value: [2 3 4], 3 calls
+union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map over a hash value: [2 3], 2 calls
+union<Box<A>, B> of int, list<int>, (1, 2, 3): map to a hash: {1=1 2=1 3=1}, 0 calls
+union<Box<A>, B> of int, ItemIterator, new ItemIterator(): map to a hash: {1=1 2=1}, 0 calls
+hash<string, A> of int, string, {a: 1}: map: {a=1}, 2 calls
+hash<string, A> of int, string, {a: 1}: map in a hash: {r={a=1}}, 0 calls
+hash<string, A> of int, string, {a: 1}: map in a list: [0 {a=1}], 0 calls
+hash<string, A> of int, string, {a: 1}: map with a condition: {a=1}, 2 calls
+hash<string, A> of int, string, {a: 1}: map not used: 2, 2 calls
+hash<string, A> of int, string, {a: 1}: map of map: {a=1}, 4 calls
+hash<string, A> of int, string, {a: 1}: map over a local variable: {a=1}, 2 calls
+hash<string, A> of int, string, {a: 1}: map over an element: {a=1}, 2 calls
+hash<string, A> of int, string, {a: 1}: map over a hash value: {a=1}, 2 calls
+hash<string, A> of int, string, {a: 1}: map to a hash: {{a=1}=1}, 0 calls
+A of list<int>, string, (1, 2, 3): map: [2 3 4], 3 calls
+A of int, string, 5: map: 6, 1 calls
+A of list<int>, string, (1, 2, 3): map in a hash: {r=[1 2 3]}, 0 calls
+A of int, string, 5: map in a hash: {r=5}, 0 calls
+A of list<int>, string, (1, 2, 3): map in a list: [0 [1 2 3]], 0 calls
+A of int, string, 5: map in a list: [0 5], 0 calls
+A of list<int>, string, (1, 2, 3): map with a condition: [2 3 4], 3 calls
+A of int, string, 5: map with a condition: 6, 1 calls
+A of list<int>, string, (1, 2, 3): map not used: 3, 3 calls
+A of int, string, 5: map not used: 1, 1 calls
+A of list<int>, string, (1, 2, 3): map of map: [3 4 5], 6 calls
+A of int, string, 5: map of map: 7, 2 calls
+A of list<int>, string, (1, 2, 3): map over a local variable: [2 3 4], 3 calls
+A of int, string, 5: map over a local variable: 6, 1 calls
+A of list<int>, string, (1, 2, 3): map over an element: [2 3 4], 3 calls
+A of int, string, 5: map over an element: 6, 1 calls
+A of list<int>, string, (1, 2, 3): map over a hash value: [2 3 4], 3 calls
+A of int, string, 5: map over a hash value: 6, 1 calls
+A of list<int>, string, (1, 2, 3): map to a hash: {1=1 2=1 3=1}, 0 calls
+A of int, string, 5: map to a hash: {5=1}, 0 calls
+*A of ItemIterator, string, new ItemIterator(): map: [2 3], 2 calls
+*A of ItemIterator, string, new ItemIterator(): map in a hash: {r=[1 2]}, 0 calls
+*A of ItemIterator, string, new ItemIterator(): map in a list: [0 [1 2]], 0 calls
+*A of ItemIterator, string, new ItemIterator(): map with a condition: [2 3], 2 calls
+*A of ItemIterator, string, new ItemIterator(): map not used: 2, 2 calls
+*A of ItemIterator, string, new ItemIterator(): map of map: [3 4], 4 calls
+*A of ItemIterator, string, new ItemIterator(): map over a local variable: [2 3], 2 calls
+*A of ItemIterator, string, new ItemIterator(): map over a hash value: [2 3], 2 calls
+*A of ItemIterator, string, new ItemIterator(): map to a hash: {1=1 2=1}, 0 calls
+';
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        string qore_bin;
+        string env;
+        TmpDir dir("map-union-type-parameters-");
+        string script;
+    }
+
+    constructor() : QUnit::Test("MapUnionTypeParametersTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = dir.path + "/map-union-type-parameters.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(Script);
+        f.close();
+
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode, script),
+            NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/map-union-type-parameters-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(Expected, ExecModeHarness::run_command(sprintf("%s %s", env, exe), NOTHING, DefaultEnv).out,
+                sprintf("qcc -O%d", opt));
+        }
+    }
+}

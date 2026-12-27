@@ -40,7 +40,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module SquarespaceRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Squarespace Commerce REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -90,6 +90,13 @@ printf("Site: %s\n", result.body.website.siteTitle);
     @endcode
 
     @section squarespacerestclientrelnotes Release Notes
+
+    @subsection squarespacerestclientv1_2 SquarespaceRestClient v1.2
+    - the \c oauth2_* options that the caller gives to the client and the connection are used instead of being replaced
+      by the defaults of this module
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
+    - a connection that has an own value of such an option already uses it now; check these values before the update;
+      an empty value is replaced by the default
 
     @subsection squarespacerestclientv1_1 SquarespaceRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -177,6 +184,9 @@ public class SquarespaceRestClientBase {
         # the options have values of different types, so the hash must not take the narrow type of the
         # defaults, which would prevent adding values of other types
         hash<auto!> rv = DefaultOptions + opts;
+        # an OAuth2 option with an empty value is not given (qore#10226)
+        map rv{$1} = DefaultOptions{$1}, keys DefaultOptions,
+            $1 =~ /^oauth2_/ && !rv{$1} && rv{$1} !== False;
         # the headers are set in an "auto!" local: a caller's headers option may be narrowed (e.g. hash<string, int>
         # for {"X-Count": 1}), and adding a string header would throw
         *hash<auto!> hdr = rv.headers;
@@ -186,7 +196,8 @@ public class SquarespaceRestClientBase {
             && !opts.oauth2_refresh_token;
 
         if (!token_only && opts.oauth2_client_id) {
-            rv += OAuth2Options;
+            # only for options that the caller did not give; an empty value is not given (qore#10226)
+            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !rv{$1} && rv{$1} !== False;
         } else if (opts.token) {
             # Bearer token mode
             hdr.Authorization = "Bearer " + opts.token;
@@ -357,9 +368,13 @@ public class SquarespaceRestConnection inherits RestClient::RestConnection {
     #! Returns connection options
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
         hash<auto> rv = RestConnection::getConnectionOptions(rtopts);
-        # Always set OAuth2 URLs (single region, no domain variation)
-        rv.oauth2_auth_url = SquarespaceRestClientBase::DefaultAuthUrl;
-        rv.oauth2_token_url = SquarespaceRestClientBase::DefaultTokenUrl;
+        # the defaults are only for options that the connection does not have (qore#10226)
+        if (!rv.oauth2_auth_url) {
+            rv.oauth2_auth_url = SquarespaceRestClientBase::DefaultAuthUrl;
+        }
+        if (!rv.oauth2_token_url) {
+            rv.oauth2_token_url = SquarespaceRestClientBase::DefaultTokenUrl;
+        }
         if (!rv.oauth2_grant_type) {
             rv.oauth2_grant_type = SquarespaceRestClientBase::DefaultGrantType;
         }

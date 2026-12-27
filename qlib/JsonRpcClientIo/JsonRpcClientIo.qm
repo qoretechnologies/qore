@@ -33,7 +33,7 @@
 %modern
 
 module JsonRpcClientIo {
-    version = "1.4";
+    version = "1.5";
     desc = "Pure-Qore JSON-RPC client module with async I/O via HttpClientIo";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -110,6 +110,10 @@ client.close();
     @endcode
 
     @section jsonrpcclientio_relnotes Release History
+
+    @subsection jsonrpcclientio_v1_5 JsonRpcClientIo v1.5
+    - responses are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module returns;
+      a deeper one raises \c JSON-PARSE-ERROR
 
     @subsection jsonrpcclientio_v1_4 JsonRpcClientIo v1.4
     - URLs in HTTP error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"

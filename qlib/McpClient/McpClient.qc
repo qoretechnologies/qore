@@ -2010,7 +2010,7 @@ public class McpClient {
         }
         auto msg;
         try {
-            msg = parse_json(data.data);
+            msg = parse_json(data.data, json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             # only the size of the data: it can hold a credential in any form (qore#9192)
             logDebug("Failed to parse SSE message (event %y, keys %y): %s: %s", data.event,
@@ -2383,7 +2383,7 @@ public class McpClient {
             return parseSseResponseBody(resp.body, request_id);
         }
         try {
-            return parse_json(resp.body);
+            return parse_json(resp.body, json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             return;
         }
@@ -2737,7 +2737,7 @@ public class McpClient {
             throw "MCP-HTTP-ERROR", sprintf("HTTP error: %d", resp.status_code);
         }
 
-        return parse_json(resp.body);
+        return parse_json(resp.body, json_peer_parse_options());
     }
 
     #! Internal: Sends a JSON-RPC request using streamable HTTP
@@ -2813,7 +2813,7 @@ public class McpClient {
             return parseSseResponseBody(resp.body, id);
         }
 
-        return parse_json(resp.body);
+        return parse_json(resp.body, json_peer_parse_options());
     }
 
     #! Internal: Parses SSE events from a complete response body
@@ -2839,7 +2839,7 @@ public class McpClient {
             }
             auto msg;
             try {
-                msg = parse_json(evt.data);
+                msg = parse_json(evt.data, json_peer_parse_options());
             } catch (hash<ExceptionInfo> ex) {
                 logDebug("Failed to parse SSE message: %s", log_get_masked_exception_summary(ex));
                 invokeCallback("onError", (("Failed to parse SSE message: " + ex.desc),));

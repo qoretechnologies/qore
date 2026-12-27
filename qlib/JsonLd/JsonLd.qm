@@ -33,7 +33,7 @@
 %modern
 
 module JsonLd {
-    version = "1.3";
+    version = "1.4";
     desc = "JSON-LD 1.1 processing module implementing W3C JSON-LD 1.1 algorithms";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -86,6 +86,11 @@ module JsonLd {
     @endcode
 
     @section jsonldrelnotes JsonLd Release Notes
+
+    @subsection jsonldv1_4 JsonLd v1.4
+    - documents loaded from a server are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper one cannot be loaded; a local file and a string given by the caller keep the
+      general limit
 
     @subsection jsonldv1_3 JsonLd v1.3
     - URLs in remote context, import, and document loader error messages are masked with

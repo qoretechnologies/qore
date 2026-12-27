@@ -681,8 +681,8 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     the default for its extension, its own parse directives and any <tt>--parse-option</tt> flags, and a source that
     is not \c %%modern is rejected with an error naming the source and the missing parse options.
 
-    The current AOT format is v59. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
-    executables, if they were produced by a development compiler using v58 or earlier. The linker and runtime refuse
+    The current AOT format is v60. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
+    executables, if they were produced by a development compiler using v59 or earlier. The linker and runtime refuse
     those images. Version 56 records the civil fields of date literals without an explicit time zone and the values a
     reverse fold releases on an exceptional exit; version 57 adds the instructions of the implicit argument context
     that a loop sets once (map, select and map-select); version 58 records which closures read the implicit arguments
@@ -690,7 +690,11 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     from source is, records whether the \c + and \c - operators of a serialized expression (ex: a default value) add
     or subtract an integer as a timeout in milliseconds to or from a date, as in the source, and has a second word of
     required features in its header (68 bytes); version 59 can record the type of a cast to a class with type
-    parameters in its type arguments.
+    parameters in its type arguments; in version 60, map and select take a buffer as one value, and iterate the
+    elements of a slice of a buffer, as in the interpreter, compiled code
+    has the checks of the limits of sandboxed code between the elements of operators (see
+    @ref sandbox_interrupt_check_points), and it records which untyped constant initializers must
+    produce a value at startup.
 
     Common \c qcc options:
 
@@ -701,7 +705,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     |\c -c, \c --compile-only|Compile to a <tt>.qo</tt> relocatable object
     |\c --context=DIR|Context directory for split-module or per-file object compilation
     |\c -L DIR|Preload sibling <tt>.qo</tt> declarations for script-context compilation
-    |\c --source-symbol-manifest=FILE|With \c -c, leave the calls of the functions and the uses of the classes that \c FILE places in other sources of the build to the link, instead of binding them to declarations of the same name that are loaded; such a call cannot have explicit type arguments (ex: <tt>f<int>()</tt>, <tt>NS::f<int>()</tt> or <tt>\\NS::f<int>()</tt>), which is a parse error: load the module that declares the function when the source is compiled, or call it without type arguments
+    |\c --source-symbol-manifest=FILE|With \c -c, leave the calls of the functions and the uses of the classes that \c FILE places in other sources of the build to the link, instead of binding them to declarations of the same name that are loaded; such a call cannot have explicit type arguments (ex: <tt>f<int>()</tt>, <tt>NS::f<int>()</tt> or <tt>\\NS::f<int>()</tt>), which is a parse error: load the module that declares the function when the source is compiled, or call it without type arguments; <tt>f<int>()</tt> is refused also when \c -L loads the declaration of \c f, while <tt>NS::f<int>()</tt> is then bound to it; a call <tt>NS::f<int>()</tt> of a name that \c FILE does not list and that is not declared is bound when the program is linked and keeps its type arguments, but a call reference with type arguments to such a name (<tt>\\NS::f<int>()</tt>) is a parse error
     |\c --output-dir=DIR|Output directory for batch \c -c compilation
     |\c --depfile-dir=DIR|Write one dependency file per batch output into \c DIR
     |\c --batch-build-sidecars|Write incremental-build sidecars for every batch output; requires \c --depfile-dir
@@ -733,7 +737,7 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     |\c --code-frames|Report the parse errors and warnings of the compiled code as code frames on stderr (also with the environment variable \c QORE_CODE_FRAMES)
     |\c --dump-info|Inspect embedded AOT metadata without executing code
     |\c --dump-symbols|Include an nm-like symbol table in dump output
-    |\c --dump-sections|Include object and AOT section tables in dump output
+    |\c --dump-sections|Include object and AOT section tables and the count of untyped constant initializers in dump output
 
     @subsection qcc_modules Compiling Modules
 

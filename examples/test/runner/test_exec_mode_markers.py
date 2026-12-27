@@ -168,7 +168,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         self.assertGreater(kinds["children"], kinds["parent"])
         self.assertGreater(kinds["parent"], 0)
         # the tests that run their checks in default-mode child processes without the harness:
-        # - AOTConstantImportStale (#5798) and AOTDumpInfoPendingConstants (#5799): their checks run qcc and the
+        # - AOTConstantImportStale (#5798): its checks run qcc and the
         #   programs and modules it compiles in child processes
         # - AOTDumpInfoFindCallRef (#6235): its checks run qcc --dump-info in child processes
         # - AOTInstanceOfTypePath (#5976): its checks run an AOT-compiled module and the same module's source in the
@@ -384,7 +384,6 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/ir/ir-guard-profile-types/ir-guard-profile-types.qtest",
                                  "examples/test/ir/AOTInstanceOfTypePath.qtest",
                                  "examples/test/ir/AOTDumpInfoAmbientDate.qtest",
-                                 "examples/test/ir/AOTDumpInfoPendingConstants.qtest",
                                  "examples/test/ir/AOTDumpInfoFindCallRef.qtest",
                                  "examples/test/qore/misc/process-end-callbacks/process-end-callbacks.qtest",
                                  "examples/test/qore/classes/Serializable/DeserializationSizes.qtest",

@@ -326,7 +326,7 @@ public class AnthropicFileUploadDataProvider inherits AnthropicDataProviderCommo
                 if (status >= 400) {
                     throw "ANTHROPIC-FILE-ERROR", sprintf("HTTP %d: %s", status, raw.body);
                 }
-                return parse_json(raw.body);
+                return parse_json(raw.body, json_peer_parse_options());
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
                     continue;

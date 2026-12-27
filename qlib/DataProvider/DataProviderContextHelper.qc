@@ -24,28 +24,41 @@
 
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
-#! Current data provider context
-thread_local *AbstractDataProvider _thread_prov_ctx;
-
 #! Data provider context helper
 public class DataProviderContextHelper {
     public {}
 
-    private {
-        *AbstractDataProvider old;
+    private:internal {
+        int _scope_token = 0;
+        # keeps a reference to the value until the helper itself is destroyed so unwinding never runs its destructor
+        *AbstractDataProvider _val;
     }
 
     constructor(*AbstractDataProvider prov) {
-        old = _thread_prov_ctx;
-        _thread_prov_ctx = prov;
+        _val = prov;
+        if (!exists Priv::ProvCtxSlot) {
+            Priv::ProvCtxSlot = SandboxManager::registerScopedThreadValueSlot("prov_ctx");
+        }
+        _scope_token = SandboxManager::enterScopedThreadValue(self, Priv::ProvCtxSlot, prov);
     }
 
     destructor() {
-        _thread_prov_ctx = old;
+        if (_scope_token) {
+            SandboxManager::leaveScopedThreadValue(self, Priv::ProvCtxSlot, _scope_token);
+            _scope_token = 0;
+        }
+    }
+
+    copy() {
+        throw "DATA-PROVIDER-CONTEXT-COPY-ERROR", "objects of class DataProviderContextHelper cannot be copied";
     }
 
     static *AbstractDataProvider get() {
-        return _thread_prov_ctx;
+        return exists Priv::ProvCtxSlot ? SandboxManager::getScopedThreadValue(Priv::ProvCtxSlot) : NOTHING;
     }
 }
+}
+
+namespace Priv {
+our *int ProvCtxSlot;
 }

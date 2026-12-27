@@ -810,58 +810,6 @@ static QoreValue takeWeakReferenceTarget(const QoreValue& value) {
     }
 }
 
-// The members of an element of a list of hashes that is not a hash: no value, or a weak reference to a hash.  A weak
-// reference does not keep its hash, so the hash is held with a reference of its own while it is read; the hash of which
-// the last reference was released reads as empty (qore#7198).  Out of line, so that a hash costs only the test of its
-// type and the frame of QoreIRInterpreter::execute() has no holder.
-
-// Returns member \a key of the hash as an integer, or no value if there is none or it has no value.  The declared type
-// does not prove that the values of the hash are integers: if another thread releases its reference meanwhile, this
-// releases the last one and runs the destructors of the values.  The instructions that call this are lowered as code
-// that raises nothing, so an exception of a destructor is reported when the sink here is destroyed
-static QORE_INTERN_NOINLINE QORE_INTERN_COLD QoreValue getWeakHashIntMember(const QoreValue& elem, const char* key) {
-    if (elem.getType() != NT_WEAKREF_HASH) {
-        return QoreValue();
-    }
-    ExceptionSink xsink;
-    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), &xsink);
-    // a key can have no value
-    QoreValue val = h->getKeyValue(key);
-    return val.isNothing() ? QoreValue() : QoreValue(val.getAsBigInt());
-}
-
-// Returns the integer member \a key of the hash or hashdecl, or 0 if there is none; the release and its exceptions are
-// as in getWeakHashIntMember()
-static QORE_INTERN_NOINLINE QORE_INTERN_COLD int64_t getWeakHashInt(const QoreValue& elem, const char* key) {
-    if (elem.getType() != NT_WEAKREF_HASH) {
-        return 0;
-    }
-    ExceptionSink xsink;
-    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), &xsink);
-    return h->getKeyValue(key).getAsBigInt();
-}
-
-// Adds the hash to \a result if its member \a key is greater than zero; the reference that holds the hash goes into the
-// result.  Returns false if there is an exception in \a xsink
-static QORE_INTERN_NOINLINE QORE_INTERN_COLD bool selectWeakHashPositive(QoreListNode& result, const QoreValue& elem,
-        const char* key, ExceptionSink* xsink) {
-    if (elem.getType() != NT_WEAKREF_HASH) {
-        return true;
-    }
-    ReferenceHolder<QoreHashNode> h(elem.get<const WeakHashReferenceNode>()->lock(), xsink);
-    QoreValue value = h->getKeyValue(key, xsink);
-    if (*xsink) {
-        return false;
-    }
-    if (value.getAsBigInt() > 0) {
-        qore_list_private::pushCanonical(result, h.release(), xsink);
-    } else {
-        // this can be the last reference: the destructors of the values can raise an exception
-        h = nullptr;
-    }
-    return !*xsink;
-}
-
 // Replaces a weak reference held by the caller in \a value with a reference to its target, as the AST interpreter
 // reads it; see getWeakReferenceTarget().  \a holder holds the reference to the target, and \a value is borrowed
 // from it.
@@ -10821,6 +10769,9 @@ static QoreValue evalInvoke(const QoreIRInvokeInstruction* inv,
         case QoreIROpcode::ElementsAny:
         case QoreIROpcode::ElementsInt: {
             QoreValue val = inv->operands.empty() ? QoreValue() : getIRValue(values, inv->operands[0]);
+            if (op == QoreIROpcode::IsCollectionType && inv->operands.size() > 1) {
+                return QoreValue(static_cast<bool>(qore_rt_is_collection_slice(toBits(val))));
+            }
             return QoreIRInterpreter::evalUnary(op, val, xsink);
         }
         case QoreIROpcode::ToStringChecked:
@@ -17295,9 +17246,16 @@ dispatch_folded_step_host:
                 break;
             }
             case QoreIROpcode::CheckCancelEvery: {
-                if (qore_rt_check_cancel_every(getIRValue(values, inst->operands[0]).getAsBigInt(),
-                        getIRValue(values, inst->operands[1]).getAsBigInt(),
-                        getIRValue(values, inst->operands[2]).getAsBigInt(), xsink)) {
+                const int64 count = getIRValue(values, inst->operands[0]).getAsBigInt();
+                const int64 point = getIRValue(values, inst->operands[1]).getAsBigInt();
+                const int64 limit = getIRValue(values, inst->operands[2]).getAsBigInt();
+                // the elements of map, select, foldl and foldr, most of which need no check: the limit is 0, or the
+                // elements are counted from it, up or down
+                if (qore_ir_cancel_point_is_element_limit(point) && (count - limit) % 100) {
+                    ++ip;
+                    break;
+                }
+                if (qore_rt_check_cancel_every(count, point, limit, xsink)) {
                     if (branchToExceptionTarget(inst)) {
                         break;
                     }
@@ -19930,32 +19888,15 @@ load_local_done:
             case QoreIROpcode::MapHashKeyInt: {
                 const auto* mhk = static_cast<const QoreIRMapHashKeyInstruction*>(inst);
                 QoreValue list_val = getIRValue(values, mhk->operands[0]);
-                QoreValue out;
-                if (list_val.getType() == NT_LIST) {
-                    const QoreListNode* l = list_val.get<const QoreListNode>();
-                    size_t sz = l->size();
-                    // note: a key access on a hash<string, int> returns *int (the key may be
-                    // absent), so the result element type is *int and a missing key yields
-                    // NOTHING, as with the reference (AST) implementation
-                    ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntOrNothingTypeInfo),
-                        xsink);
-                    for (size_t i = 0; i < sz; ++i) {
-                        QoreValue elem = l->retrieveEntry(i);
-                        if (elem.getType() == NT_HASH) {
-                            // note: this opcode is only selected when the list element type is
-                            // statically a hash with int values, so a hashdecl-typed element
-                            // cannot reach it; the non-checking accessor cannot raise here
-                            bool exists = false;
-                            QoreValue val = qore_hash_private::get(*elem.get<const QoreHashNode>())
-                                ->getKeyValueExistenceIntern(mhk->key1.c_str(), exists);
-                            qore_list_private::pushCanonical(**result, exists ? QoreValue(val.getAsBigInt()) : QoreValue(),
-                                xsink);
-                        } else {
-                            qore_list_private::pushCanonical(**result,
-                                getWeakHashIntMember(elem, mhk->key1.c_str()), xsink);
-                        }
+                QoreValue out = fromBits(qore_rt_map_hash_key_int_checked(toBits(list_val), mhk->key1.c_str(), xsink));
+                if (*xsink) {
+                    out.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
                     }
-                    out = result.release();
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
                 }
                 setValueSlot(values, mhk->result.id, out, xsink);
                 if (out.needsRef()) {
@@ -19969,27 +19910,16 @@ load_local_done:
                 QoreValue list_val = getIRValue(values, mhk->operands[0]);
                 QoreValue offset_val = getIRValue(values, mhk->operands[1]);
                 int64_t offset = offset_val.getAsBigInt();
-                QoreValue out;
-                if (list_val.getType() == NT_LIST) {
-                    const QoreListNode* l = list_val.get<const QoreListNode>();
-                    size_t sz = l->size();
-                    ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-                    for (size_t i = 0; i < sz; ++i) {
-                        QoreValue elem = l->retrieveEntry(i);
-                        if (elem.getType() == NT_HASH) {
-                            // note: this opcode is only selected when the list element type is
-                            // statically a hash with int values or a hashdecl with an int member of
-                            // this name; the non-checking accessor cannot raise here
-                            qore_list_private::pushCanonical(**result,
-                                qore_int_add(elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt(),
-                                    offset),
-                                xsink);
-                        } else {
-                            qore_list_private::pushCanonical(**result,
-                                qore_int_add(getWeakHashInt(elem, mhk->key1.c_str()), offset), xsink);
-                        }
+                QoreValue out = fromBits(qore_rt_map_hash_key_offset_int_checked(toBits(list_val), mhk->key1.c_str(),
+                    offset, xsink));
+                if (*xsink) {
+                    out.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
                     }
-                    out = result.release();
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
                 }
                 setValueSlot(values, mhk->result.id, out, xsink);
                 if (out.needsRef()) {
@@ -20024,27 +19954,16 @@ load_local_done:
                 QoreValue list_val = getIRValue(values, mhk->operands[0]);
                 QoreValue scale_val = getIRValue(values, mhk->operands[1]);
                 int64_t scale = scale_val.getAsBigInt();
-                QoreValue out;
-                if (list_val.getType() == NT_LIST) {
-                    const QoreListNode* l = list_val.get<const QoreListNode>();
-                    size_t sz = l->size();
-                    ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-                    for (size_t i = 0; i < sz; ++i) {
-                        QoreValue elem = l->retrieveEntry(i);
-                        if (elem.getType() == NT_HASH) {
-                            // note: this opcode is only selected when the list element type is
-                            // statically a hash with int values or a hashdecl with an int member of
-                            // this name; the non-checking accessor cannot raise here
-                            qore_list_private::pushCanonical(**result,
-                                qore_int_mul(elem.get<const QoreHashNode>()->getKeyValue(mhk->key1.c_str()).getAsBigInt(),
-                                    scale),
-                                xsink);
-                        } else {
-                            qore_list_private::pushCanonical(**result,
-                                qore_int_mul(getWeakHashInt(elem, mhk->key1.c_str()), scale), xsink);
-                        }
+                QoreValue out = fromBits(qore_rt_map_hash_key_scale_int_checked(toBits(list_val), mhk->key1.c_str(),
+                    scale, xsink));
+                if (*xsink) {
+                    out.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
                     }
-                    out = result.release();
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
                 }
                 setValueSlot(values, mhk->result.id, out, xsink);
                 if (out.needsRef()) {
@@ -20056,48 +19975,16 @@ load_local_done:
             case QoreIROpcode::SelectHashKeyPositiveInt: {
                 const auto* select_inst = static_cast<const QoreIRMapHashKeyInstruction*>(inst);
                 QoreValue list_val = getIRValue(values, select_inst->operands[0]);
-                QoreValue out;
-                if (list_val.getType() == NT_LIST) {
-                    const QoreListNode* l = list_val.get<const QoreListNode>();
-                    const QoreTypeInfo* list_type = qore_list_private::get(*l)->complexTypeInfo;
-                    const QoreTypeInfo* element_type =
-                        QoreTypeInfo::getUniqueReturnComplexList(list_type);
-                    ReferenceHolder<QoreListNode> result(
-                        new QoreListNode(element_type ? element_type : autoTypeInfo), xsink);
-                    size_t sz = l->size();
-                    bool failed = false;
-                    for (size_t i = 0; i < sz; ++i) {
-                        QoreValue elem = l->retrieveEntry(i);
-                        if (elem.getType() != NT_HASH) {
-                            if (!selectWeakHashPositive(**result, elem, select_inst->key1.c_str(), xsink)) {
-                                failed = true;
-                                break;
-                            }
-                            continue;
-                        }
-                        // note: the checking accessor is used here so that accessing an unknown
-                        // member of a hashdecl-typed hash raises INVALID-MEMBER, as with the
-                        // reference (AST) implementation
-                        QoreValue value = elem.get<const QoreHashNode>()->getKeyValue(
-                            select_inst->key1.c_str(), xsink);
-                        if (*xsink) {
-                            failed = true;
-                            break;
-                        }
-                        if (value.getAsBigInt() > 0) {
-                            qore_list_private::pushCanonical(**result, elem.refSelf(), xsink);
-                        }
+                QoreValue out = fromBits(qore_rt_select_hash_key_positive_int(toBits(list_val),
+                    select_inst->key1.c_str(), xsink));
+                if (*xsink) {
+                    out.discard(xsink);
+                    if (branchToExceptionTarget(inst)) {
+                        break;
                     }
-                    // the partially built result is discarded by the ReferenceHolder
-                    if (failed) {
-                        if (branchToExceptionTarget(inst)) {
-                            break;
-                        }
-                        unwindForException();
-                        cleanupLocalCaches();
-                        return exitAfterUnwind();
-                    }
-                    out = result.release();
+                    unwindForException();
+                    cleanupLocalCaches();
+                    return exitAfterUnwind();
                 }
                 setValueSlot(values, select_inst->result.id, out, xsink);
                 if (out.needsRef()) {
@@ -23625,7 +23512,10 @@ load_local_done:
                     return exitAfterUnwind();
                 }
                 QoreValue val = getIRValue(values, inst->operands[0]);
-                QoreValue res = QoreIRInterpreter::evalUnary(inst->opcode, val, xsink);
+                // a second operand marks a slice (see QoreIROpcode::IsCollectionType)
+                QoreValue res = inst->opcode == QoreIROpcode::IsCollectionType && inst->operands.size() > 1
+                    ? QoreValue(static_cast<bool>(qore_rt_is_collection_slice(toBits(val))))
+                    : QoreIRInterpreter::evalUnary(inst->opcode, val, xsink);
                 if (xsink && *xsink) {
                     unwindForException();
                     cleanupLocalCaches();
@@ -28185,8 +28075,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             } else {
                 result = right.getAsBigInt();
             }
-            for (size_t i = start_idx; i < sz; ++i) {
+            if (qore_for_each_element(start_idx, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 result = qore_int_add(result, lp->entry[i].getAsBigInt());
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28209,8 +28101,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             } else {
                 result = right.getAsFloat();
             }
-            for (size_t i = start_idx; i < sz; ++i) {
+            if (qore_for_each_element(start_idx, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 result += lp->entry[i].getAsFloat();
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28233,8 +28127,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             } else {
                 result = right.getAsBigInt();
             }
-            for (size_t i = start_idx; i < sz; ++i) {
+            if (qore_for_each_element(start_idx, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 result = qore_int_mul(result, lp->entry[i].getAsBigInt());
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28257,8 +28153,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             } else {
                 result = right.getAsFloat();
             }
-            for (size_t i = start_idx; i < sz; ++i) {
+            if (qore_for_each_element(start_idx, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 result *= lp->entry[i].getAsFloat();
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28281,8 +28179,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             } else {
                 result = right.getAsBigInt();
             }
-            for (size_t i = start_idx; i < sz; ++i) {
+            if (qore_for_each_element(start_idx, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 result = qore_int_sub(result, lp->entry[i].getAsBigInt());
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28305,8 +28205,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             } else {
                 result = right.getAsFloat();
             }
-            for (size_t i = start_idx; i < sz; ++i) {
+            if (qore_for_each_element(start_idx, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 result -= lp->entry[i].getAsFloat();
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28329,11 +28231,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             } else {
                 result = right.getAsBigInt();
             }
-            for (size_t i = start_idx; i < sz; ++i) {
+            if (qore_for_each_element(start_idx, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 int64_t val = lp->entry[i].getAsBigInt();
                 if (val < result) {
                     result = val;
                 }
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28356,11 +28260,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             } else {
                 result = right.getAsFloat();
             }
-            for (size_t i = start_idx; i < sz; ++i) {
+            if (qore_for_each_element(start_idx, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 double val = lp->entry[i].getAsFloat();
                 if (val < result) {
                     result = val;
                 }
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28383,11 +28289,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             } else {
                 result = right.getAsBigInt();
             }
-            for (size_t i = start_idx; i < sz; ++i) {
+            if (qore_for_each_element(start_idx, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 int64_t val = lp->entry[i].getAsBigInt();
                 if (val > result) {
                     result = val;
                 }
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28410,11 +28318,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             } else {
                 result = right.getAsFloat();
             }
-            for (size_t i = start_idx; i < sz; ++i) {
+            if (qore_for_each_element(start_idx, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 double val = lp->entry[i].getAsFloat();
                 if (val > result) {
                     result = val;
                 }
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28431,8 +28341,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = right.isNothing() ? 0ll : right.getAsBigInt();
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 result = qore_int_add(result, lp->entry[i].getAsBigInt());
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28447,8 +28359,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             const qore_list_private* lp = qore_list_private::get(*l);
             double result = right.isNothing() ? 0.0 : right.getAsFloat();
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 result += lp->entry[i].getAsFloat();
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28463,8 +28377,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = right.isNothing() ? 1ll : right.getAsBigInt();
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 result = qore_int_mul(result, lp->entry[i].getAsBigInt());
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28479,8 +28395,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             const qore_list_private* lp = qore_list_private::get(*l);
             double result = right.isNothing() ? 1.0 : right.getAsFloat();
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 result *= lp->entry[i].getAsFloat();
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28497,8 +28415,11 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             // Start from last element and subtract backwards
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = lp->entry[sz - 1].getAsBigInt();
-            for (size_t i = sz - 1; i > 0; --i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t taken) {
+                const size_t i = sz - taken;
                 result = qore_int_sub(result, lp->entry[i - 1].getAsBigInt());
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28515,8 +28436,11 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             // Start from last element and subtract backwards
             const qore_list_private* lp = qore_list_private::get(*l);
             double result = lp->entry[sz - 1].getAsFloat();
-            for (size_t i = sz - 1; i > 0; --i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t taken) {
+                const size_t i = sz - taken;
                 result -= lp->entry[i - 1].getAsFloat();
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28531,11 +28455,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = lp->entry[0].getAsBigInt();
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 int64_t val = lp->entry[i].getAsBigInt();
                 if (val < result) {
                     result = val;
                 }
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28550,11 +28476,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             const qore_list_private* lp = qore_list_private::get(*l);
             double result = lp->entry[0].getAsFloat();
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 double val = lp->entry[i].getAsFloat();
                 if (val < result) {
                     result = val;
                 }
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28569,11 +28497,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             const qore_list_private* lp = qore_list_private::get(*l);
             int64_t result = lp->entry[0].getAsBigInt();
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 int64_t val = lp->entry[i].getAsBigInt();
                 if (val > result) {
                     result = val;
                 }
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28588,11 +28518,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             const qore_list_private* lp = qore_list_private::get(*l);
             double result = lp->entry[0].getAsFloat();
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_FOLD_CANCEL_OP, [&](size_t i) {
                 double val = lp->entry[i].getAsFloat();
                 if (val > result) {
                     result = val;
                 }
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -28625,7 +28557,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                     if (h) {
                         int64_t scale = right.getAsBigInt();
                         ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
+                        QoreElementCancelCheck cancel;
                         while (true) {
+                            if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) return QoreValue();
                             bool has_next = h.next(xsink);
                             if (*xsink) return QoreValue();
                             if (!has_next) break;
@@ -28646,8 +28580,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             size_t sz = l->size();
             int64_t scale = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 qore_list_private::pushCanonical(**result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale), xsink);
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28664,7 +28600,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                     if (h) {
                         double scale = right.getAsFloat();
                         ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
+                        QoreElementCancelCheck cancel;
                         while (true) {
+                            if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) return QoreValue();
                             bool has_next = h.next(xsink);
                             if (*xsink) return QoreValue();
                             if (!has_next) break;
@@ -28685,8 +28623,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             size_t sz = l->size();
             double scale = right.getAsFloat();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 qore_list_private::pushCanonical(**result, l->retrieveEntry(i).getAsFloat() * scale, xsink);
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28704,7 +28644,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                     if (h) {
                         int64_t offset = right.getAsBigInt();
                         ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
+                        QoreElementCancelCheck cancel;
                         while (true) {
+                            if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) return QoreValue();
                             bool has_next = h.next(xsink);
                             if (*xsink) return QoreValue();
                             if (!has_next) break;
@@ -28725,8 +28667,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             size_t sz = l->size();
             int64_t offset = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 qore_list_private::pushCanonical(**result, qore_int_add(l->retrieveEntry(i).getAsBigInt(), offset), xsink);
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28743,7 +28687,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                     if (h) {
                         double offset = right.getAsFloat();
                         ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
+                        QoreElementCancelCheck cancel;
                         while (true) {
+                            if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) return QoreValue();
                             bool has_next = h.next(xsink);
                             if (*xsink) return QoreValue();
                             if (!has_next) break;
@@ -28764,8 +28710,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             size_t sz = l->size();
             double offset = right.getAsFloat();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 qore_list_private::pushCanonical(**result, l->retrieveEntry(i).getAsFloat() + offset, xsink);
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28782,7 +28730,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                     AbstractIteratorHelper h(xsink, "map operator", obj);
                     if (h) {
                         ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
+                        QoreElementCancelCheck cancel;
                         while (true) {
+                            if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) return QoreValue();
                             bool has_next = h.next(xsink);
                             if (*xsink) return QoreValue();
                             if (!has_next) break;
@@ -28802,9 +28752,11 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 qore_list_private::pushCanonical(**result, qore_int_mul(val, val), xsink);
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28820,7 +28772,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
                     AbstractIteratorHelper h(xsink, "map operator", obj);
                     if (h) {
                         ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
+                        QoreElementCancelCheck cancel;
                         while (true) {
+                            if (cancel.check(xsink, QORE_MAP_CANCEL_OP)) return QoreValue();
                             bool has_next = h.next(xsink);
                             if (*xsink) return QoreValue();
                             if (!has_next) break;
@@ -28840,9 +28794,11 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 double val = l->retrieveEntry(i).getAsFloat();
                 qore_list_private::pushCanonical(**result, val * val, xsink);
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28862,11 +28818,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val > 0) {
                     qore_list_private::pushCanonical(**result, val, xsink);
                 }
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28877,11 +28835,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
                 double val = l->retrieveEntry(i).getAsFloat();
                 if (val > 0.0) {
                     qore_list_private::pushCanonical(**result, val, xsink);
                 }
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28893,11 +28853,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val != 0) {
                     qore_list_private::pushCanonical(**result, val, xsink);
                 }
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28908,11 +28870,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
                 double val = l->retrieveEntry(i).getAsFloat();
                 if (val != 0.0) {
                     qore_list_private::pushCanonical(**result, val, xsink);
                 }
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28927,11 +28891,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             size_t sz = l->size();
             int64_t scale = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val > 0) {
                     qore_list_private::pushCanonical(**result, qore_int_mul(val, scale), xsink);
                 }
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28943,11 +28909,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             size_t sz = l->size();
             double scale = right.getAsFloat();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
                 double val = l->retrieveEntry(i).getAsFloat();
                 if (val > 0.0) {
                     qore_list_private::pushCanonical(**result, val * scale, xsink);
                 }
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28961,11 +28929,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             size_t sz = l->size();
             int64_t offset = right.getAsBigInt();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val > 0) {
                     qore_list_private::pushCanonical(**result, qore_int_add(val, offset), xsink);
                 }
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28977,11 +28947,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             size_t sz = l->size();
             double offset = right.getAsFloat();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
                 double val = l->retrieveEntry(i).getAsFloat();
                 if (val > 0.0) {
                     qore_list_private::pushCanonical(**result, val + offset, xsink);
                 }
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -28994,11 +28966,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(bigIntTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 if (val > 0) {
                     qore_list_private::pushCanonical(**result, qore_int_mul(val, val), xsink);
                 }
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -29009,11 +28983,13 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             const QoreListNode* l = left.get<const QoreListNode>();
             size_t sz = l->size();
             ReferenceHolder<QoreListNode> result(new QoreListNode(floatTypeInfo), xsink);
-            for (size_t i = 0; i < sz; ++i) {
+            if (qore_for_each_element(0, sz, xsink, QORE_SELECT_CANCEL_OP, [&](size_t i) {
                 double val = l->retrieveEntry(i).getAsFloat();
                 if (val > 0.0) {
                     qore_list_private::pushCanonical(**result, val * val, xsink);
                 }
+            })) {
+                return QoreValue();
             }
             return result.release();
         }
@@ -29031,8 +29007,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             int64_t scale = right.getAsBigInt();
             int64_t result = qore_int_mul(l->retrieveEntry(0).getAsBigInt(), scale);
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 result = qore_int_add(result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale));
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -29047,8 +29025,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             double scale = right.getAsFloat();
             double result = l->retrieveEntry(0).getAsFloat() * scale;
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 result += l->retrieveEntry(i).getAsFloat() * scale;
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -29065,9 +29045,11 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             int64_t first = l->retrieveEntry(0).getAsBigInt();
             int64_t result = qore_int_mul(first, first);
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 int64_t val = l->retrieveEntry(i).getAsBigInt();
                 result = qore_int_add(result, qore_int_mul(val, val));
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -29082,9 +29064,11 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             double first = l->retrieveEntry(0).getAsFloat();
             double result = first * first;
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 double val = l->retrieveEntry(i).getAsFloat();
                 result += val * val;
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -29101,8 +29085,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             int64_t scale = right.getAsBigInt();
             int64_t result = qore_int_mul(l->retrieveEntry(0).getAsBigInt(), scale);
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 result = qore_int_mul(result, qore_int_mul(l->retrieveEntry(i).getAsBigInt(), scale));
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -29117,8 +29103,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             double scale = right.getAsFloat();
             double result = l->retrieveEntry(0).getAsFloat() * scale;
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 result *= l->retrieveEntry(i).getAsFloat() * scale;
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -29133,8 +29121,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             int64_t offset = right.getAsBigInt();
             int64_t result = qore_int_add(l->retrieveEntry(0).getAsBigInt(), offset);
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 result = qore_int_add(result, qore_int_add(l->retrieveEntry(i).getAsBigInt(), offset));
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }
@@ -29149,8 +29139,10 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             }
             double offset = right.getAsFloat();
             double result = l->retrieveEntry(0).getAsFloat() + offset;
-            for (size_t i = 1; i < sz; ++i) {
+            if (qore_for_each_element(1, sz, xsink, QORE_MAP_CANCEL_OP, [&](size_t i) {
                 result += l->retrieveEntry(i).getAsFloat() + offset;
+            })) {
+                return QoreValue();
             }
             return QoreValue(result);
         }

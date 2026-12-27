@@ -213,6 +213,7 @@ public:
 protected:
     const QoreMapOperatorNode* map;
     ExceptionSink* xsink;
+    QoreElementCancelCheck cancel;
 };
 
 class QoreFunctionalMapSingleValueOperator : public FunctionalOperatorInterface {
@@ -261,6 +262,7 @@ protected:
     AbstractIteratorHelper h;
     size_t index = 0;
     ExceptionSink* xsink;
+    QoreElementCancelCheck cancel;
 };
 
 class QoreFunctionalMapOperator : public FunctionalOperatorInterface {

@@ -22,12 +22,16 @@ sub k9(int x) { int v = 0; while (v < 20) { v = v + 3; } int a = v; on_exit prin
 sub k10(int x) { int v = 4; int a = v; { on_exit { if (a > 100) { return; } v = 6; } on_error printf("not run\n"); } int b = v + a; { on_exit v = 8; on_error printf("not run\n"); } printf("k10 %d %d %d\n", a, b, v); }
 int sub k11(int x) { int v = 4; int a = v; on_exit v = 6; on_error printf("not run\n"); return v + a; }
 sub k12(int x) { int v = 4; int a = v; switch (a) { case 4: { on_exit v = 6; on_error printf("not run\n"); break; } default: v = 1; } printf("k12 %d %d\n", a, v); }
+# two handlers of a block that use a computed local each: the one that does not run must not change what the other reads
+sub k13(int x) { int a = x + 1; int b = a * 3; auto q; auto r; try { on_error r = b; on_exit q = a; thr(x); } catch (hash<ExceptionInfo> ex) { } printf("k13 %y %y\n", q, r); }
+auto sub k14(int x) { int a = x + 1; int b = a * 3; auto q; auto r; { on_error { r = b; } on_exit { q = a; } } return q; }
 int nn = (ARGV[0] ?? "1").toInt();
 for (int i = 0; i < nn; ++i) {
     foreach int x in (0, 5) {
-        foreach code c in ((\k1(), \k2(), \k3(), \k4(), \k5(), \k6(), \k7(), \k8(), \k9(), \k10(), \k12())) {
+        foreach code c in ((\k1(), \k2(), \k3(), \k4(), \k5(), \k6(), \k7(), \k8(), \k9(), \k10(), \k12(), \k13())) {
             try { c(x); } catch (hash<ExceptionInfo> ex) { printf("%s %s\n", ex.err, ex.next.err ?? ""); }
         }
         printf("k11 %d\n", k11(x));
+        printf("k14 %y\n", k14(x));
     }
 }

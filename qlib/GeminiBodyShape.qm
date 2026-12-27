@@ -32,7 +32,7 @@
 %requires json
 
 module GeminiBodyShape {
-    version = "1.5";
+    version = "1.6";
     desc = "Shared Gemini generateContent wire format: request/response shapers "
         "plus the common AbstractGeminiModelProvider base — shared between the "
         "native GeminiRestClient provider and the Vertex AI Gemini-on-Vertex "
@@ -249,6 +249,10 @@ try {
     See @subpage geminibodyshaperelnotes "Release Notes" for the changes in each version.
 */
 /** @page geminibodyshaperelnotes Release Notes
+
+    @section geminibodyshape_1_6 GeminiBodyShape v1.6
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @section geminibodyshape_1_5 GeminiBodyShape v1.5
     - the method \c createRestClient() of \c AbstractGeminiModelProvider is private, as the client that it makes has
@@ -541,7 +545,7 @@ auto sub transformToolArgument(auto value, list<*string> path, int idx, bool dec
                 return value;
             }
             try {
-                return parse_json(value);
+                return parse_json(value, json_peer_parse_options());
             } catch (hash<ExceptionInfo> ex) {
                 # not JSON: return the text so that the caller's validation reports it
                 return value;
@@ -2606,7 +2610,7 @@ auto sub requestErrorBody(hash<ExceptionInfo> ex) {
     # is parsed here so the provider's message can be reported
     if (body.typeCode() == NT_STRING && body =~ /^\s*[\[{]/) {
         try {
-            body = parse_json(body);
+            body = parse_json(body, json_peer_parse_options());
         } catch () {
         }
     }
@@ -2959,7 +2963,7 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
             }
             auto parsed;
             try {
-                parsed = parse_json(evt.data);
+                parsed = parse_json(evt.data, json_peer_parse_options());
             } catch (hash<ExceptionInfo> ex) {
                 throw "LLM-ERROR",
                     sprintf("%s streaming response contained an event that is not valid JSON: %s",

@@ -470,7 +470,13 @@ QoreValue QoreFoldlOperatorNode::doFold(bool fwd, bool& needs_deref, ExceptionSi
         return QoreValue(joined.release());
     }
 
+    // the elements of a source that is an operator itself are counted there; the first one has been taken
+    bool counts = !(iterator_func && fwd);
+    QoreElementCancelCheck cancel(1);
     while (true) {
+        if (counts && cancel.check(xsink, QORE_FOLD_CANCEL_OP)) {
+            return QoreValue();
+        }
         // get next argument value
         if (f->getNext(iv, xsink))
             break;

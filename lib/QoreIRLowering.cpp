@@ -351,25 +351,26 @@ static const QoreTypeInfo* getExprTypeInfo(const QoreValue& val) {
     class is a single value.  Every type that a union gives counts: a source of type union<list<int>, int> can be a
     single value (qore#9871), which QoreIROpcode::IsCollectionType finds out when the code runs.
 
-    Only the first type decides for a type that names a buffer, or that has a type parameter or a wildcard, which can be
-    a buffer: with a list first, such a source, or a slice of it, is iterated, whether it is a list or a buffer
+    A buffer is a single value too, so a type that names one, or that has a type parameter or a wildcard, which can be a
+    buffer, does not tell: the value decides when the code runs
+
+    @param ti the type
+    @param slice true for the type of a slice that is the source itself, whose elements are iterated also if it is one of
+    a buffer
 */
-static bool qore_ir_type_is_collection(const QoreTypeInfo* ti) {
+static bool qore_ir_type_is_collection(const QoreTypeInfo* ti, bool slice = false) {
     if (!QoreTypeInfo::hasType(ti)) {
         return false;
     }
     auto is_iterator = [](const QoreClass* qc) {
         return qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR);
     };
-    bool can_be_buffer = false;
-    bool can_be_single = false;
     for (const QoreReturnSpec& ret : ti->return_vec) {
         switch (ret.spec.getTypeSpec()) {
             case QTS_TYPEPARAM:
             case QTS_WILDCARD:
             case QTS_INITIALIZER_FILTER:
-                can_be_buffer = true;
-                continue;
+                return false;
             default:
                 break;
         }
@@ -378,18 +379,28 @@ static bool qore_ir_type_is_collection(const QoreTypeInfo* ti) {
             case NT_NOTHING:
                 break;
             case NT_BUFFER:
-                can_be_buffer = true;
+                if (!slice) {
+                    return false;
+                }
                 break;
             case NT_OBJECT:
-                can_be_single = can_be_single || !is_iterator(ret.spec.getClass());
+                if (!is_iterator(ret.spec.getClass())) {
+                    return false;
+                }
                 break;
             default:
-                can_be_single = true;
-                break;
+                return false;
         }
     }
-    return can_be_buffer ? QoreTypeInfo::isListType(ti) || is_iterator(QoreTypeInfo::getUniqueReturnClass(ti))
-        : !can_be_single;
+    return true;
+}
+
+//! Returns true if map or select over \a source, which has the type \a ti, gives a list whatever the value is
+/** The elements of a slice are iterated also if it is one of a buffer (QoreSquareBracketsRangeOperatorNode::isSlice()):
+    see \a slice in qore_ir_type_is_collection()
+*/
+static bool qore_ir_source_is_collection(const QoreValue& source, const QoreTypeInfo* ti) {
+    return qore_ir_type_is_collection(ti, QoreSquareBracketsRangeOperatorNode::isSlice(source));
 }
 
 static bool qore_expr_is_call(const AbstractQoreNode* node) {
@@ -2690,6 +2701,107 @@ bool QoreIRLowering::lowerIfStatement(const IfStatement* if_stmt, std::string& e
     return true;
 }
 
+//! The cleanups of the variables that the head of a for, while or do statement declares
+/** The variables live until the loop ends.  When one can hold an object, whose destructor can raise an exception, they
+    get the cleanups of a block's locals: a return from the body releases them through emitBlockCleanups() (a break or a
+    continue does not: the flow target of the loop is pushed above their entry), an exception out of the loop releases
+    them in their own cleanup block before it reaches the enclosing target, and the exception that their release at the
+    loop's end raises goes to the enclosing target (qore#6084, qore#9860, qore#9916)
+*/
+class QoreIRLowering::LoopHeadLocals {
+public:
+    LoopHeadLocals(QoreIRLowering& lowering, const LVList* lvars, const QoreProgramLocation* loc)
+            : lowering(lowering), lvars(lvars), loc(loc), cleanup(lvars && lvars->mayHoldObject()) {
+    }
+
+    //! pops the compile-time state pushed for the variables unless the lowering of the statement has completed
+    ~LoopHeadLocals() {
+        pop();
+    }
+
+    LoopHeadLocals(const LoopHeadLocals&) = delete;
+    LoopHeadLocals& operator=(const LoopHeadLocals&) = delete;
+
+    //! Called before the head of the loop is lowered; returns false with \a error set if a block cannot be created
+    bool push(std::string& error) {
+        if (!cleanup) {
+            return true;
+        }
+        BlockCleanupEntry entry;
+        entry.type = BlockCleanupEntry::Lvars;
+        entry.lvars = lvars;
+        entry.loc = loc;
+        lowering.pushBlockCleanup(entry);
+        has_entry = true;
+        if ((outer_target = lowering.getCurrentExceptionTarget())) {
+            exception_block = lowering.createBlock("loop.lvars.exception.cleanup");
+            if (!exception_block) {
+                error = "IR builder failed to create the exception cleanup block of a loop's locals";
+                return false;
+            }
+            // a catch block in the body whose statement raises is left at the cleanup (qore#6472)
+            lowering.pushExceptionAnchor(exception_block);
+            has_handler = true;
+        }
+        return true;
+    }
+
+    //! Releases the variables in the exit block of the loop, in the reverse order of their declaration
+    void release() {
+        pop();
+        if (!lvars) {
+            return;
+        }
+        QoreIRBuilder& builder = lowering.builder;
+        for (int i = static_cast<int>(lvars->size()) - 1; i >= 0; --i) {
+            builder.createUninstantiateLocal(lvars->lv[i], loc);
+        }
+        if (!cleanup) {
+            return;
+        }
+        // a destructor's exception goes to the enclosing target (qore#6084) or leaves the function: no handler
+        // registered after the statement was reached (qore#9860)
+        builder.createCheckException(loc)->exception_target = lowering.getCurrentExceptionTarget();
+        if (exception_block) {
+            // an exception out of the loop releases the variables before it reaches the enclosing target
+            QoreIRBasicBlock* after_block = builder.getBlock();
+            builder.getFunction()->moveBlockToEnd(exception_block);
+            builder.setBlock(exception_block);
+            // a catch block in the body whose statement raised the exception is left first (qore#6472)
+            lowering.emitAnchorCatchLeave(exception_block, loc);
+            for (int i = static_cast<int>(lvars->size()) - 1; i >= 0; --i) {
+                builder.createUninstantiateLocal(lvars->lv[i], loc)->is_block_exit = true;
+            }
+            builder.createCheckException(loc)->exception_target = outer_target;
+            builder.createBranch(outer_target, loc);
+            builder.setBlock(after_block);
+        }
+    }
+
+private:
+    QoreIRLowering& lowering;
+    const LVList* lvars;
+    const QoreProgramLocation* loc;
+    //! true if a variable can hold an object
+    const bool cleanup;
+    bool has_entry = false;
+    bool has_handler = false;
+    //! the exception target outside of the loop, if any, and the block that releases the variables before it
+    QoreIRBasicBlock* outer_target = nullptr;
+    QoreIRBasicBlock* exception_block = nullptr;
+
+    void pop() {
+        if (has_handler) {
+            lowering.popExceptionAnchor();
+            has_handler = false;
+        }
+        if (has_entry) {
+            lowering.cleanup_stack.pop_back();
+            has_entry = false;
+        }
+    }
+};
+
 bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std::string& error) {
     // the statement as an AbstractStatement: a statement class can hide one of its members (TryStatement::loc)
     const AbstractStatement* stmt = do_stmt;
@@ -2699,6 +2811,10 @@ bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std:
     QoreIRBasicBlock* exit_block = createBlock("do.exit");
     if (!body_block || !cond_block || !latch_block || !exit_block) {
         error = "IR builder failed to create blocks for do-while";
+        return false;
+    }
+    LoopHeadLocals head_locals(*this, do_stmt->getLVList(), stmt->loc);
+    if (!head_locals.push(error)) {
         return false;
     }
     // Mark condition block as loop header for OSR detection
@@ -2759,16 +2875,7 @@ bool QoreIRLowering::lowerDoWhileStatement(const DoWhileStatement* do_stmt, std:
     builder.getFunction()->moveBlockToEnd(exit_block);
     builder.setBlock(exit_block);
 
-    // Emit UninstantiateLocal for DoWhileStatement loop variables in reverse order
-    if (const LVList* loop_lvars = do_stmt->getLVList()) {
-        for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
-            builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
-        }
-        // as for a for statement (qore#9860)
-        if (loop_lvars->mayHoldObject()) {
-            builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
-        }
-    }
+    head_locals.release();
 
     return true;
 }
@@ -2781,6 +2888,10 @@ bool QoreIRLowering::lowerWhileStatement(const WhileStatement* while_stmt, std::
     QoreIRBasicBlock* exit_block = createBlock("while.exit");
     if (!cond_block || !body_block || !exit_block) {
         error = "IR builder failed to create blocks for while";
+        return false;
+    }
+    LoopHeadLocals head_locals(*this, while_stmt->getLVList(), stmt->loc);
+    if (!head_locals.push(error)) {
         return false;
     }
     // Mark condition block as loop header for OSR detection
@@ -2877,16 +2988,7 @@ bool QoreIRLowering::lowerWhileStatement(const WhileStatement* while_stmt, std::
     builder.getFunction()->moveBlockToEnd(exit_block);
     builder.setBlock(exit_block);
 
-    // Emit UninstantiateLocal for WhileStatement loop variables in reverse order
-    if (const LVList* loop_lvars = while_stmt->getLVList()) {
-        for (int i = static_cast<int>(loop_lvars->size()) - 1; i >= 0; --i) {
-            builder.createUninstantiateLocal(loop_lvars->lv[i], stmt->loc);
-        }
-        // as for a for statement (qore#9860)
-        if (loop_lvars->mayHoldObject()) {
-            builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
-        }
-    }
+    head_locals.release();
     pop_invariant_hoists();
 
     return true;
@@ -2907,54 +3009,9 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
     cond_block->is_loop_header = true;
     // the statement checks for cancellation at the start of every iteration, as in the AST interpreter
     cond_block->loop_cancel = QoreIRLoopCancel::For;
-    // The locals declared in the statement's initializer live until the loop ends.  When one can hold an object,
-    // whose destructor can raise an exception, they get the cleanups of a block's locals: a return from the body
-    // releases them through emitBlockCleanups() (a break or a continue does not: the flow target is pushed above
-    // their entry), an exception out of the loop releases them in their own cleanup block before it reaches the
-    // enclosing target, and the exception that their release at the loop's end raises goes to the enclosing
-    // target (qore#6084)
-    const LVList* for_lvars = for_stmt->getLVList();
-    bool for_lvars_cleanup = false;
-    if (for_lvars) {
-        for_lvars_cleanup = for_lvars->mayHoldObject();
-    }
-    QoreIRBasicBlock* for_lvar_exception_cleanup_block = nullptr;
-    QoreIRBasicBlock* for_saved_exception_target = nullptr;
-    // pops the compile-time state pushed for the locals unless the lowering of the statement has completed
-    struct ForLvarsState {
-        QoreIRLowering& lowering;
-        bool entry = false;
-        bool handler = false;
-        ~ForLvarsState() {
-            pop();
-        }
-        void pop() {
-            if (handler) {
-                lowering.exception_stack.pop_back();
-                handler = false;
-            }
-            if (entry) {
-                lowering.cleanup_stack.pop_back();
-                entry = false;
-            }
-        }
-    } for_lvars_state{*this};
-    if (for_lvars_cleanup) {
-        BlockCleanupEntry lvars_entry;
-        lvars_entry.type = BlockCleanupEntry::Lvars;
-        lvars_entry.lvars = for_lvars;
-        lvars_entry.loc = for_stmt->loc;
-        pushBlockCleanup(lvars_entry);
-        for_lvars_state.entry = true;
-        if ((for_saved_exception_target = getCurrentExceptionTarget())) {
-            for_lvar_exception_cleanup_block = createBlock("for.lvars.exception.cleanup");
-            if (!for_lvar_exception_cleanup_block) {
-                error = "IR builder failed to create the exception cleanup block of a for statement's locals";
-                return false;
-            }
-            exception_stack.push_back(for_lvar_exception_cleanup_block);
-            for_lvars_state.handler = true;
-        }
+    LoopHeadLocals head_locals(*this, for_stmt->getLVList(), stmt->loc);
+    if (!head_locals.push(error)) {
+        return false;
     }
     QoreValue init = for_stmt->getAssignment();
     if (init && !init.isNothing()) {
@@ -3094,34 +3151,7 @@ bool QoreIRLowering::lowerForStatement(const ForStatement* for_stmt, std::string
     builder.getFunction()->moveBlockToEnd(exit_block);
     builder.setBlock(exit_block);
 
-    // Emit UninstantiateLocal for ForStatement loop variables in reverse order
-    // (reverse order ensures destructors are called in LIFO order like in AST mode)
-    // The loop variables are declared in the for statement's initialization (e.g., "int j = 2")
-    // and must be cleaned up after the loop exits.
-    for_lvars_state.pop();
-    if (for_lvars) {
-        for (int i = static_cast<int>(for_lvars->size()) - 1; i >= 0; --i) {
-            builder.createUninstantiateLocal(for_lvars->lv[i], stmt->loc);
-        }
-    }
-    if (for_lvars_cleanup) {
-        // a destructor's exception goes to the enclosing target (qore#6084) or leaves the function: no handler registered
-        // after the statement was reached (qore#9860)
-        builder.createCheckException(stmt->loc)->exception_target = getCurrentExceptionTarget();
-        if (for_lvar_exception_cleanup_block) {
-            // an exception out of the loop releases the locals before it reaches the enclosing target
-            QoreIRBasicBlock* after_block = builder.getBlock();
-            builder.getFunction()->moveBlockToEnd(for_lvar_exception_cleanup_block);
-            builder.setBlock(for_lvar_exception_cleanup_block);
-            for (int i = static_cast<int>(for_lvars->size()) - 1; i >= 0; --i) {
-                auto* ui = builder.createUninstantiateLocal(for_lvars->lv[i], stmt->loc);
-                ui->is_block_exit = true;
-            }
-            builder.createCheckException(stmt->loc)->exception_target = for_saved_exception_target;
-            builder.createBranch(for_saved_exception_target, stmt->loc);
-            builder.setBlock(after_block);
-        }
-    }
+    head_locals.release();
     pop_invariant_hoists();
 
     return true;
@@ -9306,11 +9336,19 @@ QoreIRValue QoreIRLowering::lowerExpression(const QoreValue& expr, std::string& 
                     // a local whose type admits a reference (an untyped local, which can hold the reference that a
                     // caller gave or that the function created) can be read through it, and the value read through a
                     // reference lives to the end of the statement (ReferenceReadLifetime.qtest)
-                    // the release of a value that holds no object cannot be observed: it costs only instructions
+                    // the release of a value that holds no object cannot be observed: it costs only instructions;
+                    // except for a variable that is assigned with := or @=, or whose container a weak reference
+                    // designates: a second holder of its list makes a change of the variable copy the list, which a
+                    // weak reference then no longer sees; such a variable of the top level of the program is released
+                    // as well, as the AST interpreter does not hold its value either
                     if (last->opcode == QoreIROpcode::LoadLocal && last->result.id == rv.id) {
                         const auto* load = static_cast<const QoreIRLocalInstruction*>(last);
-                        if (qore_ir_is_plain_local_read(*load)
-                                && !qore_ir_type_holds_only_immediates(load->local->getTypeInfo())) {
+                        bool weak = load->local && (load->local->isWeakAssigned() || load->local->isWeakSource());
+                        if ((qore_ir_is_plain_local_read(*load)
+                                    || (weak && load->local->isTopLevel() && !load->is_ref && !load->is_closure
+                                        && !load->local->closureUse()
+                                        && !QoreTypeInfo::isReference(load->local->getTypeInfo())))
+                                && (weak || !qore_ir_type_holds_only_immediates(load->local->getTypeInfo()))) {
                             capture.value = rv;
                             capture.may_read_reference = qore_ir_local_may_hold_reference(load->local);
                         }
@@ -14775,6 +14813,11 @@ bool QoreIRLowering::localAlwaysHasValue(const QoreValue& expr) const {
         && getAnalysis(expr, analysis) && analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned);
 }
 
+bool QoreIRLowering::sourceAlwaysHasValue(const QoreValue& expr) const {
+    return expr.isValue() || dynamic_cast<const QoreParseHashNode*>(expr.getInternalNode())
+        || localAlwaysHasValue(expr);
+}
+
 bool QoreIRLowering::listSelectorSeqAlwaysApplies(const QoreValue& expr) const {
     // a parameter or a local variable of the function declared with an initial value, definitely assigned where it is
     // read, whose declared type is a list, a string or a binary object; a local variable that other code can reach (a
@@ -15310,8 +15353,51 @@ int64_t QoreIRLowering::selectorIteratorFlags(const LazySelectorSource& src) {
         | static_cast<int64_t>(QoreIRListSelectorFlag::NegativeOffsets);
 }
 
+// documented in QoreIRLowering.h
+bool QoreIRLowering::firstStageTakesValue(const std::vector<LazyPipelineStage>& stages) {
+    if (stages.empty()) {
+        return false;
+    }
+    switch (stages.front().kind) {
+        case LazyPipelineStage::Select:
+        case LazyPipelineStage::Map:
+        case LazyPipelineStage::MapSelect:
+            return true;
+        case LazyPipelineStage::StreamTake:
+        case LazyPipelineStage::StreamDrop:
+        case LazyPipelineStage::StreamTakeWhile:
+        case LazyPipelineStage::StreamTakeUntil:
+            break;
+    }
+    return false;
+}
+
+// documented in QoreIRLowering.h
+QoreIRIteratorCreateInstruction* QoreIRLowering::createValueIterator(const QoreValue& expr, QoreIRValue source,
+        const QoreProgramLocation* loc, bool slice_is_value) {
+    if (qore_ir_type_is_collection(getExprTypeInfo(expr))
+            || (!slice_is_value && QoreSquareBracketsRangeOperatorNode::isSlice(expr))) {
+        return builder.createIteratorCreate(source, nullptr, loc);
+    }
+    return builder.createIteratorCreateSource(source, QoreIRIteratorSourceKind::Value, 0, QoreIRValue(),
+        QoreIRValue(), loc);
+}
+
+// documented in QoreIRLowering.h
+QoreIRValue QoreIRLowering::createIsCollection(const QoreValue& expr, QoreIRValue source,
+        const QoreProgramLocation* loc) {
+    if (!QoreSquareBracketsRangeOperatorNode::isBufferSlice(expr, getExprTypeInfo(expr))) {
+        return builder.createUnaryOp(QoreIROpcode::IsCollectionType, source, loc)->result;
+    }
+    QoreIRValue slice = builder.createConstInt(1, loc)->result;
+    QoreIRInstruction* inst = builder.createUnaryOp(QoreIROpcode::IsCollectionType, source, loc);
+    inst->operands.push_back(slice);
+    return inst->result;
+}
+
 QoreIRValue QoreIRLowering::lowerSourceIterator(const QoreValue& expr, const LazySelectorSource& src, bool iterate,
-        bool in_temp_scope, const QoreProgramLocation* loc, QoreIRValue& source, std::string& error) {
+        bool in_temp_scope, const QoreProgramLocation* loc, QoreIRValue& source, std::string& error,
+        bool takes_value) {
     if (src) {
         // the AST interpreter evaluates the sequence, and then the selectors one by one as the values are used
         // (QoreSquareBracketsOperatorNode::getFunctionalIteratorImpl())
@@ -15337,7 +15423,8 @@ QoreIRValue QoreIRLowering::lowerSourceIterator(const QoreValue& expr, const Laz
     }
     return iterate
         ? withExceptionTarget(builder.createIteratorCreateIterate(source, loc))->result
-        : withExceptionTarget(builder.createIteratorCreate(source, nullptr, loc))->result;
+        : withExceptionTarget(takes_value ? createValueIterator(expr, source, loc)
+            : builder.createIteratorCreate(source, nullptr, loc))->result;
 }
 
 bool QoreIRLowering::getForeachSource(const QoreValue& list, ForeachSourceOperator& src) {
@@ -23823,11 +23910,9 @@ QoreIRValue QoreIRLowering::lowerMapImpl(const QoreValue& expr, std::string& err
             // turns out at runtime to be a hashdecl-typed hash without the key.  The int variants
             // require an element type that is a hash with int values or, for the offset and the scale,
             // a hashdecl with an int member of that name (an unknown member of a known hashdecl is a
-            // parse error), so they cannot raise.  The read of a weak reference can release the last strong
-            // reference to the hash; an exception of a destructor that runs then is reported as unhandled where
-            // the hash is released, and is not raised in the expression.
-            bool hk_can_raise = hk_opcode == QoreIROpcode::MapHashKeyValue
-                || hk_opcode == QoreIROpcode::MapHashKeyOffsetAny;
+            // parse error).  The read of a weak reference can release the last strong reference to the hash; an
+            // exception of a destructor that runs then is reported as unhandled where the hash is released, and is
+            // not raised in the expression.  A limit of sandboxed code can raise an exception in all of them.
 
             if (hk_opcode != QoreIROpcode::MapAny) {
                 // Lower all operands before creating the specialized instruction so that the
@@ -23856,7 +23941,7 @@ QoreIRValue QoreIRLowering::lowerMapImpl(const QoreValue& expr, std::string& err
                 // giving up the specialized opcode there: the interpreter branches to this block
                 // and codegen's exception check targets it, so the fast path is kept inside try
                 // blocks at the cost of one check per map operation (not per element).
-                if (hk_can_raise && !exception_stack.empty()) {
+                if (!exception_stack.empty()) {
                     inst->exception_target = exception_stack.back();
                 }
                 return inst->result;
@@ -23959,8 +24044,9 @@ QoreIRValue QoreIRLowering::lowerMapImpl(const QoreValue& expr, std::string& err
                         }
                     }
 
-                    // the fused opcodes iterate a list or NOTHING, which raises nothing: no exception edge is needed
-                    QoreIRValue result = builder.createBinaryOp(fused_opcode, list_val, const_ir, map->loc)->result;
+                    // only a limit of sandboxed code can raise an exception here: it goes to the handler with no Invoke
+                    QoreIRValue result = withExceptionTarget(
+                        builder.createBinaryOp(fused_opcode, list_val, const_ir, map->loc))->result;
                     maybeInsertNotNothingGuard(result, &expr, map->loc, nullptr);
                     return result;
                 }
@@ -23988,10 +24074,11 @@ QoreIRValue QoreIRLowering::lowerMapImpl(const QoreValue& expr, std::string& err
 
         // the opcodes are used only for a list (or NOTHING) whose elements have an exact type (see
         // analyzeMapPattern()), which they iterate without raising; only an iterator object source can raise (through
-        // its methods), which these opcodes are never used for.  An exception edge therefore is not needed: lowered as
-        // an Invoke in a try block, the opcodes had no native lowering, so qcc could not compile the function and JIT
-        // left it on the IR tier (qore#5654)
-        QoreIRValue result = builder.createBinaryOp(opt_opcode, list_val, const_ir, map->loc)->result;
+        // its methods), which these opcodes are never used for.  Only a limit of sandboxed code can raise an exception,
+        // which goes to the handler with no Invoke: as an Invoke in a try block, the opcodes had no native lowering, so
+        // qcc could not compile the function and JIT left it on the IR tier (qore#5654)
+        QoreIRValue result = withExceptionTarget(
+            builder.createBinaryOp(opt_opcode, list_val, const_ir, map->loc))->result;
         maybeInsertNotNothingGuard(result, &expr, map->loc, nullptr);
         return result;
     }
@@ -24070,10 +24157,10 @@ QoreIRValue QoreIRLowering::lowerSelectImpl(const QoreValue& expr, std::string& 
             }
             return inst->result;
         }
-        // the int and float variants cannot raise an exception (their runtime helpers take no ExceptionSink), so they
-        // need no exception edge in a try block either; lowered as an Invoke there, they had no native lowering, so
-        // qcc could not compile the function and JIT left it on the IR tier (qore#5654)
-        result = builder.createBinaryOp(opt_opcode, list_val, placeholder, select->loc)->result;
+        // only a limit of sandboxed code can raise an exception in the int and float variants, which goes to the handler
+        // with no Invoke: lowered as an Invoke in a try block, they had no native lowering, so qcc could not compile
+        // the function and JIT left it on the IR tier (qore#5654)
+        result = withExceptionTarget(builder.createBinaryOp(opt_opcode, list_val, placeholder, select->loc))->result;
         maybeInsertNotNothingGuard(result, &expr, select->loc, nullptr);
         return result;
     }
@@ -24131,7 +24218,8 @@ static bool qore_ir_keep_stream_type(const QoreTypeInfo* source, const QoreTypeI
     return QoreTypeInfo::hasType(element) && !qore_ir_map_value_type_is_exact(element)
         && (QoreTypeInfo::getReturnComplexListOrNothing(source) == element
             || QoreTypeInfo::getAbstractIteratorElementType(source) == element
-            || QoreTypeInfo::getUniqueReturnComplexBuffer(source) == element);
+            || QoreTypeInfo::getComplexBufferValueType(
+                QoreTypeInfo::getUniqueReturnComplexBuffer(source)) == element);
 }
 
 QoreIRValue QoreIRLowering::lowerHashMapImpl(const QoreValue& expr, std::string& error) {
@@ -24513,13 +24601,9 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     const QoreIterateOperatorNode* iterate_right =
         dynamic_cast<const QoreIterateOperatorNode*>(map->getRight().getInternalNode());
 
-    // For nested map/select operators, use returnTypeInfo which provides the definitive
-    // return type (set to iteratorTypeInfo for scalar inputs). This is more precise than
-    // getExprTypeInfo() which may return autoTypeInfo for the body expression.
-    // For nested map/select operators, use returnTypeInfo (via getMapReturnType) which
-    // provides the definitive return type — set to iteratorTypeInfo for scalar inputs.
-    // This is more precise than getExprTypeInfo() which may return autoTypeInfo.
-    // Walk the chain of nested maps to find the innermost concrete return type.
+    // For nested map/select operators, use returnTypeInfo (via getMapReturnType()): the list type of a map over a list
+    // or an iterator; a map over a single value has none.  This is more precise than getExprTypeInfo(), which may
+    // return autoTypeInfo.  Walk the chain of nested maps to find the innermost concrete return type.
     if (!list_type || list_type == autoTypeInfo) {
         const AbstractQoreNode* rhs = map->getRight().getInternalNode();
         while (rhs) {
@@ -24545,27 +24629,17 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         }
     }
 
-    // Only enter single-value path when we have positive evidence it's NOT a list or iterator:
-    // - elem_type must be null (no list element type extracted)
-    // - list_type must be non-null (we have type information)
-    // - parseReturns must confirm it's NOT a list
-    // - type must not be an iterator class (iterator objects produce lists at runtime)
-    // This guard prevents entering single-value path for unknown types (like method calls)
-    bool is_iterator = false;
-    if (list_type) {
-        const QoreClass* obj_class = QoreTypeInfo::getUniqueReturnClass(list_type);
-        if (obj_class && qore_class_private::parseCheckCompatibleClass(obj_class, QC_ABSTRACTITERATOR)) {
-            is_iterator = true;
-        }
-    }
-    if (!elem_type && list_type && !is_iterator && !QoreTypeInfo::parseReturns(list_type, NT_LIST)) {
+    // A source whose type cannot give a list or an object is a single value, for which the body runs once.  An object
+    // of any other type than an iterator class can be an iterator as well: the type object, a type with an iterator
+    // class among others (*ListIterator), and a class with a subclass that is an iterator; whether it is one is known
+    // only when the code runs, and the loop below finds out; so does it for a slice of a buffer, whose elements are
+    // iterated
+    if (!elem_type && QoreTypeInfo::returnsOnlySingleValues(list_type)
+            && !QoreSquareBracketsRangeOperatorNode::isBufferSlice(map->getRight(), list_type)) {
         QoreIRValue input_val = lowerExpression(map->getRight(), error);
         if (!input_val.isValid()) {
             return QoreIRValue();
         }
-        // a single value is the map's only element: $# is 0, as for a list of one element
-        // (QoreFunctionalMapSingleValueOperator, qore#5690)
-        QoreIRValue single_index = builder.createConstInt(0, map->loc)->result;
         // What uses the map's value releases it as a temporary of its own: the literal, the call or the operator that
         // it is an element, an argument or an operand of (see qore_ir_expr_is_temporary()).  The value of the expression
         // can be one that is read elsewhere too: the source ($1), a variable or a member, or what the optimizations put
@@ -24582,47 +24656,88 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             builder.getFunction()->setValueFacts(rv, QoreIRValueFacts());
             return rv;
         };
-        if (needs_context) {
-            // the value of the body, if used, is kept when its temporaries are released
-            QoreIRValue body_result = lowerWithImplicitContext(input_val, single_index, map->loc, nullptr, error,
-                [&]() -> QoreIRValue {
-                    // a value that is not used is a statement of its own (see design/temporary-lifetime.md)
+        auto lower_single_value = [&]() -> QoreIRValue {
+            // a single value is the map's only element: $# is 0, as for a list of one element
+            // (QoreFunctionalMapSingleValueOperator, qore#5690)
+            QoreIRValue single_index = builder.createConstInt(0, map->loc)->result;
+            auto lower_body = [&]() -> QoreIRValue {
+                // a value that is not used is a statement of its own (see design/temporary-lifetime.md)
+                if (!need_result) {
+                    builder.createPushTempMark(map->loc);
+                }
+                QoreIRValue value = need_result ? lowerElementExpression(map->getLeft(), map->loc, error)
+                    : lowerExpression(map->getLeft(), error);
+                if (!value.isValid()) {
                     if (!need_result) {
-                        builder.createPushTempMark(map->loc);
+                        builder.abandonTempScope();
                     }
-                    QoreIRValue value = (need_result ? lowerElementExpression(map->getLeft(), map->loc, error) : lowerExpression(map->getLeft(), error));
-                    if (!value.isValid()) {
-                        if (!need_result) {
-                            builder.abandonTempScope();
-                        }
-                        return QoreIRValue();
-                    }
-                    if (!need_result) {
-                        createDiscardTemps(map->loc);
-                    }
-                    return value;
-                });
-            if (!body_result.isValid()) {
+                    return QoreIRValue();
+                }
+                if (!need_result) {
+                    createDiscardTemps(map->loc);
+                }
+                return value;
+            };
+            if (needs_context) {
+                // the value of the body, if used, is kept when its temporaries are released
+                return lowerWithImplicitContext(input_val, single_index, map->loc, nullptr, error, lower_body);
+            }
+            VirtualImplicitContext saved = virtual_implicit;
+            virtual_implicit.arg0 = input_val;
+            virtual_implicit.arg1 = QoreIRValue();
+            virtual_implicit.element = single_index;
+            virtual_implicit.active = true;
+            virtual_implicit.runtime = false;
+            QoreIRValue value = lower_body();
+            virtual_implicit = saved;
+            return value;
+        };
+        // the declared type does not tell that the source has a value: a variable that is not assigned or that was
+        // removed has none, whatever its type; so do the results of other operators and members
+        if (sourceAlwaysHasValue(map->getRight())) {
+            QoreIRValue value = lower_single_value();
+            if (!value.isValid()) {
                 return QoreIRValue();
             }
-            return need_result ? own_value(body_result) : builder.createConstNothing(map->loc)->result;
+            return need_result ? own_value(value) : builder.createConstNothing(map->loc)->result;
         }
-        VirtualImplicitContext saved = virtual_implicit;
-        virtual_implicit.arg0 = input_val;
-        virtual_implicit.arg1 = QoreIRValue();
-        virtual_implicit.element = single_index;
-        virtual_implicit.active = true;
-        virtual_implicit.runtime = false;
-        if (!need_result) {
-            builder.createPushTempMark(map->loc);
+
+        // if the source has no value, the body does not run, and the map gives no value
+        QoreIRBasicBlock* value_block = createBlock("map.single.value");
+        QoreIRBasicBlock* nothing_block = createBlock("map.single.nothing");
+        QoreIRBasicBlock* merge_block = createBlock("map.single.merge");
+        if (!value_block || !nothing_block || !merge_block) {
+            error = "IR builder failed to create blocks for map";
+            return QoreIRValue();
         }
-        QoreIRValue expr_result = (need_result ? lowerElementExpression(map->getLeft(), map->loc, error) : lowerExpression(map->getLeft(), error));
-        virtual_implicit = saved;
+        QoreIRValue no_value = builder.createConstNothing(map->loc)->result;
+        QoreIRValue is_nothing = builder.createBinaryOp(QoreIROpcode::EqHard, input_val, no_value, map->loc)->result;
+        builder.createBranchIf(is_nothing, nothing_block, value_block, map->loc);
+
+        builder.setBlock(value_block);
+        QoreIRValue value = lower_single_value();
+        if (!value.isValid()) {
+            return QoreIRValue();
+        }
+        if (need_result) {
+            value = own_value(value);
+        }
+        QoreIRBasicBlock* value_exit_block = builder.getBlock();
+        builder.createBranch(merge_block, map->loc);
+
+        builder.setBlock(nothing_block);
+        QoreIRValue nothing_result = builder.createConstNothing(map->loc)->result;
+        builder.createBranch(merge_block, map->loc);
+
+        setJoinBlock(merge_block);
         if (!need_result) {
-            createDiscardTemps(map->loc);
             return builder.createConstNothing(map->loc)->result;
         }
-        return expr_result.isValid() ? own_value(expr_result) : expr_result;
+        std::vector<QoreIRPhiIncoming> incoming = {
+            {value, value_exit_block},
+            {nothing_result, nothing_block},
+        };
+        return builder.createPhi(incoming, map->loc)->result;
     }
 
     bool use_direct_index = false;
@@ -24724,6 +24839,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         }
         QoreIRValue list_size = builder.createListSize(input_list, map->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, map->loc)->result;
+        ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, map->loc, zero);
         QoreIRValue result_list;
         if (need_result) {
             // the list's construction can raise (an AOT type path that does not resolve): in a try block, the
@@ -24768,6 +24884,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         auto* type_state_phi = track_value_type
             ? builder.createPhi({}, map->loc, QoreIRPhiValueKind::NativeInt) : nullptr;
 
+        createElementLimitCheck(index_val, limit_check, map->loc);
         QoreIRValue at_end = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, list_size,
             map->loc)->result;
         builder.createBranchIf(at_end, exit_block, body_block, map->loc);
@@ -24803,7 +24920,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
             if (type_state_phi) {
                 // push the value as the AST interpreter pushes it: converted to the element type of the list, which
                 // keeps its type until the loop ends
-                // the type of the value is folded before it is converted
+                // the type of the value is folded as it is stored, after the conversion
                 auto* append = builder.createListAppendElement(result_list, expr_result, type_state_phi->result,
                     map->loc);
                 next_type_state = append->result;
@@ -24966,19 +25083,18 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     // If the source type is unknown (for example an auto-typed local), runtime
     // scalar inputs must preserve AST semantics: map returns the mapped scalar,
     // not a single-element list. Lists and iterator objects still return lists.
-    bool is_known_collection = qore_ir_type_is_collection(list_type);
+    bool is_known_collection = qore_ir_source_is_collection(map->getRight(), list_type);
     bool needs_runtime_unwrap_check = need_result && !is_known_collection;
 
     QoreIRValue is_collection_val;
     if (needs_runtime_unwrap_check) {
-        is_collection_val = builder.createUnaryOp(QoreIROpcode::IsCollectionType,
-                input_list, map->loc)->result;
+        is_collection_val = createIsCollection(map->getRight(), input_list, map->loc);
     }
 
     // Create iterator from input list
     auto* iter_inst = iterate_right
         ? withExceptionTarget(builder.createIteratorCreateIterate(input_list, map->loc))
-        : withExceptionTarget(builder.createIteratorCreate(input_list, nullptr, map->loc));
+        : withExceptionTarget(createValueIterator(map->getRight(), input_list, map->loc));
     QoreIRValue iter_val = iter_inst->result;
     // the iterator of an operator in an expression (see QoreIRInstruction::restore_on_exception_exit)
     iter_inst->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
@@ -25040,6 +25156,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         result_list = withExceptionTarget(builder.createEmptyList(map->loc, expTypeInfo))->result;
     }
     QoreIRValue init_index = builder.createConstInt(0, map->loc)->result;
+    ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, map->loc, init_index);
     QoreIRValue type_state_init = track_value_type ? builder.createConstInt(0, map->loc)->result : QoreIRValue();
     {
         auto* br = builder.createBranch(header_block, map->loc);
@@ -25055,6 +25172,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
     auto* type_state_phi = track_value_type
         ? builder.createPhi({}, map->loc, QoreIRPhiValueKind::NativeInt) : nullptr;
 
+    createElementLimitCheck(index_val, limit_check, map->loc);
     // Get next element from iterator (branches to exit if done, body if has element)
     auto* next_inst = withExceptionTarget(builder.createIteratorNext(iter_val, loop_exit_block, body_block, map->loc));
     QoreIRValue element_val = next_inst->result;
@@ -25076,7 +25194,7 @@ QoreIRValue QoreIRLowering::lowerMapNative(const QoreMapOperatorNode* map, const
         if (type_state_phi) {
             // push the value as the AST interpreter pushes it: converted to the element type of the list, which keeps
             // its type until the loop ends
-            // the type of the value is folded before it is converted
+            // the type of the value is folded as it is stored, after the conversion
             auto* append = builder.createListAppendElement(result_list, expr_result, type_state_phi->result,
                 map->loc);
             next_type_state = append->result;
@@ -25329,6 +25447,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         }
         QoreIRValue list_size = builder.createListSize(input_list, select->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, select->loc)->result;
+        ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Select, select->loc, zero);
         QoreIRInstruction* result_inst = use_typed_scalar_construction
             ? withExceptionTarget(builder.createSizedList(list_size, select->loc, elem_type))
             : withExceptionTarget(builder.createEmptyList(select->loc, elem_type));
@@ -25349,6 +25468,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
         QoreIRValue output_index = output_index_phi
             ? output_index_phi->result : QoreIRValue();
 
+        createElementLimitCheck(index_val, limit_check, select->loc);
         QoreIRValue at_end = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, list_size,
             select->loc)->result;
         builder.createBranchIf(at_end, exit_block, body_block, select->loc);
@@ -25535,19 +25655,18 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
 
     // Check at compile time if we know whether the input is a collection (list/object)
     // or a scalar.  For unknown (auto) types, we need a runtime check.
-    bool is_known_collection = qore_ir_type_is_collection(list_type);
+    bool is_known_collection = qore_ir_source_is_collection(select->getLeft(), list_type);
     bool needs_runtime_unwrap_check = !is_known_collection;
 
     // For runtime unwrap check: determine if input is a collection before creating
     // the iterator (type check on the original value)
     QoreIRValue is_collection_val;
     if (needs_runtime_unwrap_check) {
-        is_collection_val = builder.createUnaryOp(QoreIROpcode::IsCollectionType,
-                input_list, select->loc)->result;
+        is_collection_val = createIsCollection(select->getLeft(), input_list, select->loc);
     }
 
     // Create iterator from input list
-    auto* iter_inst = withExceptionTarget(builder.createIteratorCreate(input_list, nullptr, select->loc));
+    auto* iter_inst = withExceptionTarget(createValueIterator(select->getLeft(), input_list, select->loc));
     QoreIRValue iter_val = iter_inst->result;
     // the iterator of an operator in an expression (see QoreIRInstruction::restore_on_exception_exit)
     iter_inst->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
@@ -25609,6 +25728,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
     }
     QoreIRValue result_list = builder.createEmptyList(select->loc)->result;
     QoreIRValue init_index = builder.createConstInt(0, select->loc)->result;
+    ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Select, select->loc, init_index);
     {
         auto* br = builder.createBranch(header_block, select->loc);
         setLoopCheckpointExceptionTarget(br, header_block);
@@ -25620,6 +25740,7 @@ QoreIRValue QoreIRLowering::lowerSelectNative(const QoreSelectOperatorNode* sele
     auto* index_phi = builder.createPhi({}, select->loc, QoreIRPhiValueKind::NativeInt);
     QoreIRValue index_val = index_phi->result;
 
+    createElementLimitCheck(index_val, limit_check, select->loc);
     // Get next element from iterator
     auto* next_inst = withExceptionTarget(
         builder.createIteratorNext(iter_val, loop_exit_block, body_block, select->loc));
@@ -25849,6 +25970,7 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
             first_val = builder.createListGetFloat(input_list, zero, foldl->loc)->result;
         }
         QoreIRValue one = builder.createConstInt(1, foldl->loc)->result;
+        ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Fold, foldl->loc);
         {
             auto* br = builder.createBranch(header_block, foldl->loc);
             setLoopCheckpointExceptionTarget(br, header_block);
@@ -25865,6 +25987,7 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
         auto* accum_phi = builder.createPhi({}, foldl->loc);
         QoreIRValue accum_val = accum_phi->result;
 
+        createElementLimitCheck(index_val, limit_check, foldl->loc);
         // Check: index < size
         auto* at_end_inst = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, list_size, foldl->loc);
         // the accumulator's Phi releases the value of the element before, whose destructor can raise an exception: it
@@ -25983,6 +26106,8 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
     // Init block: get first element as initial accumulator
     builder.setBlock(init_block);
     QoreIRValue nothing_val = builder.createConstNothing(foldl->loc)->result;
+    QoreIRValue one = builder.createConstInt(1, foldl->loc)->result;
+    ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Fold, foldl->loc);
     auto* first_inst = withExceptionTarget(builder.createIteratorNext(iter_val, exit_block, header_block, foldl->loc));
     QoreIRValue first_val = first_inst->result;
     // an exception that next() raises releases the iterator and the source before the accumulator
@@ -25996,6 +26121,10 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
     // Create phi for accumulator - will be completed after body block
     auto* accum_phi = builder.createPhi({}, foldl->loc);
     QoreIRValue accum_val = accum_phi->result;
+
+    // the number of elements taken, for the check of the limits of sandboxed code
+    auto* taken_phi = builder.createPhi({}, foldl->loc, QoreIRPhiValueKind::NativeInt);
+    createElementLimitCheck(taken_phi->result, limit_check, foldl->loc);
 
     // Get next element from iterator
     auto* next_inst = withExceptionTarget(builder.createIteratorNext(iter_val, exit_block, body_block, foldl->loc));
@@ -26038,11 +26167,17 @@ QoreIRValue QoreIRLowering::lowerFoldlNative(const QoreFoldlOperatorNode* foldl,
     // Record body exit block
     QoreIRBasicBlock* body_exit_block = builder.getBlock();
 
+    QoreIRValue next_taken = builder.createBinaryOp(QoreIROpcode::AddInt, taken_phi->result, one, foldl->loc)->result;
+
     // Branch back to header with new accumulator
     {
         auto* br = builder.createBranch(header_block, foldl->loc);
         setLoopCheckpointExceptionTarget(br, header_block);
     }
+    taken_phi->incoming.push_back({one, init_block});
+    taken_phi->incoming.push_back({next_taken, body_exit_block});
+    taken_phi->operands.push_back(one);
+    taken_phi->operands.push_back(next_taken);
 
     // Complete the accumulator phi node
     accum_phi->incoming.push_back({first_val, init_block});
@@ -26182,6 +26317,8 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
         QoreIRValue one = builder.createConstInt(1, foldr->loc)->result;
         QoreIRValue last_index = builder.createBinaryOp(
             QoreIROpcode::SubInt, list_size, one, foldr->loc)->result;
+        ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::FoldReverse, foldr->loc,
+            last_index);
         QoreIRValue first_val = elem_is_int
             ? builder.createListGetInt(input_list, last_index, foldr->loc)->result
             : builder.createListGetFloat(input_list, last_index, foldr->loc)->result;
@@ -26198,6 +26335,7 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
         auto* accum_phi = builder.createPhi({}, foldr->loc);
         QoreIRValue accum_val = accum_phi->result;
 
+        createElementLimitCheck(index_val, limit_check, foldr->loc);
         auto* at_end_inst = builder.createBinaryOp(QoreIROpcode::LtInt, index_val, zero, foldr->loc);
         // see the header of a foldl over a list (qore#9915)
         if (qore_ir_type_may_hold_object(getExprTypeInfo(foldr->getLeft()))) {
@@ -26299,6 +26437,8 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
     // Init block: get first element as initial accumulator
     builder.setBlock(init_block);
     QoreIRValue nothing_val = builder.createConstNothing(foldr->loc)->result;
+    QoreIRValue one = builder.createConstInt(1, foldr->loc)->result;
+    ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Fold, foldr->loc);
     auto* first_inst = withExceptionTarget(builder.createIteratorNext(iter_val, exit_block, header_block, foldr->loc));
     QoreIRValue first_val = first_inst->result;
     // an exception that next() raises releases the iterator and the source before the accumulator
@@ -26312,6 +26452,10 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
     // Create phi for accumulator
     auto* accum_phi = builder.createPhi({}, foldr->loc);
     QoreIRValue accum_val = accum_phi->result;
+
+    // the number of elements taken, for the check of the limits of sandboxed code
+    auto* taken_phi = builder.createPhi({}, foldr->loc, QoreIRPhiValueKind::NativeInt);
+    createElementLimitCheck(taken_phi->result, limit_check, foldr->loc);
 
     // Get next element from iterator
     auto* next_inst = withExceptionTarget(builder.createIteratorNext(iter_val, exit_block, body_block, foldr->loc));
@@ -26354,11 +26498,17 @@ QoreIRValue QoreIRLowering::lowerFoldrNativeValue(const QoreFoldrOperatorNode* f
     // Record body exit block
     QoreIRBasicBlock* body_exit_block = builder.getBlock();
 
+    QoreIRValue next_taken = builder.createBinaryOp(QoreIROpcode::AddInt, taken_phi->result, one, foldr->loc)->result;
+
     // Branch back to header with new accumulator
     {
         auto* br = builder.createBranch(header_block, foldr->loc);
         setLoopCheckpointExceptionTarget(br, header_block);
     }
+    taken_phi->incoming.push_back({one, init_block});
+    taken_phi->incoming.push_back({next_taken, body_exit_block});
+    taken_phi->operands.push_back(one);
+    taken_phi->operands.push_back(next_taken);
 
     // Complete the accumulator phi node
     accum_phi->incoming.push_back({first_val, init_block});
@@ -26509,6 +26659,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         }
         QoreIRValue list_size = builder.createListSize(input_list, ms->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, ms->loc)->result;
+        ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, ms->loc, zero);
         QoreIRValue result_list;
         if (need_result) {
             // a list whose values are converted when they are stored has the type that the AST interpreter creates
@@ -26537,6 +26688,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         QoreIRPhiInstruction* type_state_phi = track_value_type
             ? builder.createPhi({}, ms->loc, QoreIRPhiValueKind::NativeInt) : nullptr;
 
+        createElementLimitCheck(index_val, limit_check, ms->loc);
         QoreIRValue at_end = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, list_size,
             ms->loc)->result;
         builder.createBranchIf(at_end, exit_block, body_block, ms->loc);
@@ -26581,7 +26733,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             } else if (track_value_type) {
                 // push the value as the AST interpreter pushes it: converted to the element type of the list,
                 // which keeps its type until the loop ends
-                // the type of the value is folded before it is converted
+                // the type of the value is folded as it is stored, after the conversion
                 auto* append = builder.createListAppendElement(result_list, map_result, type_state_phi->result,
                     ms->loc);
                 appended_type_state = append->result;
@@ -26814,19 +26966,18 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     // Match AST semantics for scalar sources with unknown static type: a
     // map-select over a scalar returns the mapped scalar when selected, or
     // NOTHING when filtered out. Collections still return lists.
-    bool is_known_collection = qore_ir_type_is_collection(list_type);
+    bool is_known_collection = qore_ir_source_is_collection(ms->getIteratorExpr(), list_type);
     bool needs_runtime_unwrap_check = need_result && !is_known_collection;
 
     QoreIRValue is_collection_val;
     if (needs_runtime_unwrap_check) {
-        is_collection_val = builder.createUnaryOp(QoreIROpcode::IsCollectionType,
-                input_list, ms->loc)->result;
+        is_collection_val = createIsCollection(ms->getIteratorExpr(), input_list, ms->loc);
     }
 
     // Create iterator from input list
     auto* iter_inst = iterate_source
         ? withExceptionTarget(builder.createIteratorCreateIterate(input_list, ms->loc))
-        : withExceptionTarget(builder.createIteratorCreate(input_list, nullptr, ms->loc));
+        : withExceptionTarget(createValueIterator(ms->getIteratorExpr(), input_list, ms->loc));
     QoreIRValue iter_val = iter_inst->result;
     // the iterator of an operator in an expression (see QoreIRInstruction::restore_on_exception_exit)
     iter_inst->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
@@ -26893,6 +27044,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
             builder.createEmptyList(ms->loc, track_value_type ? map_type : nullptr))->result;
     }
     QoreIRValue init_index = builder.createConstInt(0, ms->loc)->result;
+    ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, ms->loc, init_index);
     QoreIRValue type_state_init = track_value_type ? builder.createConstInt(0, ms->loc)->result : QoreIRValue();
     {
         auto* br = builder.createBranch(header_block, ms->loc);
@@ -26907,6 +27059,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
     auto* type_state_phi = track_value_type
         ? builder.createPhi({}, ms->loc, QoreIRPhiValueKind::NativeInt) : nullptr;
 
+    createElementLimitCheck(index_val, limit_check, ms->loc);
     // Get next element from iterator
     auto* next_inst = withExceptionTarget(builder.createIteratorNext(iter_val, loop_exit_block, body_block, ms->loc));
     QoreIRValue element_val = next_inst->result;
@@ -26972,7 +27125,7 @@ QoreIRValue QoreIRLowering::lowerMapSelectNative(const QoreMapSelectOperatorNode
         if (need_result && track_value_type) {
             // push the value as the AST interpreter pushes it: converted to the element type of the list, which
             // keeps its type until the loop ends
-            // the type of the value is folded before it is converted
+            // the type of the value is folded as it is stored, after the conversion
             auto* append = builder.createListAppendElement(result_list, value, type_state_phi->result,
                 ms->loc);
             appended_type_state = append->result;
@@ -27236,6 +27389,7 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
         builder.setBlock(preheader_block);
         QoreIRValue list_size = builder.createListSize(input_list, hm->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, hm->loc)->result;
+        ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, hm->loc, zero);
         QoreIRValue result_hash = QORE_ENV_IS_SET("QORE_DISABLE_IR_SIZED_HASH_MAP_RESULT")
             ? withExceptionTarget(builder.createMakeHash({}, hm->loc, hash_result_type))->result
             : withExceptionTarget(builder.createSizedHash(list_size, hm->loc, hash_result_type))->result;
@@ -27253,6 +27407,7 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
         auto* type_state_phi = track_value_type
             ? builder.createPhi({}, hm->loc, QoreIRPhiValueKind::NativeInt) : nullptr;
 
+        createElementLimitCheck(index_val, limit_check, hm->loc);
         QoreIRValue at_end = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, list_size,
             hm->loc)->result;
         builder.createBranchIf(at_end, exit_block, body_block, hm->loc);
@@ -27360,7 +27515,7 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
     // Fallback: iterator-based loop for untyped lists
 
     // Create iterator from input
-    auto* iter_inst = withExceptionTarget(builder.createIteratorCreate(input_list, nullptr, hm->loc));
+    auto* iter_inst = withExceptionTarget(createValueIterator(hm->get(2), input_list, hm->loc, true));
     QoreIRValue iter_val = iter_inst->result;
     // the iterator of an operator in an expression (see QoreIRInstruction::restore_on_exception_exit)
     iter_inst->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
@@ -27395,6 +27550,7 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
     builder.setBlock(preheader_block);
     QoreIRValue result_hash = withExceptionTarget(builder.createMakeHash({}, hm->loc, hash_result_type))->result;
     QoreIRValue init_index = builder.createConstInt(0, hm->loc)->result;
+    ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, hm->loc, init_index);
     QoreIRValue type_state_init = track_value_type ? builder.createConstInt(0, hm->loc)->result : QoreIRValue();
     {
         auto* br = builder.createBranch(header_block, hm->loc);
@@ -27409,6 +27565,7 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
     auto* type_state_phi = track_value_type
         ? builder.createPhi({}, hm->loc, QoreIRPhiValueKind::NativeInt) : nullptr;
 
+    createElementLimitCheck(index_val, limit_check, hm->loc);
     // Get next element from iterator
     auto* next_inst = withExceptionTarget(builder.createIteratorNext(iter_val,
         track_value_type ? loop_exit_block : exit_block, body_block, hm->loc));
@@ -27604,6 +27761,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         builder.setBlock(preheader_block);
         QoreIRValue list_size = builder.createListSize(input_list, hms->loc)->result;
         QoreIRValue zero = builder.createConstInt(0, hms->loc)->result;
+        ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, hms->loc, zero);
         QoreIRValue result_hash = withExceptionTarget(builder.createMakeHash({}, hms->loc, hash_result_type))->result;
         QoreIRValue type_state_init = track_value_type ? builder.createConstInt(0, hms->loc)->result : QoreIRValue();
         {
@@ -27619,6 +27777,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         auto* type_state_phi = track_value_type
             ? builder.createPhi({}, hms->loc, QoreIRPhiValueKind::NativeInt) : nullptr;
 
+        createElementLimitCheck(index_val, limit_check, hms->loc);
         QoreIRValue at_end = builder.createBinaryOp(QoreIROpcode::GeInt, index_val, list_size,
             hms->loc)->result;
         builder.createBranchIf(at_end, exit_block, body_block, hms->loc);
@@ -27837,7 +27996,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
     }
 
     // Create iterator from input
-    auto* iter_inst = withExceptionTarget(builder.createIteratorCreate(input_list, nullptr, hms->loc));
+    auto* iter_inst = withExceptionTarget(createValueIterator(hms->get(2), input_list, hms->loc, true));
     QoreIRValue iter_val = iter_inst->result;
     // the iterator of an operator in an expression (see QoreIRInstruction::restore_on_exception_exit)
     iter_inst->restore_on_exception_exit = QoreIRExceptionExitRestore::BeforeHandlers;
@@ -27882,6 +28041,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
     QoreIRValue result_hash = withExceptionTarget(builder.createMakeHash({}, hms->loc, hash_result_type))->result;
     QoreIRValue type_state_init = track_value_type ? builder.createConstInt(0, hms->loc)->result : QoreIRValue();
     QoreIRValue init_index = builder.createConstInt(0, hms->loc)->result;
+    ElementLimitCheck limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Map, hms->loc, init_index);
     {
         auto* br = builder.createBranch(header_block, hms->loc);
         setLoopCheckpointExceptionTarget(br, header_block);
@@ -27895,6 +28055,7 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
     auto* type_state_phi = track_value_type
         ? builder.createPhi({}, hms->loc, QoreIRPhiValueKind::NativeInt) : nullptr;
 
+    createElementLimitCheck(index_val, limit_check, hms->loc);
     // Get next element from iterator
     auto* next_inst = withExceptionTarget(builder.createIteratorNext(iter_val,
         loop_exit_block != header_block ? loop_exit_block : exit_block, body_block, hms->loc));
@@ -28186,6 +28347,44 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineStage(const QoreValue& stage_expr,
     return result;
 }
 
+// documented in QoreIRLowering.h
+QoreIRLowering::ElementLimitCheck QoreIRLowering::prepareElementLimitCheck(QoreIRCancelPoint point,
+        const QoreProgramLocation* loc, QoreIRValue limit) {
+    assert(qore_ir_cancel_point_is_element_limit(static_cast<int64_t>(point)));
+    ElementLimitCheck check;
+    check.point = builder.createConstInt(static_cast<int64_t>(point), loc)->result;
+    check.limit = limit.isValid() ? limit : builder.createConstInt(0, loc)->result;
+    return check;
+}
+
+// documented in QoreIRLowering.h
+QoreIRLowering::ElementLimitCheck QoreIRLowering::preparePipelineLimitCheck(LazyPipelineStage::Kind kind,
+        QoreIRValue limit, const QoreProgramLocation* loc) {
+    switch (kind) {
+        case LazyPipelineStage::Map:
+        case LazyPipelineStage::MapSelect:
+            return prepareElementLimitCheck(QoreIRCancelPoint::Map, loc);
+        case LazyPipelineStage::Select:
+            return prepareElementLimitCheck(QoreIRCancelPoint::Select, loc);
+        case LazyPipelineStage::StreamTake:
+            return prepareElementLimitCheck(QoreIRCancelPoint::TakeElement, loc);
+        case LazyPipelineStage::StreamDrop:
+            return prepareElementLimitCheck(QoreIRCancelPoint::DropElement, loc, limit);
+        case LazyPipelineStage::StreamTakeWhile:
+            return prepareElementLimitCheck(QoreIRCancelPoint::TakeWhileElement, loc);
+        case LazyPipelineStage::StreamTakeUntil:
+            return prepareElementLimitCheck(QoreIRCancelPoint::TakeUntilElement, loc);
+    }
+    assert(false);
+    return prepareElementLimitCheck(QoreIRCancelPoint::Map, loc);
+}
+
+// documented in QoreIRLowering.h
+void QoreIRLowering::createElementLimitCheck(QoreIRValue taken, const ElementLimitCheck& check,
+        const QoreProgramLocation* loc) {
+    withExceptionTarget(builder.createCheckCancelEvery(taken, check.point, check.limit, loc));
+}
+
 //! Returns the cancellation point of a streaming operator, for QoreIROpcode::CheckCancelEvery
 static QoreIRCancelPoint qore_ir_stream_cancel_point(QoreStreamingOperatorNode::Kind kind) {
     switch (kind) {
@@ -28346,7 +28545,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     if (selector_source) {
         base_source_type = getExprTypeInfo(selector_source.op->getLeft());
     }
-    bool base_source_known_collection = qore_ir_type_is_collection(base_source_type);
+    bool base_source_known_collection = qore_ir_source_is_collection(base_source, base_source_type);
     bool functional_stages_only = true;
     for (size_t i = 0; i < stages.size(); ++i) {
         if (i && !(i % 100) && qore_check_cancel(nullptr, "typed pipeline sink analysis")) {
@@ -28376,7 +28575,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         && !base_source_known_collection;
     QoreIRValue is_collection_val;
     if (needs_runtime_unwrap_check) {
-        is_collection_val = builder.createUnaryOp(QoreIROpcode::IsCollectionType, source, loc)->result;
+        is_collection_val = createIsCollection(base_source, source, loc);
     }
     QoreIRIteratorCreateInstruction* iter_inst;
     if (selector_source) {
@@ -28393,7 +28592,8 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     } else {
         iter_inst = source_uses_iterate
             ? withExceptionTarget(builder.createIteratorCreateIterate(source, loc))
-            : withExceptionTarget(builder.createIteratorCreate(source, nullptr, loc));
+            : withExceptionTarget(firstStageTakesValue(stages) ? createValueIterator(base_source, source, loc)
+                : builder.createIteratorCreate(source, nullptr, loc));
     }
     QoreIRValue iter_val = iter_inst->result;
     // the iterator of an operator in an expression (see QoreIRInstruction::restore_on_exception_exit)
@@ -28628,19 +28828,27 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     bool keep_stream_type = false;
     if (build_result_list) {
         const QoreTypeInfo* elem_type = root.list_element_type;
+        // Select and streaming stages forward the source type. A map supplies its own type, even if auto.
+        const bool forwards_source_type = std::none_of(source_stages.begin(), source_stages.end(),
+            [](const LazyPipelineStage& s) {
+                return s.kind == LazyPipelineStage::Map || s.kind == LazyPipelineStage::MapSelect;
+            });
         if (!elem_type && root_streaming) {
             const QoreTypeInfo* source_type = getExprTypeInfo(op->getSource());
             elem_type = QoreTypeInfo::getUniqueReturnComplexList(source_type);
             if (!elem_type) {
                 elem_type = QoreIterateOperatorNode::getElementTypeInfo(op->getSource(), source_type);
             }
+            // a select over a single value passes the value on as the one element of the stream, while the type of the
+            // select admits no value as well: the value decides the type of the list when the code runs, as in the AST
+            // interpreter
+            if (!selector_source && forwards_source_type && !base_source_known_collection && !source_stages.empty()
+                    && source_stages.front().kind == LazyPipelineStage::Select) {
+                elem_type = autoTypeInfo;
+            }
         }
-        // Select and streaming stages forward the source type. A map supplies its own type, even if auto.
-        if (!selector_source && ((root_streaming && elem_type == autoTypeInfo)
-                || (scan_root_type && !functional_stages_only))
-                && std::none_of(source_stages.begin(), source_stages.end(), [](const LazyPipelineStage& s) {
-                    return s.kind == LazyPipelineStage::Map || s.kind == LazyPipelineStage::MapSelect;
-                })) {
+        if (!selector_source && forwards_source_type && ((root_streaming && elem_type == autoTypeInfo)
+                || (scan_root_type && !functional_stages_only))) {
             stream_type = builder.createUnaryOp(QoreIROpcode::IteratorElementType, iter_val, loc)->result;
         }
         if (root_streaming) {
@@ -28669,6 +28877,14 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         if (root_string_join) {
             fold_initial_join_started = builder.createConstBool(false, loc)->result;
         }
+    }
+    // the check of the limits of sandboxed code before the next element is taken; a streaming operator at the root has
+    // its own
+    ElementLimitCheck limit_check;
+    if (root_foldl && stages.empty() && !count_joined_values) {
+        limit_check = prepareElementLimitCheck(QoreIRCancelPoint::Fold, loc);
+    } else if (!stages.empty() && !(root_streaming && !root_terminal && stages.size() == 1)) {
+        limit_check = preparePipelineLimitCheck(stages[0].kind, limits[0], stages[0].loc);
     }
     {
         auto* br = builder.createBranch(header_block, loc);
@@ -28731,9 +28947,10 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             error = "fused streaming PHI lowering cancelled";
             return QoreIRValue();
         }
-        // A map has no cancellation count of its own. Its index is needed only by the expression or its
+        // A later map has no cancellation count of its own. Its index is needed only by the expression or its
         // runtime implicit context. Other stages use their counts to filter, stop or check cancellation.
-        if (stages[i].kind == LazyPipelineStage::Map && !QORE_ENV_IS_SET("QORE_DISABLE_IR_FUSED_VIRTUAL_IMPLICIT")
+        // The first stage counts the elements that the pipeline takes, for the check of the limits of sandboxed code.
+        if (i && stages[i].kind == LazyPipelineStage::Map && !QORE_ENV_IS_SET("QORE_DISABLE_IR_FUSED_VIRTUAL_IMPLICIT")
                 && !qore_ir_body_needs_implicit_context(*stages[i].primary, 1,
                     QoreIRImplicitContextQuery::ElementIndex)) {
             stage_phis.push_back(nullptr);
@@ -28767,6 +28984,9 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
         count_phi = builder.createPhi({}, loc, QoreIRPhiValueKind::NativeInt);
         count_value = count_phi->result;
     }
+    // a fold that takes the elements of the source itself counts them (a string join has its own check)
+    QoreIRPhiInstruction* taken_phi = root_foldl && stages.empty() && !count_joined_values
+        ? builder.createPhi({}, loc, QoreIRPhiValueKind::NativeInt) : nullptr;
     QoreIRPhiInstruction* type_state_phi = fold_root_type
         ? builder.createPhi({}, loc, QoreIRPhiValueKind::NativeInt) : nullptr;
     QoreIRValue fold_accum;
@@ -28806,6 +29026,12 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     builder.createBranch(next_block, loc);
 
     builder.setBlock(next_block);
+    if (taken_phi) {
+        createElementLimitCheck(taken_phi->result, limit_check, loc);
+    } else if (!stages.empty() && !(root_streaming && !root_terminal && stages.size() == 1)) {
+        // a streaming operator at the root has its own check
+        createElementLimitCheck(stage_indices[0], limit_check, stages[0].loc);
+    }
     QoreIRIteratorNextInstruction* next_inst = selector_source
         ? emitSelectorIteratorNext(selector_source, iter_val, exit_block, body_block, pipeline_cleanup.get(),
             error)
@@ -28979,7 +29205,10 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
     FusedLoopState state{
         stage_indices, root_index, count_value, fold_accum, fold_has_accum, fold_join_started,
         type_state_phi ? type_state_phi->result : QoreIRValue()};
-    QoreIRValue one = has_stage_index || root_index_phi ? builder.createConstInt(1, loc)->result : QoreIRValue();
+    QoreIRValue one = has_stage_index || root_index_phi || taken_phi ? builder.createConstInt(1, loc)->result
+        : QoreIRValue();
+    QoreIRValue next_taken = taken_phi
+        ? builder.createBinaryOp(QoreIROpcode::AddInt, taken_phi->result, one, loc)->result : QoreIRValue();
 
     // the AST interpreter checks for cancellation in some operators of a pipeline every 100 elements, after it has
     // counted an element and before it takes the next one: the streaming operator at the root
@@ -29187,7 +29416,7 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             add_continue(next_state, loc);
         } else {
             if (type_state_phi) {
-                // the type of the value is folded before it is converted
+                // the type of the value is folded as it is stored, after the conversion
                 auto* append = builder.createListAppendElement(result_list, element_val, state.type_state, loc);
                 if (!exception_stack.empty()) {
                     append->exception_target = exception_stack.back();
@@ -29490,6 +29719,19 @@ QoreIRValue QoreIRLowering::lowerLazyPipelineFused(const QoreValue& base_source,
             }
             stage_phis[i]->incoming.push_back({path.state.stage_indices[i], path.block});
             stage_phis[i]->operands.push_back(path.state.stage_indices[i]);
+        }
+    }
+    if (taken_phi) {
+        taken_phi->incoming.push_back({zero, preheader_block});
+        taken_phi->operands.push_back(zero);
+        size_t path_count = 0;
+        for (const FusedContinuePath& path : continue_paths) {
+            if (++path_count % 100 == 0 && qore_check_cancel(nullptr, "fused streaming count incoming lowering")) {
+                error = "fused streaming count incoming lowering cancelled";
+                return QoreIRValue();
+            }
+            taken_phi->incoming.push_back({next_taken, path.block});
+            taken_phi->operands.push_back(next_taken);
         }
     }
     if (root_index_phi) {
@@ -30066,7 +30308,8 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
     QoreIRValue source;
     QoreIRValue iter_val = source_op
         ? lowerForeachSourceIterator(source_op, loc, error)
-        : lowerSourceIterator(base_source, selector_source, source_uses_iterate, true, loc, source, error);
+        : lowerSourceIterator(base_source, selector_source, source_uses_iterate, true, loc, source, error,
+            firstStageTakesValue(stages));
     if (!iter_val.isValid()) {
         return false;
     }
@@ -30284,6 +30527,10 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
     builder.createBranch(exit_block, loc);
 
     builder.setBlock(preheader_block);
+    ElementLimitCheck limit_check;
+    if (!stages.empty()) {
+        limit_check = preparePipelineLimitCheck(stages[0].kind, limits[0], stages[0].loc);
+    }
     {
         auto* br = builder.createBranch(enter_block, loc);
         setLoopCheckpointExceptionTarget(br, enter_block);
@@ -30350,6 +30597,9 @@ bool QoreIRLowering::lowerForeachLazyPipelineFused(const ForEachStatement* forea
     builder.createBranch(next_block, loc);
 
     builder.setBlock(next_block);
+    if (!stages.empty()) {
+        createElementLimitCheck(stage_indices[0], limit_check, stages[0].loc);
+    }
     QoreIRIteratorNextInstruction* next_inst = selector_source
         ? emitSelectorIteratorNext(selector_source, iter_val, exit_block, body_block, foreach_exception_cleanup_block,
             error)

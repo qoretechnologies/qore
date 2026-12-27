@@ -34,7 +34,7 @@
 module JinaDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.3";
     desc = "user module providing Jina AI search and content processing actions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -291,6 +291,10 @@ hash<auto> vectors = provider.getChildProvider("create-embeddings").doRequest({
     POST spellings, so this one action is pinned by method and path; the other operation IDs are checked.
 
     @section JinaDataProviderRelnotes Release Notes
+
+    @subsection JinaDataProviderv1_3 JinaDataProvider v1.3
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection JinaDataProviderv1_2 JinaDataProvider v1.2
     - the actions of the module are registered in one list with

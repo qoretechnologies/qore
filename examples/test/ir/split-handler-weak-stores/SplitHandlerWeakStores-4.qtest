@@ -1,0 +1,24 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a generated program in a child process that sets its own --exec-mode, or
+# an executable made by qcc
+# test-platform: macos - the split of a large function in the JIT and AOT code generation
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%include SplitHandlerWeakStores.qc
+
+%exec-class SplitHandlerWeakStoresPart4
+
+#! runs part 4 of 4 of the cases of SplitHandlerWeakStoresBase
+class SplitHandlerWeakStoresPart4 inherits SplitHandlerWeakStoresBase {
+    constructor() : SplitHandlerWeakStoresBase("weak stores of handlers in split functions, part 4", 4) {
+    }
+}

@@ -1,0 +1,22 @@
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# trusted code of operator-element-limits.qtest (qore#10192)
+%modern
+module TrustedOps { version = "1.0"; desc = "trusted operators"; author = "Qore Technologies, s.r.o."; url = "https://qore.org"; license = "MIT"; }
+public namespace TrustedOps {
+#! a function of trusted code
+public int sub mapped(list<auto> l) { list<auto> r = map $1.toString(), l; return r.size(); }
+#! a native sum of trusted code
+public int sub summed(list<int> l) { return foldl $1 + $2, l; }
+#! calls code that it is given
+public auto sub call(code c, auto arg) { return c(arg); }
+#! runs until it is stopped; its cleanup takes more than 100 elements
+public sub spin(list<int> l, code report) {
+    on_exit { list<auto> r = map $1 + 1, l; report("cleanup " + r.size() + " sum " + (foldl $1 + $2, l)); }
+    while (True) { }
+}
+#! closures of trusted code
+public code sub maker() { return int sub (list<int> l) { return (map $1 + 1, l).size(); }; }
+public code sub sum_maker() { return int sub (list<int> l) { return foldl $1 + $2, l; }; }
+#! a class for sandboxed code to inherit
+public class Base { public int mapped(list<auto> l) { list<auto> r = map $1.toString(), l; return r.size(); } }
+}

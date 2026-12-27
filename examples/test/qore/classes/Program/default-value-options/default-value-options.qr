@@ -1,0 +1,272 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# run by default-value-options.qtest
+
+%modern
+%no-child-restrictions
+%requires reflection
+
+# the function in a domain that the restricted Programs do not have is gettid(), found by name at run time
+const Options = PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS;
+
+const Called = "%modern
+%requires reflection
+
+int sub thread_id() {
+    return call_function('gettid');
+}
+
+int sub pick(int a = 11, int b = 12) {
+    return b;
+}
+
+int sub raise() {
+    throw 'DEFAULT-VALUE', 'raised by a default value';
+}
+
+int sub plain(int v = 7) {
+    return v;
+}
+
+int sub builtin(int v = call_function('gettid')) {
+    return v;
+}
+
+int sub user(int v = thread_id()) {
+    return v;
+}
+
+int sub named(int v = pick(b: call_function('gettid'))) {
+    return v;
+}
+
+int sub second(int a, int v = call_function('gettid')) {
+    return v;
+}
+
+int sub named_argument() {
+    return second(a: 21);
+}
+
+int sub two(int a = call_function('gettid'), int b = call_function('gettid')) {
+    return b;
+}
+
+int sub overloaded(int v = call_function('gettid')) {
+    return v;
+}
+
+int sub overloaded(string str, int v = call_function('gettid')) {
+    return v;
+}
+
+int sub body() {
+    return call_function('gettid');
+}
+
+int sub own_by_name() {
+    return call_function('builtin');
+}
+
+code sub get_reference() {
+    return \\builtin();
+}
+
+class ByName {
+    int method(int v = call_function('gettid')) {
+        return v;
+    }
+}
+
+ByName sub get_object() {
+    return new ByName();
+}
+
+int sub raises(int v = raise()) {
+    return v;
+}
+
+bool sub sandboxed(bool v = SandboxManager::isSandboxed()) {
+    return v;
+}
+
+bool sub sandboxed_body() {
+    return SandboxManager::isSandboxed();
+}
+
+Function sub get_function(string name) {
+    return Function::forName(name);
+}
+
+FunctionVariant sub get_variant(string name) {
+    return Function::forName(name).getVariants()[0];
+}
+";
+
+const Caller = "%modern
+%requires reflection
+
+string sub describe(auto v) {
+    return v === gettid_of_host ? 'thread ID' : sprintf('%y', v);
+}
+
+string sub call(Program p, string name, *softlist<auto> args) {
+    try {
+        return describe(p.callFunctionArgs(name, args));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub call_named(Program p, string name, *softlist<auto> args) {
+    try {
+        return describe(p.callFunctionArgs(arguments: args, function_name: name));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub call_function_method(Program p, string name, *softlist<auto> args) {
+    try {
+        return describe(args ? p.callFunction(name, args[0]) : p.callFunction(name));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub reflect_variant(FunctionVariant v, *softlist<auto> args) {
+    try {
+        return describe(v.callArgs(args));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub reflect(Function f, *softlist<auto> args) {
+    try {
+        return describe(f.callArgs(args));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub call_reference(code c) {
+    try {
+        return describe(c());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub call_method(object o) {
+    try {
+        return describe(call_object_method(o, 'method'));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub own_call() {
+    try {
+        return describe(call_function('gettid'));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# what the caller can do in the block that handles the exception of a default value, and after it
+string sub after_exception(Program p, *Function f) {
+    string rv;
+    try {
+        if (f) {
+            f.call();
+        } else {
+            p.callFunction('raises');
+        }
+        rv = 'no exception';
+    } catch (hash<ExceptionInfo> ex) {
+        rv = ex.err + ', ' + own_call();
+    }
+    return rv + ', ' + own_call();
+}
+";
+
+const Functions = ("plain", "builtin", "user", "named", "second", "named_argument", "two", "overloaded", "body");
+
+Program sub make_program(int po, string code, string label, *SandboxManager sm) {
+    Program p(Options | po);
+    if (sm) {
+        p.setSandboxManager(sm);
+    }
+    p.parse(replace(code, "gettid_of_host", gettid().toString()), label);
+    return p;
+}
+
+list<auto> sub args_for(string name) {
+    return name == "second" ? (21,) : ();
+}
+
+sub show(string caller_label, Program caller, string called_label, Program called) {
+    string label = sprintf("%s calls %s", caller_label, called_label);
+    foreach string name in (Functions) {
+        Function f = called.callFunction("get_function", name);
+        FunctionVariant v = called.callFunction("get_variant", name);
+        printf("%s: %s: %s, %s, %s, %s, %s\n", label, name,
+            caller.callFunction("call", called, name, args_for(name)),
+            caller.callFunction("call_named", called, name, args_for(name)),
+            caller.callFunction("call_function_method", called, name, args_for(name)),
+            caller.callFunction("reflect", f, args_for(name)),
+            caller.callFunction("reflect_variant", v, args_for(name)));
+    }
+    printf("%s: by name in its own Program: %s\n", label, caller.callFunction("call", called, "own_by_name"));
+    printf("%s: call reference: %s\n", label, caller.callFunction("call_reference",
+        called.callFunction("get_reference")));
+    printf("%s: method by name: %s\n", label, caller.callFunction("call_method", called.callFunction("get_object")));
+    printf("%s: argument given: %s\n", label, caller.callFunction("call", called, "builtin", 5));
+    printf("%s: the function itself: %s\n", label, caller.callFunction("call", called, "gettid"));
+    printf("%s: exception: %s\n", label, caller.callFunction("after_exception", called));
+    printf("%s: exception through reflection: %s\n", label, caller.callFunction("after_exception", called,
+        called.callFunction("get_function", "raises")));
+    printf("%s: the caller afterwards: %s\n", label, caller.callFunction("own_call"));
+}
+
+sub main() {
+    Program open_caller = make_program(0, Caller, "open-caller");
+    Program closed_caller = make_program(PO_NO_THREAD_INFO, Caller, "closed-caller");
+    Program open_called = make_program(0, Called, "open-called");
+    Program closed_called = make_program(PO_NO_THREAD_INFO, Called, "closed-called");
+    printf("modes: %y\n", map $1.getExecMode(), (open_caller, closed_caller, open_called, closed_called));
+    show("open", open_caller, "closed", closed_called);
+    show("closed", closed_caller, "open", open_called);
+    show("open", open_caller, "open", open_called);
+    show("closed", closed_caller, "closed", closed_called);
+
+    # the sandbox of the calling code governs a default value as it governs the body
+    Program sandboxed_caller = make_program(0, Caller, "sandboxed-caller", new SandboxManager());
+    Program restricted_caller = make_program(PO_NO_THREAD_INFO, Caller, "restricted-sandboxed-caller",
+        new SandboxManager());
+    foreach hash<auto> i in ({
+        "open": open_caller,
+        "sandboxed": sandboxed_caller,
+        "restricted sandboxed": restricted_caller,
+    }.pairIterator()) {
+        printf("%s caller: governed: default value %s, body %s; the restricted function: as in the body %y\n", i.key,
+            i.value.callFunction("call", open_called, "sandboxed"),
+            i.value.callFunction("call", open_called, "sandboxed_body"),
+            i.value.callFunction("call", open_called, "builtin") == i.value.callFunction("call", open_called, "body"));
+    }
+
+    # reflection calls of a restricted module's functions: a restricted caller selects among the exported variants only
+    foreach hash<auto> i in ({"open": 0, "restricted": PO_NO_DATABASE}.pairIterator()) {
+        Program p = make_program(i.value, "%requires " + ARGV[0] + "/DefaultValueOptionsModule.qm\n" + Caller + "
+string sub module_call(string name, *softlist<auto> args) {
+    return reflect(module_function(name), args);
+}
+", i.key + "-importer");
+        printf("%s importer: default value %s, body %s, variant not exported %s, its own call %s\n", i.key,
+            p.callFunction("module_call", "module_default"), p.callFunction("module_call", "module_body"),
+            p.callFunction("module_call", "module_default", "str"), p.callFunction("own_call"));
+    }
+}
+
+main();

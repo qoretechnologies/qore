@@ -38,6 +38,7 @@
 #include "qore/intern/FunctionalOperator.h"
 #include "qore/intern/FunctionalOperatorInterface.h"
 #include "qore/intern/qore_list_private.h"
+#include "qore/intern/QoreSquareBracketsRangeOperatorNode.h"
 
 #include <memory>
 
@@ -152,11 +153,14 @@ int QoreSelectOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& pars
             const QoreClass* qc = QoreTypeInfo::getUniqueReturnClass(iteratorTypeInfo);
             if (qc && qore_class_private::parseCheckCompatibleClass(qc, QC_ABSTRACTITERATOR)) {
                 parse_context.typeInfo = listType;
-            } else if ((QoreTypeInfo::parseReturns(iteratorTypeInfo, NT_LIST) == QTI_NOT_EQUAL)
-                && (QoreTypeInfo::parseReturns(iteratorTypeInfo, QC_ABSTRACTITERATOR) == QTI_NOT_EQUAL)) {
-                parse_context.typeInfo = iteratorTypeInfo;
-            } else {
+            } else if (!QoreTypeInfo::returnsOnlySingleValues(iteratorTypeInfo)
+                || QoreSquareBracketsRangeOperatorNode::isBufferSlice(left, iteratorTypeInfo)) {
+                // an object can be an iterator, whose result is a list; the elements of a slice of a buffer are
+                // iterated, so the result can be a list, while the slice itself is a buffer: no declared type
                 parse_context.typeInfo = nullptr;
+            } else {
+                // a single value is the result, or there is none if the select expression does not accept it
+                parse_context.typeInfo = get_or_nothing_type_check(iteratorTypeInfo);
             }
         }
     } else {
@@ -215,15 +219,16 @@ QoreValue QoreSelectOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsi
         }
 
         if (ref_rv) {
-            QoreValue val = iv.takeReferencedValue();
-            if (rv->empty()) {
-                vtype = val.getTypeInfo();
-                vcommon = true;
-            } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, val.getTypeInfo())) {
-                vcommon = false;
+            // the type is taken from the element stored: storing the value can convert it
+            if (!qore_list_private::pushCanonical(**rv, iv.takeReferencedValue(), xsink)) {
+                const QoreTypeInfo* stype = rv->retrieveEntry(rv->size() - 1).getTypeInfo();
+                if (rv->size() == 1) {
+                    vtype = stype;
+                    vcommon = true;
+                } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, stype)) {
+                    vcommon = false;
+                }
             }
-
-            qore_list_private::pushCanonical(**rv, val, xsink);
         }
     }
 
@@ -283,6 +288,9 @@ QORE_INTERN_ALWAYS_INLINE FunctionalOperatorInterface* QoreSelectOperatorNode::g
 template <bool StrictBoolean>
 bool QoreFunctionalSelectListOperator<StrictBoolean>::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
     while (true) {
+        if (cancel.check(xsink, QORE_SELECT_CANCEL_OP)) {
+            return false;
+        }
         if (!next())
             return true;
 
@@ -332,6 +340,9 @@ bool QoreFunctionalSelectSingleValueOperator<StrictBoolean>::getNextImpl(ValueOp
 template <bool StrictBoolean>
 bool QoreFunctionalSelectIteratorOperator<StrictBoolean>::getNextImpl(ValueOptionalRefHolder& val, ExceptionSink* xsink) {
     while (true) {
+        if (cancel.check(xsink, QORE_SELECT_CANCEL_OP)) {
+            return false;
+        }
         bool b = h.next(xsink);
         if (!b)
             return true;

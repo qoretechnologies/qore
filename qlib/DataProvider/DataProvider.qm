@@ -61,12 +61,16 @@ module DataProvider {
     # of lazy registrations and the restore of a pending one, the second copy of a failure that a stop ended, and the
     # removal of a thread's frame of a lazy value or an app
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.51";
+    version = "3.52";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
     init = sub () {
+        # register internal per-thread scoped value slots from a named module function (CT_USER frame of
+        # DataProvider's Program) so runtime first-loads via Program::parse() or load_module() pass call-site checks
+        Priv::initScopedSlots();
+
         # register module-conditional expression implementations
         hash<auto> extra;
         extra += YamlExpressionImplementations;
@@ -2404,6 +2408,20 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
+    @section dataprovider_v3_52 DataProvider v3.52
+    - bound @ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper",
+      @ref DataProvider::DataProviderContextHelper "DataProviderContextHelper",
+      @ref DataProvider::DataProviderStaticMetadataHelper "DataProviderStaticMetadataHelper", and
+      @ref DataProvider::FlexibleTypeHandlingHelper "FlexibleTypeHandlingHelper" to a per-thread scoped value stack
+      so that out-of-order destruction, variable reassignment, cross-thread destruction, pooled task exits, and
+      returning from a sandboxed call never leave stale values behind or overwrite another thread's context;
+      a context that a task of a thread pool or a callback leaves ends with it, and the thread releases its value then;
+      objects of these classes can no longer be copied (\c DATA-PROVIDER-CONTEXT-COPY-ERROR), and a thread can have at
+      most 1024 of these contexts at a time (\c SCOPED-THREAD-VALUE-LIMIT-ERROR)
+    - fixed @ref DataProvider::AbstractDataProcessor "AbstractDataProcessor" thread-local data cleanup so that
+      clearing or replacing \c thread_local_data during processing cannot skip restoring the calling thread's
+      previous thread-local data
+
     @section dataprovider_v3_51 DataProvider v3.51
     - data types also convert enum and code values in a sandboxed Program that cannot use reflection
       (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION"), also in a trusted call that is made for it, and values of every
@@ -4554,4 +4572,14 @@ sub check_catalog_search_path(*hash<auto> opts) {
     check_creator_file_access(sprintf("the catalog search path %y", opts.search_path ?? opts.override_path));
 }
 
+}
+
+namespace Priv {
+#! Registers DataProvider's per-thread scoped value slots from a CT_USER frame of DataProvider's own Program
+sub initScopedSlots() {
+    DataCtxSlot = SandboxManager::registerScopedThreadValueSlot("data_ctx");
+    ProvCtxSlot = SandboxManager::registerScopedThreadValueSlot("prov_ctx");
+    StaticMetaSlot = SandboxManager::registerScopedThreadValueSlot("static_meta");
+    FlexibleTypeSlot = SandboxManager::registerScopedThreadValueSlot("flexible_type");
+}
 }

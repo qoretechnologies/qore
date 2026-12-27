@@ -34,7 +34,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 
 module KitRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Kit REST API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -80,6 +80,13 @@ printf("Subscribers: %y\n", result.body.subscribers);
     @endcode
 
     @section kitrestclientrelnotes Release Notes
+
+    @subsection kitrestclientv1_2 KitRestClient v1.2
+    - the \c oauth2_* options that the caller gives to the client and the connection are used instead of being replaced
+      by the defaults of this module
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
+    - a connection that has an own value of such an option already uses it now; check these values before the update;
+      an empty value is replaced by the default
 
     @subsection kitrestclientv1_1 KitRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -162,6 +169,9 @@ public class KitRestClientBase {
         # the options have values of different types, so the hash must not take the narrow type of the
         # defaults, which would prevent adding values of other types
         hash<auto!> rv = DefaultOptions + opts;
+        # an OAuth2 option with an empty value is not given (qore#10226)
+        map rv{$1} = DefaultOptions{$1}, keys DefaultOptions,
+            $1 =~ /^oauth2_/ && !rv{$1} && rv{$1} !== False;
         # the headers are set in an "auto!" local: a caller's headers option may be narrowed (e.g. hash<string, int>
         # for {"X-Count": 1}), and adding a string header would throw
         *hash<auto!> hdr = rv.headers;
@@ -171,7 +181,8 @@ public class KitRestClientBase {
             && !opts.oauth2_refresh_token;
 
         if (!token_only && opts.oauth2_client_id) {
-            rv += OAuth2Options;
+            # only for options that the caller did not give; an empty value is not given (qore#10226)
+            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !rv{$1} && rv{$1} !== False;
         } else if (opts.apikey) {
             # API key mode - use X-Kit-Api-Key header
             hdr."X-Kit-Api-Key" = opts.apikey;
@@ -357,7 +368,7 @@ public class KitRestConnection inherits RestClient::RestConnection {
     #! Returns connection options
     /** A connection authenticated by an API key or a token alone returns no OAuth2 options (see
         @ref RestClient::AbstractRestConnection::usesNonOAuth2Credential() "usesNonOAuth2Credential()"); otherwise
-        the OAuth2 URLs and defaults are always set
+        the result always has the OAuth2 URLs and the other OAuth2 options with a default
     */
     *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
         hash<auto> rv = RestConnection::getConnectionOptions(rtopts);
@@ -365,9 +376,13 @@ public class KitRestConnection inherits RestClient::RestConnection {
         if (usesNonOAuth2Credential()) {
             return rv;
         }
-        # Always set OAuth2 URLs
-        rv.oauth2_auth_url = KitRestClientBase::DefaultAuthUrl;
-        rv.oauth2_token_url = KitRestClientBase::DefaultTokenUrl;
+        # the defaults are only for options that the connection does not have (qore#10226)
+        if (!rv.oauth2_auth_url) {
+            rv.oauth2_auth_url = KitRestClientBase::DefaultAuthUrl;
+        }
+        if (!rv.oauth2_token_url) {
+            rv.oauth2_token_url = KitRestClientBase::DefaultTokenUrl;
+        }
         if (!rv.oauth2_grant_type) {
             rv.oauth2_grant_type = KitRestClientBase::DefaultGrantType;
         }

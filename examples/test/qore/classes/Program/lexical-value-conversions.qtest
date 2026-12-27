@@ -188,7 +188,7 @@ class LexicalValueConversionsTest inherits QUnit::Test {
             expected = 24;
         } else if (name.find("instanceof_null") == 0) {
             expected = legacy;
-        } else if (name == "null_hash_literal" || name == "null_hash_map" || name == "null_hash_map_select") {
+        } else if (name == "null_hash_literal") {
             # AST rejects a homogeneous hash<null> before element folding, even with broken soft types.
             expected = "RUNTIME-TYPE-ERROR";
         } else if (name.find("null_") == 0) {

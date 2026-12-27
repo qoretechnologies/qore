@@ -102,12 +102,12 @@ auto sub act(auto v) { return v.typeCode() == NT_INT ? v + 1 : v; }
         #! sources with a declared type
         const DeclaredSources = (
             {"name": 'element of a list of objects', "decl": 'list<object> l = (mk(k),);',
-                "expr": 'l[0]', "declared": True},
+                "expr": 'l[0]'},
             {"name": 'element of a list of iterators', "decl": 'list<AbstractIterator> l = (iter(k),);',
-                "expr": 'l[0]', "declared": True},
-            {"name": 'object variable', "decl": 'object x = mk(k);', "expr": 'x', "declared": True},
+                "expr": 'l[0]'},
+            {"name": 'object variable', "decl": 'object x = mk(k);', "expr": 'x'},
             {"name": 'variable of the iterator class', "decl": 'AbstractIterator x = iter(k);',
-                "expr": 'x', "declared": True},
+                "expr": 'x'},
         );
 
         #! the form for each source; SRC is the source expression, and foreach has a statement of its own
@@ -127,10 +127,6 @@ auto sub act(auto v) { return v.typeCode() == NT_INT ? v + 1 : v; }
             {"name": 'take', "expr": 'take 2, SRC'},
             {"name": 'foreach', "expr": ''},
         );
-
-        #! the forms for the sources with a declared type
-        const DeclaredForms = ("select", "hash map", "hash map with a condition", "foldl", "foldr", "count", "first",
-            "take", "foreach");
 
         #! the results for each kind of value, in the order of the kinds in the script
         const Expected = {
@@ -208,9 +204,6 @@ auto sub act(auto v) { return v.typeCode() == NT_INT ? v + 1 : v; }
         string rows;
         foreach hash<auto> source in (Sources + DeclaredSources) {
             foreach hash<auto> form in (Forms) {
-                if (source.declared && !inlist(form.name, DeclaredForms)) {
-                    continue;
-                }
                 string func = sprintf("f%d_%d", $#, expected.size());
                 string body = form.name == "foreach"
                     ? sprintf('string rv; foreach auto v in (%s) { rv += (exists rv ? " " : "") + str(v); } '

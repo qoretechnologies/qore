@@ -555,7 +555,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
                 *hash<auto> error_body;
                 if (exists response_body && response_body.val()) {
                     try {
-                        error_body = parse_json(response_body);
+                        error_body = parse_json(response_body, json_peer_parse_options());
                     } catch () {
                         # ignore parse errors for error responses
                     }
@@ -581,7 +581,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
             };
 
             if (method != "HEAD" && exists response_body && response_body.val()) {
-                result.body = parse_json(response_body);
+                result.body = parse_json(response_body, json_peer_parse_options());
             }
 
             return result;
@@ -720,7 +720,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
             throw "ONE-RECORD-AUTH-ERROR", "empty OAuth token response";
         }
 
-        hash<auto> token_response = parse_json(body_str);
+        hash<auto> token_response = parse_json(body_str, json_peer_parse_options());
         if (!exists token_response.access_token || !token_response.access_token.val()) {
             throw "ONE-RECORD-AUTH-ERROR",
                 "OAuth token response missing 'access_token' field";

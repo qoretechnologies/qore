@@ -1,0 +1,165 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run the script in each execution mode and as an executable in child processes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class DefaultValueOptionsTest
+
+#! default values of a function called in another Program are evaluated with the options of the Program that it runs in
+/** The first script calls the functions of an open and of a restricted Program from an open and from a restricted
+    Program with Program::callFunctionArgs(), with the arguments of that method by position and by name, with
+    Program::callFunction(), and through reflection with the function and with its variant, which refuses a restricted
+    caller the code of an open Program.  The function gettid() stands for a restricted function.  The function body()
+    calls it in its body: a default value has the same result.
+
+    The second script is restricted itself: its functions, which an open Program imports, run with its options, also as
+    compiled code.
+*/
+class DefaultValueOptionsTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string dir = get_script_dir() + "/default-value-options";
+
+        #! the scripts and what they print
+        hash<string, list<string>> scripts = {
+            "default-value-options": getExpected(),
+            "default-value-options-script": ScriptExpected,
+        };
+
+        const Denied = "INVALID-FUNCTION-ACCESS";
+
+        #! what the restricted script prints: its functions run with its options, whoever calls them
+        const ScriptExpected = (
+            "the caller is open: True",
+            "script_default: " + Denied,
+            "script_two: " + Denied,
+            "script_plain: 7",
+            "script_body: " + Denied,
+        );
+
+        #! the values of the execution modes
+        const ModeValues = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+
+        #! the functions with a default value that calls the restricted function, and the one that calls it in its body
+        const Restricted = ("builtin", "user", "named", "second", "named_argument", "two", "overloaded", "body");
+    }
+
+    constructor() : Test("DefaultValueOptions", "1.0", \ARGV) {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # a local of the loop's body: each closure keeps its own value
+            string mode_value = mode;
+            addTestCase(mode, sub () { interpreter(mode_value); });
+        }
+        addTestCase("IR tier", \interpreter(), ("tiered", ExecModeHarness::IRTierEnv));
+        addTestCase("executables", \executables());
+        set_return_value(main());
+    }
+
+    private string command(list<string> args) {
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s ", quote(libdir), quote(libdir),
+            quote(libdir)) + (map quote($1), args).join(" ");
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private interpreter(string mode, *string env) {
+        foreach hash<auto> i in (scripts.pairIterator()) {
+            check(i.key, command((qore, "--exec-mode=" + mode, sprintf("%s/%s.qr", dir, i.key), dir)), i.value, env,
+                ModeValues{mode});
+        }
+    }
+
+    private executables() {
+        TmpDir tmp("qore-default-value-options-");
+        foreach hash<auto> i in (scripts.pairIterator()) {
+            foreach string level in ("-O0", "-O3") {
+                string label = i.key + " " + level;
+                string executable = sprintf("%s/%s%s", tmp.path, i.key, level);
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command((
+                    TestInterpreter::require_qcc_compiler(), level, "-o", executable,
+                    sprintf("%s/%s.qr", dir, i.key))));
+                assertEq(0, r.rc, label + ": qcc: " + r.out);
+                check(label, command((executable, dir)), i.value);
+            }
+        }
+    }
+
+    private check(string label, string cmd, list<string> expected, *string env, *int mode) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(cmd, NOTHING, env);
+        assertEq(0, r.rc, label + ": the script ends normally: " + r.out);
+        assertEq("", r.stderr, label + ": no error output");
+        list<string> lines = r.stdout.split("\n");
+        if (lines && lines.last() == "") {
+            pop lines;
+        }
+        # the Programs that the script creates run in the mode of the run
+        if (lines[0] =~ /^modes: /) {
+            string modes = shift lines;
+            if (exists mode) {
+                assertEq(sprintf("modes: %y", (mode, mode, mode, mode)), modes, label + ": execution modes");
+            }
+        }
+        assertEq(expected.size(), lines.size(), label + ": number of lines");
+        foreach string line in (expected) {
+            assertEq(line, lines[$#], line);
+        }
+    }
+
+    #! the options of the called Program decide the default value and the body, those of the caller the call itself
+    private static list<string> getExpected() {
+        list<string> rv = ();
+        foreach hash<auto> i in ((
+            {"caller": "open", "called": "closed"},
+            {"caller": "closed", "called": "open"},
+            {"caller": "open", "called": "open"},
+            {"caller": "closed", "called": "closed"},
+        )) {
+            string label = sprintf("%s calls %s: ", i.caller, i.called);
+            string own = i.caller == "open" ? "thread ID" : Denied;
+            string value = i.called == "open" ? "thread ID" : Denied;
+            # reflection does not call code of a Program that lacks a restriction of the calling code
+            *string refused = i.caller == "closed" && i.called == "open" ? "REFLECTION-ACCESS-ERROR" : NOTHING;
+            push rv, sprintf("%splain: 7, 7, 7, %s, %s", label, refused ?? "7", refused ?? "7");
+            foreach string name in (Restricted) {
+                push rv, sprintf("%s%s: %s, %s, %s, %s, %s", label, name, value, value, value, refused ?? value,
+                    refused ?? value);
+            }
+            # calls that run with the options of the called Program from the start
+            push rv, label + "by name in its own Program: " + value;
+            push rv, label + "call reference: " + value;
+            push rv, label + "method by name: " + value;
+            push rv, label + "argument given: 5";
+            push rv, label + "the function itself: " + own;
+            push rv, sprintf("%sexception: DEFAULT-VALUE, %s, %s", label, own, own);
+            push rv, sprintf("%sexception through reflection: %s, %s, %s", label, refused ?? "DEFAULT-VALUE", own, own);
+            push rv, label + "the caller afterwards: " + own;
+        }
+        return rv + (
+            "open caller: governed: default value False, body False; the restricted function: as in the body True",
+            "sandboxed caller: governed: default value True, body True; the restricted function: as in the body True",
+            "restricted sandboxed caller: governed: default value True, body True; the restricted function: as in the "
+                "body True",
+            sprintf("open importer: default value %s, body %s, variant not exported 42, its own call thread ID", Denied,
+                Denied),
+            sprintf("restricted importer: default value %s, body %s, variant not exported RUNTIME-OVERLOAD-ERROR, "
+                "its own call thread ID", Denied, Denied),
+        );
+    }
+}

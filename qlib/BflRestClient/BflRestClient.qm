@@ -37,7 +37,7 @@
 %requires(reexport) RestSchemaActions
 
 module BflRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Black Forest Labs (FLUX) REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -109,6 +109,10 @@ binary image = job.media.data;
     variables.
 
     @section BflRestClientRelnotes Release Notes
+
+    @subsection BflRestClientv1_5 BflRestClient v1.5
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection BflRestClientv1_4 BflRestClient v1.4
     - \c BflRestClientIo::setSleeper() now raises
@@ -500,7 +504,7 @@ public class BflRestConnection inherits RestClient::RestConnection {
     */
     validatePingResponse(auto body) {
         if (body.typeCode() == NT_STRING || body.typeCode() == NT_BINARY) {
-            try { body = parse_json(body.toString("UTF-8")); }
+            try { body = parse_json(body.toString("UTF-8"), json_peer_parse_options()); }
             catch () { throw "REST-PING-ERROR", "BFL ping returned invalid JSON"; }
         }
         if (body.typeCode() != NT_HASH || body.hasKey("error")

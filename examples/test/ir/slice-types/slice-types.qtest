@@ -1,0 +1,145 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: parent - the declared types are also checked by parsing code in Programs of the test's own process
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class SliceTypesTest
+
+#! the declared type of a slice of a source that can be more than one of string, binary and buffer
+/** Such a slice is what the value is when the code runs.  It had the first of these types that the source can have: a
+    slice of a data value was declared as *string, so the parser refused it for a binary target.
+*/
+class SliceTypesTest inherits QUnit::Test {
+    private {
+        #! the output of rows.q
+        const Expected = 'data, binary: binary ab01
+*data, binary: binary ab01
+data, string: string "ab"
+*data, string: string "ab"
+data, return: binary ab01
+data, open end: binary 01cd
+data, empty: binary 
+reference<data>: binary ab01
+string or binary, binary: binary ab01
+string or binary, string: string "ab"
+binary or string, binary: binary ab01
+string, binary or int: binary ab01
+string or buffer: buffer [5, 6]
+buffer or string: buffer [5, 6]
+binary or buffer, buffer: buffer [5, 6]
+binary or buffer, binary: binary ab01
+string or type parameter, binary: binary ab01
+string or type parameter, string: string "ab"
+binary or type parameter, buffer: buffer [5, 6]
+data, hex: string "ab01"
+data, argument: string "binary ab01"
+data, variant for binary: string "binary ab01"
+data, variant for string: string "string ab"
+string or buffer, variant for buffer: string "buffer 2"
+string or buffer, variant for string: string "string ab"
+binary or buffer, variant for buffer: string "buffer 2"
+data, wrong target: RUNTIME-TYPE-ERROR
+string or binary, wrong target: RUNTIME-TYPE-ERROR
+string, binary or int, int target: RUNTIME-TYPE-ERROR
+string, binary or int, int target, string: RUNTIME-TYPE-ERROR
+string or buffer, wrong target: RUNTIME-TYPE-ERROR
+*string: string "ab"
+string or int: string "ab"
+*binary: binary ab01
+';
+
+        #! targets that the parser accepts for the slice x[0..1] of a source with the given type
+        const Accepted = (
+            ("data", "binary"), ("*data", "binary"), ("data", "string"), ("*data", "*string"),
+            ("union<string, binary>", "binary"), ("union<binary, string>", "string"),
+            ("union<string, buffer<int64>>", "buffer<int64>"), ("union<binary, buffer<int64>>", "buffer<int64>"),
+            ("union<string, binary, int>", "binary"), ("*string", "string"), ("union<string, int>", "string"),
+        );
+
+        #! targets that the parser refuses for it, as no slice of the source has the type
+        const Refused = (
+            ("data", "buffer<int64>"), ("data", "int"), ("*data", "date"), ("string", "binary"), ("*string", "binary"),
+            ("binary", "string"), ("*binary", "string"), ("union<string, int>", "int"),
+            ("union<string, int>", "binary"), ("union<string, buffer<int64>>", "binary"),
+        );
+
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+        #! native code from the first call
+        const NativeEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+
+        #! enough rounds for the functions that become hot to change the tier
+        const Rounds = 5;
+
+        string qore_bin;
+        string env;
+        TmpDir dir("slice-types-");
+        string script;
+        string expected;
+    }
+
+    constructor() : QUnit::Test("SliceTypesTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/rows.q";
+        expected = strmul(Expected, Rounds);
+
+        addTestCase("accepted targets", \acceptedTest());
+        addTestCase("refused targets", \refusedTest());
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            addTestCase(mode, \modeTest(), (mode, DefaultEnv));
+        }
+        addTestCase("synchronous JIT compilation", \modeTest(), ("jit", NativeEnv));
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! returns the error of the parser for the slice of a source with a type given to a target with a type
+    private *string getParseError(string source, string target) {
+        try {
+            Program p(PO_MODERN);
+            p.parse(sprintf("%s sub f(%s x) { %s v = x[0..1]; return v; }", target, source, target), "slice");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    acceptedTest() {
+        list<auto> errors = map ($1[0], $1[1], getParseError($1[0], $1[1])), Accepted;
+        assertEq((map ($1[0], $1[1], NOTHING), Accepted), errors);
+    }
+
+    refusedTest() {
+        list<auto> errors = map ($1[0], $1[1], getParseError($1[0], $1[1])), Refused;
+        assertEq((map ($1[0], $1[1], "PARSE-TYPE-ERROR"), Refused), errors);
+    }
+
+    modeTest(string mode, string run_env) {
+        assertEq(expected, ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode,
+            script, Rounds), NOTHING, run_env).out, mode);
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        foreach int opt in (0, 3) {
+            string exe = sprintf("%s/slice-types-O%d", dir.path, opt);
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -O%d -o %s %s", env,
+                qcc_bin, opt, exe, script));
+            assertTrue(is_file(exe), sprintf("qcc -O%d compiles the script: %s", opt, r.out));
+            assertEq(expected, ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING,
+                DefaultEnv).out, sprintf("qcc -O%d", opt));
+        }
+    }
+}

@@ -32,7 +32,7 @@
 %requires QoreRagTypes >= 1.4
 
 module JinaRestClient {
-    version = "1.5";
+    version = "1.6";
     desc = "user module for calling Jina AI REST services for search and content processing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -105,6 +105,10 @@ printf("%Y\n", ans.body);
     variables.
 
     @section JinaRestClientRelnotes Release Notes
+
+    @subsection JinaRestClientv1_6 JinaRestClient v1.6
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection JinaRestClientv1_5 JinaRestClient v1.5
     - sandboxed code gets the errors of the requests of an embedder or a reranker that it did not create without the
@@ -376,7 +380,7 @@ public class JinaRestConnection inherits RestClient::RestConnection {
                 body = body.toString();
             }
             if (body.typeCode() == NT_STRING) {
-                body = parse_json(body);
+                body = parse_json(body, json_peer_parse_options());
             }
         } catch (hash<ExceptionInfo> ex) {
             throw "REST-PING-ERROR", "Jina authentication check returned malformed JSON";

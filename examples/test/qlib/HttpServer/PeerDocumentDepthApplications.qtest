@@ -1,0 +1,610 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/** The clients and data providers of single services, and the modules around language models, read JSON documents of
+    the other side with at most 224 nesting levels: a deeper document has the same result as other text that is not
+    JSON.
+    PeerDocumentDepthClients.qtest has the general clients, and the check that each reader of qlib has the limit.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+# the cloud clients that the test loads find credentials by themselves: removed unless live calls are enabled
+%requires ../../LiveProviderTest.qm
+
+%requires json
+
+%requires AnthropicDataProvider
+%requires AnthropicRestClient
+%requires AssemblyAiRestClient
+%requires AzureDocumentIntelligenceRestClient
+%requires BedrockRestClient
+%requires BflRestClient
+%requires CohereRestClient
+%requires DropboxDataProvider
+%requires DropboxRestClient
+%requires ElasticSearchLoggerAppender
+%requires ElevenLabsDataProvider
+%requires FhirRestClient
+%requires GeminiBodyShape
+%requires GeminiDataProvider
+%requires GoogleCloudStorageDataProvider
+%requires GoogleCloudStorageRestClient
+%requires GoogleDocumentAiRestClient
+%requires GrokDataProvider
+%requires JinaDataProvider
+%requires JinaRestClient
+%requires LinkedInDataProvider
+%requires LinkedInRestClient
+%requires Logger
+%requires OpenAiDataProvider
+%requires OpenAiRestClient
+%requires OpenSearchLoggerAppender
+%requires PerplexityDataProvider
+%requires QoreAgentStrategies
+%requires QoreGuardrails
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires QoreStructuredExtraction
+%requires QUnit
+%requires RestClientIo
+%requires RestSchemaActions
+%requires StabilityAiRestClient
+
+%exec-class PeerDocumentDepthApplicationsTest
+
+#! the limit for documents of the other side
+const Limit = 224;
+
+#! an address that no row connects to
+const Url = "http://127.0.0.1:1";
+
+#! the settings of a language model for providers that do not send anything here
+const ModelConfig = <QoreLlmUtils::LlmBackendConfig>{
+    "mode": "http",
+    "model": "example",
+    "api_key": "example",
+    "url": Url,
+};
+
+#! Returns a client that does not send anything here
+RestClientIo sub get_rest() {
+    return new RestClientIo({"url": Url});
+}
+
+#! A language model with a given answer
+class AnsweringBackend inherits QoreLlmUtils::LlmBackend {
+    public {
+        string answer;
+    }
+
+    constructor(string answer) : LlmBackend(ModelConfig) {
+        self.answer = answer;
+    }
+
+    hash<QoreLlmUtils::LlmCompletionResult> complete(string system_prompt, string user_prompt,
+            *hash<auto> output_schema, *hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        return <QoreLlmUtils::LlmCompletionResult>{"content": answer, "usage": {}};
+    }
+
+    hash<QoreLlmUtils::ChatResponse> chat(list<hash<QoreLlmUtils::ChatMessage>> messages,
+            *list<hash<QoreLlmUtils::ToolDefinition>> tools, *hash<QoreLlmUtils::LlmRequestOptions> opts) {
+        return <QoreLlmUtils::ChatResponse>{"stop_reason": "end_turn", "content": "done", "usage": {}};
+    }
+}
+
+class ToxicityReader inherits QoreGuardrails::ToxicityDetector {
+    auto read(string text) {
+        llm = new AnsweringBackend(text);
+        return classifyWithLlm("text", 0);
+    }
+}
+
+class InjectionReader inherits QoreGuardrails::PromptInjectionDetector {
+    auto read(string text) {
+        llm = new AnsweringBackend(text);
+        return classifyWithLlm("text", 0);
+    }
+}
+
+class GroundingReader inherits QoreGuardrails::HallucinationDetector {
+    auto read(string text) {
+        llm = new AnsweringBackend(text);
+        return checkGrounding("text", ("source",), 0);
+    }
+}
+
+class TopicReader inherits QoreGuardrails::TopicRestrictionRule {
+    constructor() : TopicRestrictionRule(GS_HIGH, {"allowed_topics": ("topic",)}) {
+    }
+
+    auto read(string text) {
+        llm = new AnsweringBackend(text);
+        return classifyTopic("text", 0);
+    }
+}
+
+class ExtractionReader inherits QoreStructuredExtraction::ExtractionPipeline {
+    constructor() : ExtractionPipeline(new AnsweringBackend(""), <ExtractionSchemaInfo>{
+        "name": "example",
+        "description": "example",
+        "fields": (<ExtractionFieldDef>{"name": "field", "type": "string", "description": "a field"},),
+    }) {
+    }
+
+    auto read(string text) {
+        return parseResponse(text);
+    }
+}
+
+class AnthropicProviderReader inherits AnthropicRestClient::AnthropicLlmProvider {
+    constructor() : AnthropicLlmProvider(ModelConfig) {
+    }
+
+    auto read(string text) {
+        hash<auto> message = {};
+        return handleStreamEvent({"data": text}, \message, sub (hash<QoreLlmUtils::ChatStreamEvent> event) {});
+    }
+
+    static string readError(hash<ExceptionInfo> ex) {
+        return AnthropicLlmProvider::requestErrorDetail(ex);
+    }
+}
+
+class CohereProviderReader inherits CohereRestClient::CohereLlmProvider {
+    constructor() : CohereLlmProvider(ModelConfig) {
+    }
+
+    #! Returns the arguments of the tool call in an answer
+    auto readToolArguments(string text) {
+        return parseCohereChatResponse({
+            "id": "example",
+            "finish_reason": "TOOL_CALL",
+            "message": {
+                "tool_calls": ({"id": "call", "function": {"name": "example", "arguments": text}},),
+            },
+        }).tool_calls[0].arguments;
+    }
+}
+
+class OpenAiProviderReader inherits OpenAiRestClient::OpenAiLlmProvider {
+    constructor() : OpenAiLlmProvider(ModelConfig) {
+    }
+
+    auto read(string text) {
+        hash<auto> state = OpenAiLlmProvider::newStreamLoopState();
+        # an event that is not JSON is left out
+        bool rv = False;
+        handleStreamEvent(\state, {"data": text}, {}, {}, sub (hash<QoreLlmUtils::ChatStreamEvent> event) {
+            rv = True;
+        });
+        return rv;
+    }
+
+    static string readError(hash<ExceptionInfo> ex) {
+        return OpenAiLlmProvider::requestErrorDetail(ex);
+    }
+}
+
+class FhirReader inherits FhirRestClient::FhirRestClientBase {
+    static bool read(string text) {
+        hash<ExceptionInfo> ex = PeerDocumentDepthApplicationsTest::getError(text);
+        return exists FhirRestClientBase::getExceptionOperationOutcome(ex);
+    }
+}
+
+class AnthropicStreamReader inherits AnthropicDataProvider::AnthropicMessageStreamDataProvider {
+    constructor() : AnthropicMessageStreamDataProvider(get_rest()) {
+    }
+
+    auto read(hash<SseMessageInfo> event) {
+        return parseEventData(event);
+    }
+}
+
+class GeminiStreamReader inherits GeminiDataProvider::GeminiStreamContentDataProvider {
+    constructor() : GeminiStreamContentDataProvider(get_rest()) {
+    }
+
+    auto read(hash<SseMessageInfo> event) {
+        return parseEventData(event);
+    }
+}
+
+class GrokStreamReader inherits GrokDataProvider::GrokResponseStreamDataProvider {
+    constructor() : GrokResponseStreamDataProvider(get_rest()) {
+    }
+
+    auto read(hash<SseMessageInfo> event) {
+        return parseEventData(event);
+    }
+}
+
+class OpenAiStreamReader inherits OpenAiDataProvider::OpenAiResponseStreamDataProvider {
+    constructor() : OpenAiResponseStreamDataProvider(get_rest()) {
+    }
+
+    auto read(hash<SseMessageInfo> event) {
+        return parseEventData(event);
+    }
+}
+
+class PerplexityStreamReader inherits PerplexityDataProvider::PerplexityChatStreamDataProvider {
+    constructor() : PerplexityChatStreamDataProvider(get_rest()) {
+    }
+
+    auto read(hash<SseMessageInfo> event) {
+        return parseEventData(event);
+    }
+}
+
+class OpenAiSessionReader inherits OpenAiDataProvider::OpenAiResponseActionSession {
+    constructor() : OpenAiResponseActionSession({"restclient": get_rest()}) {
+    }
+
+    auto read(string text) {
+        return makeTextPart(text, "json");
+    }
+}
+
+class StorageReader inherits GoogleCloudStorageDataProvider::GoogleCloudStorageDataProviderBase {
+    constructor() : GoogleCloudStorageDataProviderBase(new GoogleCloudStorageRestClientIo({
+        "url": Url,
+        "token": "example",
+    }), <GcsAuthContext>{}) {
+    }
+
+    string getName() {
+        return "example";
+    }
+
+    auto read(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex, "path");
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{};
+    }
+}
+
+class LinkedInReader inherits LinkedInDataProvider::LinkedInDataProviderBase {
+    constructor() : LinkedInDataProviderBase(new LinkedInRestClientIo({"url": Url, "token": "example"})) {
+    }
+
+    string getName() {
+        return "example";
+    }
+
+    auto read(hash<ExceptionInfo> ex) {
+        return getApiErrorDesc(ex, "path");
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{};
+    }
+}
+
+class ElevenLabsReader inherits ElevenLabsDataProvider::ElevenLabsDataProviderBase {
+    constructor() : ElevenLabsDataProviderBase(get_rest()) {
+    }
+
+    string getName() {
+        return "example";
+    }
+
+    auto read(data body) {
+        return processRawResponse({
+            "status_code": 200,
+            "headers": {"content-type": "application/json"},
+            "body": body,
+        });
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{};
+    }
+}
+
+class OpenSearchReader inherits OpenSearchLoggerAppender::OpenSearchLoggerAppender {
+    constructor() : OpenSearchLoggerAppender(NOTHING, new LoggerLayoutPattern(), get_rest(), {"index": "example"}) {
+    }
+
+    auto read(string text) {
+        return normalizeSearchResponse(text);
+    }
+}
+
+class ElasticSearchReader inherits ElasticSearchLoggerAppender::ElasticSearchLoggerAppender {
+    constructor() : ElasticSearchLoggerAppender(NOTHING, new LoggerLayoutPattern(), get_rest(), {"index": "example"}) {
+    }
+
+    auto read(string text) {
+        return normalizeSearchResponse(text);
+    }
+}
+
+public class PeerDocumentDepthApplicationsTest inherits QUnit::Test {
+    constructor() : QUnit::Test("PeerDocumentDepthApplications", "1.0") {
+        addTestCase("answers to a connection check", \pingAnswers());
+        addTestCase("errors of a service", \serviceErrors());
+        addTestCase("events and responses", \serviceDocuments());
+        addTestCase("texts of a language model", \modelTexts());
+        addTestCase("parts of a text of a language model", \modelTextParts());
+        set_return_value(main());
+    }
+
+    pingAnswers() {
+        # the connection and the members of a valid answer
+        hash<string, hash<auto>> connections = {
+            "azure": {
+                "connection": new AzureDocumentIntelligenceRestConnection("a", "a",
+                    "https://example.cognitiveservices.azure.com", {}, {"apikey": "example"}),
+                "answer": {"customDocumentModels": {"count": 1, "limit": 2}},
+            },
+            "bfl": {
+                "connection": new BflRestConnection("a", "a", Url, {}, {"apikey": "example"}),
+                "answer": {"credits": 1},
+            },
+            "cohere": {
+                "connection": new CohereRestConnection("a", "a", Url, {}, {"apikey": "example"}),
+                "answer": {"valid": True},
+            },
+            "stabilityai": {
+                "connection": new StabilityAiRestConnection("a", "a", Url, {}, {"apikey": "example"}),
+                "answer": {"credits": 1},
+            },
+        };
+        foreach hash<auto> i in (connections.pairIterator()) {
+            auto connection = i.value.connection;
+            check(i.key, auto sub (string text) {
+                connection.validatePingResponse(text);
+                return True;
+            }, i.value.answer);
+        }
+
+        # the answer is a list, or has no other members
+        JinaRestConnection jina("a", "a", Url, {}, {"apikey": "example"});
+        jina.validatePingResponse(getList(Limit));
+        assertThrows("REST-PING-ERROR", "malformed JSON", \jina.validatePingResponse(), "[invalid");
+        assertThrows("REST-PING-ERROR", "malformed JSON", \jina.validatePingResponse(), getList(Limit + 1));
+        GoogleDocumentAiRestConnection google("a", "a", Url, {}, {"gcp_project_id": "example", "gcp_region": "us"});
+        google.validatePingResponse("{\"nextPageToken\": \"a\"}");
+        assertThrows("REST-PING-ERROR", "invalid JSON", \google.validatePingResponse(),
+            "{\"nextPageToken\": " + getList(Limit) + "}");
+        assertThrows("REST-PING-ERROR", "invalid processor list", \google.validatePingResponse(),
+            "{\"nextPageToken\": " + getList(Limit - 1) + "}");
+    }
+
+    serviceErrors() {
+        hash<auto> error = {"error": {"message": "text of the service"}};
+        check("AnthropicRestClient", auto sub (string text) {
+            return AnthropicProviderReader::readError(getError(text)).contains("text of the service");
+        }, error);
+        check("OpenAiRestClient", auto sub (string text) {
+            return OpenAiProviderReader::readError(getError(text)).contains("text of the service");
+        }, error);
+        StorageReader storage();
+        check("GoogleCloudStorage", auto sub (string text) {
+            return storage.read(getError(text)).contains("text of the service");
+        }, error);
+        LinkedInReader linkedin();
+        check("LinkedIn", auto sub (string text) {
+            return linkedin.read(getError(text)).contains("text of the service");
+        }, {"message": "text of the service"});
+        check("Dropbox", auto sub (string text) {
+            return DropboxDataProviderBase::getErrorSummary(text) == "text of the service";
+        }, {"error_summary": "text of the service"});
+        check("FHIR", auto sub (string text) {
+            return FhirReader::read(text);
+        }, {"resourceType": "OperationOutcome"});
+        check("Bedrock", auto sub (string text) {
+            try {
+                BedrockEventStream::decodeFrame({
+                    "headers": {":message-type": "exception"},
+                    "payload": binary(text),
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("BEDROCK-STREAM-EXCEPTION", ex.err);
+                return ex.desc.contains("text of the service");
+            }
+        }, {"message": "text of the service"});
+    }
+
+    serviceDocuments() {
+        hash<string, object> readers = {
+            "Anthropic": new AnthropicStreamReader(),
+            "Gemini": new GeminiStreamReader(),
+            "Grok": new GrokStreamReader(),
+            "OpenAi": new OpenAiStreamReader(),
+            "Perplexity": new PerplexityStreamReader(),
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            check(i.key, auto sub (string text) {
+                return i.value.read(<SseMessageInfo>{"data": text}).levels.typeCode() == NT_LIST;
+            });
+        }
+        AnthropicProviderReader anthropic();
+        check("AnthropicRestClient", auto sub (string text) {
+            anthropic.read(text);
+            return True;
+        });
+        OpenAiProviderReader openai();
+        check("OpenAiRestClient", auto sub (string text) {
+            return openai.read(text);
+        }, {"choices": ({"index": 0, "delta": {"content": "text"}},)});
+        check("Bedrock", auto sub (string text) {
+            return BedrockEventStream::decodeFrame({
+                "headers": {":message-type": "event", ":event-type": "example"},
+                "payload": binary(text),
+            }).typeCode() == NT_HASH;
+        });
+        check("Dropbox", auto sub (string text) {
+            return DropboxRestClientBase::getApiResult({"dropbox-api-result": text}).typeCode() == NT_HASH;
+        });
+        ElevenLabsReader elevenlabs();
+        check("ElevenLabs", auto sub (string text) {
+            return elevenlabs.read(text).body.levels.typeCode() == NT_LIST;
+        });
+        check("ElevenLabs binary", auto sub (string text) {
+            return elevenlabs.read(binary(text)).body.levels.typeCode() == NT_LIST;
+        });
+        OpenSearchReader opensearch();
+        check("OpenSearch", auto sub (string text) {
+            return opensearch.read(text).levels.typeCode() == NT_LIST;
+        });
+        ElasticSearchReader elasticsearch();
+        check("Elasticsearch", auto sub (string text) {
+            return elasticsearch.read(text).levels.typeCode() == NT_LIST;
+        });
+        check("RestSchemaActions", auto sub (string text) {
+            return RestSchemaActionOperation::parseRecordSequence("{}\n" + text + "\n", "action").size() == 2;
+        });
+    }
+
+    modelTexts() {
+        hash<string, object> readers = {
+            "ToxicityDetector": new ToxicityReader(),
+            "PromptInjectionDetector": new InjectionReader(),
+            "HallucinationDetector": new GroundingReader(),
+            "TopicRestrictionRule": new TopicReader(),
+        };
+        # an answer that each rule reports
+        hash<auto> finding = {
+            "is_toxic": True,
+            "is_injection": True,
+            "on_topic": False,
+            "grounding_score": 0.0,
+            "confidence": 1.0,
+            "reason": "text of the model",
+        };
+        foreach hash<auto> i in (readers.pairIterator()) {
+            check(i.key, auto sub (string text) {
+                return sprintf("%y", i.value.read(text)).contains("text of the model");
+            }, finding);
+        }
+        ExtractionReader extraction();
+        check("ExtractionPipeline", auto sub (string text) {
+            return extraction.read(text).levels.typeCode() == NT_LIST;
+        });
+        check("PlanningAgentStrategy", auto sub (string text) {
+            PlanningAgentStrategy strategy(new AnsweringBackend(text));
+            return strategy.execute(<AgentContext>{"message": "query"}).typeCode() == NT_HASH;
+        });
+        check("ReflexionAgentStrategy", auto sub (string text) {
+            ReflexionAgentStrategy strategy(new AnsweringBackend(text));
+            return strategy.execute(<AgentContext>{"message": "query"}).typeCode() == NT_HASH;
+        }, {"complete": True});
+        check("tool arguments", auto sub (string text) {
+            return QoreLlmUtils::AbstractLlmProvider::parseToolCallArguments(text).levels.typeCode() == NT_LIST;
+        });
+        check("tool arguments of Gemini", auto sub (string text) {
+            return GeminiBodyShape::decodeToolArguments({"value": text}, (("value",),)).value.typeCode() == NT_HASH;
+        });
+        CohereProviderReader cohere();
+        check("tool arguments of Cohere", auto sub (string text) {
+            return cohere.readToolArguments(text).levels.typeCode() == NT_LIST;
+        });
+        check("error body of Gemini", auto sub (string text) {
+            return GeminiBodyShape::requestErrorDetail(PeerDocumentDepthApplicationsTest::getError(text))
+                == "status 400 (HTTP 400: reason of the service)";
+        }, {"message": "reason of the service"});
+        OpenAiSessionReader session();
+        check("OpenAiResponseActionSession", auto sub (string text) {
+            return session.read(text).type == "json";
+        });
+        # the plain text, and texts that need a repair
+        foreach hash<auto> i in ({
+            "plain": "%s",
+            "text after it": "%s and so on",
+            "text before it": "so: %s",
+        }.pairIterator()) {
+            check("LlmStructuredRepair, " + i.key, auto sub (string text) {
+                return LlmStructuredRepair::parseJsonObject(sprintf(i.value, text)).valid;
+            });
+        }
+        check("LlmStructuredRepair, literals of Python", auto sub (string text) {
+            return LlmStructuredRepair::parseJsonObject("{\"flag\": None, " + text.substr(1)).valid;
+        });
+    }
+
+    #! No part of a JSON text with too many levels is returned as the text of the model
+    modelTextParts() {
+        code<string (int)> objects = string sub (int levels) {
+            return strmul("{\"a\":", levels) + "1" + strmul("}", levels);
+        };
+        code<string (int)> arrays = string sub (int levels) {
+            return PeerDocumentDepthApplicationsTest::getList(levels);
+        };
+        foreach string format in ("so: %s", "so: %s and so on", "so {this} is it: %s", "so: %s or {\"a\": [1]}") {
+            assertEq((True, False), map LlmStructuredRepair::parseJsonObject(sprintf(format, objects($1))).valid,
+                (Limit, Limit + 1), "objects: " + format);
+            assertEq((True, False), map LlmStructuredRepair::parseJsonArray(sprintf(format, arrays($1))).valid,
+                (Limit, Limit + 1), "arrays: " + format);
+        }
+        # the levels count, not the brackets in a string or beside each other
+        string brackets = strmul("[{\\\"", Limit);
+        assertEq({"a": strmul("[{\"", Limit)},
+            LlmStructuredRepair::parseJsonObject(sprintf("so {\"%s\" no} it is: {\"a\": \"%s\"}", brackets,
+            brackets)).value, "brackets in a string");
+        assertEq({"a": 1}, LlmStructuredRepair::parseJsonObject("so {" + strmul("[]", Limit + 1)
+            + "} it is: {\"a\": 1}").value, "brackets beside each other");
+        assertEq({"a": 1}, LlmStructuredRepair::parseJsonObject("so {" + arrays(Limit - 1) + "} it is: {\"a\": 1}").value,
+            "224 levels that are no JSON");
+        # a schema with an array in the text of a string
+        hash<auto> schema = {"type": "object", "properties": {"a": {"type": "array"}}};
+        assertEq((True, False), map LlmStructuredRepair::coerceBySchema({"a": "so: " + arrays($1)}, schema).valid,
+            (Limit, Limit + 1), "an array for a schema");
+    }
+
+    #! Checks a reader with documents of 224 and of 225 levels and with other text that is not JSON
+    /** @param label the name of the reader
+        @param read returns @ref True if the document was read; an exception or another value is the result for other
+        text
+        @param members the members that the reader needs in the document
+    */
+    private check(string label, code<auto(string)> read, *hash<auto> members) {
+        string valid = getDocument(Limit, members);
+        string deeper = getDocument(Limit + 1, members);
+        assertEq(True, getResult(read, valid), label + ": 224 levels");
+        auto other = getResult(read, "{invalid");
+        assertNeq(True, other, label + ": invalid JSON");
+        assertEq(other, getResult(read, deeper), label + ": 225 levels");
+        assertEq(True, getResult(read, valid), label + ": 224 levels again");
+    }
+
+    #! Returns the value of a reader, or the code of its exception
+    private static auto getResult(code<auto(string)> read, string text) {
+        try {
+            return read(text);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Returns the exception of a REST client with the given body
+    static hash<ExceptionInfo> getError(string body) {
+        try {
+            throw "REST-RESPONSE-ERROR", "status 400", {
+                "status_code": 400,
+                "headers": {"content-type": "application/json"},
+                "body": body,
+            };
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! Returns an object with the given number of nesting levels
+    private static string getDocument(int levels, *hash<auto> members) {
+        auto levels_list = parse_json(PeerDocumentDepthApplicationsTest::getList(levels - 1));
+        return make_json((members ?? {}) + {"levels": levels_list});
+    }
+
+    #! Returns lists in lists with the given number of nesting levels
+    private static string getList(int levels) {
+        return strmul("[", levels) + strmul("]", levels);
+    }
+}

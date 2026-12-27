@@ -445,12 +445,13 @@ void qore_cleanup() {
         ExceptionSink xsink;
         // a loop owner (not RB_LOOP) for the process-end purge of the main thread's resources, so that the ceiling on
         // the owners that no sandbox governs applies: this purge is driven by the library at exit, not by a Program's
-        // own code, so the default RB_LOOP bound that purge_thread_resources() makes when the thread has no current
+        // own code, so the default RB_LOOP bound that the release makes when the thread has no current
         // bound, which bounds only per owner, would let a release in which the host makes a fresh owner in each pass
         // run without end (qore#9751)
         QoreReleaseBound cleanup_bound(QoreReleaseBound::RB_THREAD_END);
         QoreReleaseBoundScope cleanup_scope(&cleanup_bound);
-        purge_thread_resources(&xsink);
+        // and the scoped values of the thread, whose destructors need the Programs of the modules
+        qore_release_main_thread_values(&xsink);
         // the queue of the warnings of the URL parse mode Warn is released while its class can still be torn down
         // (qore#8827)
         qore_url_parse_warning_cleanup(&xsink);

@@ -1,0 +1,316 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class MapSelectBufferTest
+
+#! map and select over a buffer have the buffer as their one value in every execution mode
+/** The expression of map and select runs once for a value that is not a list or an iterator.  The compiled modes ran it
+    for each element of a buffer and gave the result of the first one.  A fold, a foreach statement and the streaming
+    operators iterate the elements in every mode.
+*/
+class MapSelectBufferTest inherits QUnit::Test {
+    public {
+        #! the environment of a run with the default thresholds: only the compilation trace, which run_command() takes
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! the kinds of sources: the declaration of a variable, if any, and the source
+        const Sources = {
+            "declared": ("buffer<int64> b = declared();", "b"),
+            "optional": ("*buffer<int64> b = optional();", "b"),
+            "untyped": ("auto b = untyped();", "b"),
+            "declared call": ("", "declared()"),
+            "optional call": ("", "optional()"),
+            "untyped call": ("", "untyped()"),
+        };
+
+        #! the statements of each form over the source @S@
+        const Forms = {
+            "map": "return map $1, @S@;",
+            "map +": "return map $1 + 1, @S@;",
+            "map call": "return map f($1), @S@;",
+            "map type": "return map $1.type(), @S@;",
+            "map list": "return map ($1, 1), @S@;",
+            "map index": "return map at($1, $#), @S@;",
+            "map condition": "return map $1, @S@, True;",
+            "map condition call": "return map f($1), @S@, yes($1);",
+            "map condition false": "return map $1, @S@, False;",
+            "map hash": "return map {\"k\" + $#: f($1)}, @S@;",
+            "map hash condition": "return map {\"k\" + $#: f($1)}, @S@, yes($1);",
+            "map statement": "map f($1), @S@; return calls;",
+            "select": "return select @S@, True;",
+            "select call": "return select @S@, yes($1);",
+            "select type": "return select @S@, $1.type() == \"buffer\";",
+            "select no": "return select @S@, $1.type() == \"integer\";",
+            "map select": "return map f($1), (select @S@, yes($1));",
+            "select map": "return select (map $1, @S@), True;",
+            "map map": "return map $1, (map f($1), @S@);",
+            "foldl select": "return foldl $1 + $2, (select @S@, True);",
+            "foldl map": "return foldl $1 + $2, (map $1, @S@);",
+            "first map": "return first True, (map $1, @S@);",
+            "map take": "return map f($1), (take 2, @S@);",
+            "map map condition": "return map f($1), (map $1, @S@, True);",
+            "select map condition": "return select (map f($1), @S@, yes($1)), True;",
+            "map condition map condition": "return map $1, (map f($1), @S@, True), True;",
+            "foldl map condition": "return foldl $1 + $2, (map f($1), @S@, True);",
+            "foldr map condition": "return foldr $1 + $2, (map f($1), @S@, True);",
+            "first map condition": "return first True, (map f($1), @S@, True);",
+            "take map condition": "return take 2, (map f($1), @S@, True);",
+            "drop map condition": "return drop 1, (map f($1), @S@, True);",
+            "hash map map condition": "return map {\"k\" + $#: $1}, (map f($1), @S@, True);",
+            "foreach map condition": "int n = 0; foreach auto x in (map f($1), @S@, True) { ++n; calls += x.size(); } "
+                "return n;",
+            "foreach select": "int n = 0; foreach auto x in (select @S@, True) { ++n; calls += x.size(); } return n;",
+            "foreach map": "int n = 0; foreach auto x in (map $1, @S@) { ++n; calls += x.size(); } return n;",
+            "foldl": "return foldl $1 + $2, @S@;",
+            "foldr": "return foldr f($1), @S@;",
+            "foreach": "int n = 0; foreach auto x in (@S@) { ++n; calls += x; } return n;",
+            "first": "return first $1 > 5, @S@;",
+            "any": "return any $1 > 6, @S@;",
+            "all": "return all f($1) > 4, @S@;",
+            "take": "return take 2, @S@;",
+            "drop": "return drop 1, @S@;",
+            "takewhile": "return takewhile $1 < 7, @S@;",
+        };
+
+        #! sources whose declared type admits a list and a buffer, for the forms of UnionForms
+        const UnionSources = {
+            "list or buffer": ("union<list<int>, buffer<int64>> b = declared();", "b"),
+            "buffer or list": ("union<buffer<int64>, list<int>> b = declared();", "b"),
+            "untyped list or buffer": ("union<list<auto>, buffer<int64>> b = declared();", "b"),
+            "optional list or buffer": ("*union<list<int>, buffer<int64>> b = declared();", "b"),
+            "list or buffer with a list": ("union<list<int>, buffer<int64>> b = (5, 6, 7);", "b"),
+            "optional list or buffer without a value": ("*union<list<int>, buffer<int64>> b;", "b"),
+        };
+
+        const UnionForms = ("map", "map call", "map condition", "map condition call", "map hash", "map hash condition",
+            "select", "select call", "map select", "map map condition", "foldl map", "foldl select",
+            "foldl map condition", "first map", "foreach select", "foreach map", "foreach map condition");
+
+        #! enough rounds for the functions that become hot to change the tier
+        const Rounds = 10;
+
+        #! the programs and lines that the AST interpreter must print
+        const Programs = {
+            "operators": (
+                "map +, untyped: buffer(6, 7, 8), calls 0, index 0",
+                "map condition call, declared: buffer(5, 6, 7), calls 2, index 0",
+                "select, optional: buffer(5, 6, 7), calls 0, index 0",
+                "select no, declared: null, calls 0, index 0",
+                "foreach select, untyped call: 1, calls 3, index 0",
+                "foreach, declared: 3, calls 18, index 0",
+                "map map condition, untyped: buffer(5, 6, 7), calls 1, index 0",
+                "foreach map condition, untyped: 1, calls 4, index 0",
+                "select, list or buffer: buffer(5, 6, 7), calls 0, index 0",
+                "select, list or buffer with a list: list(5, 6, 7), calls 0, index 0",
+            ),
+            # targets with a declared type
+            "targets": (
+                "arg_opt_select: buffer[3]",
+                "arg_untyped_int: RUNTIME-OVERLOAD-ERROR",
+                "return_dec: buffer[3]",
+                "empty_select: buffer[0]",
+            ),
+            # slices of a buffer that are given directly
+            "slices": (
+                "map statement: untyped: 3, calls 3",
+                "map statement: parentheses: 3, calls 3",
+                "foldl select: slice of a slice: -8, calls 0",
+                "first select: untyped: 5, calls 1",
+                "select, buffer argument: slice: RUNTIME-OVERLOAD-ERROR, calls 0",
+                "select, buffer argument: variable: \"buffer: buffer(5, 6, 7)\", calls 0",
+            ),
+            # the type of the elements in take, drop, takewhile, takeuntil and iterate
+            "streams": (
+                "take_int: list<int> [5, 6]",
+                "take_string: list<string> [\"a\", \"b\"]",
+                "take_union_list: list<int> [5, 6]",
+                "drop_int: list<int> [6, 7, 8]",
+                "takewhile_int: list<int> [5, 6]",
+                "takeuntil_int: list<int> [5, 6]",
+                "typed_target: list<int> [5, 6]",
+                "iterate_string: list<string> [\"a!\", \"b!\", \"c!\"]",
+            ),
+            # the release of the objects of a source
+            "objects": (
+                "map condition objects: ?1 1 ?2 ~2 after ~1 end",
+                "foreach map condition: ?1 1 body ?2 ~2 ~1 after end",
+                "exception in a chain: fail ~1 ~2 FAILED end",
+                "buffer chain: ?3 3 3 after end",
+            ),
+        };
+
+        #! the execution modes: with the default thresholds, on the IR tier and as native code from the first call, AOT
+        const Modes = ("ir", "jit", "tiered", ExecModeHarness::IRTierName, "jit (synchronous)", "qcc -O0", "qcc -O3");
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        TmpDir dir("map-select-buffer-");
+        #! the output of the AST interpreter for each program
+        hash<string, string> expected;
+    }
+
+    constructor() : QUnit::Test("map and select over a buffer", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        writeOperators();
+
+        foreach string program in (keys Programs) {
+            addTestCase(program + ": the AST interpreter", \astTest(), (program,));
+            foreach string mode in (Modes) {
+                addTestCase(program + ": " + mode, \modeTest(), (program, mode));
+            }
+        }
+        addTestCase("the declared type of select over a slice", \sliceTypeTest());
+        set_return_value(main());
+    }
+
+    #! writes the program with each form over each source
+    private writeOperators() {
+        list<string> functions = ();
+        list<string> names = ();
+        foreach hash<auto> form in (Forms.pairIterator()) {
+            hash<auto> sources = Sources;
+            if (inlist(form.key, UnionForms)) {
+                sources += UnionSources;
+            }
+            foreach hash<auto> source in (sources.pairIterator()) {
+                functions += sprintf("auto sub f%d() { %s %s }", functions.size(), source.value[0],
+                    replace(form.value, "@S@", source.value[1]));
+                names += form.key + ", " + source.key;
+            }
+        }
+        string src = "%modern\n%disable-all-warnings\n"
+            "int calls = 0;\nint index = 0;\n"
+            "auto sub f(auto v) { ++calls; return v; }\n"
+            "bool sub yes(auto v) { ++calls; return True; }\n"
+            "auto sub at(auto v, int i) { ++calls; index = max(index, i); return v; }\n"
+            "buffer<int64> sub declared() { return new buffer<int64>((5, 6, 7)); }\n"
+            "*buffer<int64> sub optional() { return new buffer<int64>((5, 6, 7)); }\n"
+            "auto sub untyped() { return new buffer<int64>((5, 6, 7)); }\n"
+            "string sub text(auto v) {\n"
+            "    if (v.typeCode() == NT_HASH) {\n"
+            "        return \"{\" + (map $1.key + \": \" + text($1.value), v.pairIterator()).join(\", \") + \"}\";\n"
+            "    }\n"
+            "    if (v.type() != \"buffer\" && v.typeCode() != NT_LIST) {\n"
+            "        return sprintf(\"%y\", v);\n"
+            "    }\n"
+            "    list<string> l = ();\n"
+            "    foreach auto x in (v) {\n        l += text(x);\n    }\n"
+            "    return v.type() + \"(\" + l.join(\", \") + \")\";\n}\n"
+            + functions.join("\n") + "\n"
+            + sprintf("list<string> names = (%s);\n", (map sprintf("%y", $1), names).join(",\n    "))
+            + "for (int r = 0; r < (ARGV[0] ?? \"1\").toInt(); ++r) {\n"
+            "    for (int i = 0; i < names.size(); ++i) {\n"
+            "        calls = index = 0;\n"
+            "        auto v = call_function(\"f\" + i);\n"
+            "        printf(\"%s: %s, calls %d, index %d\\n\", names[i], text(v), calls, index);\n"
+            "    }\n}\n";
+        File f();
+        f.open2(getScript("operators"), O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(src);
+        f.close();
+    }
+
+    #! the result of select over a slice of a buffer has no declared type, as it is not a buffer
+    sliceTypeTest() {
+        # the parser accepts a target of any type for the result, which is checked when the code runs
+        foreach string type in (("buffer<int64>", "*buffer<int64>", "list<int>", "int", "auto")) {
+            foreach string source in (("b[0..1]", "(b[0..1])", "b[0..2][1..]", "f(b)[..1]")) {
+                Program p(PO_MODERN);
+                assertNothing(p.parse(sprintf("buffer<int64> sub f(buffer<int64> b) { return b; } "
+                    "string sub target(%s x) { return ''; } "
+                    "auto sub test(buffer<int64> b) { return target((select %s, True)); }", type, source), "slice"),
+                    sprintf("select over %s for %s", source, type));
+            }
+        }
+        # the type of a slice of another value and of a variable that holds a slice of a buffer is known
+        foreach list<string> i in ((("list<int> b", "b[0..1]", "buffer<int64>"),
+                ("string b", "b[0..1]", "buffer<int64>"), ("buffer<int64> b", "b", "list<int>"))) {
+            Program p(PO_MODERN);
+            assertThrows("PARSE-TYPE-ERROR", \p.parse(), (sprintf("string sub target(%s x) { return ''; } "
+                "auto sub test(%s) { return target((select %s, True)); }", i[2], i[0], i[1]), "slice"));
+        }
+    }
+
+    astTest(string program) {
+        list<string> out = getExpected(program).split("\n");
+        foreach string line in (Programs{program}) {
+            assertTrue(inlist(line, out), line);
+        }
+    }
+
+    modeTest(string program, string mode) {
+        string script = getScript(program);
+        string out;
+        switch (mode) {
+            case ExecModeHarness::IRTierName:
+                out = ExecModeHarness::run_ir_tier(command(script, "tiered"));
+                break;
+            case "jit (synchronous)":
+                out = ExecModeHarness::run(command(script, "jit"));
+                break;
+            case =~ /^qcc/:
+                out = runExecutable(script, mode);
+                break;
+            default:
+                out = run(script, mode);
+                break;
+        }
+        compare(getExpected(program), out, program + ": " + mode);
+    }
+
+    private string getScript(string program) {
+        return program == "operators" ? dir.path + "/operators.q" : sprintf("%s/rows-%s.q", get_script_dir(), program);
+    }
+
+    private string getExpected(string program) {
+        return expected{program} ?? (expected{program} = run(getScript(program), "ast"));
+    }
+
+    private string runExecutable(string script, string mode) {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string exe = dir.path + "/exe";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s -%s -o %s %s", env,
+            qcc_bin, mode.substr(-2), exe, script));
+        assertTrue(is_file(exe), mode + " compiles the script: " + r.out);
+        on_exit unlink(exe);
+        return ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Rounds), NOTHING, DefaultEnv).out;
+    }
+
+    private string command(string script, string mode) {
+        return sprintf("%s %s --exec-mode=%s %s %d", env, qore_bin, mode, script, Rounds);
+    }
+
+    private string run(string script, string mode) {
+        return ExecModeHarness::run_command(command(script, mode), NOTHING, DefaultEnv).out;
+    }
+
+    #! compares an output with that of the AST interpreter, and shows only the lines that differ
+    private compare(string ast, string out, string label) {
+        list<string> exp = ast.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}

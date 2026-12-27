@@ -35,11 +35,17 @@
 #include <qore/common.h>
 #include <qore/QoreReflection.h>
 
+#include <atomic>
 #include <memory>
 
 //! Returns true if a type names a user (not builtin) class, hashdecl or enum declaration, or may name one (a type
 //! with type arguments or type parameters); see QoreTypeDeclPin
 DLLLOCAL bool qore_type_needs_decl_pin(const QoreTypeInfo* ti);
+
+#ifdef DEBUG
+//! the number of pins in the process that keep declarations (debug builds only: dbg_type_decl_pin_count())
+DLLLOCAL extern std::atomic<int64> qore_dbg_type_decl_pins;
+#endif
 
 //! Keeps the user declarations that a type names while it lives (issue #6419)
 /** For an object that keeps a type that it read through a derived type (the element type of a container's type, the
@@ -53,6 +59,14 @@ public:
         set(ti);
     }
 
+#ifdef DEBUG
+    DLLLOCAL ~QoreTypeDeclPin() {
+        if (refs) {
+            qore_dbg_type_decl_pins.fetch_sub(1, std::memory_order_relaxed);
+        }
+    }
+#endif
+
     DLLLOCAL QoreTypeDeclPin(const QoreTypeDeclPin&) = delete;
     DLLLOCAL QoreTypeDeclPin& operator=(const QoreTypeDeclPin&) = delete;
 
@@ -61,8 +75,15 @@ public:
         if (ti == pinned) {
             return;
         }
+#ifdef DEBUG
+        const bool had_refs = static_cast<bool>(refs);
+#endif
         pinned = ti;
         refs.reset(ti && qore_type_needs_decl_pin(ti) ? new QoreExternalTypeDeclRefs(ti) : nullptr);
+#ifdef DEBUG
+        qore_dbg_type_decl_pins.fetch_add(static_cast<int64>(static_cast<bool>(refs)) - static_cast<int64>(had_refs),
+            std::memory_order_relaxed);
+#endif
     }
 
 private:

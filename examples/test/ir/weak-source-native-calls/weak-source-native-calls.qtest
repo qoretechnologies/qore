@@ -1,0 +1,116 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class WeakSourceNativeCallsTest
+
+#! qore#9917: weak assignments from locals that handlers use, at the default thresholds of the JIT
+/** The functions are called often enough that the default thresholds make them native code, which each run shows in
+    its compilation trace (QORE_JIT_TIMING); the whole output must be that of the AST interpreter.  The program of the
+    issue raised RUNTIME-TYPE-ERROR in every call once its function was native code; the large functions of
+    handler-table-weak-source.q include the forms "l[0] := o" and a softlist variable after "w := o", which stored no
+    value
+*/
+class WeakSourceNativeCallsTest inherits QUnit::Test {
+    public {
+        #! the calls of the function of the issue's program
+        const ProgramCalls = 60000;
+        #! the calls of each large function
+        const LargeCalls = 20000;
+        #! the environment of a run with the default thresholds and the compilation trace
+        /** The thread that reaches the threshold of the JIT compiles the function itself: with a compilation in the
+            background, a fast program can end before the native code is ready
+        */
+        const DefaultEnv = "QORE_JIT_TIMING=1 QORE_JIT_SYNC_COMPILE=1";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        string dir;
+    }
+
+    constructor() : QUnit::Test("weak assignments from handler locals in native code", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        dir = get_script_dir();
+        addTestCase("the program of the issue", \modesTest(), (dir + "/many-handlers.q", ProgramCalls + "", ("t",)));
+        addTestCase("the large functions", \modesTest(),
+            (dir + "/../handler-table-weak-source/handler-table-weak-source.q", LargeCalls + " large",
+            ("large_hash", "large_list", "large_unchanged", "large_read")));
+        addTestCase("executables", \aotTest());
+        set_return_value(main());
+    }
+
+    modesTest(string script, string args, list<string> functions) {
+        string expected = ExecModeHarness::run_command(command("ast", script, args), NOTHING, DefaultEnv).out;
+        assertEq(-1, expected.find("TYPE-ERROR"), "the AST interpreter: no assignment fails");
+        foreach string mode in (("jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(mode, script, args), NOTHING,
+                DefaultEnv);
+            # the functions became native code
+            foreach string f in (functions) {
+                assertTrue(compiled(r.trace, f), sprintf("%s: %s() is native code; trace: %y", mode, f, r.trace));
+            }
+            compare(expected, r.out, mode);
+        }
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        string script = dir + "/many-handlers.q";
+        string expected = ExecModeHarness::run_command(command("ast", script, ProgramCalls + ""), NOTHING,
+            DefaultEnv).out;
+        TmpDir tmp("weak-source-native-calls-");
+        foreach string level in (("-O0", "-O3")) {
+            string exe = tmp.path + "/program" + level;
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -o %s %s", env,
+                qcc_bin, level, exe, script));
+            assertTrue(is_file(exe), level + ": qcc compiles the script: " + r.out);
+            compare(expected, ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, ProgramCalls), NOTHING,
+                DefaultEnv).out, "qcc " + level);
+            unlink(exe);
+        }
+    }
+
+    private string command(string mode, string script, string args) {
+        return sprintf("%s %s --exec-mode=%s %s %s", env, qore_bin, mode, script, args);
+    }
+
+    #! returns True if the trace shows that the function was compiled to native code
+    private static bool compiled(list<string> trace, string f) {
+        foreach string line in (trace) {
+            if (line =~ /compiled '/ && (line.find("'" + f + "'") >= 0 || line.find("'" + f + "@") >= 0
+                    || line.find("::" + f + "'") >= 0)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! compares an output with that of the AST interpreter, and shows only the lines that differ
+    private compare(string expected, string out, string label) {
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}

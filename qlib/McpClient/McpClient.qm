@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.7";
+    version = "1.8";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -195,6 +195,10 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_8 McpClient v1.8
+    - messages of the server are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json
+      module returns; a deeper one is an error like other invalid JSON
 
     @subsection McpClient_1_7 McpClient v1.7
     - documented the \c proxy option of @ref McpClient::McpClient "McpClient" and

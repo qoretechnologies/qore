@@ -206,14 +206,29 @@
     document can have at least 100,000 values from aliases.  Their nesting depth is at most 224, except for API documents.
     @endparblock
 
-    @par Servers Read Documents of a Client With at Most 224 Nesting Levels
+    @par Servers and Clients Read Documents of the Other Side With at Most 224 Nesting Levels
     @parblock
     The handlers for REST, JSON-RPC, YAML-RPC, MCP, A2A, GraphQL, Connect, DataStream and ONE Record, the WebSocket
     handlers and the receivers of webhooks read JSON and YAML documents of a client with at most 224 nesting levels; a
     deeper one is an error of the client.  Earlier releases had no limit.
 
-    Clients read YAML documents of a server with the same limit, and also the JSON documents that they read with the
-    modules Swagger, OpenApi3, AsyncApi, RestSchemaValidator and DataStreamUtil.
+    These clients read JSON documents of a server with the same limit: RestClient, RestClientIo, JsonRpcClientIo,
+    McpClient, A2aClient, AgUi, Connect, DataStreamClientIo, OneRecordClient, ServerSentEventClient,
+    HttpClientStreamingIo, WebSocketClient, DiscordWebSocketClient, SewioWebSocketClient, AzureAuth, GcpAuth and the
+    loader of JsonLd for documents of a server.
+
+    The clients and data providers of these services read JSON documents of the service with the same limit: Anthropic,
+    AssemblyAI, Azure Document Intelligence, Bedrock, Black Forest Labs, Cohere, Dropbox, ElevenLabs, Empathic
+    Building, FHIR, Firecrawl, Gemini, Google Cloud Storage, Google Document AI, Grok, Jina, LinkedIn, OpenAI,
+    Perplexity and Stability AI.
+
+    The logger appenders for Elasticsearch and OpenSearch, and RestSchemaActions for newline-delimited JSON, have it as
+    well; QoreLlmTypes, QoreLlmUtils, QoreAgentStrategies, QoreGuardrails and QoreStructuredExtraction read the JSON
+    texts of a language model with it.
+
+    YAML documents of a server, and the JSON documents that the modules Swagger, OpenApi3, AsyncApi,
+    RestSchemaValidator and DataStreamUtil read for a client, have this limit, too.  Every other reader, also one for
+    local files or for texts of the program, keeps the general limit of 256 levels.
 
     Code that receives such documents itself can use the same limit with
     @ref Qore::Json::json_peer_parse_options() "json_peer_parse_options()" and
@@ -529,6 +544,12 @@
     backlog is full raises \c SOCKET-CONNECT-ERROR (\c EAGAIN) at once, as on macOS and FreeBSD, instead of waiting;
     code that relied on the wait must catch the error and connect again (see @ref socket_unix_backlog_full;
     <a href="https://github.com/qoretechnologies/qore/issues/9342">issue 9342</a>).
+
+    @par Missing Constant Values
+    An @ref constant_missing_value "untyped constant initializer" that returns \c NOTHING, for example when a key
+    is missing from a <tt>hash&lt;auto&gt;</tt>, now raises \c CONSTANT-INITIALIZER-ERROR at parse commit or
+    compiled startup unless its type permits that result explicitly
+    (<a href="https://github.com/qoretechnologies/qore/issues/10189">issue 10189</a>).
 
     @par Deprecated Closures Are No Longer Implicitly Synchronized
     Closures declared with @ref deprecated-functions "deprecated" alone (without @ref synchronized "synchronized")
@@ -3840,6 +3861,15 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - the clients of Apollo, BigCommerce, Bitly, Close, Constant Contact, Discord (WebSocket), FreshBooks, Freshsales,
+      GoHighLevel, Gorgias, Keap, Kit, Linear, Shippo, Smartsheet, Square, Squarespace, Unbounce, and Wave use the
+      options that the caller gives, such as \c oauth2_token_url, instead of the defaults of their modules
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
+    - stored connections of these services that have an own value of \c oauth2_auth_url, \c oauth2_token_url,
+      \c oauth2_grant_type, \c oauth2_scopes, or \c oauth2_auth_args use it with this version, also if it had no
+      effect until now; check these values before the update
+    - connections of Freshsales, Gorgias, and Smartsheet still build the URLs from their domain options, and connections
+      that were stored with the default values need no change
     - @ref filelocationhandlerintro "FileLocationHandler" 3.17 verifies the server against the CA certificates of the
       client that a handler is bound to (see @ref filelocationhandler_v3_17)
     - @ref filelocationhandlerintro "FileLocationHandler" 3.14 gives the effective location of a local file only to code
@@ -7865,6 +7895,10 @@
     - every object on the path of an assignment to a nested value that is still used is notified (see
       @ref memberNotification_methods), also when the notification of another one changes the path
       (<a href="https://github.com/qoretechnologies/qore/issues/9791">issue 9791</a>)
+    - an assignment that passes through several members of the same object now reports each of them once, also the
+      changed one (see @ref memberNotification_methods); for the first object on the path, only the first of its
+      members was reported before, and twice if the path passed through it twice
+      (<a href="https://github.com/qoretechnologies/qore/issues/10105">issue 10105</a>)
     - the cleanup of a @ref thread_resources "thread resource" can remove and set other thread resources and call the
       cleanup functions, and an exception in one no longer keeps the others from being run (see
       @ref thread_resource_cleanup_changes)

@@ -1,0 +1,597 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that the clients read documents of a server with at most 224 levels
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+# the cloud clients that the test loads find credentials by themselves: removed unless live calls are enabled
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires A2aClient
+%requires AgUi
+%requires AzureAuth
+%requires Connect
+%requires DiscordWebSocketClient
+%requires FsUtil
+%requires HttpClientStreamingIo
+%requires JsonLd
+%requires JsonRpcClientIo
+%requires McpClient
+%requires OneRecordClient
+%requires RestClient
+%requires RestClientIo
+%requires ServerSentEventClient
+%requires SewioWebSocketClient
+%requires WebSocketClient
+%requires json
+
+%exec-class PeerDocumentDepthClientsTest
+
+#! the limit for documents from a server
+const Limit = 224;
+
+#! a text in each document
+const Marker = "marker-of-the-document";
+
+#! The readers of qlib that keep the general limit: the reason, the file, and the lines
+/** A line that is in the file more than once is listed as often.
+*/
+const OtherReaders = {
+    "a document or schema that the program names or gives": {
+        "AsyncApi.qm": (
+            "rv = parse_json(str);",
+            "return parse_json(ex);",
+        ),
+        "DataProvider/DataProviderExpressions.qc": (
+            "\"symbol\": \"parse_json()\",",
+            "return parse_json(dp_eval_arg(rec, exp, 0, tc));",
+        ),
+        "GeminiBodyShape.qm": (
+            "auto parsed = parse_json(content);",
+        ),
+        "JsonLd/JsonLdProcessor.qc": (
+            "return parse_json(input);",
+        ),
+        "JsonLd/JsonLdRdf.qc": (
+            "result.\"@value\" = parse_json(term.value);",
+        ),
+        "KlaviyoDataProvider/KlaviyoCodecs.qc": (
+            "auto value = parse_json(trim(body.substr(comma + 1)));",
+        ),
+        "OpenApi3.qm": (
+            "rv = parse_json(str);",
+            "content_schema = parse_json(parts[2]);",
+        ),
+        "PdfCoDataProvider/PdfCoDataProviderBase.qc": (
+            "return parse_json(val);",
+        ),
+        "PdfCoDataProvider/PdfCoMergePdfDataProvider.qc": (
+            "hash<auto> existing = req.profiles.val() ? parse_json(req.profiles) : {};",
+        ),
+        "QoreApiMetadata/MetadataStore.qc": (
+            "hash<auto> envelope = parse_json(json_str);",
+        ),
+        "RestSchemaActions/RestSchemaImporter.qc": (
+            "parsed = json ? parse_json(text) : RestSchemaImporter::parseYamlDocument(text);",
+        ),
+        "RestSchemaValidator.qm": (
+            "rv = parse_json(str);",
+        ),
+        "Schema/DataSchemaLoader.qc": (
+            "auto parsed = parse_json(content);",
+        ),
+        "Swagger.qm": (
+            "rv = parse_json(str);",
+        ),
+        "UnstructuredRestClient.qm": (
+            "\"schema\": parse_json(schema_json),",
+            "value = parse_json(schema);",
+        ),
+    },
+    "a value that is not a string, to raise the exception for it": {
+        "AsyncApi.qm": (
+            "return parse_json(s);",
+        ),
+        "DataStreamUtil.qm": (
+            "return parse_json(s);",
+        ),
+        "OpenApi3.qm": (
+            "return parse_json(s);",
+        ),
+        "RestSchemaValidator.qm": (
+            "return parse_json(s);",
+        ),
+        "Swagger.qm": (
+            "return parse_json(s);",
+        ),
+    },
+    "a file, a string or a stream that the program gives": {
+        "NdjsonDataProvider/NdjsonIterator.qc": (
+            "current_value = parse_json(line);",
+            "current_value = parse_json(line);",
+        ),
+    },
+    "a local file, or a file that the program names": {
+        "DataProviderML/QoreChunkTextProcessor.qc": (
+            "parse_json(FileLocationHandler::getTextFileFromLocation(tokenizer_config_path));",
+        ),
+        "DataProviderML/QoreEmbedTextProcessor.qc": (
+            "parse_json(FileLocationHandler::getTextFileFromLocation(tokenizer_config_path));",
+        ),
+        "DataProviderML/QoreRerankerProcessor.qc": (
+            "parse_json(FileLocationHandler::getTextFileFromLocation(copts.tokenizer_config_path));",
+        ),
+        "DataProviderML/QoreSemanticChunkProcessor.qc": (
+            "parse_json(FileLocationHandler::getTextFileFromLocation(copts.tokenizer_config_path));",
+        ),
+        "DataProviderML/QoreTokenizeProcessor.qc": (
+            "parse_json(FileLocationHandler::getTextFileFromLocation(tokenizer_config_path));",
+        ),
+        "GcpAuth.qm": (
+            "auto value = parse_json(text);",
+        ),
+        "GoogleCloudStorageDataProvider/GoogleCloudStorageSignedUrlDataProvider.qc": (
+            "return parse_json(text).client_email;",
+        ),
+        "JsonFileDataProvider/JsonFileReadDataProvider.qc": (
+            "auto parsed = parse_json(json_str);",
+        ),
+        "JsonLd/JsonLdDocumentLoader.qc": (
+            "document = parse_json(body);",
+        ),
+        "QoreModelRegistry/FilesystemBackend.qc": (
+            "hash<auto> manifest = parse_json(ReadOnlyFile::readTextFile(manifest_file));",
+            "index = parse_json(json_str);",
+        ),
+        "QoreModelRegistry/ModelArtifactInspector.qc": (
+            "hash<auto> json = parse_json(ReadOnlyFile::readTextFile(path));",
+            "hash<auto> parsed = parse_json(header);",
+        ),
+        "QoreModelRegistry/ModelRegistry.qc": (
+            "return parse_json(data.toString());",
+        ),
+        "QoreOnnxTools/OnnxPackageTools.qc": (
+            "hash<auto> parsed = parse_json(ReadOnlyFile::readTextFile(path));",
+        ),
+        "QoreOnnxTools/OnnxProfileTools.qc": (
+            "parse_json(ReadOnlyFile::readTextFile(profile_path)));",
+        ),
+        "Util.qm": (
+            "case \"json\": return parse_json(get_string_file_data(value));",
+        ),
+    },
+    "a file or text of the module itself": {
+        "AwsTextractDataProvider/AwsTextractSchema.qc": (
+            "const TextractTypes = parse_json(File::readTextFile(get_script_dir() + \"/textract-types.json\"));",
+            "const TextractModel = parse_json(File::readTextFile(get_script_dir() + \"/textract-service-2.json\"));",
+        ),
+        "AzureDocumentIntelligenceDataProvider/AzureDocumentIntelligenceSchema.qc": (
+            "hash<auto> provenance = parse_json(text).\"x-qore-source\";",
+        ),
+        "BflRestClient/BflApi.qc": (
+            "hash<auto> document = parse_json(Priv::BflSchemaText);",
+        ),
+        "GoogleDataProvider/GoogleDiscoverySchemas.qc": (
+            "hash<auto> schema = parse_json(data.toString());",
+        ),
+        "GoogleDocumentAiDataProvider/GoogleDocumentAiSchema.qc": (
+            "const GoogleDocumentAiManifest = parse_json(File::readTextFile(get_script_dir()",
+            "hash<auto> provenance = parse_json(item.text).\"x-qore-google-discovery\";",
+        ),
+        "QoreApiMetadata/QppDocIndex.qc": (
+            "hash<auto> meta = parse_json(content);",
+            "hash<auto> meta = parse_json(content);",
+        ),
+        "StabilityAiRestClient/StabilityAiApi.qc": (
+            "hash<auto> document = parse_json(Priv::StabilitySchemaText);",
+            "hash<auto> presentation = parse_json(Priv::StabilityPresentationText);",
+        ),
+    },
+    "only the name of the function": {
+        "DataProvider/AbstractDataProviderRecordIterator.qc": (
+            "public const string DP_FUNC_PARSE_JSON = \"parse_json\";",
+        ),
+        "DataProvider/DataProviderExpressions.qc": (
+            "\"display_name\": \"parse_json\",",
+        ),
+    },
+    "a value of a database of the program": {
+        "QoreRagUtils/PgVectorRagProvider.qc": (
+            "typed_payload = call_function_args(\"parse_json\", (payload,));",
+            "value = call_function_args(\"parse_json\", (rows.val[i],));",
+        ),
+        "A2aServerHandler/A2aServerHandler.qc": (
+            "status.message = parse_json(task.statusMessage);",
+        ),
+        "PgsqlSqlUtilBase.qm": (
+            "plan = parse_json(plan);",
+        ),
+        "QoreModelRegistry/DatabaseBackend.qc": (
+            "parse_json(row.artifact_metadata));",
+            "list<string> tags = ver_info.tags ? parse_json(ver_info.tags) : ();",
+            "list<string> tags = ver_info.tags ? parse_json(ver_info.tags) : ();",
+            "meta = parse_json(row.metadata);",
+            "meta.metrics = row.metrics ? parse_json(row.metrics) : NOTHING;",
+            "meta.tags = row.tags ? parse_json(row.tags) : ();",
+            "meta.config = row.config ? parse_json(row.config) : NOTHING;",
+        ),
+    },
+    "the server's own answer, or its own signed text": {
+        "McpServerHandler/McpRequestState.qc": (
+            "payload = parse_json(parse_base64_url_string_to_string(body, \"UTF-8\"));",
+        ),
+        "McpServerHandler/McpServerHandler.qc": (
+            "msg = parse_json(rv.body);",
+        ),
+    },
+    "the editor that started the program, or the output of its own process": {
+        "QLS/QLSServer.qc": (
+            "msg = parse_json(received.msg);",
+            "request = parse_json(msg);",
+            "parsed = parse_json(trim(out));",
+        ),
+        "VscDebugAdapter.qm": (
+            "auto req = parse_json(msg);",
+            "id = parse_json(data_id);",
+        ),
+    },
+};
+
+#! gives every request the same answer
+class DocumentHandler inherits AbstractHttpRequestHandler {
+    public {
+        string answer = "";
+        int status = 200;
+        string content_type = MimeTypeJson;
+        #! the number of requests answered
+        int requests = 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++requests;
+        return <HttpResponseInfo>{"code": status, "body": answer, "hdr": {"Content-Type": content_type}};
+    }
+}
+
+class IoEventReader inherits ServerSentEventClientIo {
+    constructor() : ServerSentEventClientIo({"url": "http://127.0.0.1:1/", "serialization": "json"}) {
+    }
+
+    auto read(string text) {
+        return deserializeData(text);
+    }
+}
+
+class EventReader inherits ServerSentEventClient {
+    constructor() : ServerSentEventClient({"url": "sse://127.0.0.1:1/", "serialization": "json"}) {
+    }
+
+    auto read(string text) {
+        return deserializeData(text);
+    }
+}
+
+class ObservableReader inherits SseObservable {
+    constructor(HttpClientConnectionManager mgr)
+        : SseObservable(mgr, "http://127.0.0.1:1/", "GET", "/", NOTHING, NOTHING, {"serialization": "json"}) {
+    }
+
+    auto read(string text) {
+        return deserializeData(text);
+    }
+}
+
+class SewioReader inherits SewioWebSocketClient {
+    static auto read(string text) {
+        auto rv;
+        code cb = SewioWebSocketClient::getCallback(sub (auto msg) { rv = msg; });
+        cb(text);
+        return rv;
+    }
+}
+
+class MessageReader inherits WebSocketClientWithSerialization {
+    constructor() : WebSocketClientWithSerialization({"url": "ws://127.0.0.1:1/", "data": "json"}) {
+    }
+
+    auto read(string text) {
+        return deserializeData(text);
+    }
+}
+
+class PeerDocumentDepthClientsTest inherits QUnit::Test {
+    private {
+        DocumentHandler handler();
+        HttpServer server;
+        string url;
+    }
+
+    constructor() : Test("PeerDocumentDepthClientsTest", "1.0", \ARGV) {
+        addTestCase("JSON-RPC", \jsonRpcTest());
+        addTestCase("MCP", \mcpTest());
+        addTestCase("A2A", \a2aTest());
+        addTestCase("AG-UI", \agUiTest());
+        addTestCase("Connect", \connectTest());
+        addTestCase("ONE Record", \oneRecordTest());
+        addTestCase("JSON-LD", \jsonLdTest());
+        addTestCase("OAuth2 token responses", \tokenTest());
+        addTestCase("events and messages", \eventTest());
+        addTestCase("Discord", \discordTest());
+        addTestCase("body of an error answer", \errorBodyTest());
+        addTestCase("each JSON reader of a client has the limit", \staticReaders());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("document", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    #! Returns a document with the given number of levels: an object with a list of lists
+    private static string getDocument(int levels, string fields = "") {
+        return sprintf("{%s\"%s\": %s0%s}", fields, Marker, strmul("[", levels - 1), strmul("]", levels - 1));
+    }
+
+    #! Asserts that a document with 224 levels is read, that one with 225 levels is refused, and that the next one is
+    #! read again
+    /** @param err the error of the refusal
+        @param read reads the document
+        @param fields the first members of the document
+    */
+    private checkLimit(string err, code<auto(string)> read, string fields = "", string label = "") {
+        read(getDocument(Limit, fields));
+        try {
+            read(getDocument(Limit + 1, fields));
+            fail(label + ": a document with more levels is read");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, label);
+            assertRegex("\\b224\\b", ex.desc, label + ": the error names the limit");
+            assertNRegex(Marker, ex.desc, label + ": the error does not show the document");
+        }
+        # the same client, where the function uses one
+        read(getDocument(Limit, fields));
+    }
+
+    #! Returns a function that has the server give the document and then makes the request
+    private code<auto(string)> answered(code<auto()> request) {
+        return auto sub (string text) {
+            handler.answer = text;
+            int requests = handler.requests;
+            on_exit assertGt(requests, handler.requests, "the server was asked");
+            return request();
+        };
+    }
+
+    jsonRpcTest() {
+        JsonRpcClientIo client(url + "/rpc");
+        checkLimit("JSON-PARSE-ERROR", answered(auto sub () { return client.call("test"); }),
+            "\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": true, ");
+    }
+
+    mcpTest() {
+        checkLimit("JSON-PARSE-ERROR", answered(auto sub () {
+            McpClient client(url + "/mcp", {"prefer_modern": False});
+            return client.initializeIfNeeded();
+        }), "\"jsonrpc\": \"2.0\", \"id\": 1, \"result\": {\"protocolVersion\": \"2025-06-18\", \"capabilities\": {}, "
+            "\"serverInfo\": {\"name\": \"test\", \"version\": \"1\"}}, ");
+    }
+
+    a2aTest() {
+        checkLimit("A2A-AGENT-CARD-ERROR", answered(auto sub () {
+            A2aClient client(url + "/a2a");
+            return client.getAgentCard();
+        }), "\"name\": \"test\", ");
+    }
+
+    agUiTest() {
+        checkLimit("AGUI-PARSE-ERROR", auto sub (string text) {
+            AgUiClient client();
+            return client.feed("data: " + text + "\n\n");
+        }, "\"type\": \"CUSTOM\", \"name\": \"test\", \"value\": 1, ");
+    }
+
+    connectTest() {
+        checkLimit("JSON-PARSE-ERROR", auto sub (string text) {
+            return ConnectError::parseError(text);
+        }, "\"code\": \"internal\", ", "error");
+        checkLimit("JSON-PARSE-ERROR", auto sub (string text) {
+            return ConnectHelper::parseEndStream(binary(text));
+        }, NOTHING, "end of the stream");
+    }
+
+    oneRecordTest() {
+        OneRecordClient client(url);
+        checkLimit("ONE-RECORD-HTTP-ERROR", answered(auto sub () { return client.getServerInfo(); }));
+    }
+
+    jsonLdTest() {
+        HttpJsonLdDocumentLoader loader();
+        checkLimit("JSON-LD-ERROR", answered(auto sub () {
+            return loader.loadDocument(url + "/document");
+        }));
+        # a string of the caller and a local file have the general limit
+        TmpDir dir();
+        File f();
+        f.open2(dir.path + "/document.jsonld", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(getDocument(Limit + 1));
+        f.close();
+        assertEq(NT_HASH, new FileJsonLdDocumentLoader().loadDocument("file://" + dir.path + "/document.jsonld")
+            .document.typeCode());
+    }
+
+    tokenTest() {
+        checkLimit("JSON-PARSE-ERROR", auto sub (string text) {
+            return RestClient::RestDiagnostics::parseTokenResponse(MimeTypeJson, text, "TEST-ERROR", "text");
+        }, "\"access_token\": \"a\", ");
+        # as text, which the function parses itself
+        handler.content_type = MimeTypeText;
+        on_exit handler.content_type = MimeTypeJson;
+        checkLimit("AZURE-AUTH-ERROR", answered(auto sub () {
+            return AzureAuth::getEntraTokenInfoClientCredentials("tenant", "client", "example", "scope",
+                {"base_url": url, "force_refresh": True});
+        }), "\"access_token\": \"a\", \"expires_in\": 3600, ", "AzureAuth");
+        # an error of a signed request does not have the text of the parser
+        assertEq(NT_HASH, RestClient::RestDiagnostics::parseTokenResponseJson(getDocument(Limit)).typeCode());
+        assertThrows("JSON-PARSE-ERROR", sub () {
+            RestClient::RestDiagnostics::parseTokenResponseJson(getDocument(Limit + 1));
+        });
+    }
+
+    eventTest() {
+        IoEventReader io();
+        checkLimit("JSON-PARSE-ERROR", \io.read(), NOTHING, "ServerSentEventClientIo");
+        EventReader events();
+        checkLimit("JSON-PARSE-ERROR", \events.read(), NOTHING, "ServerSentEventClient");
+        MessageReader messages();
+        checkLimit("JSON-PARSE-ERROR", \messages.read(), NOTHING, "WebSocketClient");
+        checkLimit("JSON-PARSE-ERROR", \SewioReader::read(), NOTHING, "SewioWebSocketClient");
+        HttpClientConnectionManager mgr();
+        on_exit mgr.closeAll();
+        ObservableReader observable(mgr);
+        checkLimit("JSON-PARSE-ERROR", \observable.read(), NOTHING, "SseObservable");
+    }
+
+    discordTest() {
+        checkLimit("DISCORD-ERROR", answered(auto sub () {
+            return DiscordWebSocketClient::DiscordWebSocketConnection::discoverUrl(url + "/gateway");
+        }), "\"url\": \"wss://127.0.0.1:1\", ");
+    }
+
+    #! An error answer keeps its status, also if its body has too many levels
+    errorBodyTest() {
+        handler.status = 500;
+        on_exit handler.status = 200;
+        RestClientIo io({"url": url});
+        RestClient sync({"url": url});
+        hash<string, code> requests = {
+            "RestClientIo": sub () { io.restGet("/error"); },
+            # the constructor requests the token
+            "RestClientIo token": sub () {
+                new RestClientIo({"url": url, "oauth2_token_url": url + "/token", "oauth2_client_id": "client",
+                    "oauth2_client_secret": "example", "oauth2_grant_type": "client_credentials"});
+            },
+            "RestClient": sub () { sync.get("/error"); },
+        };
+        # the errors with a body that is read and with one that is not
+        hash<string, list<string>> errors = {
+            "RestClientIo": ("REST-RESPONSE-ERROR", "REST-RESPONSE-ERROR"),
+            "RestClientIo token": ("OAUTH2-ERROR", "OAUTH2-ERROR"),
+            "RestClient": ("HTTP-CLIENT-RECEIVE-ERROR", "REST-RESPONSE-ERROR"),
+        };
+        foreach hash<auto> i in (requests.pairIterator()) {
+            # the last one: other text that is not JSON has the same result as a document with too many levels
+            foreach string text in (getDocument(Limit), getDocument(Limit + 1), "{invalid") {
+                handler.answer = text;
+                string label = sprintf("%s: body %d", i.key, $#);
+                bool valid = !$#;
+                try {
+                    i.value();
+                    fail(label);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq(errors{i.key}[valid ? 0 : 1], ex.err, label);
+                    assertEq(500, ex.arg.status_code, label);
+                    if (i.key != "RestClient") {
+                        assertEq(valid ? NT_HASH : NT_STRING, ex.arg.body.typeCode(), label + ": body");
+                    }
+                }
+            }
+        }
+    }
+
+    #! Each call of parse_json() in qlib has the limit for a document of a server, or is listed with a reason
+    /** The name of the function as a string counts, too, as it can be called with it.
+    */
+    staticReaders() {
+        string root = normalize_dir(get_script_dir() + "/../../../../qlib");
+        # how often each line of a file is listed
+        hash<string, hash<string, int>> listed;
+        foreach hash<auto> i in (OtherReaders.pairIterator()) {
+            foreach hash<auto> file in (i.value.pairIterator()) {
+                map ++listed{file.key}{$1}, file.value;
+            }
+        }
+        list<string> unexpected = ();
+        int limited = 0;
+        foreach string file in (getFiles(root)) {
+            list<string> lines = ReadOnlyFile::readTextFile(root + "/" + file).split("\n");
+            bool comment = False;
+            for (int i = 0; i < lines.size(); ++i) {
+                if (comment) {
+                    comment = !lines[i].contains("*/");
+                    continue;
+                }
+                if (lines[i] =~ /^\s*\/\*/) {
+                    comment = !lines[i].contains("*/");
+                    continue;
+                }
+                if (lines[i] =~ /^\s*#/ || lines[i] !~ /\bparse_json\(|["']parse_json["']/) {
+                    continue;
+                }
+                # the options can be on one of the next lines of the call
+                string call = foldl $1 + " " + $2, lines[i..i + 3];
+                call = call.substr(call.find("parse_json"));
+                *string own = (call =~ x/^(.*?;)/)[0];
+                if ((own ?? call) =~ /json_peer_parse_options\(\)/) {
+                    ++limited;
+                    continue;
+                }
+                string line = trim(lines[i]);
+                if (listed{file}{line}) {
+                    --listed{file}{line};
+                } else {
+                    push unexpected, sprintf("%s:%d: %s", file, i + 1, line);
+                }
+            }
+        }
+        assertEq((), unexpected, "readers without the limit and without a reason");
+        assertGt(0, limited, "readers with the limit");
+        list<string> old = ();
+        foreach string file in (keys listed) {
+            old += map file + ": " + $1.key, listed{file}.pairIterator(), $1.value;
+        }
+        assertEq((), old, "each line of the list is in its file as often as it is listed");
+    }
+
+    #! Returns the names of the Qore files below the given directory
+    private static list<string> getFiles(string root, string sub_dir = "") {
+        Dir dir();
+        dir.chdir(root + "/" + sub_dir);
+        list<string> rv = map sub_dir + $1, dir.listFiles("\\.(qm|qc|ql)$");
+        foreach string name in (dir.listDirs()) {
+            rv += PeerDocumentDepthClientsTest::getFiles(root, sub_dir + name + "/");
+        }
+        return rv;
+    }
+}

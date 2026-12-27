@@ -71,6 +71,8 @@ int sub g() { return (new T()).m(); }
         addTestCase("in a constant initializer after a committed parse", \initializerCommittedTest());
         addTestCase("in a constant initializer after a failed parse", \initializerFailedTest());
         addTestCase("a module's initializer parses code during a parse that fails", \moduleInitializerTest());
+        addTestCase("a module's initializer commits code during a parse that stays pending", \moduleEntryTest());
+        addTestCase("the same without PO_ALLOW_REPARSE", \moduleEntryNoReparseTest());
         set_return_value(main());
     }
 
@@ -465,5 +467,88 @@ public object sub rollback_module_target() {
             assertEq(7, p.callFunction("inner"));
             assertEq(1, p.callFunction("outer"));
         }
+    }
+
+    #! checks that the Program can be used, or that every use is refused as its code is pending
+    private checkEntry(Program p, bool ok, string label) {
+        code call = int sub () { return p.callFunction("first"); };
+        code create = auto sub () { return (new Expression(p, "1 + 1", label)).eval(); };
+        code run = sub () { p.run(); };
+        if (ok) {
+            assertEq(3, call(), label);
+            assertEq(2, create(), label);
+            run();
+            return;
+        }
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", call, NOTHING, label);
+        assertThrows("EXPRESSION-ERROR", "code pending", create, NOTHING, label);
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", run, NOTHING, label);
+    }
+
+    #! a Program that has code pending cannot be used, also if the initializer of a module that the code loads has
+    #! committed code in it: the cases without a module are the comparison
+    moduleEntryTest() {
+        object shared = getSharedModule();
+        on_exit remove shared.target;
+        const string Inner = 'our int n = 0; int sub inner() { return n; }';
+        const string Outer = "\nn = 7;\nint sub outer() { return 1; }\n";
+
+        int count = 0;
+        foreach bool with_module in (False, True) {
+            foreach string end in ("committed", "rolled back", "failed") {
+                string label = (with_module ? "with a module, " : "without a module, ") + end;
+                Program p = getModuleTarget(shared);
+                p.parse("int sub first() { return 3; }", "first");
+                checkEntry(p, True, label);
+                string code = Outer;
+                if (with_module) {
+                    code = "%requires " + writeModule("RollbackModuleEntry" + ++count,
+                        "p.parse(\"" + Inner + "\", \"inner\");") + Outer;
+                } else {
+                    p.parse(Inner, "inner");
+                }
+                p.parsePending(code, "outer");
+                assertEq(with_module ? 1 : 0, shared.done, label);
+                checkEntry(p, False, label);
+                switch (end) {
+                    case "committed":
+                        # more code can be added to the pending code
+                        p.parsePending("int sub second() { return 2; }", "second");
+                        checkEntry(p, False, label);
+                        p.parseCommit();
+                        break;
+                    case "rolled back":
+                        p.parseRollback();
+                        break;
+                    case "failed":
+                        # rolls the pending code back
+                        assertThrows("PARSE-EXCEPTION", \p.parsePending(), ("int sub bad( {", "bad"), label);
+                        break;
+                }
+                checkEntry(p, True, label);
+                assertEq(end == "committed", p.existsFunction("outer"), label);
+                assertEq(end == "committed", p.existsFunction("second"), label);
+                assertEq(end == "committed" ? 7 : 0, p.callFunction("inner"), label);
+            }
+        }
+    }
+
+    #! without PO_ALLOW_REPARSE, the initializer's commit is the only one: the rest cannot be committed, and the Program
+    #! cannot be used any more
+    moduleEntryNoReparseTest() {
+        object shared = getSharedModule();
+        on_exit remove shared.target;
+        Program p = getProgram(False);
+        shared.started = 0;
+        shared.done = 0;
+        shared.target = p;
+        p.parsePending("%requires " + writeModule("RollbackModuleEntryOnce",
+            "p.parse(\"int sub inner() { return 1; }\", \"inner\");") + "\nint sub outer() { return 1; }\n", "outer");
+        assertEq(1, shared.done);
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", \p.callFunction(), "inner");
+        assertThrows("PARSE-ERROR", "only happen once", \p.parseCommit());
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", \p.callFunction(), "inner");
+        p.parseRollback();
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", \p.callFunction(), "inner");
     }
 }

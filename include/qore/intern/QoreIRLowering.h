@@ -319,6 +319,10 @@ public:
         is never deleted or removed: any other variable can be without a value whatever its declared type (qore#9903)
     */
     bool localAlwaysHasValue(const QoreValue& expr) const;
+
+    //! Returns true if the source of a functional operator surely has a value: a value, a hash literal or a local
+    //! variable (see localAlwaysHasValue())
+    bool sourceAlwaysHasValue(const QoreValue& expr) const;
     //! Returns true if a bound of a range operator can evaluate to NOTHING
     bool rangeBoundMayBeNothing(const QoreValue& expr) const;
     //! A list of selectors with ranges (seq[a..b, c]) that a foreach statement or a functional or streaming
@@ -380,8 +384,20 @@ public:
     */
     QoreIRValue lowerForeachSourceIterator(const ForeachSourceOperator& src, const QoreProgramLocation* loc,
         std::string& error);
+    //! Creates the iterator of a loop of map or select over \a source, whose expression is \a expr
+    /** A buffer is one value for these operators, as in the AST interpreter, while a fold and a foreach statement
+        iterate its elements
+
+        @param slice_is_value true for the hash variants of map, which take a slice as one value too; the other
+        operators iterate the elements of a slice
+    */
+    QoreIRIteratorCreateInstruction* createValueIterator(const QoreValue& expr, QoreIRValue source,
+        const QoreProgramLocation* loc, bool slice_is_value = false);
+    //! Creates the test whether the loop of createValueIterator() iterates a collection, so that its result is a list
+    QoreIRValue createIsCollection(const QoreValue& expr, QoreIRValue source, const QoreProgramLocation* loc);
     QoreIRValue lowerSourceIterator(const QoreValue& expr, const LazySelectorSource& src, bool iterate,
-        bool in_temp_scope, const QoreProgramLocation* loc, QoreIRValue& source, std::string& error);
+        bool in_temp_scope, const QoreProgramLocation* loc, QoreIRValue& source, std::string& error,
+        bool takes_value = false);
     //! Emits the iteration of a lazy list of selectors in place of IteratorNext
     /** Emits IteratorNextSelectors in the current block, which gives the next value to \a body_block; when the iterator
         has no value, a block asks it which selector it needs (SelectorIteratorPending), evaluates it in a temp scope of
@@ -637,6 +653,8 @@ private:
         bool set_common_type = false;
     };
 
+    //! Returns true if the first stage of a pipeline takes a source that is no list and no iterator as one value
+    DLLLOCAL static bool firstStageTakesValue(const std::vector<LazyPipelineStage>& stages);
     //! Collects a supported lazy source chain into ordered stages and an innermost source expression.
     bool collectLazyPipelineStages(const QoreValue& source, QoreValue& base_source,
         std::vector<LazyPipelineStage>& source_stages, std::string& error);
@@ -918,6 +936,29 @@ private:
         inst->exception_target = getCurrentExceptionTarget();
         return inst;
     }
+    //! The constant operands of the check that createElementLimitCheck() makes for each element of a loop
+    struct ElementLimitCheck {
+        QoreIRValue point;
+        QoreIRValue limit;
+    };
+    //! Creates the constants of createElementLimitCheck(); called before the loop, so that it does not make them again
+    //! for each element
+    /** @param point a point for which qore_ir_cancel_point_is_element_limit() is true
+        @param limit see QoreIRCancelPoint::FoldReverse and DropElement; for other points, a value that is 0, or an
+        invalid value to create it
+    */
+    ElementLimitCheck prepareElementLimitCheck(QoreIRCancelPoint point, const QoreProgramLocation* loc,
+        QoreIRValue limit = QoreIRValue());
+    //! prepareElementLimitCheck() for the first stage of a pipeline, which takes the elements of the source
+    ElementLimitCheck preparePipelineLimitCheck(LazyPipelineStage::Kind kind, QoreIRValue limit,
+        const QoreProgramLocation* loc);
+    //! Checks the limits of sandboxed code before a loop of an operator takes its next element (qore#10192)
+    /** At the head of the loop, before the test for the end, as the AST interpreter checks (QoreElementCancelCheck)
+
+        @param taken the number of elements taken; for FoldReverse, the index of the next element
+        @param check the constants, from prepareElementLimitCheck()
+    */
+    void createElementLimitCheck(QoreIRValue taken, const ElementLimitCheck& check, const QoreProgramLocation* loc);
     void setLoopCheckpointExceptionTarget(QoreIRInstruction* inst, QoreIRBasicBlock* target,
         QoreIRBasicBlock* handler = nullptr);
     bool needsNotNothingGuard(const QoreValue& expr) const;
@@ -1479,6 +1520,9 @@ private:
         //! when a ScopeExit runs them (qore#9860); otherwise nullptr
         QoreIRBasicBlock* after_scope_exit_target = nullptr;
     };
+    //! The cleanups of the variables that the head of a for, while or do statement declares (qore#9916)
+    class LoopHeadLocals;
+
     //! Unified cleanup stack tracking scope exits, block-scoped locals, and ref foreach state
     /** Entries are pushed in nesting order. Reverse iteration gives correct cleanup ordering.
      *  For reference foreach, the ordering is:

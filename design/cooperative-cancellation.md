@@ -754,27 +754,79 @@ if (qore_check_cancel(xsink, "while loop")) {
 The check is at the start of every iteration, before the condition of a `while` or `for` statement and before the
 body of a `do-while` statement, and the operation it names is the statement's: `"while loop"`, `"do-while loop"`,
 `"for loop"` or `"foreach loop"`.  The iterations of expressions (`map`, `select`, `foldl`, `foldr`, hash `map`,
-map/select, list and hash literals, the lazy pipelines) and of the `context` statement are not cancellation points.
+map/select, list and hash literals, the lazy pipelines) and of the `context` statement are not cancellation points;
+those of the operators and of `sort` are check points for the limits of sandboxed code (see "Element limits" below).
 A few expressions check every 100 elements in their C++ code, with a label of their own: the string join of `foldl`
 and `foldr` (`"string fold join"`, `QoreFoldlOperatorNode`), the streaming operators (`QoreStreamingOperatorNode`),
 range selectors with negative offsets (`"negative offset range selector"`) and the evaluation of a runtime hash
 value whose members need evaluation (`"hash expression evaluation"`).
 
-**The AST interpreter is the reference** for every other execution mode: IR, native (JIT and tiered) and AOT code
-must check exactly where it does, with its labels, and nowhere else (issue #5641).  Their runtime helpers for
-expressions (fused map/foldl, hash-key projections, select loops, list construction, literals, string pipelines,
-slice removal) therefore have no cancellation checks, and an expression that the IR lowers into a loop of its own
-checks with `QoreIROpcode::CheckCancelEvery` (an element count, a `QoreIRCancelPoint` and the limit of a drop
-operator) where the AST does, after it counted an element and before the next element is taken: the string join of a
-pipeline every 100 joined values (`QoreFoldlOperatorNode`, also when the pipeline is not fused into a string join); a
-streaming operator every 100 elements that it took (first, any, all, count) or returned (take, takewhile, takeuntil),
-and a drop operator also every 100 elements that it skipped (`QoreStreamingOperatorNode`); a drop operator inside a
-pipeline only while it skips elements (`QoreFunctionalStreamingOperator::skipDropPrefix()`,
-`QoreIRCancelPoint::DropSkip`).  The check is made only on the path that counted the element, so an element that a
-stage rejects does not check the same count again.  A foreach statement over a fused pipeline checks once per
-iteration of its body, through blocks of its own (`foreach.fused.enter`, `foreach.fused.again`), as the header of its
-loop is also entered for every element that a stage rejects.  Building the IR of an AOT closure on its first call is
-no cancellation point either.
+**The AST interpreter is the reference** for every other execution mode: IR, native (JIT and tiered) and AOT code must
+check exactly where it does, with its labels, and nowhere else (issue #5641).  Their runtime helpers for expressions
+(list construction, literals, string pipelines, slice removal) therefore have no cancellation checks, and an expression
+that the IR lowers into a loop of its own checks with `QoreIROpcode::CheckCancelEvery` (an element count, a
+`QoreIRCancelPoint` and the limit of a drop operator) where the AST does, after it counted an element and before the
+next element is taken: the string join of a pipeline every 100 joined values (`QoreFoldlOperatorNode`, also when the
+pipeline is not fused into a string join); a streaming operator every 100 elements that it took (first, any, all, count)
+or returned (take, takewhile, takeuntil), and a drop operator also every 100 elements that it skipped
+(`QoreStreamingOperatorNode`); a drop operator inside a pipeline only while it skips elements
+(`QoreFunctionalStreamingOperator::skipDropPrefix()`, `QoreIRCancelPoint::DropSkip`).  The check is made only on the
+path that counted the element, so an element that a stage rejects does not check the same count again.  A foreach
+statement over a fused pipeline checks once per iteration of its body, through blocks of its own (`foreach.fused.enter`,
+`foreach.fused.again`), as the header of its loop is also entered for every element that a stage rejects.  Building the
+IR of an AOT closure on its first call is no cancellation point either.
+
+#### Element limits: the operators and `sort` in sandboxed code
+
+`map`, map/select, the hash forms of both, `select`, `foldl` and `foldr` check for a **limit of sandboxed code** every
+100 elements that they take from their source, and `sort()` every 100 comparisons (`qore_check_element_limits()`,
+qore#10192); without this check, sandboxed code could go past the time and memory limits of its sandbox, and past
+`requestInterrupt()`, for as long as one operator ran.  The check is no cancellation point:
+
+- it raises `SANDBOX-TIMEOUT`, `SANDBOX-MEMORY-LIMIT` and `PROGRAM-INTERRUPTED` only.  A cancelled thread
+  (`cancel_thread()`, a cancellation scope) is never stopped by it, so cleanup code can go on using `map` where a loop
+  statement would raise the cancellation again;
+- it raises only in the sandbox's own code: the Program that compiled the running code
+  (`qore_foreign_calling_code_program()`), or else the current Program, must be restricted
+  (`qore_program_is_restricted()`, the rule that also suspends the deferral of cleanup code).  The code of the host and
+  of trusted modules gets no new place where it can stop, whoever calls it: a function of a trusted module, a method of
+  a trusted class that a sandboxed class inherits, a trusted closure, and the cleanup of all of them.  A sandboxed
+  closure that a trusted module calls is code of the sandbox;
+- the code of a Program with a trusted (governed) manager does not stop there either, by the same rule: a limit of
+  such a manager is raised at the next cancellation point after the operator;
+- a deferral (`defer_thread_cancel()`, `QoreCancelDeferralHelper`) suppresses it as it suppresses every check.
+
+The check is made when a multiple of 100 elements has been taken, before the next element is asked for, so an operator
+over exactly 100 elements checks once, before it finds the end.  In a chain (`foldl` over `map` over `select`) only the
+operator that takes the elements from the source counts, and the exception names it (`"map operator expression"`,
+`"select operator expression"`, `"fold operator expression"`, the names of the streaming operators, `"sort"`).  A
+streaming operator that evaluates its own list keeps its cancellation check; one that another operator consumes makes
+the element check for the elements that it takes, for `drop` after the elements that it skips, whose check is the
+cancellation check as before.  `sort()` checks before the comparison and ends as after a comparison that raises an
+exception: it works on a copy, so the list it was given is unchanged.
+
+Every execution mode checks at the same elements, but for the native folds:
+
+- AST: `QoreElementCancelCheck` (`FunctionalOperatorInterface.h`) in the functional iterators whose source is no
+  operator, and in the loops of the hash forms and of the folds;
+- IR: `QoreIROpcode::CheckCancelEvery` with the points `QoreIRCancelPoint::Map` to `TakeUntilElement`
+  (`qore_ir_cancel_point_is_element_limit()`) at the head of the loop, before its test for the end; the specialized
+  opcodes (`FoldlSumInt`, `MapScaleInt`, `SelectPositiveInt`, ...) run their loops in parts of 100 elements
+  (`qore_for_each_element()`).  These opcodes can now raise an exception, so they have an exception target inside a
+  `try` block;
+- native code (JIT, tiered, AOT): the test is inline (`QoreIRToLLVM::emitElementLimitCheck()`): a variable counts the
+  elements down to the next check, one decrement and one branch for each element, and at 0 the code calls
+  `qore_rt_check_element_limits()`.  The call decides whether the count is a multiple of 100, and returns the number of
+  elements until the next one, so the variable needs no reset when the operator runs again: with a division in the
+  emitted code, LLVM computes a part of it for every element, which made a short `map` 20% slower.  The native folds run
+  in parts (`emitElementParts()`), so the check adds nothing to an element: they check after 100 elements and then
+  after every multiple of 1000, as no code of the program runs for an element and nothing but the time shows where such
+  a loop stops.  The runtime helpers that take a whole list and check have an `ExceptionSink` (`..._checked`).
+
+Code compiled by `qcc` in a module is trusted (a sandbox loads native code only where the host allows it), so its checks
+do not raise; they do for compiled code that a C++ host registers in a restricted Program (`qore_aot_script_register()`).
+
+#### Loop statements in the IR and in native code
 
 The IR interpreter, native (JIT and tiered) code and AOT code follow the same rule (issue #5641): the IR lowering
 sets `QoreIRBasicBlock::loop_cancel` on the block that starts an iteration of a loop statement, and the IR interpreter
@@ -1086,7 +1138,8 @@ and `Queue::push()` and `Counter::dec()` never wait), so the cleanup completes o
 thread.  Only the *waits* (`Queue::get()`, `Counter::waitForZero()`) are cancellation points, which
 is what the waiter wants.  The cleanup methods contain **no loop**: a loop statement is a cancellation
 point at each iteration, so on a cancelled thread it raises the cancellation again and skips the rest of
-the cleanup (a `map` expression is not one, in any execution mode).  A waiter registers itself in a
+the cleanup (a `map` expression is not one, in any execution mode: it stops only for a limit of sandboxed code, in
+that code itself, see "Element limits").  A waiter registers itself in a
 synchronized method before it waits and the cleanup pushes only while a waiter is registered, so no
 wakeup is lost and the queue does not grow without one:
 

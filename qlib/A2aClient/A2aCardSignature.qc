@@ -226,7 +226,7 @@ public hash<A2aCardVerification> sub a2aVerifyAgentCard(hash<auto> card, auto ke
         }
         hash<auto> header;
         try {
-            header = parse_json(parse_base64_url_string_to_string(sig.protected));
+            header = parse_json(parse_base64_url_string_to_string(sig.protected), json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             errors += sprintf("the protected header could not be decoded: %s", ex.desc);
             continue;

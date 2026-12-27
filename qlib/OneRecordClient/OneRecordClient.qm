@@ -37,7 +37,7 @@
 %modern
 
 module OneRecordClient {
-    version = "1.7";
+    version = "1.8";
     desc = "IATA ONE Record client module for air cargo data sharing via REST/JSON-LD";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -219,6 +219,10 @@ module OneRecordClient {
     @endcode
 
     @section onerecordclientrelnotes OneRecordClient Release Notes
+
+    @subsection onerecordclientv1_8 OneRecordClient v1.8
+    - responses of the server are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json
+      module returns; a deeper one is an error like other invalid JSON
 
     @subsection onerecordclientv1_7 OneRecordClient v1.7
     - request paths in HTTP error messages are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"

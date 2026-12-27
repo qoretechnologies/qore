@@ -1227,7 +1227,12 @@ public:
 
     //! sets \a rv to true if \a r must be placed before \a l, which comes first in the input; returns -1 if an
     //! exception was raised
-    int before(const QoreValue& r, const QoreValue& l, bool& rv) const {
+    int before(const QoreValue& r, const QoreValue& l, bool& rv) {
+        // before the comparison: the entries are not changed, and the merge and the list are restored as after a
+        // comparison that raises an exception
+        if (cancel.check(xsink, "sort")) {
+            return -1;
+        }
         int rc;
         if (fr) {
             safe_qorelist_t args(do_args(l, r), xsink);
@@ -1251,6 +1256,7 @@ private:
     const ResolvedCallReferenceNode* fr;
     bool ascending;
     ExceptionSink* xsink;
+    QoreElementCancelCheck cancel;
 };
 
 //! runs up to this length are sorted with an insertion sort (qore#9332)
@@ -1258,7 +1264,7 @@ static constexpr size_t QORE_SORT_INSERTION_RUN = 16;
 
 //! stable binary insertion sort of a[lo, hi): at most ceil(log2(k)) comparisons for the k-th entry; the entries
 //! are moved only after the comparisons for an entry, so a comparison that fails leaves each entry in the array once
-static int qore_sort_insertion(const QoreListSortCompare& cmp, QoreValue* a, size_t lo, size_t hi) {
+static int qore_sort_insertion(QoreListSortCompare& cmp, QoreValue* a, size_t lo, size_t hi) {
     for (size_t i = lo + 1; i < hi; ++i) {
         // the first position in [lo, i) whose entry a[i] must be placed before; equal entries keep their order
         size_t l = lo, r = i;
@@ -1298,7 +1304,7 @@ public:
         std::copy(buf + li, buf + ln, a + out);
     }
 
-    int run(const QoreListSortCompare& cmp, size_t hi) {
+    int run(QoreListSortCompare& cmp, size_t hi) {
         while (li < ln && ri < hi) {
             bool b;
             if (cmp.before(a[ri], buf[li], b)) {
@@ -1322,7 +1328,7 @@ private:
 
 //! stable merge sort of a[lo, hi) with \a buf holding at least (hi - lo) / 2 entries; O(n log n) comparisons for any
 //! input (qore#9332)
-static int qore_sort_merge(const QoreListSortCompare& cmp, QoreValue* a, QoreValue* buf, size_t lo, size_t hi) {
+static int qore_sort_merge(QoreListSortCompare& cmp, QoreValue* a, QoreValue* buf, size_t lo, size_t hi) {
     if (hi - lo <= QORE_SORT_INSERTION_RUN) {
         return qore_sort_insertion(cmp, a, lo, hi);
     }

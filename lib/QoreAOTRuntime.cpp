@@ -5238,6 +5238,23 @@ static QoreAOTContext* buildContextFromSlotMap(
                             fcn->setTypeParamInstantiation(std::move(type_param_instantiation));
                         }
                     }
+                    // the explicit type arguments of the call (NS::f<T>() made by name in another source, when the
+                    // name was not known as a function there) belong to the function call, as when it is parsed
+                    // (qore#10164)
+                    if (!qore_aot_apply_explicit_type_args(*fcn, method_ref, pgm,
+                            uvb ? uvb->getUserSignature() : nullptr)) {
+                        setAOTExprSlotResolveError(i, expr_kind_name,
+                            "cannot apply the explicit type arguments recorded for the call to '"
+                                + describeAOTStaticCallTarget(ref1, method_name) + "'");
+                        ctx->call_targets[i].func = nullptr;
+                        ctx->call_targets[i].variant = nullptr;
+                        ctx->call_targets[i].uvb = nullptr;
+                        delete fcn;
+                        has_unsupported = true;
+                        continue;
+                    }
+                    ctx->call_targets[i].explicit_type_param_instantiation =
+                        fcn->getExplicitTypeParamInstantiation();
                     if (pln) {
                         fcn->resolveParseArgs();
                     }
@@ -16096,6 +16113,12 @@ static int executeInitFunctions(
                 printd(0, "AOT init: '%s' remained unresolved after %d rounds; last exception: %s: %s%s\n",
                     descriptors[di].name.c_str(), 32, last_error[di].c_str(), last_desc[di].c_str(),
                     last_error_pending[di] ? " (pending)" : "");
+                // An unfinished dependency can yield NOTHING during a retry. Once retries are exhausted,
+                // fail the script at startup even if it never reads the constant (qore#10189).
+                if (script_load && failure_sink && !*failure_sink && !last_error_pending[di]
+                        && last_error[di] == "CONSTANT-INITIALIZER-ERROR") {
+                    failure_sink->raiseException(last_error[di].c_str(), "%s", last_desc[di].c_str());
+                }
                 if (first_any_err_di == descriptors.size()) {
                     first_any_err_di = di;
                 }

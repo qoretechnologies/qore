@@ -35,7 +35,7 @@
 %requires(reexport) RestSchemaActions
 
 module StabilityAiRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for Stability AI image, audio, 3D, and account REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -113,6 +113,10 @@ f.write(r.image);
     variables.
 
     @section StabilityAiRestClientRelnotes Release Notes
+
+    @subsection StabilityAiRestClientv1_4 StabilityAiRestClient v1.4
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection StabilityAiRestClientv1_3 StabilityAiRestClient v1.3
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -438,7 +442,7 @@ public class StabilityAiRestConnection inherits RestClient::RestConnection {
     */
     validatePingResponse(auto body) {
         if (body.typeCode() == NT_STRING || body.typeCode() == NT_BINARY) {
-            try { body = parse_json(body.toString("UTF-8")); }
+            try { body = parse_json(body.toString("UTF-8"), json_peer_parse_options()); }
             catch () { throw "REST-PING-ERROR", "Stability AI ping returned invalid JSON"; }
         }
         if (body.typeCode() != NT_HASH || body.hasKey("error")

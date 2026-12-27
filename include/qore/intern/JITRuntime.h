@@ -1725,8 +1725,10 @@ int64_t qore_rt_iterator_element_type(void* iterator);
 void* qore_rt_iterator_create_iterate(uint64_t iterable_bits, ExceptionSink* xsink);
 void* qore_rt_iterator_create_iterate_throwing(uint64_t iterable_bits, ExceptionSink* xsink);
 
-//! Create the iterator of a foreach statement over keys, a slice or a list of indices (QoreIROpcode::IteratorCreateSource)
-/** @param kind the QoreIRIteratorSourceKind
+//! Create the iterator of a foreach statement over keys, a slice or a list of indices, or of map or select
+/** See QoreIROpcode::IteratorCreateSource.
+
+    @param kind the QoreIRIteratorSourceKind
     @param flags the QoreIRListSelectorFlag flags of a list of indices
     @return the opaque iterator pointer, or nullptr if there is nothing to iterate or an exception was raised
 */
@@ -1917,6 +1919,11 @@ uint64_t qore_rt_select_hash_key_positive_int_prehashed(uint64_t list_val,
 */
 int64_t qore_rt_is_collection_type(uint64_t val);
 
+//! Returns 1 if map and select iterate a slice that is their source and give a list
+/** As qore_rt_is_collection_type(), but also for a buffer
+*/
+int64_t qore_rt_is_collection_slice(uint64_t val);
+
 //! Map a hash member while retaining the common runtime element type.
 /** @param list_val borrowed NaN-boxed input list
     @param key hash member name
@@ -1924,6 +1931,14 @@ int64_t qore_rt_is_collection_type(uint64_t val);
     @return an owned NaN-boxed result list, or NOTHING for non-list input or errors
 */
 uint64_t qore_rt_map_hash_key_value(uint64_t list_val, const char* key, ExceptionSink* xsink);
+
+//! Map a hash member with an int value, or that value plus \a offset or times \a scale, over a typed hash list, with
+//! the check of the limits of sandboxed code every 100 elements
+uint64_t qore_rt_map_hash_key_int_checked(uint64_t list_val, const char* key, ExceptionSink* xsink);
+uint64_t qore_rt_map_hash_key_offset_int_checked(uint64_t list_val, const char* key, int64_t offset,
+        ExceptionSink* xsink);
+uint64_t qore_rt_map_hash_key_scale_int_checked(uint64_t list_val, const char* key, int64_t scale,
+        ExceptionSink* xsink);
 
 //! Map `hash-key + integer` over a typed hash list while preserving dynamic addition semantics.
 uint64_t qore_rt_map_hash_key_offset_any(uint64_t list_val, const char* key,
@@ -2095,6 +2110,13 @@ struct QoreCancelPollWords {
     \a xsink.
 */
 void qore_rt_check_cancel_poll(ExceptionSink* xsink, const char* operation, QoreCancelPollWords* words);
+
+//! Checks the limits of sandboxed code between the elements of an operator (qore_check_element_limits())
+/** The check is made if \a count, the number of elements taken, is a positive multiple of 100
+
+    @return the number of elements until the next multiple of 100, from 1 to 100; \a count can be negative
+*/
+int64_t qore_rt_check_element_limits(ExceptionSink* xsink, const char* operation, int64_t count);
 
 //! Raises RANGE-ERROR if \a bound_val, the QoreIRRangeBound \a which of a range operator, is NOTHING; returns 1 if
 //! an exception was raised.  See QoreIROpcode::CheckRangeBound.
@@ -2423,6 +2445,19 @@ uint64_t qore_rt_load_local_weak(LocalVar* var, int8_t* owned_out, ExceptionSink
     qore_rt_end_weak_receiver_call() releases when the call returns, and to 1 as qore_rt_load_local_weak() sets it
 */
 uint64_t qore_rt_load_local_weak_receiver(LocalVar* var, int8_t* owned_out, ExceptionSink* xsink);
+
+//! Loads a weak-assigned local for a use that owns the value read
+/** \a owned_out is set to 1 when the value is returned with a reference of its own, which the caller releases: a
+    value that the local holds itself or through a reference; the object of a weak reference is borrowed as
+    qore_rt_load_local_weak() borrows it
+*/
+uint64_t qore_rt_load_local_weak_owned(LocalVar* var, int8_t* owned_out, ExceptionSink* xsink);
+
+//! Loads a weak-assigned local for a use that owns the value read through an AOT context slot
+/** @see qore_rt_load_local_weak_owned()
+*/
+uint64_t qore_rt_load_local_weak_owned_aot(QoreAOTContext* ctx, int32_t idx, int8_t* owned_out,
+        ExceptionSink* xsink);
 
 //! Loads a weak-assigned local that is the receiver of a method call through an AOT context slot
 /** @see qore_rt_load_local_weak_receiver()

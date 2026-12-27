@@ -31,7 +31,7 @@
 %requires ProducerClose >= 1.2
 
 module QoreAgentStrategies {
-    version = "1.0.0";
+    version = "1.1.0";
     desc = "user module providing configurable agent execution strategies "
         "including planning, reflexion, and parallel tool dispatch";
     author = "Qore Technologies, s.r.o.";
@@ -116,6 +116,10 @@ ParallelToolDispatcher dispatcher({
     @endcode
 
     @section qoreagentstrategiesrelnotes QoreAgentStrategies Module Release Notes
+
+    @subsection qoreagentstrategies_1_1 QoreAgentStrategies Module Version 1.1
+    - JSON texts of a language model are read with at most 224 nesting levels, as
+      \c json_peer_parse_options() of the json module returns; a deeper text is handled like other invalid JSON
 
     @subsection qoreagentstrategies_1_0 QoreAgentStrategies Module Version 1.0
     - initial release

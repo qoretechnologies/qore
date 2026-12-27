@@ -855,6 +855,14 @@ private:
 // if the last mark has been cleared, -1 if there are more marks to check
 DLLLOCAL int purge_thread_resources_to_mark(ExceptionSink* xsink);
 DLLLOCAL void purge_thread_resources(ExceptionSink* xsink);
+
+//! Releases the scoped values and the resources of the main thread in the library cleanup
+/** At its start, after the del functions of the modules, after the data of each module is cleared and after the targets
+    of their opaque references are cleared: before the modules are deleted, as the destructors of the values need the
+    Programs of the modules (see QoreScopedThreadValue.h).  Both are released until neither is left, in passes of the
+    thread's current bound.
+*/
+DLLLOCAL void qore_release_main_thread_values(ExceptionSink* xsink);
 //! Cleans up the resources of the calling thread, which is ending, and those that their cleanup sets
 /** When the code of a Program has used up the passes in which it can store values (see QoreReleaseBound), this returns
     with resources left: the caller must release the thread's data and then the rest of the resources, as
@@ -987,6 +995,20 @@ DLLLOCAL bool qore_check_thread_cancel(ExceptionSink& xsink, const char* operati
     graph that it marks, and a cancellation or an interrupt of the thread still stops it.
 */
 DLLLOCAL bool qore_check_cancel_no_limits(const char* operation);
+
+//! Checks the sandbox limits and the interrupt of the Program between the elements of an operator (qore#10192)
+/** For the loops of map, select, foldl and foldr and the comparisons of a sort, which are no cancellation points for a
+    cancelled thread or a cancellation scope: cleanup code can use them on a cancelled thread.  Sandboxed code must not
+    run past the limits of its call in them, so an expired time budget, an exceeded memory limit and the interrupt of
+    the Program are raised here, but only if the code that runs is the sandbox's own; nothing is raised under a
+    cancellation deferral.  See design/cooperative-cancellation.md
+
+    @param xsink the exception that qore_check_cancel() raises for the same request is raised here
+    @param operation the label of the operator in the exception
+
+    @return true if an exception was raised
+*/
+DLLLOCAL bool qore_check_element_limits(ExceptionSink* xsink, const char* operation);
 
 //! Requests the cancellation of the current thread, scoped to a Program, as a cancellation of another thread
 /** Program::cancelThread() refuses the current thread; a debugger callback that ends the thread while it raises
@@ -3678,6 +3700,12 @@ DLLLOCAL void qore_dbg_fail_next_carried_lent_record();
 //! Holds the next background thread that releases its TID for up to \a ms milliseconds before it leaves
 //! thread_counter, or until the static objects are destroyed (issue #6405)
 DLLLOCAL void qore_dbg_hold_next_thread_finish(int ms);
+//! Holds the calling background thread for up to \a ms milliseconds at its end, when its data has been released and
+//! before it is deleted; waited for and released as the hold above
+DLLLOCAL void qore_dbg_hold_thread_data_end(int ms);
+//! Holds the calling background thread for up to \a ms milliseconds at its end, when it has released its TID; waited
+//! for and released in the same way.  One thread at a time can have one of these holds
+DLLLOCAL void qore_dbg_hold_thread_tid_released(int ms);
 //! Holds the next background thread that ends for up to \a ms milliseconds in a thread-local destructor, after it
 //! has returned from its thread function, or until the static objects are destroyed (issue #6412)
 DLLLOCAL void qore_dbg_hold_next_thread_tls_exit(int ms);
@@ -6483,6 +6511,7 @@ DLLLOCAL int qore_cancellable_sleep(int64 usecs, ExceptionSink* xsink, const cha
     - The thread-local hash (tld) for all QorePrograms this thread has data in
     - All global thread_local variable values (ThreadData::tlvmap)
     - Thread resources
+    - The scoped values that the work left (see QoreScopedThreadValue.h)
 
     Unlike delete_thread_local_data(), this does not unregister the thread from any
     QoreProgram or set the finalizing flag — the thread continues to be available for

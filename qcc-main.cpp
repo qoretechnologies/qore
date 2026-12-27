@@ -3645,6 +3645,7 @@ struct AOTDefaultDumpSummary {
     };
 
     uint64_t defaults = 0;
+    uint64_t untyped_initializers = 0;
     std::map<uint8_t, uint64_t> top_value_tags;
     std::map<uint8_t, uint64_t> all_value_tags;
     std::vector<Detail> expr_tree_details;
@@ -4041,6 +4042,10 @@ static bool dump_scan_class_defaults(const QoreAOTBinaryReader& reader,
                 return false;
             }
             const bool pending = has_const_pending_flag && ((*(p - 1) & QORE_AOT_CONST_FLAG_PENDING) != 0);
+            if (pending && reader.getHeader().version >= QORE_AOT_CONST_UNTYPED_INIT_VERSION
+                    && (*(p - 1) & QORE_AOT_CONST_FLAG_UNTYPED_INIT)) {
+                ++summary.untyped_initializers;
+            }
             if (!dump_skip_serialized_value(reader, p, end, summary, error, true,
                     "class constant", owner, dump_owner_name(cname, nullptr))) {
                 return false;
@@ -4180,6 +4185,10 @@ static bool dump_scan_constant_defaults(const QoreAOTBinaryReader& reader,
             return false;
         }
         const bool pending = (*(p - 1) & QORE_AOT_CONST_FLAG_PENDING) != 0;
+        if (pending && reader.getHeader().version >= QORE_AOT_CONST_UNTYPED_INIT_VERSION
+                && (*(p - 1) & QORE_AOT_CONST_FLAG_UNTYPED_INIT)) {
+            ++summary.untyped_initializers;
+        }
         if (!dump_skip_serialized_value(reader, p, end, summary, error, true,
                 "constant", "", dump_owner_name(name, nullptr))) {
             return false;
@@ -4224,6 +4233,8 @@ static void print_aot_default_summary(const QoreAOTBinaryReader& reader) {
         static_cast<unsigned long long>(count_tag(QoreAOTValueTag::VT_CONST_REF)));
 
     if (dump_sections) {
+        printf("      untyped constant initializers: %llu\n",
+            static_cast<unsigned long long>(summary.untyped_initializers));
         printf("      top serialized default tags:\n");
         for (const auto& [tag, count] : summary.top_value_tags) {
             printf("        %-20s (%3u): %llu\n", dump_aot_value_tag_name(tag), tag,

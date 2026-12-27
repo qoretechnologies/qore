@@ -274,7 +274,7 @@ public class AnthropicMessageStreamDataProvider inherits AnthropicDataProviderCo
         if (!evt."data") {
             return {"event": evt.event, "id": evt.id};
         }
-        hash<auto> payload = parse_json(evt."data");
+        hash<auto> payload = parse_json(evt."data", json_peer_parse_options());
         if (evt.event) {
             payload.event = evt.event;
         }

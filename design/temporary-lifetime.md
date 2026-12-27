@@ -555,7 +555,12 @@ interpreter releases it:
   local that can hold a reference, the release (`ReleasePlainLocalRead`) distinguishes a plain read from a read
   through a reference at that execution of the load (qore#5959, qore#8702);
   a local whose type holds no object (a scalar, or a list or hash of scalars) is not released early
-  either, as its release cannot be observed and would only cost instructions; a source of a list type, or of a list or
+  either, as its release cannot be observed and would only cost instructions, unless the local is the target of a
+  weak assignment or its container is designated by a weak reference (`LocalVar::isWeakAssigned()`,
+  `isWeakSource()`): its source is released after the operator also for a list of scalars and in top-level code, so
+  that a change to the variable or its container after the operator is seen through the weak reference (the load
+  holds a reference of its own, `qore_rt_load_local_weak_owned()`, released by `ReleaseOwnedTemp` where the operator
+  ends); a source of a list type, or of a list or
   NOTHING, gives a new container or NOTHING, never the source's value; any other source, and every fold, gives the
   operator's value a reference of its own (`RefSelf`) before the source is released, and the value's own slot then
   gives its reference up, so that the new value is its only owner;

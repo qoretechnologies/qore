@@ -2733,13 +2733,15 @@ QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFuncti
     }
 
     // For a deliberate cross-Program callFunction() (call_flags), the parse-options switch was
-    // deferred to here: call arguments were evaluated (in the constructor, in the CALLING context) and
-    // the variant + functional-domain (dom=...) check were resolved against the CALLING Program's parse
-    // options.  Now switch to the called Program's options for body execution.  This implements the
-    // cross-Program privilege model: a trusted caller (e.g. a Qorus UserApi method with privileged
-    // options) can invoke a privileged builtin (e.g. set_save_object_callback(), dom=PROCESS) on a
-    // sandboxed target Program, while the body itself still runs under the called Program's options (so
-    // e.g. load_module() registers into the target with the target's options).
+    // deferred to here (default values, which are code of the callee, were evaluated with the called
+    // Program's options: see prepareDefaultArgsImpl()): call arguments were evaluated (in the
+    // constructor, in the CALLING context) and the variant + functional-domain (dom=...) check were
+    // resolved against the CALLING Program's parse options.  Now switch to the called Program's options
+    // for body execution.  This implements the cross-Program privilege model: a trusted caller (e.g. a
+    // Qorus UserApi method with privileged options) can invoke a privileged builtin (e.g.
+    // set_save_object_callback(), dom=PROCESS) on a sandboxed target Program, while the body itself still
+    // runs under the called Program's options (so e.g. load_module() registers into the target with the
+    // target's options).
     if (pgm_ctx && (call_flags & QCEF_DEFER_DOMAIN_PO)) {
         QoreParseOptions pgm_po = qore_program_private::getParseOptions(*pgm_ctx);
         if (pgm_ctx != old_pgm || runtime_get_parse_options(td) != pgm_po) {
@@ -3559,6 +3561,46 @@ static __attribute__((noinline)) QoreValue qore_eval_default_arg(void* td, QoreO
     return dv.takeReferencedValue();
 }
 
+namespace {
+//! makes the parse options of the called Program current for a default value of a call that defers its switch to them
+/** See QCEF_DEFER_DOMAIN_PO: the options in effect while the arguments are prepared are the caller's in such a call,
+    but a default value is code of the callee, and runs with the options that the callee's body starts with; the
+    caller's options are restored on every exit, also when an exception leaves the scope
+*/
+class CalledProgramOptionsScope {
+public:
+    CalledProgramOptionsScope(RuntimeConfig& rc, const QoreProgram& pgm) : rc(rc), old_rc_po(rc.getParseOptions()) {
+        const QoreParseOptions pgm_po = qore_program_private::getParseOptions(pgm);
+        rc.setParseOptions(pgm_po);
+        // applies the override in effect, as the switch for the body does
+        swap_runtime_parse_options(pgm_po, old_stmt, old_loc, old_po);
+    }
+
+    ~CalledProgramOptionsScope() {
+        rc.setParseOptions(old_rc_po);
+        update_runtime_statement_location(old_stmt, old_loc, old_po);
+    }
+
+    CalledProgramOptionsScope(const CalledProgramOptionsScope&) = delete;
+    CalledProgramOptionsScope& operator=(const CalledProgramOptionsScope&) = delete;
+
+private:
+    RuntimeConfig& rc;
+    const QoreParseOptions old_rc_po;
+    const AbstractStatement* old_stmt;
+    const QoreProgramLocation* old_loc;
+    QoreParseOptions old_po;
+};
+}
+
+//! qore_eval_default_arg() with the parse options of the called Program (see CalledProgramOptionsScope)
+static __attribute__((noinline)) QoreValue qore_eval_called_program_default_arg(RuntimeConfig& rc,
+        const QoreProgram& pgm, void* td, QoreObject* obj, const qore_class_private* cls,
+        const QoreClosureBase* closure, const QoreValue& exp, const QoreParseOptions* po, ExceptionSink* xsink) {
+    CalledProgramOptionsScope options(rc, pgm);
+    return qore_eval_default_arg(td, obj, cls, closure, exp, po, xsink);
+}
+
 template <int ArgType, typename FilterPolicy>
 int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractFunctionSignature* sig,
         const AbstractQoreFunctionVariant* variant, bool is_copy, QoreObject* self,
@@ -3607,10 +3649,12 @@ int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractF
                 // - a function's: no class context and no object;
                 // - a closure's: the class context and the object that the closure captured, if any, and the
                 //   variables that it captured (issues #5923, #5931), as for the closure's code
-                // The call's Program, its runtime parse options and its sandbox are already the callee's here (see
-                // init()).  The context is set only for the evaluation: "self" is the object for the call but not
-                // necessarily the current "self" when the value is checked below in QoreTypeInfo::acceptInputParam(),
-                // which handles references related to the current object.  A constant needs no context.
+                // The call's Program and its sandbox are already the callee's here (see init()), and so are its runtime
+                // parse options, except in a call with QCEF_DEFER_DOMAIN_PO, which keeps the caller's until its
+                // arguments are prepared: the callee's are set for the evaluation there.  The context is set only for
+                // the evaluation: "self" is the object for the call but not necessarily the current "self" when the
+                // value is checked below in QoreTypeInfo::acceptInputParam(), which handles references related to the
+                // current object.  A constant needs no context.
                 bool evaluated = false;
                 if (qore_value_ops(exp).needsEval()) {
                     QoreObject* obj;
@@ -3635,7 +3679,14 @@ int CodeEvaluationHelper::prepareDefaultArgsImpl(ExceptionSink* xsink, AbstractF
                     void* td = runtime_thread_data_if_not_in_context(obj, cls);
                     const UserVariantBase* uvb = variant->getUserVariantBase();
                     const QoreParseOptions* po = uvb ? uvb->getUserSignature()->getDefaultExpressionOptions() : nullptr;
-                    if (td || closure_vars || DefaultExpressionOptions::differs(po)) {
+                    if ((call_flags & QCEF_DEFER_DOMAIN_PO) && exec_pgm) [[unlikely]] {
+                        p = qore_eval_called_program_default_arg(rc, *exec_pgm, td, obj, cls, closure_vars, exp, po,
+                            xsink);
+                        if (*xsink) {
+                            return -1;
+                        }
+                        evaluated = true;
+                    } else if (td || closure_vars || DefaultExpressionOptions::differs(po)) {
                         p = qore_eval_default_arg(td, obj, cls, closure_vars, exp, po, xsink);
                         if (*xsink) {
                             return -1;

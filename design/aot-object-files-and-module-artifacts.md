@@ -1154,7 +1154,13 @@ ordinary object files without executing embedded Qore code.
 Optional flags:
 
 - `--dump-symbols`: print an nm-like symbol table.
-- `--dump-sections`: print object and AOT section tables.
+- `--dump-sections`: print object and AOT section tables. The serialized
+  defaults summary counts untyped constant initializers. Bit 0x04 of a
+  pending class or namespace constant records that its expression had no
+  known type before evaluation. The result at compile time alone cannot
+  distinguish that case from an optional expression that returned a value.
+  Both source and compiled initializers check the bit's condition before
+  publishing the value (qore#10189).
 - `--dump-index-json`: print build-consumable JSON for the AOT symbol index.
 - `--write-index-json=<path>`: write the same JSON sidecar after a successful
   single-output build.
@@ -1316,14 +1322,18 @@ resolves the parent pointers of hashdecls that the match reads.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version
-range. Each format bump sets the minimum to the version that it writes: v59,
-the version of the AOT8 batch (the type of a cast to a class, if it has type
-parameters in its type arguments; v58, the AOT7 batch, had among others the closure flag that marks a closure reading
+range. Each format bump sets the minimum to the version that it writes: v60,
+the version of the AOT9 batch (the source kind and the operand with which map and
+select take a buffer as one value and iterate a slice of one, the checks of the limits
+of sandboxed code between the elements of operators, qore#10192, and the flag for untyped
+constant initializers, qore#10189; v59, the AOT8 batch, had the type of a cast to a class, if it has type parameters in its type arguments,
+and the opcode of the element type of an iterator, qore#10175; v58, the AOT7
+batch, had among others the closure flag that marks a closure reading
 the implicit arguments of its own call, qore#8613; v57, the AOT6
 batch, had the opcodes of a loop's implicit-argument context, qore#7917; v56, the
 AOT5 batch, had the civil fields of ambient date literals, qore#8045, and the exit
 releases of foldr's reverse iterator, qore#8076), is the minimum, so artifacts from
-v58 and earlier require recompilation; a qcc executable checks the version of the
+v59 and earlier require recompilation; a qcc executable checks the version of the
 program image that it embeds when it starts, before it reads anything else. A reader change within the supported range
 still needs to invalidate cached artifacts when it changes their interpretation.
 

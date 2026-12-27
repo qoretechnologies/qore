@@ -83,11 +83,30 @@ namespace Qore {
 
 public class ConstantTest inherits QUnit::Test {
     constructor() : Test("Constant test", "1.0") {
+        addTestCase("An untyped initializer with no value", \testMissingValue());
         addTestCase("Constant test", \testConstants(), NOTHING);
         addTestCase("Constants in namespace test", \testConstantsInNamespace(), NOTHING);
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
+    }
+
+    testMissingValue() {
+        string defs = "auto sub lookup(hash<auto> h) { return h.limt; }\n"
+            "*int sub optional() { return NOTHING; }\n"
+            "const Config = {\"limit\": 10};\n";
+        foreach string code in ("const Limit = lookup(Config);", "class C { const Limit = lookup(Config); }",
+                "hash<auto> sub config() { return {}; } const Limit = config().limt;") {
+            Program p(PO_NEW_STYLE);
+            assertThrows("CONSTANT-INITIALIZER-ERROR", "Limit", \p.parse(), (defs + code, "missing"));
+        }
+
+        Program p(PO_NEW_STYLE);
+        p.parse(defs + "const Literal = NOTHING; const *string Label = NOTHING;\n"
+            "const *int Limit = lookup(Config); const Maybe = optional(); const Dir = get_script_dir();\n"
+            "const Value = lookup({\"limt\": 10});\n"
+            "list<auto> sub values() { return (Literal, Label, Limit, Maybe, Value); }", "valid");
+        assertEq((NOTHING, NOTHING, NOTHING, NOTHING, 10), p.callFunction("values"));
     }
 
     testConstants() {

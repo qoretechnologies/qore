@@ -157,7 +157,7 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
                 *hash<auto> parsed;
                 if (raw.body.typeCode() == NT_STRING && raw.body.val()) {
                     try {
-                        parsed = parse_json(raw.body);
+                        parsed = parse_json(raw.body, json_peer_parse_options());
                     } catch (hash<ExceptionInfo> ex) {
                         # leave parsed as NOTHING; fall through to error or raw return
                     }

@@ -45,6 +45,7 @@
 #include "qore/intern/RuntimeConfig.h"
 #include "qore/intern/QC_CallContext.h"
 #include "qore/intern/QoreHashNodeIntern.h"
+#include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/QoreUriReference.h"
 #include "qore/intern/QoreSandboxLimits.h"
 #include "qore/intern/AsyncCompletionAction.h"
@@ -85,6 +86,7 @@
 #include <openssl/rand.h>
 #include "qore/intern/qore_list_private.h"
 #include "qore/intern/WeakListReferenceNode.h"
+#include "qore/intern/QoreScopedThreadValue.h"
 
 #include <bit>
 #include <clocale>
@@ -47533,10 +47535,10 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         UT_ASSERT(c, a_cf.finish(), "AOT closure flags: v57 craft image opens");
 
         // the headers of the batches before the format floor are refused: v56 (AOT5), v57 (AOT6, whose closure
-        // records have no implicit-arguments bit, qore#8613) and v58 (AOT7)
+        // records have no implicit-arguments bit, qore#8613), v58 (AOT7) and v59 (AOT8)
         for (uint16_t old_version : {QORE_AOT_BATCH_AOT5_VERSION, QORE_AOT_BATCH_AOT6_VERSION,
-                QORE_AOT_BATCH_AOT7_VERSION}) {
-            static_assert(QORE_AOT_BATCH_AOT7_VERSION < QORE_AOT_BINARY_MIN_VERSION,
+                QORE_AOT_BATCH_AOT7_VERSION, QORE_AOT_BATCH_AOT8_VERSION}) {
+            static_assert(QORE_AOT_BATCH_AOT8_VERSION < QORE_AOT_BINARY_MIN_VERSION,
                 "the old versions of the case are below the format floor");
             QoreAOTBinaryWriter w_old;
             uint32_t sec_old = w_old.beginSection(QoreAOTSectionType::TYPEDEFS);
@@ -64385,6 +64387,21 @@ static QoreValue f_dbg_hold_next_thread_finish(const QoreListNode* params, Runti
     return QoreValue();
 }
 
+//! Holds the calling background thread for up to the given milliseconds at its end, between the release of its data and
+//! the deletion; for dbg_wait_thread_finish_held() and dbg_release_thread_finish_hold()
+static QoreValue f_dbg_hold_thread_data_end(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    qore_dbg_hold_thread_data_end(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
+//! Holds the calling background thread for up to the given milliseconds at its end, after it has released its TID, so
+//! that it is not in thread_list() any more; for the same two functions
+static QoreValue f_dbg_hold_thread_tid_released(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_thread_tid_released(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+    return QoreValue();
+}
+
 //! Holds the next background thread that ends for up to the given milliseconds in a thread-local destructor, after its
 //! thread function has returned (issue #6412)
 static QoreValue f_dbg_hold_next_thread_tls_exit(const QoreListNode* params, RuntimeConfig& rc,
@@ -64807,6 +64824,12 @@ static QoreValue f_dbg_note_aot_code_without_debugging(const QoreListNode* param
 //! Returns the number of hashes that exist in the process (qore#7763)
 static QoreValue f_dbg_live_hash_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
     return (int64)qore_dbg_live_hashes.load(std::memory_order_relaxed);
+}
+
+//! Returns the number of pins in the process that keep the declarations that a type names (QoreTypeDeclPin): of the
+//! iterators that exist and of the hash map operators that run
+static QoreValue f_dbg_type_decl_pin_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return (int64)qore_dbg_type_decl_pins.load(std::memory_order_relaxed);
 }
 
 //! Makes the given application of a call context that follows in the current thread fail with std::bad_alloc before
@@ -67565,6 +67588,20 @@ static QoreValue f_dbg_load_module_fault(const QoreListNode* params, RuntimeConf
     return rv.release();
 }
 
+#ifdef DEBUG
+//! Debug-only: sets the current thread's scoped-value sequence counter for testing 28-bit wrap behavior
+static QoreValue f_dbg_set_scoped_thread_value_seq(const QoreListNode* params, RuntimeConfig&, ExceptionSink*) {
+    qore_scoped_val_dbg_set_seq(HARD_QORE_VALUE_INT(params, 0));
+    return QoreValue();
+}
+
+//! Debug-only: returns the process-wide count of suppressed retired scoped-value destructor exceptions
+static QoreValue f_dbg_get_scoped_thread_value_retired_dtor_exceptions(const QoreListNode*, RuntimeConfig&,
+        ExceptionSink*) {
+    return static_cast<int64>(qore_scoped_val_get_retired_dtor_exceptions());
+}
+#endif
+
 void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_namespace_merge_fault", f_dbg_namespace_merge_fault, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         hashTypeInfo, 3, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "source", QC_PROGRAM->getTypeInfo(),
@@ -67994,6 +68031,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, stringTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_file_redirect_rendezvous_result", f_dbg_file_redirect_rendezvous_result, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_hold_thread_data_end", f_dbg_hold_thread_data_end, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
+    qns.addBuiltinVariant("dbg_hold_thread_tid_released", f_dbg_hold_thread_tid_released, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_hold_next_thread_tls_exit", f_dbg_hold_next_thread_tls_exit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms");
     qns.addBuiltinVariant("dbg_wait_thread_finish_held", f_dbg_wait_thread_finish_held, QCF_NO_FLAGS,
@@ -68058,6 +68099,8 @@ void init_debug_functions(QoreNamespace& qns) {
         nothingTypeInfo, 4, bigIntTypeInfo, QORE_PARAM_NO_ARG, "how", stringTypeInfo, QORE_PARAM_NO_ARG, "err",
         anyTypeInfo, QORE_PARAM_NO_ARG, "desc", anyTypeInfo, QORE_PARAM_NO_ARG, "arg");
     qns.addBuiltinVariant("dbg_live_hash_count", f_dbg_live_hash_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_type_decl_pin_count", f_dbg_type_decl_pin_count, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_fail_call_context_apply", f_dbg_fail_call_context_apply,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, nothingTypeInfo, 1,
@@ -70047,6 +70090,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QORE_PARAM_NO_ARG, "path_pgm");
     qns.addBuiltinVariant("dbg_debug_call_gap", f_dbg_debug_call_gap, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         anyTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "op", timeoutTypeInfo, QoreValue(10000), "timeout_ms");
+    qns.addBuiltinVariant("dbg_set_scoped_thread_value_seq", f_dbg_set_scoped_thread_value_seq, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "seq");
+    qns.addBuiltinVariant("dbg_get_scoped_thread_value_retired_dtor_exceptions",
+        f_dbg_get_scoped_thread_value_retired_dtor_exceptions, QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
 #endif
 }
 

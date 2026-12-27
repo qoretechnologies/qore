@@ -716,6 +716,8 @@ public:
     //! true while the values that were saved in a hash of thread-local data during its release are freed: nothing can
     //! be saved in it then (see clear() and checkClearingSave())
     bool refuse_saves = false;
+    //! true while the hash keeps the declarations that the common type of its values names (see pinCommonType())
+    bool common_type_pinned = false;
     //! the estimated memory of the members (see sbMemberSize()); always kept, so that it is right when charged
     size_t sb_bytes = 0;
     //! the sandbox memory charge of the members (see design/sandbox-resource-limits.md); synced with sb_bytes
@@ -776,6 +778,26 @@ public:
     // hashes should always be empty by the time they are deleted
     // because object destructors need to be run...
     DLLLOCAL ~qore_hash_private();
+
+    //! Keeps the declarations that \a ti names instead of the ones kept before, until unpinCommonType() is called or
+    //! the hash is freed, in this thread
+    /** For the result of a hash map operator in compiled code, whose state between two elements is the common type of
+        the values so far: a value that replaces the value of a key can release the last value of that type (see
+        QoreTypeDeclPin, which the AST interpreter keeps in its own frame).  The result is not visible to other code
+        while it is built, and it is released on every path that leaves the operator before its end.  Nothing is
+        allocated for a type that names no user declaration.
+    */
+    DLLLOCAL void pinCommonType(const QoreTypeInfo* ti);
+
+    //! Releases what pinCommonType() keeps, if anything
+    DLLLOCAL void unpinCommonType() {
+        if (common_type_pinned) [[unlikely]] {
+            releaseCommonTypePin();
+        }
+    }
+
+    //! unpinCommonType() of a hash that keeps declarations; out of line, as only few hashes do
+    DLLLOCAL void releaseCommonTypePin();
 
     DLLLOCAL static QoreHashNode* newHash(bool needs_eval) {
         QoreHashNode* h = new QoreHashNode;
@@ -1233,6 +1255,28 @@ public:
 
     DLLLOCAL static int setKeyValueLexical(QoreHashNode& hash, const char* key, QoreValue value,
         ExceptionSink* xsink, LexicalSemanticPolicy policy);
+
+    //! assigns a key of the result of a hash map operator; \a stored_type is the type of the value stored after a
+    //! successful assignment, which the value type of the hash can convert
+    template <bool Lexical>
+    DLLLOCAL static int setMappedKeyValue(QoreHashNode& hash, const char* key, QoreValue value,
+            const QoreTypeInfo*& stored_type, ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+        if constexpr (Lexical) {
+            if (setKeyValueLexical(hash, key, value, xsink, policy)) {
+                return -1;
+            }
+            stored_type = get(hash)->getKeyValueIntern(key).getTypeInfo();
+        } else {
+            QoreValue stored;
+            if (setKeyValueCanonical(hash, key, value, xsink, stored)) {
+                return -1;
+            }
+            stored_type = stored.getTypeInfo();
+            // the hash holds the value
+            stored.discard(xsink);
+        }
+        return 0;
+    }
 
     // to be called when a lock is held to avoid dereferencing in the lock
     DLLLOCAL void merge(const qore_hash_private& h, SafeDerefHelper& sdh, ExceptionSink* xsink);

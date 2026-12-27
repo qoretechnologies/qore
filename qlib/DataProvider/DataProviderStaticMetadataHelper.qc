@@ -24,9 +24,6 @@
 
 #! Contains all public definitions in the DataProvider module
 public namespace DataProvider {
-#! Set while static metadata is being read in the current thread
-thread_local *bool _thread_static_metadata;
-
 #! Marks the current thread as reading static metadata while the object exists
 /** Static metadata, such as the metadata written to the data provider index, must not depend on a connection or
     call context.  While an object of this class exists, fields and types whose type, default value, or example
@@ -46,19 +43,29 @@ thread_local *bool _thread_static_metadata;
 public class DataProviderStaticMetadataHelper {
     public {}
 
-    private {
-        *bool old;
+    private:internal {
+        int _scope_token = 0;
     }
 
     #! Marks the current thread as reading static metadata
     constructor() {
-        old = _thread_static_metadata;
-        _thread_static_metadata = True;
+        if (!exists Priv::StaticMetaSlot) {
+            Priv::StaticMetaSlot = SandboxManager::registerScopedThreadValueSlot("static_meta");
+        }
+        _scope_token = SandboxManager::enterScopedThreadValue(self, Priv::StaticMetaSlot, True);
     }
 
     #! Restores the previous state
     destructor() {
-        _thread_static_metadata = old;
+        if (_scope_token) {
+            SandboxManager::leaveScopedThreadValue(self, Priv::StaticMetaSlot, _scope_token);
+            _scope_token = 0;
+        }
+    }
+
+    copy() {
+        throw "DATA-PROVIDER-CONTEXT-COPY-ERROR",
+            "objects of class DataProviderStaticMetadataHelper cannot be copied";
     }
 
     #! Returns @ref True if the current thread is reading static metadata
@@ -66,7 +73,13 @@ public class DataProviderStaticMetadataHelper {
         value, and example value callbacks must not be run
     */
     static bool get() {
-        return _thread_static_metadata ?? False;
+        return exists Priv::StaticMetaSlot
+            ? (SandboxManager::getScopedThreadValue(Priv::StaticMetaSlot) ?? False)
+            : False;
     }
 }
+}
+
+namespace Priv {
+our *int StaticMetaSlot;
 }

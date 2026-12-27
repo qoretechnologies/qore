@@ -256,7 +256,7 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         }
 
         # Parse JSON response
-        hash<auto> result = parse_json(phase2_resp.body);
+        hash<auto> result = parse_json(phase2_resp.body, json_peer_parse_options());
         return result."file" ?? result;
     }
 

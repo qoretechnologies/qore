@@ -10,6 +10,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
 %requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
 %requires FsUtil
 
 %exec-class AOTDumpInfoPendingConstantsTest
@@ -40,6 +41,7 @@ class AOTDumpInfoPendingConstantsTest inherits QUnit::Test {
         addTestCase("pending namespace constants are dumped", \testPendingNamespaceConstants());
         addTestCase("pending and plain constants together", \testMixedConstants());
         addTestCase("unresolved static initializer is deferred", \testUnresolvedStaticInitializer());
+        addTestCase("untyped constant initializers at startup", \testUntypedInitializers());
         set_return_value(main());
     }
 
@@ -101,6 +103,48 @@ class AOTDumpInfoPendingConstantsTest inherits QUnit::Test {
             "}\n"
             "const NSV = (\"a\", \"b\");\n");
         checkDump("mixed constants", d, 5);
+    }
+
+    #! qcc sees a value. Only the compiled initializer can see the missing value at startup (qore#10189).
+    testUntypedInitializers() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("qore-untyped-init-");
+        TmpDir source("qore-untyped-source-");
+        string lookup = "auto sub lookup() { return getenv(\"QORE_TEST_INIT_VALUE\"); }\n";
+        string optional = "const OptionalInitValue = getenv(\"QORE_TEST_INIT_VALUE\");\n";
+        foreach bool is_module in (False, True) {
+            string src = source.path + (is_module ? "/MissingInit.qm" : "/startup.q");
+            string out = tmp.path + (is_module ? "/MissingInit.qmod" : "/startup");
+            string cmd;
+            if (is_module) {
+                write(src, "%modern\nmodule MissingInit { version = \"1.0\"; desc = \"test\"; author = \"test\"; "
+                    "license = \"MIT\"; }\n" + lookup + optional
+                    + "public class Holder { public { const RequiredInitValue = lookup(); } }\n");
+                write(tmp.path + "/load.q", "%modern\n%requires MissingInit\nprintf(\"%s\\n\", Holder::RequiredInitValue);\n");
+                cmd = sprintf("QORE_MODULE_DIR=%s:$QORE_MODULE_DIR %s -b %s/load.q", tmp.path, qore_bin, tmp.path);
+            } else {
+                write(src, "%modern\n" + lookup + optional
+                    + "const RequiredInitValue = lookup();\nprintf(\"started\\n\");\n");
+                cmd = out + " -b";
+            }
+            int rc;
+            string msg = backquote(sprintf("%s QORE_TEST_INIT_VALUE=compile %s %s -o %s %s 2>&1",
+                env, qcc, is_module ? "-m" : "", out, src), \rc);
+            assertEq(0, rc, msg);
+            string dump = backquote(sprintf("%s %s --dump-info --dump-sections %s 2>&1", env, qcc, out), \rc);
+            assertEq(0, rc, dump);
+            assertTrue(dump =~ /untyped constant initializers: 1\b/, out);
+            hash<ExecModeHarness::ModeRunResult> run = ExecModeHarness::run_command(
+                sprintf("%s QORE_TEST_INIT_VALUE=run %s", env, cmd), NOTHING, "QORE_JIT_TIMING=1");
+            assertEq(0, run.rc, run.out);
+            assertEq("", run.stderr, out);
+            assertEq(is_module ? "run" : "started", trim(run.stdout));
+            run = ExecModeHarness::run_command(sprintf("unset QORE_TEST_INIT_VALUE; %s %s", env, cmd),
+                NOTHING, "QORE_JIT_TIMING=1");
+            assertTrue(run.rc != 0, out);
+            assertEq("", run.stdout, out);
+            assertTrue(run.stderr =~ /CONSTANT-INITIALIZER-ERROR.*RequiredInitValue/, run.stderr);
+        }
     }
 
     testUnresolvedStaticInitializer() {

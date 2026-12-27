@@ -660,7 +660,8 @@ enum class QoreIROpcode : uint16_t {
     SwitchCaseMatch     = 341,
 
     // Runtime type check (345) — returns native bool (1 if value is NT_LIST or NT_OBJECT, 0 otherwise)
-    // Used by select to determine if the result should be returned as a list or unwrapped to a scalar
+    // Used by map and select to determine if the result should be returned as a list or unwrapped to a scalar
+    // operands[0] = the source; operands[1], if given, marks a slice, for which a buffer is a collection
     IsCollectionType    = 342,
 
     //! Make a hash from constant string keys and value operands (avoids key boxing/conversion)
@@ -955,8 +956,9 @@ enum class QoreIROpcode : uint16_t {
     //! QoreHashMapSelectOperatorNode::evalImpl(): no value yet, no common type, or the common type so far
     //! (QoreTypeInfo::matchCommonType() over the value types in order).  The value of the first source element starts
     //! the common type, so with a select expression that rejects the first element the values have no common type;
-    //! values that replace the value of a key that is already set are folded as well.  The value type is taken once
-    //! for the fold and the store.
+    //! values that replace the value of a key that is already set are folded as well.  The type folded is that of the
+    //! value as it is stored, after a conversion to the value type of the hash.  The result hash keeps the declarations
+    //! that the common type names until HashSetCommonType or its release (qore_hash_private::pinCommonType()).
     HashSetKeyValueFold = 414,
 
     //! Set the type of the result hash of a hash map operator from the state of HashSetKeyValueFold.
@@ -984,9 +986,9 @@ enum class QoreIROpcode : uint16_t {
     //! the list as QoreListNode::push() converts it (qore_list_private::checkVal()), which can raise
     //! RUNTIME-TYPE-ERROR, and the type of the list is not changed: the AST interpreter creates the list with the
     //! element type of the operator and keeps that type while it fills the list, and ListSetCommonType sets the
-    //! final type after the loop.  The type of the value before it is converted is folded as the AST interpreter
-    //! folds it (QoreMapOperatorNode::evalImpl(), QoreMapSelectOperatorNode::evalImpl()): the first value starts the
-    //! common type.  The value type is taken once for the fold and the store.
+    //! final type after the loop.  The type of the value as it is stored, after the conversion, is folded as the AST
+    //! interpreter folds it (QoreMapOperatorNode::evalImpl(), QoreMapSelectOperatorNode::evalImpl()): the first value
+    //! starts the common type.
     ListAppendElement = 417,
 
     //! Check for cancellation every 100 elements of an expression that the AST interpreter checks the same way
@@ -1113,7 +1115,8 @@ enum class QoreIROpcode : uint16_t {
     //! operands[2] and operands[3] = the start and the end of a slice, or the list of indices and NOTHING.  The
     //! iterator is the one that the AST interpreter's ForEachStatement gets from the operator, and it keeps what the
     //! AST's keeps: the hash, or a list or binary sequence, for the whole loop, while the other temporaries of the
-    //! list expression are released before the body runs (qore#5770).
+    //! list expression are released before the body runs (qore#5770).  The kind QoreIRIteratorSourceKind::Value is the
+    //! source of map or select, which gives a buffer as one value; only operands[0] is used.
     IteratorCreateSource = 430,
 
     /** Checks the target of a call before its arguments are evaluated, as the AST interpreter does (issue #5784)
@@ -1407,7 +1410,7 @@ enum class QoreIRListSelectorFlag : int64_t {
     Elements = 1 << 6,
 };
 
-//! The operator of QoreIROpcode::IteratorCreateSource (operands[0])
+//! The operator, or the kind of source, of QoreIROpcode::IteratorCreateSource (operands[0])
 enum class QoreIRIteratorSourceKind : int64_t {
     //! keys: QoreKeysOperatorNode::getKeysIterator()
     Keys = 0,
@@ -1415,6 +1418,9 @@ enum class QoreIRIteratorSourceKind : int64_t {
     Slice = 1,
     //! a list of indices without a range (seq[i, j]): QoreSquareBracketsOperatorNode::getIndexesIterator()
     Indexes = 2,
+    //! the source of map or select, iterated as by QoreIROpcode::IteratorCreate but for a buffer, which is one value
+    //! for these operators, as in the AST interpreter
+    Value = 3,
 };
 
 //! The largest number of selectors of one QoreIROpcode::ListSelectorStep (QoreIRListSelectorFlag::RangeShift)
@@ -1677,10 +1683,28 @@ enum class QoreIRCancelPoint : int64_t {
     //! a drop operator inside a pipeline, which the AST interpreter checks only while it skips elements
     //! (QoreFunctionalStreamingOperator::skipDropPrefix()); operands[2] is its limit
     DropSkip = 9,
+    //! the loops of map (also with a condition or with a hash result), select, foldl and foldr, which check only the
+    //! limits of sandboxed code (qore_check_element_limits(), qore#10192); the count is that of the elements taken
+    Map = 10,
+    Select = 11,
+    Fold = 12,
+    //! a foldr over a list, whose index runs from the end; operands[2] is the index of the first element
+    FoldReverse = 13,
+    //! the streaming operators that take the elements of the source of a pipeline that another operator consumes; for a
+    //! drop operator, operands[2] is its limit, and the elements that it skipped are not counted
+    TakeElement = 14,
+    DropElement = 15,
+    TakeWhileElement = 16,
+    TakeUntilElement = 17,
 };
 
 //! The largest QoreIRCancelPoint value
-constexpr int64_t QORE_IR_CANCEL_POINT_MAX = static_cast<int64_t>(QoreIRCancelPoint::DropSkip);
+constexpr int64_t QORE_IR_CANCEL_POINT_MAX = static_cast<int64_t>(QoreIRCancelPoint::TakeUntilElement);
+
+//! Returns true for the points that check the limits of sandboxed code only
+constexpr bool qore_ir_cancel_point_is_element_limit(int64_t point) {
+    return point >= static_cast<int64_t>(QoreIRCancelPoint::Map);
+}
 
 //! Returns the operation that a cancellation raised at a QoreIRCancelPoint names, as the AST interpreter names it
 inline const char* qore_ir_cancel_point_operation(int64_t point) {
@@ -1690,11 +1714,19 @@ inline const char* qore_ir_cancel_point_operation(int64_t point) {
         case QoreIRCancelPoint::Any: return "any operator expression";
         case QoreIRCancelPoint::All: return "all operator expression";
         case QoreIRCancelPoint::Count: return "count operator expression";
+        case QoreIRCancelPoint::TakeElement:
         case QoreIRCancelPoint::Take: return "take operator expression";
         case QoreIRCancelPoint::Drop:
+        case QoreIRCancelPoint::DropElement:
         case QoreIRCancelPoint::DropSkip: return "drop operator expression";
+        case QoreIRCancelPoint::TakeWhileElement:
         case QoreIRCancelPoint::TakeWhile: return "takewhile operator expression";
+        case QoreIRCancelPoint::TakeUntilElement:
         case QoreIRCancelPoint::TakeUntil: return "takeuntil operator expression";
+        case QoreIRCancelPoint::Map: return "map operator expression";
+        case QoreIRCancelPoint::Select: return "select operator expression";
+        case QoreIRCancelPoint::Fold:
+        case QoreIRCancelPoint::FoldReverse: return "fold operator expression";
     }
     return "operation";
 }

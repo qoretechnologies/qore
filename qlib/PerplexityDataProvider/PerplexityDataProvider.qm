@@ -40,7 +40,7 @@ module PerplexityDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Perplexity AI services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -226,6 +226,10 @@ printf("Citations: %y\n", result.citations);
     @endcode
 
     @section perplexitydataprovider_relnotes Release Notes
+
+    @subsection perplexitydataproviderv1_2 PerplexityDataProvider v1.2
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection perplexitydataproviderv1_1 PerplexityDataProvider v1.1
     - the errors and values that the module logs from exceptions are masked with the masking functions of the

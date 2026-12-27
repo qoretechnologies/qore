@@ -1,0 +1,118 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class HandlerTableWeakSourceTest
+
+#! qore#9917: the source of a weak assignment is a local that a handler uses, with the handler table protocol
+/** Native code keeps such a local on the runtime stack in a function whose handlers use the table protocol
+    (QORE_JIT_OBE_TABLE_BUDGET), but a weak assignment took its value from the native storage, which is empty: the
+    assignment raised RUNTIME-TYPE-ERROR, or stored no value where the target has no type.  A function is large enough
+    for the protocol with about 12 handlers and 20 locals.
+
+    The whole output of the program must be that of the AST interpreter in every execution mode, with the protocol for
+    every function that has handlers and at the default budget.
+*/
+class HandlerTableWeakSourceTest inherits QUnit::Test {
+    public {
+        #! the environment that makes every function with handlers use the table protocol
+        const TableEnv = "QORE_JIT_OBE_TABLE_BUDGET=0 ";
+
+        #! the calls of each function
+        const Calls = 60;
+
+        #! the environment that compiles a function of the default mode in its first calls, on the calling thread
+        const TieredEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=5 QORE_JIT_THRESHOLD=10";
+
+        #! the environment of a run with the default thresholds, which these calls do not reach
+        const DefaultEnv = "QORE_JIT_TIMING=1";
+
+        #! a line of the output
+        const Line = "0 2: {{a: 1, s: \"text 1\", h: {z: 1}} {a: 2, s: \"text 2\", h: {z: 2}} {}: 60}";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        string script;
+        #! the output of the AST interpreter
+        string expected;
+    }
+
+    constructor() : QUnit::Test("weak assignments from handler table locals", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir, libqore_dir);
+        script = get_script_dir() + "/handler-table-weak-source.q";
+        expected = ExecModeHarness::run_command(command("ast", ""), NOTHING, DefaultEnv).out;
+
+        addTestCase("the AST interpreter", \astTest());
+        addTestCase("execution modes with the handler table protocol", \modesTest(), TableEnv);
+        addTestCase("execution modes at the default budget", \modesTest(), "");
+        addTestCase("executables", \aotTest());
+        set_return_value(main());
+    }
+
+    astTest() {
+        assertTrue(inlist(Line, expected.split("\n")), "the AST interpreter prints: " + Line);
+        assertEq(-1, expected.find("TYPE-ERROR"), "no assignment fails");
+    }
+
+    modesTest(string table_env) {
+        # the default mode, with functions that become native code after a few calls
+        compare(ExecModeHarness::run_command(command("tiered", table_env), NOTHING, TieredEnv).out,
+            table_env + "tiered (synchronous)");
+        # with the default thresholds
+        foreach string mode in (("ir", "jit", "tiered")) {
+            compare(ExecModeHarness::run_command(command(mode, table_env), NOTHING, DefaultEnv).out,
+                table_env + mode);
+        }
+        # native code from the first call
+        compare(ExecModeHarness::run(command("jit", table_env)), table_env + "jit (synchronous)");
+    }
+
+    aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("handler-table-weak-source-");
+        foreach string table_env in ((TableEnv, "")) {
+            foreach string level in (("-O0", "-O3")) {
+                string exe = dir.path + "/program" + level;
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                    "%s %s%s %s -o %s %s", env, table_env, qcc_bin, level, exe, script));
+                assertTrue(is_file(exe), table_env + level + ": qcc compiles the script: " + r.out);
+                compare(ExecModeHarness::run_command(sprintf("%s %s %d", env, exe, Calls), NOTHING,
+                    DefaultEnv).out, table_env + "qcc " + level);
+                unlink(exe);
+            }
+        }
+    }
+
+    private string command(string mode, string table_env) {
+        return sprintf("%s %s%s --exec-mode=%s %s %d", env, table_env, qore_bin, mode, script, Calls);
+    }
+
+    #! compares an output with that of the AST interpreter, and shows only the lines that differ
+    private compare(string out, string label) {
+        list<string> exp = expected.split("\n");
+        list<string> act = out.split("\n");
+        list<string> diffs = ();
+        for (int i = 0; i < max(exp.size(), act.size()) && diffs.size() < 20; ++i) {
+            if (exp[i] !== act[i]) {
+                diffs += sprintf("%d: expected %y, got %y", i + 1, exp[i], act[i]);
+            }
+        }
+        assertEq((), diffs, label);
+    }
+}

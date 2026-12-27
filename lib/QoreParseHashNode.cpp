@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreParseHashNode.h"
+#include "qore/intern/QoreTypeDeclPin.h"
 #include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreHashObjectDereferenceOperatorNode.h"
@@ -39,6 +40,30 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreAmbientDateLiteral.h"
 #include "qore/intern/typed_hash_decl_private.h"
+
+//! Returns false if the type of a value surely names no user declaration
+/** the type of an enum value names its declaration, while the type code is that of its base type
+*/
+static inline bool qore_value_type_may_name_decl(const QoreValue& v) {
+    if (v.isEnum()) {
+        return true;
+    }
+    switch (v.getType()) {
+        case NT_NOTHING:
+        case NT_NULL:
+        case NT_INT:
+        case NT_FLOAT:
+        case NT_BOOLEAN:
+        case NT_STRING:
+        case NT_NUMBER:
+        case NT_DATE:
+        case NT_BINARY:
+            return false;
+        default:
+            break;
+    }
+    return true;
+}
 
 namespace {
 class LexicalParseHashNode : public QoreParseHashNode {
@@ -430,12 +455,18 @@ QoreValue QoreParseHashNode::evalCommon(bool& needs_deref, ExceptionSink* xsink)
         }
 
         const QoreTypeInfo* vt = v->getFullTypeInfo();
+        const QoreTypeInfo* old_vtype = vtype;
 
         if (!i) {
             vtype = vt;
             vcommon = true;
         } else if (vcommon && !QoreTypeInfo::matchCommonType(vtype, vt)) {
             vcommon = false;
+        }
+        // the hash keeps the declarations that the type names until the type is used the last time: the value can be
+        // replaced by the value of an equal key, or be stored without its type (issue #6419)
+        if (vtype != old_vtype && qore_value_type_may_name_decl(*v)) {
+            qore_hash_private::get(**h)->pinCommonType(vtype);
         }
 
         // hash keys are stored in the default encoding; a key in another encoding is converted
@@ -484,6 +515,7 @@ QoreValue QoreParseHashNode::evalCommon(bool& needs_deref, ExceptionSink* xsink)
         const QoreTypeInfo* ti = qore_get_complex_hash_type(vtype);
         qore_hash_private::get(*rv->get<QoreHashNode>())->complexTypeInfo = ti;
     }
+    qore_hash_private::get(*rv->get<QoreHashNode>())->unpinCommonType();
 
     return rv.release();
 }

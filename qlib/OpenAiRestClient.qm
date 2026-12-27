@@ -45,7 +45,7 @@
 %requires Swagger >= 2.20
 
 module OpenAiRestClient {
-    version = "1.9";
+    version = "1.10";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -143,6 +143,10 @@ stream.close();
     client certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section OpenAiRestClientRelnotes Release Notes
+
+    @subsection OpenAiRestClientv1_10 OpenAiRestClient v1.10
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection OpenAiRestClientv1_9 OpenAiRestClient v1.9
     - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()"
@@ -781,7 +785,7 @@ class OpenAiStrictOutputSchema {
         if (!projection && !validate) {
             return content;
         }
-        auto value = parse_json(content);
+        auto value = parse_json(content, json_peer_parse_options());
         hash<JsonSchemaValidationResult> result = wire_validator.validateWithErrors(value);
         if (!result.valid) {
             throw "OPENAI-STRUCTURED-OUTPUT-ERROR",
@@ -1600,7 +1604,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
 
         *hash<auto> parsed;
         try {
-            parsed = parse_json(evt.data);
+            parsed = parse_json(evt.data, json_peer_parse_options());
         } catch () {
             return False;
         }
@@ -2210,7 +2214,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         }
         if (body.typeCode() == NT_STRING && body =~ /^\s*\{/) {
             try {
-                body = parse_json(body);
+                body = parse_json(body, json_peer_parse_options());
             } catch () {
             }
         }

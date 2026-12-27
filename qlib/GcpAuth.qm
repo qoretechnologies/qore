@@ -33,7 +33,7 @@
 %requires Util >= 3.13
 
 module GcpAuth {
-    version = "1.3";
+    version = "1.4";
     desc = "GCP service-account JWT-bearer and Application Default Credentials "
         "token broker for Vertex AI, GCP Vision, GCP Document AI, etc.; "
         "credential files are read as FileLocationHandler locations";
@@ -147,6 +147,10 @@ string token = GcpAuth::getAccessTokenFromServiceAccountFile(
     @endcode
 
     @section gcpauthrelnotes Release Notes
+
+    @subsection gcpauth_v1_4 GcpAuth v1.4
+    - token responses are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
+      returns; a deeper one raises \c GCP-AUTH-ERROR
 
     @subsection gcpauth_v1_3 GcpAuth v1.3
     - added @ref GcpAuth::getAccessTokenInfo() "getAccessTokenInfo()" and
@@ -845,7 +849,7 @@ list<auto> sub parseTokenResponse(auto body) {
     hash<auto> data;
     if (body.typeCode() == NT_STRING || body.typeCode() == NT_BINARY) {
         try {
-            data = parse_json(body.toString("UTF-8"));
+            data = parse_json(body.toString("UTF-8"), json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             rethrowCancellation(ex);
             throw "GCP-AUTH-ERROR", "token response must be a valid JSON object";

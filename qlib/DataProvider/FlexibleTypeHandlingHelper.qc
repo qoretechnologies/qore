@@ -26,25 +26,37 @@
 public namespace DataProvider {
 #! Class to enable flexible type handling in the current thread and restore the state in the destructor
 public class FlexibleTypeHandlingHelper {
-    private {
-        #! The old value of the flexible type handling flag
-        *bool old;
+    private:internal {
+        int _scope_token = 0;
     }
 
     #! Sets flexible type handling
     constructor() {
-        old = _flexible_type_handling;
-        _flexible_type_handling = True;
+        if (!exists Priv::FlexibleTypeSlot) {
+            Priv::FlexibleTypeSlot = SandboxManager::registerScopedThreadValueSlot("flexible_type");
+        }
+        _scope_token = SandboxManager::enterScopedThreadValue(self, Priv::FlexibleTypeSlot, True);
     }
 
     #! Restores the old state of the flexible type handling flag
     destructor() {
-        _flexible_type_handling = old;
+        if (_scope_token) {
+            SandboxManager::leaveScopedThreadValue(self, Priv::FlexibleTypeSlot, _scope_token);
+            _scope_token = 0;
+        }
+    }
+
+    copy() {
+        throw "DATA-PROVIDER-CONTEXT-COPY-ERROR", "objects of class FlexibleTypeHandlingHelper cannot be copied";
     }
 }
 }
 
 # private / internal namespace
 namespace Priv {
-thread_local *bool _flexible_type_handling;
+our *int FlexibleTypeSlot;
+
+bool sub getFlexibleTypeHandling() {
+    return exists FlexibleTypeSlot ? (SandboxManager::getScopedThreadValue(FlexibleTypeSlot) ?? False) : False;
+}
 }

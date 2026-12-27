@@ -2433,6 +2433,17 @@ private:
     //! (usesReferenceFlag()); every lowering of a function's body, and a standard entry that calls the function's fast
     //! entry (qore#8304), which must load each parameter as the fast entry's body reads it, record them with this
     void recordWeakOrElementStore(const QoreIRInstruction* inst);
+    //! Records the locals that the block exit handlers of \a func, and theirs, give a weak reference (qore#9848)
+    /** A handler that runs out of line assigns the local where it is stored: the function and its other handlers then
+        read a local that holds a weak reference, as if they had assigned it.  For the function of a handler, the locals
+        that the function it belongs to and the other handlers give one are recorded too (enclosing_weak_locals)
+    */
+    void recordHandlerWeakStores(const QoreIRFunction& func);
+    //! The function of a handler: the locals that can hold a weak reference in the function that it belongs to
+    /** These are the weak_assigned_locals of that function, which are read from the runtime stack on every access; the
+        variables of foreach loops that are on the runtime stack are among them.
+    */
+    std::unordered_set<const void*> enclosing_weak_locals;
 
     //! The flags of the typed variables in ir_only_element_locals: whether the cache holds a weak reference
     /** Only a foreach store assigns a typed variable of a foreach loop a weak reference (any other store assigns its
@@ -2456,6 +2467,8 @@ private:
     // The values of weak_load_result_ids whose read always took a reference to the value (qore_rt_load_local()): the
     // reads of a variable that a closure uses as well, except for the receivers of calls
     std::unordered_set<uint32_t> owned_weak_load_ids;
+    //! Whether a load of weak_load_result_ids is used in a loop that it is not part of (weakLoadUsedInLoop()), by value
+    std::unordered_map<uint32_t, bool> weak_load_loop_use;
     // The values that are the receiver of a dot-eval call (a method call through an expression) or the called value
     // of a call through a call reference or closure (see qore_ir_call_receiver_id()): they live until the end of the
     // statement (DiscardTemps), as in the AST interpreter, also the value of a load of a weak-assigned local, which
@@ -4174,6 +4187,18 @@ private:
     */
     void emitLoopCancelPoll(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
             const char* operation);
+    //! Emits the check of the limits of sandboxed code between the elements of an operator, every 100 elements
+    /** @param count the number of elements taken; it is negative while "drop" drops elements, which is no check
+    */
+    void emitElementLimitCheck(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+            llvm::Value* count, QoreIRCancelPoint point);
+    //! Emits a call of qore_rt_check_element_limits() that is made when \a due is true
+    /** @param skip_weight how often \a due is false for each time that it is true, about
+        @param count the number of elements taken
+        @param left the address of the variable that is set to the number of elements until the next check, or nullptr
+    */
+    void emitElementLimitCall(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+            llvm::Value* due, uint32_t skip_weight, llvm::Value* count, llvm::Value* left, QoreIRCancelPoint point);
 
     // Emit the in-place debug-step hook (issue #5352) at a DebugBlock (synthetic=true,
     // block-entry → dbgSyntheticBlockStep) or DebugStatement (synthetic=false,
@@ -4576,6 +4601,25 @@ private:
     // Handles both alloca-backed and SSA-direct cleanup tracking.
     void releaseCleanupForValueId(uint32_t value_id, llvm::Module& module);
 
+    //! Returns true if the value of a load of a weak-assigned local is used in a loop that does not run the load again
+    /** Such a use is not its last one, whatever the order of the instructions: the loop runs it again with the same
+        value, which the load's reference keeps (ex: the list that map iterates, while the code that it calls can
+        assign or remove the variable), so the reference is not released at that use: the operator or the foreach
+        statement that runs the loop releases it when it ends (ReleaseOwnedTemp, see weakLoadReleasedByOwner()), on
+        each path out of it.
+
+        The answer is given for each value: a load whose value is not used in such a loop is released at its last use,
+        as before.  Holding every load of such a variable to the end of its statement would not be the AST
+        interpreter's order either, which does not hold a local's value that it reads, and it is not only the time of
+        a destructor that shows the difference: a second holder makes a change of the variable copy its list or hash,
+        and a weak reference to the variable's container then no longer sees the change.
+    */
+    bool weakLoadUsedInLoop(uint32_t value_id);
+
+    //! Returns true if the value is the load of a weak-assigned local that ReleaseOwnedTemp releases (not the receiver
+    //! of a call, which lives until the end of its statement), as it releases other temporaries
+    bool weakLoadReleasedByOwner(uint32_t value_id);
+
     // Mark a lowered IR value use as consumed.  If it is the last use of a
     // weak-local load, drop the temporary strong reference immediately.
     void consumeValueUse(uint32_t value_id, llvm::Module& module,
@@ -4925,6 +4969,25 @@ private:
     llvm::Value* emitHardEqualityFastPath(bool is_eq, const QoreIRInstruction* inst, llvm::Value* lhs,
             llvm::Value* rhs, llvm::Function* llvm_func, llvm::Module& module);
 
+    //! Emits the loop of a native fold over the elements after the first one, in parts with the check of
+    //! emitElementLimitCall() between them: the first ends after 100 elements, the others after a multiple of 1000
+    /** @param label the prefix of the names of the blocks
+        @param point the point of the check
+        @param size the number of elements, at least 2 when \a part_bb is entered
+        @param initial the accumulator after the first element
+        @param part_bb the block that starts a part, which the caller branches to from \a init_end
+        @param done_bb the block that is entered when all elements have been taken
+        @param init_end the block that ends the code of the first element
+        @param part_end set to the block that branches to \a done_bb
+        @param step emits the code of an element, given the accumulator and the number of elements taken before it, and
+        returns the next accumulator
+
+        @return the accumulator in \a part_end
+    */
+    llvm::Value* emitElementParts(llvm::Module& module, llvm::Function* llvm_func, const QoreIRInstruction* inst,
+            const char* label, QoreIRCancelPoint point, llvm::Value* size, llvm::Value* initial,
+            llvm::BasicBlock* part_bb, llvm::BasicBlock* done_bb, llvm::BasicBlock* init_end,
+            llvm::BasicBlock*& part_end, const std::function<llvm::Value*(llvm::Value*, llvm::Value*)>& step);
     //! Emit a fold loop over a list, iterating backwards for FoldrDiff.
     //! @param inst the IR instruction (for result id + operand)
     //! @param module LLVM module

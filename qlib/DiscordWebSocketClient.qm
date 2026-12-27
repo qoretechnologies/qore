@@ -50,7 +50,7 @@
 %requires json
 
 module DiscordWebSocketClient {
-    version = "1.6";
+    version = "1.7";
     desc = "User module for communicating with the Discord WebSocket API gateway";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -97,6 +97,13 @@ module DiscordWebSocketClient {
     host's close, which makes no reconnect.
 
     @section discordwebsocketclientrelnotes Release Notes
+
+    @subsection discordwebsocketclientv1_7 DiscordWebSocketClient v1.7
+    - the options \c headers and \c api that the caller gives to the client are used instead of being replaced by the
+      defaults of this module; messages are always read as JSON
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
+    - the answer of the gateway discovery is read with at most 224 nesting levels, as \c json_peer_parse_options() of
+      the json module returns; a deeper answer raises \c DISCORD-ERROR like other invalid JSON
 
     @subsection discordwebsocketclientv1_6 DiscordWebSocketClient v1.6
     - reconnect logs and gateway discovery error messages mask URLs with
@@ -860,7 +867,15 @@ hash<auto> h = ws.getInfo();
         if (!opts.url) {
             opts.url = DiscordWebSocketConnection::discoverUrl();
         }
-        return opts + DefaultOptions;
+        # only for options that the caller did not give (qore#10226); the values have different types, so the hash
+        # must not take the type of the given ones
+        hash<auto!> rv = opts;
+        map rv{$1} = DefaultOptions{$1}, keys DefaultOptions, !rv{$1} && rv{$1} !== False;
+        # the gateway is always asked for JSON; a connection also passes the "none" that is the default of its scheme
+        rv.data = DefaultOptions.data;
+        # headers of the caller are sent with the default ones
+        rv.headers = DefaultHeaders + rv.headers;
+        return rv;
     }
 
     #! Called when the WebSocket connection is closing
@@ -1986,7 +2001,8 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
         *data body = resp.body;
         auto info;
         try {
-            info = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body ?? "");
+            info = parse_json(body.typeCode() == NT_BINARY ? body.toString("UTF-8") : body ?? "",
+                json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             throw "DISCORD-ERROR", sprintf("invalid gateway discovery response from %y: %s: %s",
                 mask_diagnostic_url(discovery_url), ex.err, ex.desc);

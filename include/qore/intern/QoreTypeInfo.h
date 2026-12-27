@@ -1509,6 +1509,43 @@ public:
     // check for a common type
     DLLLOCAL static bool matchCommonType(const QoreTypeInfo*& ctype, const QoreTypeInfo* ntype);
 
+    //! Returns true if a value of the type can be of any type: a type parameter, a wildcard, a union with one, or a
+    //! reference to a value of such a type
+    /** parseReturns() looks through a type parameter only if it is the whole type.  A type that has one only inside of a
+        container (hash<string, T>) gives values of a known kind.  Reading a reference gives the value of its target, so
+        reference<T> can give any value too
+    */
+    DLLLOCAL static bool returnsTypeParameter(const QoreTypeInfo* ti) {
+        if (!hasType(ti)) {
+            return false;
+        }
+        for (const QoreReturnSpec& i : ti->return_vec) {
+            switch (i.spec.getTypeSpec()) {
+                case QTS_TYPEPARAM:
+                case QTS_WILDCARD:
+                case QTS_INITIALIZER_FILTER:
+                    return true;
+                case QTS_COMPLEXREF:
+                case QTS_COMPLEXHARDREF:
+                    if (returnsTypeParameter(i.spec.getComplexReference())) {
+                        return true;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        return false;
+    }
+
+    //! Returns true if no value of the type is a list or an object, which can be an iterator
+    /** Map and select process a value of such a type as a single value
+    */
+    DLLLOCAL static bool returnsOnlySingleValues(const QoreTypeInfo* ti) {
+        return hasType(ti) && !returnsTypeParameter(ti) && parseReturns(ti, NT_LIST) == QTI_NOT_EQUAL
+            && parseReturns(ti, NT_OBJECT) == QTI_NOT_EQUAL;
+    }
+
     //! returns true if ti could return a complex type
     DLLLOCAL static bool isComplex(const QoreTypeInfo* ti) {
         if (!ti)

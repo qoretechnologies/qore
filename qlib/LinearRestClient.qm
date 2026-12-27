@@ -41,7 +41,7 @@
 %requires(reexport) GraphQLClient >= 1.0
 
 module LinearRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "User module for calling Linear GraphQL API services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -85,6 +85,13 @@ printf("User: %s <%s>\n", result.body.data.viewer.name, result.body.data.viewer.
     @endcode
 
     @section linearrestclientrelnotes Release Notes
+
+    @subsection linearrestclientv1_2 LinearRestClient v1.2
+    - the \c oauth2_* options that the caller gives to the client are used instead of being replaced
+      by the defaults of this module
+      (<a href="https://github.com/qoretechnologies/qore/issues/10226">issue 10226</a>)
+    - a connection that has an own value of such an option already uses it now; check these values before the update;
+      an empty value is replaced by the default
 
     @subsection linearrestclientv1_1 LinearRestClient v1.1
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -164,7 +171,8 @@ public class LinearRestClientBase {
         *hash<auto!> hdr = rv.headers;
         # Only add OAuth2 options if OAuth2 credentials are provided
         if (opts.oauth2_client_id) {
-            rv += OAuth2Options;
+            # only for options that the caller did not give; an empty value is not given (qore#10226)
+            map rv{$1} = OAuth2Options{$1}, keys OAuth2Options, !rv{$1} && rv{$1} !== False;
             # For OAuth2, let RestClient handle the token with Bearer prefix
         } else if (opts.token) {
             # API key mode: Set authorization header directly

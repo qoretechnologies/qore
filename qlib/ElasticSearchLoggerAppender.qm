@@ -44,7 +44,7 @@
 %requires json
 
 module ElasticSearchLoggerAppender {
-    version = "1.5";
+    version = "1.6";
     desc = "ElasticSearch Logger Appender Module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -209,6 +209,10 @@ module ElasticSearchLoggerAppender {
     \c exception and \c host), so that a constant field can never replace event data.
 
     @section elasticsearchloggerappenderrelnotes Release Notes
+
+    @subsection elasticsearchloggerappenderv16 v1.6
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection elasticsearchloggerappenderv15 v1.5
     - an event that cannot be written as JSON, such as text that is not valid in its encoding, is reported alone and no
@@ -1097,7 +1101,7 @@ public class ElasticSearchLoggerAppender inherits Logger::LoggerAppenderWithLayo
             return response;
         }
         if (response.typeCode() == NT_STRING) {
-            return parse_json(response);
+            return parse_json(response, json_peer_parse_options());
         }
         throw "ELASTICSEARCH-APPENDER-ERROR", "unsupported search response type";
     }

@@ -33,7 +33,7 @@
 %requires json
 
 module GoogleDocumentAiRestClient {
-    version = "1.3";
+    version = "1.4";
     desc = "user module for calling Google Document AI REST services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -118,6 +118,10 @@ printf("Text: %s\n", resp.body.document.text);
     @ref RestClient::rest_credential_tls_options() "rest_credential_tls_options()" and @ref gcpauthintro "GcpAuth").
 
     @section GoogleDocumentAiRestClientRelnotes Release Notes
+
+    @subsection GoogleDocumentAiRestClientv1_4 GoogleDocumentAiRestClient v1.4
+    - JSON documents of the service are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper document is handled like other invalid JSON
 
     @subsection GoogleDocumentAiRestClientv1_3 GoogleDocumentAiRestClient v1.3
     - clients that the connection creates for code it is lent to no longer expose the host's logger and update
@@ -478,7 +482,7 @@ public class GoogleDocumentAiRestConnection inherits RestClient::RestConnection 
     */
     validatePingResponse(auto body) {
         if (body.typeCode() == NT_STRING || body.typeCode() == NT_BINARY) {
-            try { body = parse_json(body.toString("UTF-8")); }
+            try { body = parse_json(body.toString("UTF-8"), json_peer_parse_options()); }
             catch () { throw "REST-PING-ERROR", "Document AI ping returned invalid JSON"; }
         }
         if (body.typeCode() != NT_HASH || body.hasKey("error")
