@@ -105,6 +105,9 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         addTestCase("the values of other options in headers", \otherValuesTest());
         addTestCase("harmless headers", \harmlessHeadersTest());
         addTestCase("the option with more names", \namesOptionTest());
+        addTestCase("the option with more names of entries of a client's options", \clientNamesOptionTest());
+        addTestCase("the option with the name of the header for the token", \tokenHeaderTest());
+        addTestCase("forms that cannot be built", \failedFormsTest());
         addTestCase("text values", \textValuesTest());
         addTestCase("texts with credentials", \holdsCredentialTest());
         addTestCase("declarations", \declarationsTest());
@@ -245,13 +248,8 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         assertEq(("X-Mine",), find("headers", h, True, {"sensitive_headers": ("x-MINE",)}));
         assertEq(("Accept", "X-Mine", "X-Ok"), find("headers", h, False, {"sensitive_headers": ("x-MINE", "accept")}));
         assertEq(("X-Mine", "X-Ok"), find("headers", h, False), "declared and without a value");
-        # a value that is no list of strings
-        foreach auto v in (("X-Mine", {"a": 1}, 1, (1, "X-Mine"))) {
-            assertEq(True, find("headers", h, False, {"sensitive_headers": v}), sprintf("strict %y", v));
-        }
-        assertEq(("X-Mine",), find("headers", h, True, {"sensitive_headers": (1, "X-Mine")}), "the names still count");
-        assertEq(("Authorization",), find("headers", h + {"Authorization": Ok}, True, {"sensitive_headers": 1}),
-            "the rule still counts");
+        assertEq(True, find("headers", h, False, {"sensitive_headers": "X-Mine"}), "a text, strict");
+        assertEq(("X-Mine",), find("headers", h, True, {"sensitive_headers": (NOTHING, "X-Mine")}));
         # names given as text
         foreach auto v in (("x-MINE", " X-Mine ", ("X-Mine",))) {
             assertEq(("X-Mine",), find("headers", h, True, {"sensitive_headers": v}), sprintf("one name: %y", v));
@@ -265,14 +263,26 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
             "X-Mine;X-Ok;",
             "X-Mine\nX-Ok",
             ("X-Mine,X-Ok",),
-            ("(\"X-Mine\", \"X-Ok\")", 1),
+            ("(\"X-Mine\",)", "X-Ok"),
             convert_encoding("X-Mine,X-Ok", "UTF-16"),
         )) {
             assertEq(("X-Mine", "X-Ok"), find("headers", h, True, {"sensitive_headers": v}), sprintf("%y", v));
         }
         assertEq(NOTHING, find("headers", h, True, {"sensitive_headers": ""}), "no name");
-        # a text that cannot be read: nobody knows which headers it names
+        # names that cannot be read: nobody knows which headers they are
         foreach auto v in ((
+            {"X-Mine": True},
+            1,
+            (1, "X-Mine"),
+            (("X-Mine",),),
+            "'X-Mine'",
+            ("'X-Mine'",),
+            "'X-Mine', 'X-Ok'",
+            "`X-Mine`",
+            "X-Mine|X-Ok",
+            "X-Mine&X-Ok",
+            "X-Mine+X-Ok",
+            "X-*",
             "(\"X-Mine\"",
             "(\"X-Mine\", 1)",
             "{\"X-Mine\": 1}",
@@ -287,10 +297,64 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
                     sprintf("cannot be read (%s): %y", display ? "display" : "strict", v));
             }
         }
+        # the error has no part of the text
+        foreach auto v in ((1, "'X-Mine'", force_encoding(binary_to_string(<c328>), "UTF-8"))) {
+            assertThrows("SENSITIVE-ENTRIES-ERROR", "^a (text|value) with names of headers",
+                \SensitiveValueForms::getHeaderNames(), v);
+        }
         # an option that is not declared
         assertEq(True, find("lost_names", h, False), "strict");
         assertEq(("Authorization",), find("lost_names", h + {"Authorization": Ok}, True), "display");
         assertEq(("X-Mine", "X-Ok"), find("lost_names", h, False, {"no_such_option": ("X-Mine",)}));
+    }
+
+    clientNamesOptionTest() {
+        hash<auto> options = Options;
+        options.client_options.sensitive_entries = <SensitiveEntriesInfo>{
+            "rule": SensitiveOptionEntries::RuleClientOptions,
+            "names_option": "more",
+        };
+        options.more = <DataProviderOptionInfo>{"desc": "names of entries"};
+        hash<auto> h = {"thing": "val-12345", "copy": "val-12345", "ok": Ok, "headers": {"X-C": "val-12345"}};
+        foreach auto names in ((("thing",), "thing", ("THING",))) {
+            assertEq(("copy", "headers", "thing"), find("client_options", h, True, {"more": names}, options),
+                sprintf("%y", names));
+            # the value is found in the headers of another option
+            assertEq(("X-C",), find("headers", {"X-C": "val-12345", "X-Ok": Ok}, True,
+                {"more": names, "client_options": h}, options), sprintf("%y", names));
+        }
+        # the names and values that the options had before
+        assertEq(("copy", "headers", "thing"), find("client_options", h - "thing" + {"thing": "new"}, True,
+            {"more": ("thing",)}, options, NOTHING, ({"more": ("thing",), "client_options": h},)));
+        assertEq(True, find("client_options", h, True, {"more": "'thing'"}, options), "names that cannot be read");
+        assertEq(NOTHING, find("client_options", h - "headers", True, {}, options), "no names");
+    }
+
+    tokenHeaderTest() {
+        hash<auto> h = {"X-Foo": Ok, "X-Ok": Ok};
+        assertEq(("X-Foo",), find("headers", h, True, {"token_api_key_header": "x-FOO"}));
+        assertEq(NOTHING, find("headers", h, True));
+        assertEq(("headers",), find("client_options", {"headers": h}, True, {"token_api_key_header": "X-Foo"}));
+    }
+
+    failedFormsTest() {
+%ifdef QoreDebug
+        if (HAVE_LIBRARY_DEBUGGING) {
+            hash<auto> values = {};
+            values.password = strmul("0123456789abcdef", 100000);
+            hash<auto> options = {"password": Options.password};
+            for (int i = 0; i < 8; ++i) {
+                options{"h" + i} = Options.headers;
+                values{"h" + i} = {"Accept": Ok};
+            }
+            SensitiveValueForms::dbgTakeBuilds();
+            *hash<string, hash<SensitiveValueInfo>> rv = SensitiveOptionEntries::get(options, values, True);
+            assertEq(9, (select rv.values(), $1.whole).size(), "all are sensitive as a whole");
+            assertEq(1, SensitiveValueForms::dbgTakeBuilds(), "one attempt for all options");
+        }
+%else
+        testSkip("the builds are counted in a debug build only");
+%endif
     }
 
     textValuesTest() {
@@ -626,9 +690,12 @@ class SensitiveOptionEntriesTest inherits QUnit::Test {
         # a bad list of names
         hash<auto> values = {"headers": {"X-1": strmul("a", 40000)}, "sensitive_headers": 1,
             "azure": {"Accept": strmul("a", 30000)}};
-        assertEq(("Accept",), SensitiveOptionEntries::get(Options, values, True).azure.names);
-        assertEq(("Accept",), SensitiveOptionEntries::get(Options, values).azure.names);
-        assertTrue(SensitiveOptionEntries::get(Options, values).headers.whole);
+        foreach bool display in ((True, False)) {
+            hash<SensitiveValueInfo> whole = <SensitiveValueInfo>{"whole": True};
+            # the names in this option count for all headers
+            assertEq({"headers": whole, "azure": whole}, SensitiveOptionEntries::get(Options, values, display),
+                sprintf("display: %y", display));
+        }
     }
 
     credentialNamesTest() {

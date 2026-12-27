@@ -908,8 +908,9 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
 
     \c names adds more names, and \c names_option names an option of the same declarations whose value is a list of more
     names; names given as text are read too, one name, names with commas, semicolons or white space between them, or the
-    literal of a list, and if a text cannot be read, all the entries are sensitive.  With each rule, an entry is also
-    sensitive, whatever its name is, if its value holds a credential by its text (see
+    literal of a list, and if the names cannot be read, all the entries are sensitive, also those of the other
+    options with \c sensitive_entries (a name is made of ASCII letters, digits, \c "-", \c "_" and \c ".").
+    With each rule, an entry is also sensitive, whatever its name is, if its value holds a credential by its text (see
     @ref DataProvider::SensitiveOptionEntries::holdsCredential() "SensitiveOptionEntries::holdsCredential()"),
     or holds the value of another sensitive option, also base64, hexadecimal or percent-encoded.
 
@@ -935,8 +936,12 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
       says nothing about it cannot be recognized for display.  By default it is named in headers, in the options of a
       client and in an option that the declarations do not have, but not in an option that is declared without
       \c sensitive and \c sensitive_entries, so declare every option that can hold one
-    - the credentials in the options of a client are searched for in the other options too; those in headers, also in
-      the headers of these options, are not
+    - the credentials in the options of a client are searched for in the other options with \c sensitive_entries too;
+      those in headers, also in the headers of these options, are not
+    - in a list or hash that is the value of a sensitive option, each value is taken for a credential, and each
+      key that is not a plain name (ASCII letters, \c "_", \c "-" and \c ".")
+    - a number, date or yes/no value of an option that the declarations do not have is not named, unless the name of the
+      option says that it holds a credential
 
     @section dataprovider_pipeline_threads Data Provider Pipeline Threads
 

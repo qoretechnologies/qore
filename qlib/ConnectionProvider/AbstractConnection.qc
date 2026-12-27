@@ -1325,8 +1325,8 @@ conn.checkSandboxAccess(True);
             }
         }
 %endif
-        hash<auto> sources = SensitiveValueForms::collectHeaderRedactionSources(sensitive, opts, self.opts, orig_opts,
-            urlh);
+        # with the values in lists and hashes, as ConnectionSchemeCache::getSensitiveEntries() takes them
+        hash<auto> sources = SensitiveOptionEntries::getSources(sensitive, opts, urlh, (self.opts, orig_opts));
         sources.extra += extra ?? ();
         # the credentials in the options of a client, which can be in the headers too
         sources = SensitiveOptionEntries::addEntrySources(sources, getConnectionSchemeInfo().options,
@@ -1396,26 +1396,28 @@ conn.checkSandboxAccess(True);
         if (!opts) {
             return opts;
         }
+        # hash<auto!>: a mask is a string, whatever the type of the values is
+        hash<auto!> rv = opts;
         int budget = SensitiveValueForms::MaximumHeaderRedactionWork;
         int work = 0;
         foreach string hdr_opt in (header_opts) {
-            if (!exists opts{hdr_opt}) {
+            if (!exists rv{hdr_opt}) {
                 continue;
             }
             if (!ctx) {
-                opts{hdr_opt} = SensitiveValueForms::RedactedValue;
+                rv{hdr_opt} = SensitiveValueForms::RedactedValue;
                 continue;
             }
             try {
-                opts{hdr_opt} = SensitiveValueForms::redactHeaderOption(opts{hdr_opt}, ctx, \budget, \work);
+                rv{hdr_opt} = SensitiveValueForms::redactHeaderOption(rv{hdr_opt}, ctx, \budget, \work);
             } catch () {
-                opts{hdr_opt} = SensitiveValueForms::RedactedValue;
+                rv{hdr_opt} = SensitiveValueForms::RedactedValue;
             }
         }
 %ifdef QoreDebug
         SensitiveValueForms::addOps(work);
 %endif
-        return opts;
+        return rv;
     }
 
     #! Hides the values that are left in a redacted header option and hold a credential by their text
@@ -1432,15 +1434,16 @@ conn.checkSandboxAccess(True);
         if (option.typeCode() != NT_HASH) {
             return option;
         }
+        hash<auto!> rv = option;
         foreach hash<auto> i in (option.pairIterator()) {
             if (SensitiveOptionEntries::holdsCredential(AbstractConnection::maskUrlString(i.key))) {
                 return SensitiveValueForms::RedactedValue;
             }
             if (SensitiveOptionEntries::holdsCredential(AbstractConnection::maskUrlUserInfo(i.value, 0))) {
-                option{i.key} = SensitiveValueForms::RedactedValue;
+                rv{i.key} = SensitiveValueForms::RedactedValue;
             }
         }
-        return option;
+        return rv;
     }
 
     #! Returns the names of the options of a connection scheme that hold HTTP headers
@@ -1488,7 +1491,8 @@ conn.checkSandboxAccess(True);
         other value is redacted (see redactHeaderOptions()); the forms are built when the sensitive values of the
         connection change, not on every call (see getHeaderRedactionContext()); then the password of every URL that
         an option value is, or that a list or hash in it holds, is masked (see maskOptionUrls(); qore#9299), as
-        the password of the connection's own URL is; a
+        the password of the connection's own URL is, and an option without a rule that holds another credential by its
+        text is redacted as a whole; a
         connection whose options can hold credentials that its scheme does not declare reimplements it, and calls
         the base implementation to remove the declared ones
 
@@ -1511,14 +1515,17 @@ conn.checkSandboxAccess(True);
         if (entry_opts) {
             *hash<string, hash<SensitiveValueInfo>> found = SensitiveOptionEntries::get(scheme.options, opts,
                 True, urlh, (self.opts, orig_opts));
+            # hash<auto!>: a mask is a string, whatever the type of the values is
+            hash<auto!> masked = opts;
             foreach string name in (keys entry_opts) {
                 if (found{name}) {
-                    opts{name} = SensitiveOptionEntries::maskValue(opts{name}, found{name});
+                    masked{name} = SensitiveOptionEntries::maskValue(masked{name}, found{name});
                 }
             }
+            opts = masked;
         }
         if (!present_hdr_opts) {
-            return opts ? AbstractConnection::maskOptionUrls(opts - sensitive) : opts;
+            return opts ? AbstractConnection::maskPlainOptions(opts - sensitive, scheme) : opts;
         }
         hash<auto> hdr_in = opts{present_hdr_opts};
         *hash<auto> red;
@@ -1530,19 +1537,44 @@ conn.checkSandboxAccess(True);
         }
         opts -= sensitive;
         if (red.out) {
-            return AbstractConnection::maskOptionUrls(opts + red.out);
+            return AbstractConnection::maskPlainOptions(opts + red.out, scheme, present_hdr_opts);
         }
         opts = AbstractConnection::redactHeaderOptions(opts, present_hdr_opts, red.ctx);
-        foreach string name in (present_hdr_opts) {
-            if (scheme.options{name}.sensitive_entries && exists opts{name}) {
-                opts{name} = AbstractConnection::hideCredentialTexts(opts{name});
+        {
+            hash<auto!> masked = opts;
+            foreach string name in (present_hdr_opts) {
+                if (scheme.options{name}.sensitive_entries && exists masked{name}) {
+                    masked{name} = AbstractConnection::hideCredentialTexts(masked{name});
+                }
             }
+            opts = masked;
         }
         if (red.ctx) {
             storeRedactedHeaderOptions(red.sources, hdr_in, opts{present_hdr_opts});
         }
         # a header value that holds no form of a sensitive value is shown, and can be a URL with a password
-        return AbstractConnection::maskOptionUrls(opts);
+        return AbstractConnection::maskPlainOptions(opts, scheme, present_hdr_opts);
+    }
+
+    #! Masks the password of every URL in the options, and hides the options that hold another credential by their text
+    /** @param opts the options to show, without the sensitive ones
+        @param scheme the scheme of the connection
+        @param judged the options whose entries have been looked at already, besides those declared with
+        \c sensitive_entries
+
+        @return the options to show
+    */
+    private:internal static hash<auto> maskPlainOptions(hash<auto> opts, hash<ConnectionSchemeInfo> scheme,
+            *list<string> judged) {
+        # hash<auto!>: the masks are strings, whatever the type of the values is
+        hash<auto!> rv = AbstractConnection::maskOptionUrls(opts);
+        foreach string name in (keys rv) {
+            if (!scheme.options{name}.sensitive_entries && !(judged && inlist(name, judged))
+                    && SensitiveOptionEntries::holdsCredential(rv{name}, True)) {
+                rv{name} = SensitiveValueForms::RedactedValue;
+            }
+        }
+        return rv;
     }
 
     #! Returns the names of the options of the connection with a hash of HTTP headers that is not empty
@@ -1612,8 +1644,8 @@ conn.checkSandboxAccess(True);
     #! Returns the cached unrestricted credential-matching context for this connection (see getCredentialHeaderNames())
     private:internal hash<auto> getCredentialValueContext(list<string> sensitive, *hash<auto> opts,
             *list<string> extra) {
-        hash<auto> sources = SensitiveValueForms::collectHeaderRedactionSources(sensitive, opts, self.opts, orig_opts,
-            urlh);
+        # with the values in lists and hashes, as ConnectionSchemeCache::getSensitiveEntries() takes them
+        hash<auto> sources = SensitiveOptionEntries::getSources(sensitive, opts, urlh, (self.opts, orig_opts));
         sources.extra += extra ?? ();
         # the credentials in the options of a client, which can be in the headers too
         sources = SensitiveOptionEntries::addEntrySources(sources, getConnectionSchemeInfo().options,

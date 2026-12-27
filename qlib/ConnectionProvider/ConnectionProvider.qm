@@ -443,6 +443,9 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     - added
       @ref ConnectionProvider::ConnectionSchemeCache::getSensitiveEntries() "ConnectionSchemeCache::getSensitiveEntries()"
       to find the sensitive options and entries in the option values of a connection without the connection
+    - the information of a connection redacts an option that is not a header option as a whole if its text holds a
+      credential by its form, such as a URL with a token in its query or \c "Token" and more text, and looks for the
+      values in a list or hash that is the value of a sensitive option in the headers
 
     @section connectionprovider_3_32 ConnectionProvider 3.32
     - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" pings the connections of sandboxed

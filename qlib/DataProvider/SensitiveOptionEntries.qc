@@ -244,29 +244,44 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
 
         A credential in the path of a URL, or one that is the user name of a URL without a password, cannot be
         recognized.  Objects and values of other types give @ref False.
+
+        @param value the value to look at
+        @param search_bytes if @ref True, the bytes of a binary value, and of a string that is not valid in its
+        encoding, are searched as text, and only a value with a credential in it gives @ref True; for the information
+        of an option that is declared without \c sensitive and \c sensitive_entries.  Only a credential in the form of
+        text is found, and not a key in a binary form, for example
     */
-    static bool holdsCredential(auto value) {
-        return SensitiveOptionEntries::valueHoldsCredential(value, 0);
+    static bool holdsCredential(auto value, bool search_bytes = False) {
+        return SensitiveOptionEntries::valueHoldsCredential(value, 0, search_bytes);
     }
 
     #! Returns @ref True if a value at a level of lists and hashes holds a credential; see holdsCredential()
-    private:internal static bool valueHoldsCredential(auto value, int depth) {
+    private:internal static bool valueHoldsCredential(auto value, int depth, bool search_bytes) {
         switch (value.typeCode()) {
             case NT_STRING:
                 try {
-                    return SensitiveOptionEntries::textHoldsCredential(value);
+                    return search_bytes && !value.isEncodingValid()
+                        ? SensitiveOptionEntries::bytesHoldCredential(binary(value))
+                        : SensitiveOptionEntries::textHoldsCredential(value);
                 } catch () {
                     # fail closed
                 }
                 return True;
             case NT_BINARY:
+                if (search_bytes) {
+                    try {
+                        return SensitiveOptionEntries::bytesHoldCredential(value);
+                    } catch () {
+                        # fail closed
+                    }
+                }
                 return True;
             case NT_LIST:
                 if (depth >= MaximumDepth) {
                     return True;
                 }
                 foreach auto elem in (value) {
-                    if (SensitiveOptionEntries::valueHoldsCredential(elem, depth + 1)) {
+                    if (SensitiveOptionEntries::valueHoldsCredential(elem, depth + 1, search_bytes)) {
                         return True;
                     }
                 }
@@ -276,14 +291,28 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
                     return True;
                 }
                 foreach hash<auto> i in (value.pairIterator()) {
-                    if (SensitiveOptionEntries::valueHoldsCredential(i.key, depth + 1)
-                            || SensitiveOptionEntries::valueHoldsCredential(i.value, depth + 1)) {
+                    if (SensitiveOptionEntries::valueHoldsCredential(i.key, depth + 1, search_bytes)
+                            || SensitiveOptionEntries::valueHoldsCredential(i.value, depth + 1, search_bytes)) {
                         return True;
                     }
                 }
                 return False;
         }
         return False;
+    }
+
+    #! Returns @ref True if bytes hold a credential when they are read as text with one character for each byte
+    /** They are read a second time without NUL bytes and without other bytes that are not printable ASCII at the start,
+        as text in UTF-16 or after a byte order mark has them
+    */
+    private:internal static bool bytesHoldCredential(binary bytes) {
+        string text = convert_encoding(binary_to_string(bytes, "ISO-8859-1"), "UTF-8");
+        if (SensitiveOptionEntries::textHoldsCredential(text)) {
+            return True;
+        }
+        text =~ s/\x00//g;
+        text =~ s/^[^\x21-\x7e]+//;
+        return SensitiveOptionEntries::textHoldsCredential(text);
     }
 
     #! Returns @ref True if a text holds a credential; see holdsCredential()
@@ -382,27 +411,25 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         return (strict_whole && !state.display) ? <SensitiveValueInfo>{"whole": True} : rv;
     }
 
-    #! Adds the names in the value of an option to a set of names; returns @ref False if it is not a list of strings
-    /** @throw SENSITIVE-ENTRIES-ERROR the value has a text whose names cannot be read
+    #! Adds the names in the value of an option to a set of names; returns @ref False if it is not a list
+    /** @throw SENSITIVE-ENTRIES-ERROR the value has names that cannot be read
     */
     private:internal static bool addNames(reference<hash<string, bool>> names, auto value) {
         if (!exists value || value.typeCode() == NT_NULL) {
             return True;
         }
-        bool ok = value.typeCode() == NT_LIST;
-        foreach auto name in (value) {
-            if (name.typeCode() == NT_STRING) {
-                map names{$1} = True, SensitiveValueForms::getHeaderNames(name);
-            } else {
-                ok = False;
-            }
-        }
-        return ok;
+        map names{$1} = True, SensitiveValueForms::getHeaderNames(value);
+        return value.typeCode() == NT_LIST;
     }
 
     #! Returns the forms of the sensitive values of the options, or raises an exception if they cannot be built
     private:internal static hash<auto> getForms(reference<hash<auto>> state) {
+        if (state.forms_failed) {
+            # not built again for each option: the limit of the forms is high
+            throw "SENSITIVE-ENTRIES-ERROR", "the forms of the sensitive values could not be built";
+        }
         if (!state.forms) {
+            on_error state.forms_failed = True;
             # with the options that the declarations do not have and whose names say that they hold a credential
             state.sources = SensitiveOptionEntries::getSources(((select keys state.options,
                 state.options{$1}.sensitive) ?? ()) + ((select keys state.values, !state.options{$1}
@@ -425,7 +452,7 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
 
         @return the values with the ones found
 
-        @throw SENSITIVE-ENTRIES-ERROR a credential has too many levels
+        @throw SENSITIVE-ENTRIES-ERROR a credential has too many levels, or names of entries cannot be read
     */
     static hash<auto> addEntrySources(hash<auto> sources, *hash<auto> options, *list<auto> values) {
         foreach string option in (keys options) {
@@ -436,6 +463,10 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
             hash<string, bool> names = (map {$1.lwr(): True}, entries.names) ?? {};
             foreach *hash<auto> src in (values) {
                 auto value = src{option};
+                hash<string, bool> all_names = names;
+                if (entries.names_option) {
+                    SensitiveOptionEntries::addNames(\all_names, src{entries.names_option});
+                }
                 if (value.typeCode() == NT_STRING) {
                     try {
                         value = parse_to_qore_literal_value(value);
@@ -447,7 +478,7 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
                 if (value.typeCode() != NT_HASH) {
                     continue;
                 }
-                list<string> own = (select keys value, names{$1.lwr()}
+                list<string> own = (select keys value, all_names{$1.lwr()}
                     || SensitiveOptionAudit::isCredentialName($1)) ?? ();
                 if (!own) {
                     continue;
@@ -463,7 +494,16 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
     }
 
     #! Returns the sensitive values to build forms from, with those inside of lists and hashes
-    private:internal static hash<auto> getSources(list<string> sensitive, *hash<auto> values,
+    /** @param sensitive the names of the sensitive options
+        @param values the values of the options
+        @param url the parsed URL, if any
+        @param other_values other hashes with values of the same options
+
+        @return the values (see SensitiveValueForms::collectHeaderRedactionSources())
+
+        @throw SENSITIVE-ENTRIES-ERROR a sensitive value has too many levels
+    */
+    static hash<auto> getSources(list<string> sensitive, *hash<auto> values,
             *hash<auto> url, *list<*hash<auto>> other_values) {
         hash<auto> rv = SensitiveValueForms::collectHeaderRedactionSources(sensitive, values, NOTHING, NOTHING, url);
         foreach *hash<auto> other in (other_values) {
@@ -484,7 +524,10 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         return rv;
     }
 
-    #! Adds a value, or the values in a list or hash, to a list; yes/no values in lists and hashes are left out
+    #! Adds a value, or the values in a list or hash, to a list; yes/no values in them are left out
+    /** A key of a hash is added too, unless it can be the name of the value: only ASCII letters, \c "_", \c "-" and
+        \c "."
+    */
     private:internal static addValues(reference<list<auto>> values, auto value, int depth) {
         if (value.typeCode() != NT_LIST && value.typeCode() != NT_HASH) {
             if (!depth || value.typeCode() != NT_BOOLEAN) {
@@ -494,6 +537,13 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
         }
         if (depth >= MaximumDepth) {
             throw "SENSITIVE-ENTRIES-ERROR", "a sensitive value has too many levels";
+        }
+        if (value.typeCode() == NT_HASH) {
+            foreach string key in (keys value) {
+                if (key !~ /^[A-Za-z_.-]*$/) {
+                    push values, key;
+                }
+            }
         }
         foreach auto v in (value.typeCode() == NT_HASH ? value.values() : value) {
             SensitiveOptionEntries::addValues(\values, v, depth + 1);
@@ -518,6 +568,8 @@ map values{$1.key} = SensitiveOptionEntries::maskValue(values{$1.key}, $1.value)
             # the check with a budget comes before the one of the text, which then has only as much to do as was paid
             # for, and before the one of the strict form, so that both forms use the same budget
             if (SensitiveValueForms::isSensitiveHeader(i.key, names)
+                    # such as the one that an option of the connection names for its token
+                    || (forms.extra_headers && forms.extra_headers{i.key.lwr()})
                     || !SensitiveValueForms::headerValueShown(i.value, forms, \budget, \work)
                     || SensitiveOptionEntries::holdsCredential(i.value)
                     || (!state.display && !SensitiveOptionEntries::isHarmlessHeader(i.key, i.value))) {

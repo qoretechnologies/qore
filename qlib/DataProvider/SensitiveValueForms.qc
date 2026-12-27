@@ -182,19 +182,33 @@ public class SensitiveValueForms {
     #! Returns the names in a value that names headers, such as the one of a \c sensitive_headers option
     /** @param names one text or a list; a text, also one in the list, is one name or several names with commas,
         semicolons or white space between them, and a text that starts with a bracket or a brace is read as the literal
-        of a list; values of other types are left out
+        of a list; @ref nothing has no names
+
+        A name is made of ASCII letters, digits, \c "-", \c "_" and \c ".": other characters that the rules for HTTP
+        allow in a name, such as quotes and \c "|", are taken for a sign that the text is written in another way.
 
         @return the names in lower case
 
-        @throw SENSITIVE-ENTRIES-ERROR a text is not a name and has no names that can be read
+        @throw SENSITIVE-ENTRIES-ERROR a value is not a text, or a text is not a name and has no names that can be read
     */
     static list<string> getHeaderNames(auto names) {
         list<string> rv = ();
         foreach auto elem in (names) {
-            if (elem.typeCode() != NT_STRING) {
+            if (!exists elem || elem.typeCode() == NT_NULL) {
                 continue;
             }
-            string text = trim(elem.encoding() == "UTF-8" ? elem : convert_encoding(elem, "UTF-8"));
+            if (elem.typeCode() != NT_STRING) {
+                throw "SENSITIVE-ENTRIES-ERROR", "a value with names of headers is neither a text nor a list of texts";
+            }
+            string text;
+            try {
+                text = trim(elem.encoding() == "UTF-8" ? elem : convert_encoding(elem, "UTF-8"));
+            } catch () {
+                throw "SENSITIVE-ENTRIES-ERROR", "a text with names of headers cannot be read";
+            }
+            if (!text.isEncodingValid()) {
+                throw "SENSITIVE-ENTRIES-ERROR", "a text with names of headers cannot be read";
+            }
             if (text !~ /^[\(\[\{]/) {
                 list<string> found = SensitiveValueForms::splitHeaderNames(text);
                 # with white space in it, the text can still be the name of an entry
@@ -227,8 +241,9 @@ public class SensitiveValueForms {
     private:internal static list<string> splitHeaderNames(string text) {
         list<string> rv = ();
         foreach string name in ((text =~ x/([^\s,;]+)/g) ?? ()) {
-            # the characters of a name of a header (RFC 9110 section 5.6.2)
-            if (name !~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/) {
+            # not all characters that RFC 9110 section 5.6.2 allows: no header uses the others, but quotes, "|", "&"
+            # and "*" can be meant to quote, separate or match names
+            if (name !~ /^[._0-9A-Za-z-]+$/) {
                 throw "SENSITIVE-ENTRIES-ERROR", "a text with names of headers cannot be read";
             }
             push rv, name.lwr();

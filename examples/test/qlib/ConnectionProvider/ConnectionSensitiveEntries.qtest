@@ -8,6 +8,7 @@
 %requires QUnit
 %requires DataProvider
 %requires ConnectionProvider
+%requires RestClient
 
 %exec-class ConnectionSensitiveEntriesTest
 
@@ -51,6 +52,9 @@ class EntriesConnection inherits AbstractConnection {
                     "sensitive_entries": SensitiveOptionEntries::HttpHeaderEntries,
                 },
                 "secret": <ConnectionOptionInfo>{"type": "string", "desc": "a secret", "sensitive": True},
+                "secrets": <ConnectionOptionInfo>{"type": "any", "desc": "secrets", "sensitive": True},
+                "token_api_key_header": <ConnectionOptionInfo>{"type": "string", "desc": "the header for a token"},
+                "plain": <ConnectionOptionInfo>{"type": "any", "desc": "an option without a rule"},
             },
         };
     }
@@ -110,6 +114,11 @@ class ConnectionSensitiveEntriesTest inherits QUnit::Test {
         addTestCase("a connection without its scheme", \noSchemeTest());
         addTestCase("entries without the connection", \getSensitiveEntriesTest());
         addTestCase("the same as the information of the connection", \sameAsInfoTest());
+        addTestCase("the same as the information of the connection for other options", \sameOthersTest());
+        addTestCase("the same as the information of a REST connection", \sameRestTest());
+        addTestCase("options with values of one type", \sameTypeTest());
+        addTestCase("a credential in the text of an option without a rule", \plainTextTest());
+        addTestCase("an option without a rule and without a credential", \plainOptionTest());
         addTestCase("options without a declaration", \fallbackTest());
         addTestCase("the declaration in the information on options", \optionInfoTest());
 
@@ -294,6 +303,121 @@ class ConnectionSensitiveEntriesTest inherits QUnit::Test {
             "s": <DataProviderOptionInfo>{"desc": "s", "sensitive": True},
         }, {"h": {"a": "url-password", "b": "old-secret-1", "c": "abc"}}, True, parse_url(url),
             ({"s": "old-secret-1"},)));
+    }
+
+    #! compares the two for the options of a connection
+    private *hash<auto> checkSame(hash<string, hash<ConnectionOptionInfo>> options, AbstractConnection conn,
+            hash<auto> opts, string name) {
+        *hash<string, hash<SensitiveValueInfo>> found = ConnectionSchemeCache::getSensitiveEntries(options, opts,
+            True);
+        hash<auto!> shown = opts;
+        map shown{$1.key} = SensitiveOptionEntries::maskValue(shown{$1.key}, $1.value), found.pairIterator();
+        shown -= (select keys options, options{$1}.sensitive) ?? ();
+        *hash<auto> info = conn.getInfo().opts;
+        # without the default values of other options
+        info = info{keys opts};
+        assertEq(shown, info, name);
+        return info;
+    }
+
+    sameOthersTest() {
+        hash<auto> h = {"X-Foo": "abc", "X-Ok": "abc", "X-List": "list-secret-1", "X-Two": "key-secret-1"};
+        # the header that another option names for the token
+        hash<auto> opts = {"headers": h, "custom_headers": h, "token_api_key_header": "X-Foo"};
+        hash<auto> info = checkSame(EntriesConnection::Scheme.options, getConnection(opts), opts, "token header");
+        assertEq(h + {"X-Foo": M}, info.headers);
+        assertEq(h + {"X-Foo": M}, info.custom_headers);
+        # the values in a list or hash
+        foreach auto secrets in ((("list-secret-1", "key-secret-1"), {"a": "list-secret-1", "key-secret-1": True},
+                {"a": (("list-secret-1", {"key-secret-1": 1}),)})) {
+            opts = {"headers": h, "custom_headers": h, "secrets": secrets,
+                "client_options": {"a": "list-secret-1", "b": "abc"}};
+            info = checkSame(EntriesConnection::Scheme.options, getConnection(opts), opts, sprintf("%y", secrets));
+            assertEq(h + {"X-List": M, "X-Two": M}, info.headers);
+            assertEq({"a": M, "b": "abc"}, info.client_options);
+        }
+        # too many levels to look at
+        auto deep = "list-secret-1";
+        map deep = (deep,), xrange(20);
+        opts = {"headers": h, "custom_headers": h, "secrets": deep};
+        info = checkSame(EntriesConnection::Scheme.options, getConnection(opts), opts, "too many levels");
+        assertEq(M, info.headers);
+    }
+
+    sameRestTest() {
+        hash<auto> opts = {
+            "headers": {"X-Foo": "abc", "Authorization": "abc", "X-Ok": "abc", "X-Tok": "tok-value-1"},
+            "token": "tok-value-1",
+            "token_api_key_header": "X-Foo",
+            "ping_path": "/a?token=abc",
+            "content_encoding": "gzip",
+        };
+        AbstractConnection conn = new RestConnection({"name": "r", "desc": "r", "url": "rest://localhost",
+            "opts": opts});
+        hash<auto> info = checkSame(RestConnection::ConnectionScheme.options, conn, opts, "rest");
+        assertEq({"X-Foo": M, "Authorization": M, "X-Ok": "abc", "X-Tok": M}, info.headers);
+        assertEq(M, info.ping_path);
+        assertEq("gzip", info.content_encoding);
+    }
+
+    #! an option without a rule is hidden only if a credential is found in it
+    plainOptionTest() {
+        string text = force_encoding(binary_to_string(<61ff62>), "UTF-8");
+        # text in UTF-16, with and without a byte order mark, and after other bytes
+        binary wide = binary(convert_encoding("Bearer abc", "UTF-16LE"));
+        binary wide_key = binary(convert_encoding("-----BEGIN PRIV" + "ATE KEY-----", "UTF-16BE"));
+        string bad = force_encoding("Bearer abc" + binary_to_string(<ff>), "UTF-8");
+        foreach auto v in ((<0a0b>, (<0a0b>, "abc"), {"a": <0a0b>}, text, "gzip", 5, binary("http"))) {
+            hash<auto> opts = {"plain": v} + {"custom_headers": {"X-Ok": "abc"}};
+            assertEq(v, getConnection(opts).getInfo().opts.plain, sprintf("%y", v));
+        }
+        foreach auto v in ((wide, <fffe> + wide, wide_key, <00> + binary("Bearer abc"), <efbbbf> + binary("Bearer abc"),
+                force_encoding(binary_to_string(<ff>), "UTF-8") + "Bearer abc", "Bearer abc", binary("Bearer abc"), bad,
+                ("a", binary("/a?token=abc")),
+                binary("-----BEGIN PRIV" + "ATE KEY-----"))) {
+            hash<auto> opts = {"plain": v} + {"custom_headers": {"X-Ok": "abc"}};
+            assertEq(M, getConnection(opts).getInfo().opts.plain, sprintf("%y", v));
+        }
+        # the strict form does not look into bytes
+        assertTrue(SensitiveOptionEntries::holdsCredential(<0a0b>));
+        assertTrue(SensitiveOptionEntries::holdsCredential(text));
+        assertFalse(SensitiveOptionEntries::holdsCredential(<0a0b>, True));
+        assertFalse(SensitiveOptionEntries::holdsCredential(text, True));
+    }
+
+    sameTypeTest() {
+        # the options have values of one type, which the text for a hidden value does not have
+        hash<auto> opts = {"client_options": {"token": 5}, "custom_headers": {"X-Tenant-Id": 1, "X-Ok": 1}};
+        assertEq({"client_options": {"token": M}, "custom_headers": {"X-Tenant-Id": M, "X-Ok": 1}},
+            getConnection(opts).getInfo().opts);
+        opts = {"newer": {"a": 1}};
+        assertEq({"newer": M}, getConnection(opts).getInfo().opts);
+        opts = {"custom_headers": {"Bearer abc": 1}};
+        assertEq({"custom_headers": M}, getConnection(opts).getInfo().opts);
+        opts = {"custom_headers": {"X-A": ("Bearer abc",), "X-B": ("abc",)}};
+        assertEq({"custom_headers": {"X-A": M, "X-B": ("abc",)}}, getConnection(opts).getInfo().opts);
+    }
+
+    plainTextTest() {
+        foreach auto v in (("Bearer abc", {"a": "Bearer abc"}, ("a", "/x?token=abc"), "/x?token=abc")) {
+            hash<auto> opts = {};
+            opts.plain = v;
+            assertEq({"plain": M}, checkSame(EntriesConnection::Scheme.options, getConnection(opts), opts,
+                sprintf("%y", v)));
+            # with a header option, the first and the next time
+            opts.headers = {"X-Ok": "abc"};
+            EntriesConnection conn = getConnection(opts);
+            assertEq(M, conn.getInfo().opts.plain);
+            assertEq(opts + {"plain": M}, conn.getInfo().opts);
+        }
+        foreach auto v in (("abc", {"a": "abc"}, ("a", 1), "/x?a=b", 1)) {
+            hash<auto> opts = {"plain": v};
+            assertEq(opts, checkSame(EntriesConnection::Scheme.options, getConnection(opts), opts,
+                sprintf("%y", v)));
+        }
+        # only the password of a URL is hidden
+        assertEq({"plain": "http://a:<masked>@host/p"},
+            getConnection({"plain": "http://a:b@host/p"}).getInfo().opts);
     }
 
     fallbackTest() {

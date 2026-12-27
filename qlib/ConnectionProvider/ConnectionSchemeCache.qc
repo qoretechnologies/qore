@@ -1718,7 +1718,9 @@ public class ConnectionSchemeCache {
 
         With \a for_display, \a url and the earlier values in \a other_values, every entry is named that the
         information of a connection with these options redacts as sensitive; a connection takes the names of headers
-        that one option declares for all its header options, and so can redact more.
+        that one option declares for all its header options, and so can redact more.  In an option without a rule for
+        its entries, a connection masks the password of a URL and shows the rest, and it shows binary data and text that
+        is not valid in its encoding if no credential is found in it; this method names such an option.
 
         It creates no connection and loads no module; it never returns a value or raises an exception with one.
 

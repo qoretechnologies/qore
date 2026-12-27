@@ -134,7 +134,7 @@ class CustomSecretRestConnection inherits RestConnection {
                     "display_name": "Hash Secret",
                     "short_desc": "A hash sensitive option",
                     "type": "hash",
-                    "desc": "A hash sensitive option, whose forms cannot be built",
+                    "desc": "A hash sensitive option",
                     "sensitive": True,
                 },
             },
@@ -2427,9 +2427,16 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
             "X-Z": 12345678,
         }, "int, float and binary secrets");
 
+        # the values in a sensitive hash have forms too
+        CustomSecretRestConnection rc_values("hash-values", "test", baseRestUrl(), {}, {
+            "hash_secret": {"key": "hash-secret-value"},
+            "headers": {"X-Y": "a hash-secret-value", "X-Z": "visible"},
+        });
+        assertEq({"X-Y": "<redacted>", "X-Z": "visible"}, rc_values.getInfo().opts.headers, "values in a hash");
+
         # a sensitive value whose forms cannot be built: the header options are redacted as a whole
         CustomSecretRestConnection rc_hash("non-string-hash", "test", baseRestUrl(), {}, {
-            "hash_secret": {"key": "hash-secret-value"},
+            "hash_secret": {"key": new Mutex()},
             "headers": {"X-Z": "visible"},
             "ping_headers": {"X-Z": "visible"},
         });
@@ -2442,7 +2449,7 @@ public class ConnectionHeaderRedactionTest inherits QUnit::Test {
         # the failure is kept with the values that cause it: the forms are not built again
         CustomSecretRestConnection rc_hash2("non-string-hash-cached", "test", baseRestUrl(), {}, {
             "custom_secret": "cached-failure-secret-1234",
-            "hash_secret": {"key": "hash-secret-value"},
+            "hash_secret": {"key": new Mutex()},
             "headers": {"X-Z": "visible"},
         });
 %ifdef QoreDebug
