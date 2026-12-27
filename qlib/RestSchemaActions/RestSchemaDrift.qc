@@ -66,7 +66,7 @@ public const RSD_OPTION_REQUIREDNESS_CHANGED = "option-requiredness-changed";
 public const RSD_OPTION_VALUES_CHANGED = "option-values-changed";
 
 #! An object in an option's value has a new required member, or a member of it became required
-/** @since %RestSchemaActions 1.11
+/** @since %RestSchemaActions 1.10
 */
 public const RSD_OPTION_MEMBER_REQUIRED = "option-member-required";
 
