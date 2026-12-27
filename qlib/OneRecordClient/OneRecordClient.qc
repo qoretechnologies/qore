@@ -568,7 +568,7 @@ public class OneRecordClient inherits HttpClientIo::AbstractOwnedObjects {
                     {"status_code": resp.status_code, "error": error_body};
             }
 
-            hash<auto> result = {
+            hash<auto!> result = {
                 "headers": {
                     "status_code": resp.status_code,
                     "type": resp.headers."type",

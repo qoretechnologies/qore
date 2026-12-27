@@ -16,6 +16,7 @@
 %requires HttpClientIo
 %requires McpServerHandler
 %requires McpClient
+%requires ../../TestConnectionCount.qm
 %exec-class McpClientLoopbackTest
 
 #! Gives access to the result cache, the connection manager and the close() of the client
@@ -36,6 +37,10 @@ class ProbeClient inherits McpClient::McpClient {
         return getCachedResult(method, params);
     }
 
+    notify(string method, *hash<auto> params) {
+        sendNotification(method, params);
+    }
+
     HttpClientConnectionManager getManager() {
         return mgr;
     }
@@ -45,6 +50,21 @@ class ProbeClient inherits McpClient::McpClient {
             c();
         }
         McpClient::cancelInflightRequests();
+    }
+}
+
+#! Records the messages received
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        list<hash<auto>> messages = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        messages += parse_json(body.toString());
+        return <HttpResponseInfo>{"code": 202};
     }
 }
 
@@ -149,6 +169,7 @@ public class McpClientLoopbackTest inherits QUnit::Test {
         addTestCase("request state test", \requestStateTest());
         addTestCase("modern loopback test", \modernLoopbackTest());
         addTestCase("legacy loopback test", \legacyLoopbackTest());
+        addTestCase("notification parameters test", \notificationParamsTest());
         addTestCase("refused close test", \refusedCloseTest());
         addTestCase("closed connections test", \closedConnectionsTest());
         addTestCase("concurrent close test", \concurrentCloseTest());
@@ -171,16 +192,16 @@ public class McpClientLoopbackTest inherits QUnit::Test {
         dual_http = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         dual_http.setHandler("mcp", "", MimeTypeJson, dual_handler);
         dual_http.setDefaultHandler("mcp", dual_handler);
-        dual_url = sprintf("http://localhost:%d",
-            dual_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port);
+        dual_url = sprintf("http://127.0.0.1:%d",
+            dual_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
 
         legacy_handler = new LoopbackHandler(logger);
         legacy_handler.setModernEnabled(False);
         legacy_http = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
         legacy_http.setHandler("mcp", "", MimeTypeJson, legacy_handler);
         legacy_http.setDefaultHandler("mcp", legacy_handler);
-        legacy_url = sprintf("http://localhost:%d",
-            legacy_http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port);
+        legacy_url = sprintf("http://127.0.0.1:%d",
+            legacy_http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
     }
 
     globalTearDown() {
@@ -218,6 +239,25 @@ public class McpClientLoopbackTest inherits QUnit::Test {
             return ex.err;
         }
         return NOTHING;
+    }
+
+    # a notification has the version and the method, strings, and its parameters, a hash (qore#10172)
+    notificationParamsTest() {
+        HttpServer http(<HttpServerOptionInfo>{"logger": logger});
+        on_exit http.stop();
+        RecordingHandler handler();
+        http.setDefaultHandler("mcp", handler);
+        ProbeClient c(sprintf("http://127.0.0.1:%d/mcp",
+            http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port));
+        on_exit c.close();
+
+        c.notify("notifications/initialized");
+        c.notify("notifications/cancelled", {"requestId": 5, "reason": "timeout"});
+        assertEq((
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "method": "notifications/cancelled",
+                "params": {"requestId": 5, "reason": "timeout"}},
+        ), handler.messages);
     }
 
     # a close() that is refused changes nothing in the client of its owner (qore#9899)
@@ -755,10 +795,10 @@ public class McpClientLoopbackTest inherits QUnit::Test {
         HttpServer server(<HttpServerOptionInfo>{"logger": l});
         server.setHandler("mcp", "", MimeTypeJson, handler);
         server.setDefaultHandler("mcp", handler);
-        int p = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        int p = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit server.stop();
 
-        McpClient::McpClient c = getClient(sprintf("http://localhost:%d", p));
+        McpClient::McpClient c = getClient(sprintf("http://127.0.0.1:%d", p));
         on_exit c.close();
 
         list<string> names = map $1.name, c.listTools();
@@ -850,8 +890,8 @@ public class McpClientLoopbackTest inherits QUnit::Test {
         HttpServer http(<HttpServerOptionInfo>{"logger": l});
         http.setHandler("mcp", "", MimeTypeJson, h);
         http.setDefaultHandler("mcp", h);
-        string u = sprintf("http://localhost:%d",
-            http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port);
+        string u = sprintf("http://127.0.0.1:%d",
+            http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
         on_exit {
             http.stop();
             delete http;

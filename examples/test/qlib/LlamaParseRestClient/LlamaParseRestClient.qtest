@@ -218,6 +218,7 @@ public class LlamaParseRestClientTest inherits QUnit::Test {
         addTestCase("chunker factory registered",         \chunkerFactoryTest());
         addTestCase("parseDocument runs upload-poll-fetch lifecycle",
             \parseDocumentTest());
+        addTestCase("parseDocument sends the parsing options", \parsingOptionsTest());
         addTestCase("parseDocument honors result_type",   \resultTypeTest());
         addTestCase("pollUntilDone respects job_timeout", \pollTimeoutTest());
         addTestCase("chunker splits markdown at section boundaries",
@@ -296,6 +297,27 @@ public class LlamaParseRestClientTest inherits QUnit::Test {
         assertEq(LlamaParseRestClientBase::ParseApiPath + "/job1?expand=markdown", last.path);
         # Sleeper invoked between polls (status changed twice = 2 sleeps)
         assertEq(2, fake.sleep_calls);
+    }
+
+    #! The request body has strings, the hashes of the parsing options and the extra options (qore#10172)
+    private parsingOptionsTest() {
+        FakeLlamaParseClient fake();
+        hash<auto> result = fake.parseDocument("https://example.com/doc.pdf", {
+            "poll_interval_ms": 1ms,
+            "tier": "agentic",
+            "parsing_instruction": "keep the tables",
+            "language": "de",
+            "extra": {"disable_cache": True},
+        });
+        assertEq("COMPLETED", result.status);
+        assertEq({
+            "source_url": "https://example.com/doc.pdf",
+            "tier": "agentic",
+            "version": "latest",
+            "agentic_options": {"parsing_instruction": "keep the tables"},
+            "processing_options": {"languages": ("de",)},
+            "disable_cache": True,
+        }, fake.calls[0].body);
     }
 
     private resultTypeTest() {

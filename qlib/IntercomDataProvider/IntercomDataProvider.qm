@@ -39,7 +39,7 @@
 module IntercomDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.1.1";
     desc = "user module providing a data provider API for Intercom";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -163,6 +163,10 @@ module IntercomDataProvider {
 */
 /** @page intercomdataproviderrelnotes Release Notes
 
+
+    @section intercomdataproviderv1_1_1 IntercomDataProvider v1.1.1
+    - the events are found again when the service returns more than one page of results
+      (<a href="https://github.com/qoretechnologies/qore/issues/10172">issue 10172</a>)
 
     @section intercomdataproviderv1_1 IntercomDataProvider v1.1
     - the actions of the module are registered in one list with

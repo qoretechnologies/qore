@@ -294,7 +294,7 @@ public class OpenAiResponseStreamDataProvider inherits OpenAiDataProviderCommon,
         }
         hash<auto> ctx = ctx_info.ctx ?? {};
         *hash<auto> effective_metadata = ctx.metadata ?? metadata;
-        hash<auto> ctx_data = {
+        hash<auto!> ctx_data = {
             "previous_response_id": payload.response.id,
             "conversation_id": OpenAiDataProviderCommon::getResponseConversationId(payload.response)
                 ?? ctx.conversation_id,

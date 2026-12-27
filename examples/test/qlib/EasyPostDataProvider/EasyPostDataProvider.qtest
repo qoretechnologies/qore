@@ -112,6 +112,30 @@ class RateLimitingHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Records requests to the EasyPost API and answers them with an object ID
+class RecordingEasyPostHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        requests += {
+            "method": hdr.method,
+            "path": hdr.path,
+            "body": parse_json(body.toString()),
+        };
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json({"id": "obj_1"}),
+        };
+    }
+}
+
 #! An addresses provider that records its waits for the rate limit instead of waiting
 class RecordingEasyPostAddressesDataProvider inherits EasyPostDataProvider::EasyPostAddressesDataProvider {
     public {
@@ -184,6 +208,9 @@ public class EasyPostDataProviderTest inherits QUnit::Test {
         addTestCase("watch event example data test", \watchEventExampleDataTest());
         addTestCase("sync client rate limit test", \syncClientRateLimitTest());
         addTestCase("rate-limited retry test", \rateLimitedRetryTest());
+
+        addTestCase("create an address with verification", \createVerifiedAddressTest());
+        addTestCase("PATCH request with extra members", \patchWrappedTest());
 
         # Integration tests - require -c <connection>
         addTestCase("integration: list-addresses", \integrationListAddresses());
@@ -591,6 +618,62 @@ public class EasyPostDataProviderTest inherits QUnit::Test {
                 strmul("]", levels - 1)));
             assertEq(levels == 224 ? 1 : 0, events.notified.size(), sprintf("%d levels", levels));
         }
+    }
+
+    #! The request has the address, a hash, and the list of verifications beside it (qore#10172)
+    createVerifiedAddressTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RecordingEasyPostHandler handler();
+        server.setDefaultHandler("easypost", handler);
+
+        EasyPostDataProvider::EasyPostCreateAddressDataProvider create(new EasyPostRestClient::EasyPostRestClientIo({
+            "apikey": "EZTKtest",
+            "url": "http://127.0.0.1:" + port + "/v2",
+        }));
+        hash<auto> address = {
+            "street1": "1 Main St",
+            "city": "Springfield",
+            "state": "IL",
+            "zip": "62701",
+            "country": "US",
+        };
+        assertEq("obj_1", create.doRequest(address + {"verify": ("delivery",)}).id);
+        assertEq(1, handler.requests.size());
+        assertEq("POST", handler.requests[0].method);
+        assertEq("v2/addresses", handler.requests[0].path);
+        assertEq(("delivery",), handler.requests[0].body.verify);
+        assertEq(address, handler.requests[0].body.address{keys address});
+    }
+
+    #! The request has the wrapped object, a hash, and members of other types beside it (qore#10172)
+    /** No provider of the module gives such members with a \c PATCH request, so the public method is called here
+    */
+    patchWrappedTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        RecordingEasyPostHandler handler();
+        server.setDefaultHandler("easypost", handler);
+
+        EasyPostRestClient::EasyPostRestClientIo client({
+            "apikey": "EZTKtest",
+            "url": "http://127.0.0.1:" + port + "/v2",
+        });
+        EasyPostDataProvider::EasyPostUpdateCarrierAccountDataProvider prov(client);
+        hash<auto> account = {"description": "My account"};
+        assertEq("obj_1", prov.doPatchWrapped("carrier_accounts/ca_1", "carrier_account", account,
+            {"validate": True}).id);
+        assertEq(({
+            "method": "PATCH",
+            "path": "v2/carrier_accounts/ca_1",
+            "body": {"carrier_account": account, "validate": True},
+        },), handler.requests);
     }
 
     #! Integration: search the addresses collection

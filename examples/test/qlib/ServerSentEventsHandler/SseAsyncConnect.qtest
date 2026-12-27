@@ -71,6 +71,7 @@ class RecordingBlockingHandler inherits AbstractHttpRequestHandler {
             "accept": hdr.accept,
             "authorization": hdr.authorization,
             "content-type": hdr."content-type",
+            "x-count": hdr."x-count",
             "body": body.typeCode() == NT_BINARY ? body.toString() : body,
         });
         return makeResponse(200, "data: x\n\n", {"Content-Type": MimeTypeSse});
@@ -97,6 +98,7 @@ public class SseAsyncConnectTest inherits QUnit::Test {
         addTestCase("SseConnectPollOperation non-200 response", \sseConnectNon200Test());
         addTestCase("SseConnectPollOperation wrong Content-Type", \sseConnectWrongContentTypeTest());
         addTestCase("SseConnectPollOperation request", \sseConnectRequestTest());
+        addTestCase("SseConnectPollOperation header that is no string", \sseConnectHeaderTypeTest());
         addTestCase("SseConnectPollOperation timeout", \sseConnectTimeoutTest());
         addTestCase("SseConnectPollOperation HTTP/2", \sseConnectHttp2Test());
         addTestCase("ServerSentEventConnection ping", \connectionPingTest());
@@ -218,6 +220,15 @@ public class SseAsyncConnectTest inherits QUnit::Test {
         SseConnectPollOperation poller =
             SseConnectPollOperation::create("http://127.0.0.1:" + error_port + "/wrong-ct");
         assertThrows("SSE-CONNECT-ERROR", "text/event-stream", \drivePoll(), poller);
+    }
+
+    #! The request headers of the client are strings; the caller's header can have another type (qore#10172)
+    sseConnectHeaderTypeTest() {
+        drivePoll(SseConnectPollOperation::create("http://127.0.0.1:" + error_port + "/rec", NOTHING,
+            {"X-Count": 3}));
+        hash<auto> req = recording_handler.requests.get(10s);
+        assertEq(MimeTypeSse, req.accept);
+        assertEq("3", req."x-count");
     }
 
     sseConnectRequestTest() {

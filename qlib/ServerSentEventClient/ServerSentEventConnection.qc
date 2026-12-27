@@ -521,7 +521,7 @@ public class SseConnectPollOperation inherits ConnectionProvider::HttpClientIoPo
 
     #! Returns the request headers for an SSE request
     private static hash<auto> getSseHeaders(*hash<auto> headers, *data sse_body) {
-        hash<auto> sse_headers = {
+        hash<auto!> sse_headers = {
             "Accept": MimeTypeSse,
             "Cache-Control": "no-cache",
         };

@@ -38,7 +38,7 @@
 %modern
 
 module McpClient {
-    version = "1.8";
+    version = "1.8.1";
     desc = "McpClient module for connecting to MCP servers as a client";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -195,6 +195,10 @@ module McpClient {
     @endcode
 
     @section McpClient_relnotes McpClient Release Notes
+
+    @subsection McpClient_1_8_1 McpClient v1.8.1
+    - fixed sending a notification with parameters to the server with the streamable HTTP transport
+      (<a href="https://github.com/qoretechnologies/qore/issues/10172">issue 10172</a>)
 
     @subsection McpClient_1_8 McpClient v1.8
     - messages of the server are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json

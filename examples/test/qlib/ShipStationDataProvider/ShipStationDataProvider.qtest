@@ -86,6 +86,13 @@ class FakeShipStationHandler inherits AbstractHttpRequestHandler {
             "packageCode": "package", "voided": False, "labelData": "JVBERi0xLjQKJeLjz9MKMiAwIG9iago=",
         };
 
+        #! An order with fields of different types
+        const Order = {
+            "orderId": 94113592, "orderNumber": "TEST-002", "orderStatus": "awaiting_shipment", "orderTotal": 99.98,
+            "shipTo": {"name": "The President", "country": "US"},
+            "items": ({"sku": "WIDGET-001", "quantity": 2, "unitPrice": 49.99},),
+        };
+
         #! the requests received
         list<hash<auto>> requests = ();
         #! the rate-limit headers for requests still to be answered with 429 Too Many Requests
@@ -150,6 +157,20 @@ class FakeShipStationHandler inherits AbstractHttpRequestHandler {
                 "code": 200,
                 "hdr": {"Content-Type": MimeTypeJson},
                 "body": make_json(Label),
+            };
+        }
+        if (hdr.path == "orders?importBatch=batch1") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"orders": (Order,)}),
+            };
+        }
+        if (hdr.path == "webhooks/subscribe") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json({"id": 123}),
             };
         }
         if (hdr.method == "POST") {
@@ -217,6 +238,18 @@ class ExampleReplyHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! Gives access to the handler of the webhook calls
+class TestItemOrderNotifyEventDataProvider
+        inherits ShipStationDataProvider::ShipStationItemOrderNotifyEventDataProvider {
+    constructor(ShipStationRestClient::ShipStationRestClientIo rest)
+            : ShipStationItemOrderNotifyEventDataProvider(rest) {
+    }
+
+    receive(hash<auto> payload) {
+        handleWebhookEvent(payload);
+    }
+}
+
 public class ShipStationDataProviderTest inherits QUnit::Test {
     private {
         #! ShipStation REST client for integration tests
@@ -266,6 +299,8 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         addTestCase("connection url tests", \connectionUrlTests());
         addTestCase("sync client rate limit", \syncClientRateLimitTest());
         addTestCase("example data rate limit", \exampleDataRateLimitTest());
+        addTestCase("webhook subscription of a store", \webhookStoreTest());
+        addTestCase("webhook event with order fields", \webhookEventTest());
         addTestCase("action catalog tests", \actionCatalogTests());
 
         # Integration tests (require SHIPSTATION_API_KEY and SHIPSTATION_API_SECRET)
@@ -2169,6 +2204,84 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         resp = rest.doRequest("GET", "carriers", NOTHING, \info);
         assertEq(200, info."response-code");
         assertEq(2, handler.requests.size());
+    }
+
+    #! The webhook subscription has strings and the store ID, a number (qore#10172)
+    webhookStoreTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeShipStationHandler handler();
+        server.setDefaultHandler("shipstation", handler);
+
+        # the webhook infrastructure of the process: only the URL is used here
+        list<string> deleted = ();
+        DataProviderWebhook::registerWebhookApis(
+            hash<auto> sub (hash<auto> config) {
+                return {"url": "http://127.0.0.1/hook", "ctx": config.method};
+            },
+            sub (hash<auto> info) {
+                deleted += info.url;
+            });
+
+        ShipStationDataProvider::ShipStationOrderNotifyEventDataProvider watch(
+            new ShipStationRestClient::ShipStationRestClientIo({
+                "api_key": "test-key",
+                "api_secret": "test-secret",
+                "url": "http://127.0.0.1:" + port,
+            }), {"store_id": 42});
+        watch.observersReady();
+        assertEq(1, handler.requests.size());
+        assertEq("POST", handler.requests[0].method);
+        assertEq("webhooks/subscribe", handler.requests[0].path);
+        assertEq({
+            "target_url": "http://127.0.0.1/hook",
+            "event": "ORDER_NOTIFY",
+            "friendly_name": "Qore order-notify webhook",
+            "store_id": 42,
+        }, handler.requests[0].body);
+
+        # the subscription and the webhook are deleted when the events are stopped
+        watch.stopEvents();
+        assertEq(2, handler.requests.size());
+        assertEq("DELETE", handler.requests[1].method);
+        assertEq("webhooks/123", handler.requests[1].path);
+        assertEq(("http://127.0.0.1/hook",), deleted);
+    }
+
+    #! The event has strings and the fields of the order, with a number, a hash, and a list (qore#10172)
+    webhookEventTest() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeShipStationHandler handler();
+        server.setDefaultHandler("shipstation", handler);
+        string url = "http://127.0.0.1:" + port;
+
+        TestItemOrderNotifyEventDataProvider watch(new ShipStationRestClient::ShipStationRestClientIo({
+            "api_key": "test-key",
+            "api_secret": "test-secret",
+            "url": url,
+        }));
+        TestObserver observer();
+        watch.registerObserver(observer);
+        string resource_url = url + "/orders?importBatch=batch1";
+        watch.receive({"resource_url": resource_url, "resource_type": "ITEM_ORDER_NOTIFY"});
+
+        assertEq(("orders?importBatch=batch1",), (map $1.path, handler.requests));
+        assertEq(1, observer.events.size());
+        assertEq("item-order-notify", observer.events[0].event_id);
+        hash<auto> data = observer.events[0].data;
+        assertEq({
+            "event": "item-order-notify",
+            "resource_url": resource_url,
+            "resource_type": "ITEM_ORDER_NOTIFY",
+        }, data{"event", "resource_url", "resource_type"});
+        assertEq(FakeShipStationHandler::Order, data{keys FakeShipStationHandler::Order});
     }
 
     #! A rate-limited request for example data is not retried, and the fake example data is returned

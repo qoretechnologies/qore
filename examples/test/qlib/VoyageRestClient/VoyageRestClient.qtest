@@ -87,6 +87,8 @@ public class VoyageRestClientTest inherits QUnit::Test {
             \pingDefaultsTest());
         addTestCase("embedder defaults to the connection default embedding model",
             \embedderDefaultModelTest());
+        addTestCase("embedder sends the output dimension",
+            \embedderDimensionTest());
         addTestCase("reranker defaults to the connection default rerank model",
             \rerankerDefaultModelTest());
         addTestCase("embedder and reranker require an API key",
@@ -198,6 +200,22 @@ public class VoyageRestClientTest inherits QUnit::Test {
         hash<auto> req = handler.getRequest("/v1/embeddings");
         assertEq("Bearer secret-key", req.auth);
         assertEq("voyage-4-lite", req.body.model);
+    }
+
+    #! The request body has strings and the output dimension, a number (qore#10172)
+    private embedderDimensionTest() {
+        QoreRagUtils::VoyageEmbedder emb(<QoreRagUtils::EmbedderConfig>{
+            "backend": "voyage",
+            "url": "http://localhost:" + port,
+            "api_key": "secret-key",
+            "dimension": 256,
+        });
+        assertEq((1.0, 2.0, 3.0), emb.encodeQuery("find a tool"));
+        hash<auto> body = handler.getRequest("/v1/embeddings").body;
+        assertEq("voyage-4-lite", body.model);
+        assertEq("query", body.input_type);
+        assertEq(256, body.output_dimension);
+        assertEq(("find a tool",), body.input);
     }
 
     private rerankerDefaultModelTest() {
