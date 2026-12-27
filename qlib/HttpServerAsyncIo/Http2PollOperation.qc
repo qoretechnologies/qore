@@ -270,6 +270,28 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
         }
     }
 
+    #! Marks response-send watches closed if there are no stream listeners or watched responses to notify
+    /** Allows the controller to skip spawning a background notification thread when an HTTP/2 connection ends with
+        no registered stream listeners or watched response callbacks (qore#10250).
+
+        @return @ref True if there are stream listeners or watched responses that still need notification via
+        @ref notifyStreamListenersClosed(); @ref False if there were none (and response-send watches are now closed)
+
+        @since %HttpServerAsyncIo 1.14
+    */
+    bool needsStreamCloseNotification() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex slm_pin = stream_listener_mutex;
+        return defer_thread_cancel(bool sub () {
+            AutoLock al(stream_listener_mutex);
+            if (stream_listeners || response_send_callbacks) {
+                return True;
+            }
+            response_send_closed = True;
+            return False;
+        });
+    }
+
     #! Notifies all registered stream listeners that the connection is closed
     /** Called when the H2 connection dies (TCP reset, GOAWAY, error). Each
         listener's notifyIo() will detect the closed stream context and clean up,

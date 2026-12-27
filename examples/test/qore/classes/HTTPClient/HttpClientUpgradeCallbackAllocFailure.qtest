@@ -9,6 +9,8 @@
 %requires QUnit
 %requires Logger
 %requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
 %requires HttpServer
 %requires ../../../HashAllocFailureSweep.qm
 %requires ../../../TestCertificates.qm
@@ -36,6 +38,59 @@ class PlainAllocHandler inherits AbstractHttpRequestHandler {
             },
             "body": "ok",
         };
+    }
+}
+
+class TrackedDestructor {
+    private {
+        Counter done;
+    }
+
+    constructor(Counter done) {
+        self.done = done;
+    }
+
+    destructor() {
+        done.dec();
+    }
+}
+
+class TrackedLogger inherits Logger {
+    private {
+        Counter destroyed;
+    }
+
+    constructor(string name, Counter destroyed) : Logger(name, LoggerLevel::getLevelError()) {
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        destroyed.dec();
+    }
+}
+
+class ThrowingDestructorLogger inherits Logger {
+    private {
+        Counter destroyed;
+    }
+
+    constructor(string name, Counter destroyed) : Logger(name, LoggerLevel::getLevelError()) {
+        self.destroyed = destroyed;
+    }
+
+    destructor() {
+        destroyed.dec();
+        throw "LOGGER-DESTRUCTOR-ERROR", "simulated logger destructor failure";
+    }
+}
+
+class CountingStreamListener {
+    public {
+        int notified = 0;
+    }
+
+    notifyIo() {
+        ++notified;
     }
 }
 
@@ -319,6 +374,7 @@ sub setup() {
         addTestCase("the receive callback of a WebSocket upgrade", \upgradeCallbackTest());
         addTestCase("HTTP/2 poll request allocation failure", \http2PollAllocFailureTest());
         addTestCase("HTTP/3 poll request allocation failure", \http3PollAllocFailureTest());
+        addTestCase("stop teardown leaves no hashes while worker and pool-stop threads exit", \stopTeardownHeldHashesTest());
         set_return_value(main());
     }
 
@@ -616,6 +672,8 @@ sub setup() {
             }
         }
         HashAllocFailureSweep::settleIo();
+        assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
+            sprintf("HTTP/%s poll sweep background threads joined", http_version));
         int hashes_after = call_function("dbg_live_hash_count");
         assertLe(hashes_before, hashes_after, sprintf("HTTP/%s poll alloc-failure sweep leaked no hashes "
             "(before=%d after=%d)", http_version, hashes_before, hashes_after));
@@ -627,5 +685,275 @@ sub setup() {
 
     http3PollAllocFailureTest() {
         runHttp23PollSweep("3.0", True);
+    }
+
+    #! Forces the worker-exit and pool-stop-thread teardown order deterministically (qore#10250)
+    stopTeardownHeldHashesTest() {
+        # 1. Hold a ThreadPool worker right after stopCond->signal(), before end_thread_data() runs: its program
+        # thread-local hash (tld_map) must already have been freed before ThreadPool::stopWait() returned.
+        {
+            int h0 = call_function("dbg_live_hash_count");
+            call_function("dbg_hold_thread_pool_worker_exit", True);
+            on_exit call_function("dbg_hold_thread_pool_worker_exit", False);
+            {
+                ThreadPool tp(2, 0, 2);
+                Counter done(1);
+                tp.submit(sub () {
+                    save_thread_data("k", 1);
+                    done.dec();
+                });
+                done.waitForZero();
+                tp.stopWait();
+            }
+            assertTrue(call_function("dbg_wait_thread_pool_worker_exit_held", 5000),
+                "ThreadPool worker is held right after signaling stop");
+            int h1 = call_function("dbg_live_hash_count");
+            assertLe(h0, h1, sprintf("stopped ThreadPool worker leaves no tld_map hashes while exiting "
+                "(before=%d after=%d)", h0, h1));
+        }
+
+        # 2. ThreadPool::worker() frees thread-local data created by cancel callbacks before ThreadPool::stop()
+        # returns (qore#10250).
+        {
+            Counter cancel_obj_destroyed(1);
+            Counter task_started(1);
+            Counter task_release(1);
+            Counter stop_done(1);
+            bool cancel_ran = False;
+            bool task2_ran = False;
+            {
+                ThreadPool tp(1, 0, 1);
+                tp.setTaskCancelCallback(sub (code task) {
+                    if (!cancel_ran) {
+                        cancel_ran = True;
+                        save_thread_data("cancel_obj", new TrackedDestructor(cancel_obj_destroyed));
+                    }
+                });
+                tp.submit(sub () {
+                    task_started.dec();
+                    task_release.waitForZero();
+                });
+                assertEq(0, task_started.waitForZero(5s), "first task started on ThreadPool");
+                tp.submit(sub () {
+                    task2_ran = True;
+                });
+                background sub () {
+                    on_exit stop_done.dec();
+                    tp.stop();
+                }();
+                # Wait until tp.stop() has marked the pool stopping before releasing task 1 so task 2 is canceled.
+                while (True) {
+                    try {
+                        tp.submit(sub () {});
+                        usleep(1ms);
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err == "THREADPOOL-ERROR") {
+                            break;
+                        }
+                        rethrow;
+                    }
+                }
+                task_release.dec();
+                assertEq(0, stop_done.waitForZero(5s), "ThreadPool::stop() returned");
+                assertTrue(cancel_ran, "queued task cancel callback ran");
+                assertFalse(task2_ran, "queued task did not run");
+                assertEq(0, cancel_obj_destroyed.getCount(),
+                    "ThreadPool cancel-callback thread-local object is destroyed before stop() returns");
+            }
+        }
+
+        # 3. Hold HttpAsyncSocketIoController's background pool-stop thread right after w.setDone(): it must have
+        # released its references to the handler pool, logger, and wait object before exiting.
+        {
+            Counter entered(1);
+            Counter gate(1);
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetPoolStopDoneHook", sub () {
+                entered.dec();
+                gate.waitForZero();
+            });
+            on_exit {
+                gate.dec();
+                call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetPoolStopDoneHook");
+            }
+            HashAllocFailureSweep::settleIo();
+            assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
+                "prior background threads joined before pool-stop hold check");
+            int h0 = call_function("dbg_live_hash_count");
+            {
+                HttpServer srv(<HttpServerOptionInfo>{
+                    "logger": new Logger("h2-stop-teardown", LoggerLevel::getLevelError()),
+                    "idle_threads": 1,
+                });
+                srv.setDefaultHandler("plain", new PlainAllocHandler());
+                on_exit srv.stop();
+                int port = srv.addListener(<HttpListenerOptionInfo>{
+                    "service": 0,
+                    "node": "127.0.0.1",
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                }).port;
+                srv.waitForAsyncIo();
+                HTTPClient c({
+                    "url": sprintf("https://127.0.0.1:%d", port),
+                    "http_version": "2.0",
+                    "ssl_verify_cert": False,
+                    "timeout": 10s,
+                });
+                c.connect();
+                AbstractPollOperation op = c.startPollSendRecv("GET", "/plain");
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 10s);
+                }
+                assertEq(200, op.getOutput().code, "HTTP/2 request before held pool-stop succeeds");
+            }
+            assertEq(0, entered.waitForZero(5s), "background pool-stop thread is held right after signaling done");
+            HashAllocFailureSweep::settleIo();
+            int h1 = call_function("dbg_live_hash_count");
+            assertLe(h0, h1, sprintf("HttpServer stop leaves no hashes while pool-stop thread is exiting "
+                "(before=%d after=%d)", h0, h1));
+        }
+
+        # 4. Plain HTTP/2 connection stop (no stream listeners, no watched responses) must not spawn an untracked
+        # startStreamsClosed() background thread that holds HttpAsyncSocketIoController + Http2PollOperation + Logger
+        # past srv.stop() and server destruction (qore#10250).
+        {
+            int streams_closed_calls = 0;
+            Mutex sc_lck();
+            Counter sc_gate(1);
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStreamsClosedHook", sub () {
+                {
+                    AutoLock al(sc_lck);
+                    ++streams_closed_calls;
+                }
+                sc_gate.waitForZero();
+            });
+            on_exit {
+                sc_gate.dec();
+                call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStreamsClosedHook");
+            }
+            Counter logger_destroyed(1);
+            HashAllocFailureSweep::settleIo();
+            assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
+                "prior background threads joined before streams-closed check");
+            int h0 = call_function("dbg_live_hash_count");
+            {
+                HttpServer srv(<HttpServerOptionInfo>{
+                    "logger": new TrackedLogger("h2-no-streams-closed", logger_destroyed),
+                });
+                srv.setDefaultHandler("plain", new PlainAllocHandler());
+                on_exit srv.stop();
+                int port = srv.addListener(<HttpListenerOptionInfo>{
+                    "service": 0,
+                    "node": "127.0.0.1",
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                }).port;
+                srv.waitForAsyncIo();
+                HTTPClient c({
+                    "url": sprintf("https://127.0.0.1:%d", port),
+                    "http_version": "2.0",
+                    "ssl_verify_cert": False,
+                    "timeout": 10s,
+                });
+                c.connect();
+                AbstractPollOperation op = c.startPollSendRecv("GET", "/plain");
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 10s);
+                }
+                assertEq(200, op.getOutput().code, "plain HTTP/2 request before stop succeeds");
+                # Stop immediately while the HTTP/2 connection is still open (skipping drain) so stopIntern() ->
+                # endSseStreams() -> notifyH2StreamsEnded() runs deterministically on the live connection.
+                srv.stopImmediate();
+            }
+            HashAllocFailureSweep::settleIo();
+            assertEq(0, streams_closed_calls,
+                "plain HTTP/2 stop spawns no background startStreamsClosed thread");
+            assertEq(0, logger_destroyed.getCount(),
+                "server Logger is destroyed once plain HTTP/2 server is stopped and destroyed");
+            int h1 = call_function("dbg_live_hash_count");
+            assertLe(h0, h1, sprintf("plain HTTP/2 stop leaves no hashes (before=%d after=%d)", h0, h1));
+            assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
+                "background threads joined after plain HTTP/2 stop");
+        }
+
+        # 4b. Verify Http2PollOperation::needsStreamCloseNotification() returns False when empty (closing future
+        # response-send watches) and True when a stream listener is registered.
+        {
+            Socket ls();
+            ls.bind("127.0.0.1:0");
+            ls.listen();
+            int port = ls.getSocketInfo().port;
+            Socket cs();
+            cs.connect("127.0.0.1:" + port);
+            Socket ss = ls.accept();
+            Socket cs2();
+            cs2.connect("127.0.0.1:" + port);
+            Socket ss2 = ls.accept();
+            on_exit {
+                cs.close();
+                ss.close();
+                cs2.close();
+                ss2.close();
+                ls.close();
+            }
+            {
+                HttpServerAsyncIo::Http2PollOperation h2_empty(ss);
+                on_exit h2_empty.abort();
+                assertFalse(h2_empty.needsStreamCloseNotification(),
+                    "Http2PollOperation with no listeners or watches needs no close notification thread");
+                assertFalse(h2_empty.watchResponseSend(1, sub (bool sent) {}),
+                    "watchResponseSend() returns False after needsStreamCloseNotification() marked operation closed");
+            }
+            {
+                HttpServerAsyncIo::Http2PollOperation h2_with_listener(ss2);
+                on_exit h2_with_listener.abort();
+                CountingStreamListener listener();
+                h2_with_listener.registerStreamListener(1, listener);
+                assertEq(1, listener.notified, "registerStreamListener() performs initial notifyIo()");
+                assertTrue(h2_with_listener.needsStreamCloseNotification(),
+                    "Http2PollOperation with a registered stream listener needs close notification");
+                h2_with_listener.notifyStreamListenersClosed();
+                assertEq(2, listener.notified, "notifyStreamListenersClosed() notifies registered stream listener");
+            }
+        }
+
+        # 5. HttpAsyncSocketIoController::getPoolStopWait() must still wake waitPoolStop() even when the logger's
+        # destructor throws as stop_logger drops the last reference (qore#10250).
+        {
+            Counter throwing_logger_destroyed(1);
+            Counter stop_done(1);
+            *ThrowingDestructorLogger tlog = new ThrowingDestructorLogger("ctrl-throwing-logger",
+                throwing_logger_destroyed);
+            HttpServerAsyncIo::HttpAsyncSocketIoController ctrl(AsyncSocketIo::getGlobalAsyncIoController(),
+                remove tlog);
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook",
+                sub (HttpServerAsyncIo::HttpAsyncSocketIoController c, string phase) {
+                    if (phase == "pool-thread") {
+                        call_function("dbg_hold_next_thread_start", 5000);
+                    } else if (phase == "pool-thread-tried") {
+                        # Clear the controller's logger reference while the background pool-stop thread is held at
+                        # startup so getPoolStopWait()'s stop_logger holds the sole remaining reference when
+                        # remove stop_logger runs.
+                        c.setLogger();
+                        call_function("dbg_release_thread_start");
+                    }
+                });
+            on_exit {
+                call_function("dbg_release_thread_start");
+                call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStopPhaseHook");
+            }
+            background sub () {
+                on_exit stop_done.dec();
+                ctrl.stop();
+            }();
+            assertEq(0, stop_done.waitForZero(5s),
+                "HttpAsyncSocketIoController::stop() does not hang when stop_logger destructor throws");
+            assertEq(0, throwing_logger_destroyed.waitForZero(5s),
+                "throwing logger destructor ran in getPoolStopWait()");
+            remove ctrl;
+            HashAllocFailureSweep::settleIo();
+            assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
+                "background threads joined after throwing-logger stop");
+        }
     }
 }

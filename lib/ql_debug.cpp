@@ -64464,6 +64464,19 @@ static QoreValue f_dbg_wait_reaper_release_held(const QoreListNode* params, Runt
     return qore_dbg_wait_reaper_release_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
 }
 
+//! Holds ThreadPoolThread::worker() right after signaling stopCond->signal(), before end_thread_data() runs (qore#10250)
+static QoreValue f_dbg_hold_thread_pool_worker_exit(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_hold_thread_pool_worker_exit(get_param_value(params, 0).getAsBool());
+    return QoreValue();
+}
+
+//! Waits until at least one ThreadPoolThread::worker() is held by dbg_hold_thread_pool_worker_exit(); returns False on timeout
+static QoreValue f_dbg_wait_thread_pool_worker_exit_held(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    return qore_dbg_wait_thread_pool_worker_exit_held(static_cast<int>(get_param_value(params, 0).getAsBigInt()));
+}
+
 //! Releases the reaper held by dbg_hold_next_reaper_release() (qore#9437)
 static QoreValue f_dbg_release_reaper_release_hold(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
@@ -68082,6 +68095,10 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_release_reaper_release_hold", f_dbg_release_reaper_release_hold, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_hold_thread_pool_worker_exit", f_dbg_hold_thread_pool_worker_exit, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 1, boolTypeInfo, QORE_PARAM_NO_ARG, "hold");
+    qns.addBuiltinVariant("dbg_wait_thread_pool_worker_exit_held", f_dbg_wait_thread_pool_worker_exit_held,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_thread_reapers_named", f_dbg_wait_thread_reapers_named, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, boolTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "timeout_ms");
     qns.addBuiltinVariant("dbg_wait_thread_counter_at_most", f_dbg_wait_thread_counter_at_most, QCF_NO_FLAGS,

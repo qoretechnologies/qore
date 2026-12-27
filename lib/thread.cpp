@@ -29082,6 +29082,24 @@ void clear_all_program_thread_local_data() {
     });
 }
 
+void free_all_program_thread_local_data() {
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return;
+    }
+
+    end_thread_cancellation();
+
+    QoreReleaseBound task_bound(QoreReleaseBound::RB_TASK_CLEAR);
+    QoreReleaseBoundScope bound_scope(&task_bound);
+
+    // frees the thread-local hashes (tld_map) in all programs this thread has data in so no empty hash outlives
+    // ThreadPool::stop() / ThreadPool::stopWait() while the worker thread is still exiting (qore#10250)
+    release_values_of_task(td, bound_scope, [td](ExceptionSink* xsink) {
+        td->tpd->freeAllThreadData(xsink);
+    });
+}
+
 void clear_late_thread_local_data() {
     ThreadData* td = thread_data.get();
     // most items leave nothing: this costs one lock and a look at the data of each Program family
