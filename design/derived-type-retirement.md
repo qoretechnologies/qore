@@ -364,9 +364,10 @@ reproduce the equality of the declaration (decision by prof, recorded for David)
   lists free them in hash order.
 - A type parameter of a function or method has no declaration to make a tombstone from.  Once the function is
   destroyed, the type names nothing and is kept until library cleanup, and it is its own tombstone.
+- A type that is freed with a declaration, but whose names have been replaced already, as one built on an orphaned
+  immortal type, is made from its parts again (`examples/test/qore/classes/type-retirement-generic-arguments.qtest`).
 - What cannot be tombstoned (a type parameter of a function or method that still exists, an unknown kind of derived
-  type that names a user declaration, nesting deeper than 64, a type that is freed with a declaration, but whose names
-  have been replaced already, as one built on an orphaned immortal type): no tombstone is
+  type that names a user declaration, nesting deeper than 64, a refused type): no tombstone is
   made, the pointer is not orphaned, and the declaration is marked unfreeable (`type_owner_unfreeable`): it is kept
   until library cleanup, as before.
 - A concrete declaration of a tombstone is a builtin one, which is never retired, and only the cache of its generic
