@@ -148,7 +148,7 @@ public class HashDataType inherits QoreDataType {
             *hash<NameDescInfo> attr)
             : QoreDataType(AutoHashType, options, tags, default_value, attr) {
         name = t.getName();
-        map addFieldIntern($1), t.getMembers();
+        map addFieldIntern($1), Priv::get_hashdecl_members(t);
     }
 
     #! Refuses an unsupported option whose value is a field or the description of a field (qore#10125)
@@ -1309,6 +1309,24 @@ string sub get_type_identity(object type) {
     }
     # never used again for another object
     return get_object_unique_hash(type);
+}
+
+#! Returns the members of a hashdecl, with those of the hashdecls that it inherits first
+/** A member that is declared again has the declaration of the hashdecl that inherits it
+*/
+list<TypedHashMember> sub get_hashdecl_members(TypedHash hd) {
+    hash<string, TypedHashMember> rv = {};
+    if (*TypedHash parent = hd.getParentTypedHash()) {
+        # variables that always have a type here and below; see assign_type_value()
+        TypedHash inherited = parent;
+        foreach TypedHashMember member in (get_hashdecl_members(inherited)) {
+            rv{member.getName()} = member;
+        }
+    }
+    foreach TypedHashMember member in (hd.getMembers()) {
+        rv{member.getName()} = member;
+    }
+    return rv.values();
 }
 
 #! Returns @ref True if the class is HashDeclDataType itself and not a subclass

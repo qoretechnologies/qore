@@ -3211,6 +3211,11 @@ thread_local int sdepth;
 #! If the outermost getSoftType() conversion opened the identities of types and so must remove them
 thread_local bool soft_identities;
 
+#! The "or nothing" types made in the conversion of a hashdecl type in progress, by the identity of the source type
+/** See HashDeclDataType::getOrNothingType()
+*/
+thread_local *hash<string, AbstractDataProviderType> or_nothing_types;
+
 #! True while a type or field is frozen for a type that is a shared object, or that the process-wide type cache gets
 /** Then every type and field that it holds must be marked as a shared object (qore#7740); see freeze_for_shared()
 */

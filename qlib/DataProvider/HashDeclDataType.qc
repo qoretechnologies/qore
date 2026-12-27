@@ -193,25 +193,25 @@ public class HashDeclDataType inherits QoreDataType {
     }
 
     #! Returns the fields of the data structure; if any
+    /** @return the fields of the hashdecl, with the members of the hashdecls that it inherits first
+
+        @since DataProvider 3.63 the members of inherited hashdecls are included
+    */
     *hash<string, AbstractDataField> getFields() {
         string name = getName();
         return map {
             $1.getName(): new QoreDataField($1.getName(), sprintf("hashdecl %y member %y", name, $1.getName()),
                 soft_type ? Priv::get_data_type($1.getType()).getSoftType() : $1.getType(), $1.getDefaultValue()),
-        }, hd.getMembers();
+        }, Priv::get_hashdecl_members(hd);
     }
 
     #! Returns the given field, if present, or @ref nothing if not
     *AbstractDataField getField(string name) {
-        *TypedHashMember info;
-        try {
-            info = hd.getMember(name);
-        } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "UNKNOWN-MEMBER") {
-                return;
-            }
-            rethrow;
+        *TypedHashMember info = findMember(name);
+        if (!info) {
+            return;
         }
+        # a variable that always has a type; see assign_type_value()
         TypedHashMember member = info;
         return new QoreDataField(name, NOTHING, member.getType(), member.getDefaultValue());
     }
@@ -241,35 +241,47 @@ public class HashDeclDataType inherits QoreDataType {
         # AbstractDataProviderType::getSoftTypeShared()
         AbstractDataProviderType::softTypeScopeEnter();
         on_exit AbstractDataProviderType::softTypeScopeExit();
-        HashDataType rv(getName(), options);
+        HashDataType rv = getRecordType(or_nothing_type, getName());
         AbstractDataProviderType::publishSoftType(self, rv);
         map rv.addField($1.getSoftType()), getFields().iterator();
         return rv;
     }
 
     #! Returns an "or nothing" type equivalent to the current type
-    /** @return an "or nothing" type equivalent to the current type
+    /** @return an "or nothing" type equivalent to the current type, with "or nothing" types for its fields
+
+        @note The type of a hashdecl that refers to itself gives a type that refers to itself
+
+        @since DataProvider 3.63 the type returned accepts @ref nothing and keeps the tags, the default value and the
+        constraints
     */
     AbstractDataProviderType getOrNothingType() {
-        HashDataType rv("*" + getName(), options);
+        # a hashdecl that refers to itself has a new type object at each reference
+        bool first_identity = Priv::open_type_identities();
+        on_exit if (first_identity) {
+            remove Priv::type_identities;
+        }
+        bool outermost = !Priv::or_nothing_types;
+        on_exit if (outermost) {
+            remove Priv::or_nothing_types;
+        }
+        string key = Priv::get_described_identity(self);
+        if (*AbstractDataProviderType converted = Priv::or_nothing_types{key}) {
+            return converted;
+        }
+        string name = getName();
+        HashDataType rv = getRecordType(True, name =~ /^\*/ ? name : "*" + name);
+        # known before the fields are converted, so that a field that leads back here gets this type
+        Priv::or_nothing_types{key} = rv;
         map rv.addField($1.getOrNothingType()), getFields().iterator();
         return rv;
     }
 
-    #! Returns a mandatory (i.e. not "or nothing") type equivalent to the current type
-    /** The base class method returns the same type; this method must be overridden in child classes to return a
-        usable mandatory type
-
-        @return a mandatory (i.e. not "or nothing") type equivalent to the current type
-    */
-    AbstractDataProviderType getMandatoryType() {
-        string name = getName();
-        if (name =~ /^\*/) {
-            name = name[1..];
-        }
-        HashDataType rv(name, options);
-        map rv.addField($1.getMandatoryType()), getFields().iterator();
-        return rv;
+    #! Returns a record type without fields that has the options, tags, default value and constraints of this type
+    private HashDataType getRecordType(bool or_nothing, string name) {
+        HashDataType rv(or_nothing ? AutoHashOrNothingType : AutoHashType, name, options, tags, default_value);
+        # the constraints are set on a copy
+        return constraints ? cast<HashDataType>(rv.copyWithConstraints(constraints)) : rv;
     }
 }
 }

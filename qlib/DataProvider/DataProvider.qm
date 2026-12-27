@@ -2446,6 +2446,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractDataProviderType::getFieldNamesAsAllowedValues() "AbstractDataProviderType::getFieldNamesAsAllowedValues()"
       and the extraction of the messages of actions with such types end as well
       (<a href="https://github.com/qoretechnologies/qore/issues/10286">issue 10286</a>)
+    - the fields of the types of hashdecls include the members of the hashdecls that they inherit, also in descriptions
+      and in the types that are made from them
+      (<a href="https://github.com/qoretechnologies/qore/issues/10288">issue 10288</a>)
+    - the soft and mandatory types of the types of hashdecls keep optional members optional, and the "or nothing" type
+      accepts @ref nothing; all of them keep the tags, the default value and the constraints
+      (<a href="https://github.com/qoretechnologies/qore/issues/10288">issue 10288</a>)
 
     @section dataprovider_v3_62 DataProvider v3.62
     - the rollback of a failed module load removes what the module registered for an application and its actions, and
