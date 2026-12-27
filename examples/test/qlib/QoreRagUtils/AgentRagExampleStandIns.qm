@@ -1,0 +1,87 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires ../../LiveProviderTest.qm
+%requires TavilyRestClient
+%requires LlamaParseRestClient
+%requires CohereRestClient
+%requires PineconeRestClient
+%requires BedrockRestClient
+%requires QoreLlmTypes
+%requires QoreRagTypes
+
+module AgentRagExampleStandIns {
+    version = "1.0";
+    desc = "leads the clients of examples/agent-rag-e2e.qr to the test's server";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        # the modules' own factories are replaced by ones that add the address of the test's server
+        QoreRagUtils::RagProviderRegistry::deregisterEmbedderFactory("cohere");
+        QoreRagUtils::RagProviderRegistry::registerEmbedderFactory(new AgentRagExampleStandIns::EmbedderFactory());
+        QoreRagUtils::RagProviderRegistry::deregisterRerankerFactory("cohere");
+        QoreRagUtils::RagProviderRegistry::registerRerankerFactory(new AgentRagExampleStandIns::RerankerFactory());
+        QoreRagUtils::RagProviderRegistry::deregisterVectorStoreFactory("pinecone");
+        QoreRagUtils::RagProviderRegistry::registerVectorStoreFactory(new AgentRagExampleStandIns::StoreFactory());
+        QoreLlmUtils::LlmProviderRegistry::deregisterFactory("bedrock");
+        QoreLlmUtils::LlmProviderRegistry::registerFactory(new AgentRagExampleStandIns::LlmFactory());
+    };
+}
+
+/** The test loads this module into the example program, whose clients are then the real ones with the address of the
+    test's server, given in the environment variable \c AGENT_RAG_STAND_IN_URL
+*/
+public namespace AgentRagExampleStandIns {
+#! Returns the address of the test's server
+string sub stand_in_url() {
+    *string url = getenv("AGENT_RAG_STAND_IN_URL");
+    if (!url.val()) {
+        throw "STAND-IN-ERROR", "AGENT_RAG_STAND_IN_URL is not set";
+    }
+    return url;
+}
+
+public class TavilyRestClientIo inherits TavilyRestClient::TavilyRestClientIo {
+    constructor(hash<auto> opts) : TavilyRestClient::TavilyRestClientIo(opts + {"url": stand_in_url()}) {
+    }
+}
+
+public class LlamaParseRestClientIo inherits LlamaParseRestClient::LlamaParseRestClientIo {
+    constructor(hash<auto> opts) : LlamaParseRestClient::LlamaParseRestClientIo(opts + {"url": stand_in_url()}) {
+    }
+}
+
+public class EmbedderFactory inherits QoreRagUtils::CohereEmbedderFactory {
+    QoreRagUtils::AbstractEmbedder create(hash<QoreRagUtils::EmbedderConfig> config) {
+        config.url = stand_in_url();
+        return new QoreRagUtils::CohereEmbedder(config);
+    }
+}
+
+public class RerankerFactory inherits QoreRagUtils::CohereRerankerFactory {
+    QoreRagUtils::AbstractReranker create(hash<QoreRagUtils::RerankerConfig> config) {
+        config.url = stand_in_url();
+        return new QoreRagUtils::CohereReranker(config);
+    }
+}
+
+public class StoreFactory inherits QoreRagUtils::PineconeVectorStoreFactory {
+    #! The store talks only to https hosts of pinecone.io unless it is given its client
+    QoreRagUtils::AbstractVectorStore create(hash<QoreRagUtils::VectorStoreConfig> config) {
+        return new QoreRagUtils::PineconeVectorStore(config, new PineconeRestClient::PineconeRestClientIo({
+            "url": stand_in_url(),
+            "apikey": config.options.api_key,
+        }));
+    }
+}
+
+public class LlmFactory inherits BedrockRestClient::BedrockLlmProviderFactory {
+    QoreLlmUtils::AbstractLlmProvider create(hash<QoreLlmUtils::LlmBackendConfig> config) {
+        config.url = stand_in_url();
+        return new BedrockRestClient::BedrockLlmProvider(config);
+    }
+}
+}

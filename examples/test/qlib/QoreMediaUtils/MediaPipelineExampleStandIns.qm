@@ -1,0 +1,58 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires QoreMediaUtils
+%requires StabilityAiRestClient
+%requires BflRestClient
+
+module MediaPipelineExampleStandIns {
+    version = "1.0";
+    desc = "leads the clients of examples/media-pipeline-e2e.qr to the test's server";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = sub () {
+        # the modules' own factories are replaced by ones that add the address of the test's server
+        QoreMediaUtils::MediaProviderRegistry::deregisterImageGeneratorFactory("stability-ai");
+        QoreMediaUtils::MediaProviderRegistry::registerImageGeneratorFactory(
+            new MediaPipelineExampleStandIns::ImageFactory());
+        QoreMediaUtils::MediaProviderRegistry::deregisterVideoGeneratorFactory("bfl");
+        QoreMediaUtils::MediaProviderRegistry::registerVideoGeneratorFactory(
+            new MediaPipelineExampleStandIns::VideoFactory());
+    };
+}
+
+/** The test loads this module into the example program, whose clients are then the real ones with the address of the
+    test's server, given in the environment variable \c MEDIA_PIPELINE_STAND_IN_URL
+*/
+public namespace MediaPipelineExampleStandIns {
+#! Returns the address of the test's server
+string sub stand_in_url() {
+    *string url = getenv("MEDIA_PIPELINE_STAND_IN_URL");
+    if (!url.val()) {
+        throw "STAND-IN-ERROR", "MEDIA_PIPELINE_STAND_IN_URL is not set";
+    }
+    return url;
+}
+
+#! Downloads from the test's server; BflRestClient::fetchBytes() takes only the service's own https addresses
+public binary sub fetchBytes(string url) {
+    return BflRestClient::downloadMedia(url, 60s, 1024 * 1024, stand_in_url()).data;
+}
+
+public class ImageFactory inherits StabilityAiRestClient::StabilityAiImageGeneratorFactory {
+    QoreMediaUtils::AbstractImageGenerator create(hash<QoreMediaUtils::ImageGeneratorConfig> config) {
+        config.url = stand_in_url();
+        return new StabilityAiRestClient::StabilityAiImageGenerator(config);
+    }
+}
+
+public class VideoFactory inherits BflRestClient::BflVideoGeneratorFactory {
+    QoreMediaUtils::AbstractVideoGenerator create(hash<QoreMediaUtils::VideoGeneratorConfig> config) {
+        config.url = stand_in_url();
+        return new BflRestClient::BflVideoGenerator(config);
+    }
+}
+}

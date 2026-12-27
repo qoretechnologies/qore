@@ -66,7 +66,7 @@ sub process_command_line() {
     if (!o.release) {
         usage();
     }
-    if (!o.dir && !o.cache_only) {
+    if (!o.dir && !o."cache-only") {
         usage();
     }
 
