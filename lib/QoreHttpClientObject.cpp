@@ -9483,8 +9483,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     if (send_ended && QoreStringDataHelper(xsink->getExceptionErr()) == "FUTURE-TIMEOUT") {
                         raise_send_end_error();
                     }
-                    // a request whose wait timed out reports the state of its HTTP/2 stream (qore#7826)
+                    // a request whose wait timed out reports the state of its HTTP/2 stream or HTTP/1.x close-delimited
+                    // body (qore#7826, qore#10081)
                     qore_http2_append_request_stream_state(xsink, ss_guard.conn, ss_guard.stream_id);
+                    qore_http1_append_request_timeout_state(xsink, ss_guard.conn);
                     // the request future's timeout is this client's own "timeout" option expiring; report
                     // the SOCKET-TIMEOUT that the HTTPClient methods document rather than the future's
                     // implementation-level error code
@@ -15104,6 +15106,35 @@ void qore_http_client_object_ops::addSensitiveHeadersImpl(QoreHttpClientObject* 
 QoreHashNode* qore_http_client_object_ops::getConfigImpl(const QoreHttpClientObject* b, const QoreObject* receiver) {
     AutoLocker al(b->priv->m);
     return b->http_priv->getConfig(*b->priv, receiver);
+}
+
+QoreSSLTrustStore* qore_http_client_object_ops::getCaTrustStore(ExceptionSink* xsink) const {
+    std::string ca_file, ca_path;
+    {
+        AutoLocker al(b->priv->m);
+        const qore_socket_private& sock = *qore_socket_private::get(*b->priv->socket);
+        if (QoreSSLTrustStore* ts = sock.getEffectiveTrustStore()) {
+            ts->ref();
+            return ts;
+        }
+        ca_file = sock.ssl_ca_file;
+        ca_path = sock.ssl_ca_path;
+    }
+    if (ca_file.empty() && ca_path.empty()) {
+        return nullptr;
+    }
+    // the files are read without the lock; the locations were checked for the code that gave them to the client
+    // (locations given under a sandbox policy were read then: the client has the trust store made from them)
+    ExceptionSink read_sink;
+    QoreSSLTrustStore* ts = QoreSSLTrustStore::fromCaLocations(ca_file.empty() ? nullptr : ca_file.c_str(),
+        ca_path.empty() ? nullptr : ca_path.c_str(), &read_sink, false);
+    if (!ts) {
+        read_sink.clear();
+        // the calling code may have borrowed the client: it is not told the locations
+        xsink->raiseException("SSLTRUSTSTORE-ERROR", "the CA certificates of the HTTP client (options \"ssl_ca_file\" "
+            "and \"ssl_ca_path\") cannot be read");
+    }
+    return ts;
 }
 
 QoreListNode* qore_http_client_object_ops::getSensitiveHeadersImpl(const QoreHttpClientObject* b) {

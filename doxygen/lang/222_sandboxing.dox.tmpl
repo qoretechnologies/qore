@@ -681,6 +681,12 @@ class Catalog {
     uses when the object is created, take nothing from the caller for it, run no code of the caller while it has the
     value, and give the value to nobody but the owner's server.
 
+    A lent object must also not tell its borrower the owner's configuration, with a method that returns it, in the
+    argument of an exception, or with a client that it makes. The providers of language models
+    (<a href="../../modules/QoreLlmTypes/html/index.html">QoreLlmTypes</a>) are an example: sandboxed code gets with
+    @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()" of a provider that its sandbox does not own only
+    the fields that the class names as harmless, so a field that is added later stays hidden until it is named.
+
     A trusted build is for objects, not for threads that serve others later: a thread that it starts has no
     restrictions of the caller, but belongs to the caller's isolation domain for as long as it runs, so code of
     another domain cannot run in it (\c SANDBOX-ISOLATION-ERROR; see @ref sandbox_isolation_domains). This includes
@@ -3328,6 +3334,14 @@ SandboxManager::checkPublishedObjects({"entry": h});
       @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()" first,
       and reads the switches of the environment that configure the module itself when the module is loaded, which
       is not a call by the code that loads it (see @ref sandbox_module_init)
+    - the listings of the loaded modules (@ref Qore::get_module_hash() "get_module_hash()" and
+      @ref Qore::get_module_list() "get_module_list()") give the code of a sandboxed %Program only the modules that
+      this %Program has itself; library module code that serves a sandboxed caller, and code that has only restrictive
+      parse options, get every module
+    - the messages of module loads that sandboxed code makes, directly or through library code, and of loads into a
+      sandboxed %Program do not say from where other code loaded a module, that a sandbox governs that code, or with
+      which error its load failed (a message can still say that a module cannot be used); code that has only
+      restrictive parse options gets the whole message
 
     State of library code that restricted code creates keeps the restrictions of its creator: an object of a class of
     a library module, a call reference to a library module's function or method and a closure of a library module's

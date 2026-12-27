@@ -1031,6 +1031,7 @@ public class HttpClientStreamHandle {
         @param trailers map of trailer header name to value; pass \c NOTHING to clear
 
         @throw HTTPCLIENT-STREAMING-NOT-SUPPORTED the protocol of the stream does not support request trailers
+        @throw HTTPCLIENT-STATE-ERROR the request body of an HTTP/1.1 stream has ended
 
         @since HttpClientIo 1.0
     */
@@ -1392,17 +1393,20 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
                     if (deadline_bound) {
                         request_deadline_expired = True;
                     }
+                    string detail = HttpClientIoSocketAccess::closeDelimitedTimeoutSuffix(self);
                     HttpClientIoSocketAccess::retireTimedOutStream(self);
                     cancel();
-                    throw "HTTPCLIENT-TIMEOUT", sprintf("request timed out after %d ms", wait_timeout);
+                    throw "HTTPCLIENT-TIMEOUT", sprintf("request timed out after %d ms%s", wait_timeout, detail);
                 }
             }
             if (io_timeout > 0) {
                 int io_us = io_timeout * 1000 - getInactiveTimeSince(submitted);
                 if (io_us <= 0) {
+                    string detail = HttpClientIoSocketAccess::closeDelimitedTimeoutSuffix(self);
                     HttpClientIoSocketAccess::retireTimedOutStream(self);
                     cancel();
-                    throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms (io_timeout)", io_timeout);
+                    throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms (io_timeout)%s", io_timeout,
+                        detail);
                 }
                 if (!wait_us || io_us < wait_us) {
                     wait_us = io_us;
@@ -1441,17 +1445,19 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
                 if (deadline_bound) {
                     request_deadline_expired = True;
                 }
+                string detail = HttpClientIoSocketAccess::closeDelimitedTimeoutSuffix(self);
                 HttpClientIoSocketAccess::retireTimedOutStream(self);
                 cancel();
-                throw "HTTPCLIENT-TIMEOUT", sprintf("request timed out after %d ms", wait_timeout);
+                throw "HTTPCLIENT-TIMEOUT", sprintf("request timed out after %d ms%s", wait_timeout, detail);
             }
         }
         if (io_timeout > 0) {
             int io_us = io_timeout * 1000 - getInactiveTimeSince(submitted);
             if (io_us <= 0) {
+                string detail = HttpClientIoSocketAccess::closeDelimitedTimeoutSuffix(self);
                 HttpClientIoSocketAccess::retireTimedOutStream(self);
                 cancel();
-                throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms (io_timeout)", io_timeout);
+                throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms (io_timeout)%s", io_timeout, detail);
             }
             if (!wait_us || io_us < wait_us) {
                 wait_us = io_us;

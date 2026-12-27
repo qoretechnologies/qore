@@ -2168,12 +2168,12 @@
           "message": "원본"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.short_desc": {
-          "source": "The complete message as base64url-encoded MIME data",
-          "message": "base64url로 인코딩된 MIME 데이터 형태의 전체 메시지"
+          "source": "The complete message as MIME data",
+          "message": "MIME 데이터 형태의 전체 메시지"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.desc": {
-          "source": "The complete message as base64url-encoded MIME data in `raw`; the body is not parsed",
-          "message": "`raw`에 base64url로 인코딩된 MIME 데이터 형태로 담긴 전체 메시지입니다. 본문은 파싱되지 않습니다."
+          "source": "The complete message as MIME data in `raw`, which is a binary value; the body is not parsed",
+          "message": "`raw`에 바이너리 값인 MIME 데이터 형태로 담긴 전체 메시지입니다. 본문은 파싱되지 않습니다."
         },
         "app.R21haWw.action.c2VuZC1kcmFmdA.display_name": {
           "source": "Send a draft",

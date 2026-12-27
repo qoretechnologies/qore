@@ -90,9 +90,24 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par HTTP/1.x Responses Without a Body Length Read Until Connection Close
+    Per RFC 9112 section 6.3, HTTP/1.x responses (such as \c 200) without \c Content-Length or chunked
+    \c Transfer-Encoding now wait for connection close instead of returning empty immediately, except for
+    \c HEAD, \c 1xx, \c 204, \c 304, and \c 2xx to \c CONNECT (see @ref httpclient_response_body;
+    <a href="https://github.com/qoretechnologies/qore/issues/10081">issue 10081</a>).
+
+    @par Gmail Responses Return Binary Data
+    Gmail message and attachment data returned as base64url text in 2.2.1 now comes as binary values, so remove
+    any decoding of these @ref googledataprovider_binary "response members".
+
     @par A Static Method Cannot Be Named copy
     A class that declares a static method with the name \c copy is refused with \c ILLEGAL-STATIC-METHOD when it is
     parsed; give the method another name (see @ref static_methods).
+
+    @par Process, User and Group IDs Must Fit in 32 Bits
+    @ref Qore::kill() "kill()", the functions and methods that change the owner of a file, and those that set the user
+    or groups of the process, such as @ref Qore::setuid() "setuid()", raise an exception for a number that does not
+    fit in 32 bits; the functions that look up a user or group find none for such an ID.
 
     @par The Text of an API Schema Is Told from Its Location by One Rule
     The options of data providers that take the text of an API schema or its location (\c schema, \c openapi3 and
@@ -111,14 +126,15 @@
     @ref openapi3_1_9 and @ref swagger_2_17).
 
     @par TLS Verification Modes and Socket Options Are Checked
-    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" accepts only
-    @ref Qore::SSL_VERIFY_NONE "SSL_VERIFY_NONE" and combinations of the other @ref ssl_mode_constants, and
+    @ref Qore::Socket::setSslVerifyMode() "Socket::setSslVerifyMode()" accepts only valid @ref ssl_mode_constants;
+    a TLS listener of an HTTP server refuses flags without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER"; and
     @ref Qore::Socket::listen() "Socket::listen()" and the timeout options of a socket fail with \c EINVAL for a value
     that does not fit in 32 bits.
 
     @par Every Certificate of a PEM Text Must Be Valid
     @ref Qore::SSLCertificate::constructor() "SSLCertificate::constructor(string)" raises
-    \c SSLCERTIFICATE-CONSTRUCTOR-ERROR also when a certificate after the first one cannot be parsed.
+    \c SSLCERTIFICATE-CONSTRUCTOR-ERROR also when a certificate after the first one, or a PEM block of another type,
+    is damaged.
 
     @par API Documents from a Server Read Local Files Only Below def_path
     The external references of an OpenAPI or Swagger document that comes from a location other than a local file read
@@ -3799,6 +3815,8 @@
 
     @subsection qore_3_0_0_updated_modules Updated Modules
 
+    - @ref filelocationhandlerintro "FileLocationHandler" 3.17 verifies the server against the CA certificates of the
+      client that a handler is bound to (see @ref filelocationhandler_v3_17)
     - @ref filelocationhandlerintro "FileLocationHandler" 3.14 gives the effective location of a local file only to code
       that may receive the values of the host if variables were replaced in the location or a connection gave the path
       (see @ref filelocationhandler_v3_14)
@@ -3812,6 +3830,9 @@
       \c pre_encoded @ref Qore::HTTPClient "HTTPClient" overloads on opt-in while preserving unencoded paths and
       override signatures for subclasses (see @ref restclientv2_29;
       <a href="https://github.com/qoretechnologies/qore/issues/10013">issue 10013</a>).
+    - @ref datastreamclientintro "DataStreamClient" omits a default header set to \c NOTHING in a streamed request
+      regardless of letter case (see @ref datastreamclient_v1_16;
+      <a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
     - @ref datastreamclientintro "DataStreamClient" 1.11 opts into single-encoded explicit target dispatch via the new
       per-request \c pre_encoded @ref Qore::HTTPClient::sendWithRecvCallback() "HTTPClient::sendWithRecvCallback()"
       overload (see @ref datastreamclient_v1_11;
@@ -3874,6 +3895,8 @@
       - see @ref asyncsocketio_3_2, @ref asyncsocketio_3_1 and @ref asyncsocketio_3_0 for all changes
 
     - @ref awsrestclientintro "AwsRestClient" module
+      - headers set to \c NOTHING are omitted before signing the request
+        (@ref awsrestclientv1_16; <a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
       - an explicit host and port in the connection URL are preserved (see @ref awsrestclientv1_7)
       - the full AWS credential chain (environment, ECS task role, IMDSv2 and STS \c AssumeRole)
       - signed raw-body requests for schema-driven AWS integrations
@@ -4309,6 +4332,8 @@
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
       - draft, label, trash and metadata actions, and reply options for \c send-message
+      - remove any decoding of message and attachment data in responses, which now contain binary values,
+        and supply update IDs in the request or constructor (see @ref gmaildataprovider_v1_4)
       - see @ref gmaildataprovider_v1_3 and @ref gmaildataprovider_v1_2 for all changes
 
     - @ref googlecalendardataproviderintro "GoogleCalendarDataProvider" module
@@ -4319,6 +4344,7 @@
         \c SANDBOX-OBJECT-ACCESS-ERROR for sandboxed code whose sandbox did not create the provider (see
         @ref sandbox_object_ownership; <a href="https://github.com/qoretechnologies/qore/issues/9701">issue 9701</a>)
       - Discovery documents are fetched with the TLS peer verified
+      - see @ref googledataprovider_v2_7 for binary data and path arguments
       - see @ref googledataprovider_v2_3 and @ref googledataprovider_v2_2 for all changes
 
     - @ref googlerestclientintro "GoogleRestClient" module
@@ -4632,6 +4658,8 @@
         @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
+      - a request header set to \c NOTHING now suppresses the default header regardless of letter case
+        (@ref restclientv2_40; <a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
       - a response that is larger than its limit does not end the persistence of a client
         (@ref restclientv2_23; <a href="https://github.com/qoretechnologies/qore/issues/9677">issue 9677</a>)
       - the origins that TLS credentials are bound to are read strictly in every URL parse mode, and a host that can
@@ -4731,6 +4759,8 @@
         @ref swagger_2_9, @ref swagger_2_8, @ref swagger_2_7 and @ref swagger_2_6 for all changes
 
     - @ref salesforcerestclientintro "SalesforceRestClient" module
+      - \c bulkJobAddBatch() omits a default header set to \c NOTHING in a request regardless of letter case
+        (@ref salesforcerestclientv2_10; <a href="https://github.com/qoretechnologies/qore/issues/10209">issue 10209</a>)
       - the org identity is available to other APIs, such as the Pub/Sub API
         (<a href="https://github.com/qoretechnologies/qore/issues/5365">issue 5365</a>)
       - an identity service URL that starts with a query or a fragment gives no org ID instead of raising a type

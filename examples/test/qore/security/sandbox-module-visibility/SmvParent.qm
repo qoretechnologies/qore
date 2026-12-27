@@ -1,0 +1,12 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%try-child-module SmvParentExt
+
+module SmvParent {
+    version = "1.0";
+    desc = "a module whose child module requires one whose initialization fails";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+}

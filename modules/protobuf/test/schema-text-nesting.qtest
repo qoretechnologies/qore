@@ -115,6 +115,8 @@ class ProtobufSchemaTextNestingTest inherits QUnit::Test {
         addTestCase("levels of a JSON text", \testJsonLevels());
         addTestCase("the option weak", \testWeak());
         addTestCase("many options and reserved numbers", \testManyRanges());
+        addTestCase("many fields with the same number", \testRepeatedNumbers());
+        addTestCase("many enum values with the same number", \testRepeatedValues());
         addTestCase("the order of the files", \testFileOrder());
         addTestCase("size of full names", \testFullNames());
         addTestCase("parts of names in serialized descriptors", \testDescriptorNameParts());
@@ -565,6 +567,173 @@ class ProtobufSchemaTextNestingTest inherits QUnit::Test {
         assertLt(100s, time);
     }
 
+    #! the time for the errors of repeated field numbers does not grow with the square of the number of fields
+    testRepeatedNumbers() {
+        const int Fields = 40000;
+        const string TooMany = "type 'M' has more than one field with the number %d, and the schema repeats too many "
+            "numbers";
+        # the numbers of the fields
+        hash<string, code<int(int)>> numbers = {
+            "each number twice": int sub (int i) { return i / 2 + 1; },
+            "one number": int sub (int i) { return 1; },
+            # without the numbers that protobuf reserves for itself
+            "decreasing": int sub (int i) {
+                int n = i < 2 ? 1 : Fields + 1 - i;
+                return n < 19000 ? n : n + 1000;
+            },
+            "zero": int sub (int i) { return 0; },
+            "numbers of protobuf": int sub (int i) { return 19000 + i % 1000; },
+        };
+        code fields = string sub (int count, code<int(int)> number) {
+            return (map sprintf("int32 f%d = %d;", $1, number($1)), xrange(count)).join("");
+        };
+        code get = string sub (string body) {
+            return getError("syntax = \"proto3\"; message M {" + body + "}");
+        };
+        ProtobufSchema d(DescriptorProto);
+        # returns the first error of each way to make a schema with such fields
+        code get_errors = hash<string, string> sub (int count, code<int(int)> number) {
+            string text = fields(count, number);
+            hash<string, string> rv = {
+                "text": get(text),
+                "text, reserved": get("reserved 1 to 100, 19000 to max; " + text),
+                "text, oneof": get("oneof o {" + text + "}"),
+            };
+            code field = hash<auto> sub (int i, hash<auto> type) {
+                return {"name": "f" + i, "number": number(i)} + type;
+            };
+            hash<string, code<nothing()>> calls = {
+                "serialized": sub () {
+                    new ProtobufSchema((d.encode("d.File", {
+                        "name": "a",
+                        "message_type": ({"name": "M", "field": (map field($1, {"label": 1, "type": 5}),
+                            xrange(count))},),
+                    }),));
+                },
+                "definition": sub () {
+                    new ProtobufSchema({"messages": {"M": {
+                        "fields": (map field($1, {"type": "int32"}), xrange(count)),
+                    }}});
+                },
+            };
+            foreach hash<auto> i in (calls.pairIterator()) {
+                rv{i.key} = "";
+                try {
+                    i.value();
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("PROTOBUF-SCHEMA-ERROR", ex.err, i.key);
+                    rv{i.key} = ex.desc;
+                }
+            }
+            return rv;
+        };
+
+        foreach hash<auto> i in (numbers.pairIterator()) {
+            date start = now_us();
+            hash<string, string> errors = get_errors(Fields, i.value);
+            date time = now_us() - start;
+            if (i.key == "decreasing") {
+                # protobuf reports the error of the only number that is used twice, but that of a reserved one first
+                map assertRegex($1.key == "text, reserved" ? "uses reserved number 1\\."
+                    : "Field number 1 has already been used", $1.value, i.key + ", " + $1.key), errors.pairIterator();
+            } else {
+                string error = sprintf(TooMany, i.value(0));
+                map assertRegex(error, $1.value, i.key + ", " + $1.key), errors.pairIterator();
+            }
+            # with the errors of protobuf 37.1, each of the five schemas took 5 s or more on a fast machine
+            assertLt(100s, time, i.key);
+        }
+
+        # protobuf reports the errors of fewer fields, with their positions
+        const string First = "input.proto:1:[0-9]+: Field number 1 has already been used";
+        code pairs = string sub (int count) {
+            return fields(count, numbers."each number twice");
+        };
+        assertRegex(First, get(pairs(2)));
+        assertRegex(First, get(pairs(4472)));
+        string error = sprintf(TooMany, 1);
+        assertRegex(error, get(pairs(4474)));
+        # the ranges of the type count as well
+        assertRegex(error, get("reserved 100000;" + pairs(4472)));
+        assertRegex(error, getError("syntax = \"proto2\"; message M { extensions 100000;"
+            + replace(pairs(4472), "int32", "optional int32") + "}"));
+        # the fields of all types count together, also of types in others
+        string many = pairs(3200);
+        assertRegex(First, getError("syntax = \"proto3\"; message L {" + many + "}"));
+        assertRegex(error, getError("syntax = \"proto3\"; message L {" + many + "} message M {" + many + "}"));
+        assertRegex("type 'L.M' has more", getError("syntax = \"proto3\"; message L { message M {" + many + "} "
+            + many + "}"));
+        assertRegex("already been used", getError("syntax = \"proto3\"; "
+            + (map sprintf("message M%d { int32 a = 1; int32 b = 1; }", $1), xrange(1, 5000)).join("")));
+        # in any order, and with numbers that no two fields have
+        assertEq("", get((map sprintf("int32 f%d = %d;", $1, Fields - $1), xrange(1, 18000)).join("")));
+    }
+
+    #! the time for the errors of repeated enum values does not grow with the square of the number of values
+    testRepeatedValues() {
+        const int Values = 40000;
+        const string TooMany = "enum '%s' has more than one value with the number %d, and the schema repeats too many "
+            "numbers";
+        const string First = "input.proto:1:[0-9]+: \"V1\" uses the same enum value as \"V0\"";
+        code pairs = string sub (int count) {
+            return (map sprintf("V%d = %d;", $1, $1 / 2), xrange(count)).join("");
+        };
+        code get = string sub (string body) {
+            return getError("syntax = \"proto3\"; enum E {" + body + "}");
+        };
+        string error = sprintf(TooMany, "E", 0);
+
+        date start = now_us();
+        assertRegex(error, get(pairs(Values)));
+        assertRegex(sprintf(TooMany, "E", 1), get("Z = 0;" + (map sprintf("V%d = 1;", $1), xrange(Values)).join("")));
+        ProtobufSchema d(DescriptorProto);
+        code value = hash<auto> sub (int i) {
+            return {"name": "V" + i, "number": i / 2};
+        };
+        string msg;
+        try {
+            new ProtobufSchema((d.encode("d.File", {
+                "name": "a",
+                "enum_type": ({
+                    "name": "E",
+                    "value": (map value($1), xrange(Values)),
+                },),
+            }),));
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PROTOBUF-SCHEMA-ERROR", ex.err);
+            msg = ex.desc;
+        }
+        assertRegex(error, msg);
+        # with the errors of protobuf 33.5, each of the three schemas took 35 s or more
+        assertLt(100s, now_us() - start);
+
+        # several names for a number are no error with the option
+        assertEq("", get("option allow_alias = true;" + pairs(Values)));
+
+        # allow_alias may not be set after an error in the options, which is the only error then
+        string options_error = get("option no_such = 1; option allow_alias = true;" + pairs(Values));
+        assertRegex("no_such", options_error);
+        assertNRegex("more than one value", options_error);
+        # the lowest repeated number is named
+        assertRegex(sprintf(TooMany, "E", -Values / 2), get("Z = 0;"
+            + (map sprintf("V%d = %d;", $1, -1 - $1 / 2), xrange(Values)).join("")));
+
+        # protobuf reports the errors of fewer values, with their positions
+        assertRegex(First, get(pairs(4)));
+        assertRegex(First, get(pairs(4472)));
+        assertRegex(error, get(pairs(4474)));
+        # the values of all enums and the fields of all types count together
+        string many = pairs(3200);
+        assertRegex(First, get(many));
+        # the types are checked before the enums of the file
+        assertRegex(error, getError("syntax = \"proto3\"; enum E {" + many + "} "
+            "message M { enum E {" + many + "}}"));
+        assertRegex(sprintf(TooMany, "M.E", 0), getError("syntax = \"proto3\"; message M {"
+            + (map sprintf("int32 f%d = %d;", $1, $1 / 2 + 1), xrange(3200)).join("") + " enum E {" + many + "}}"));
+        # in any order, and with numbers that no two values have
+        assertEq("", get("Z = 0;" + (map sprintf("V%d = %d;", $1, Values - $1), xrange(1, 18000)).join("")));
+    }
+
     #! protobuf 22+ ends the process for such a value in JSON
     testEmptyValue() {
         ProtobufSchema d(DescriptorProto);
@@ -907,7 +1076,7 @@ class ProtobufSchemaTextNestingTest inherits QUnit::Test {
             int longer = Total - Fields * (size + 2);
             assertRegex("looking up the names", getError((d.encode("d.File", {"name": "a", "message_type": ({
                 "name": type,
-                "field": (map ("type": 10, "type_name": $1 < longer ? "TT" : "T"), xrange(Fields)),
+                "field": (map ("number": $1 + 1, "type": 10, "type_name": $1 < longer ? "TT" : "T"), xrange(Fields)),
             },)}),)).substr(0, 200));
         }
         # the name of the package is not copied for the elements of a file that have no name
@@ -1051,8 +1220,11 @@ class ProtobufSchemaTextNestingTest inherits QUnit::Test {
         const string Descriptor = "/google/protobuf/descriptor.proto";
         *string include = (select ("/usr/include", "/usr/local/include", "/opt/homebrew/include"),
             is_file($1 + Descriptor))[0];
-        if (!include) {
-            printf("the file %y of protobuf is not installed: no extensions of features are tested\n", Descriptor);
+        # it can be the file of an older release than that of the module, without the features
+        *string descriptor = include ? ReadOnlyFile::readTextFile(include + Descriptor) : NOTHING;
+        if (!descriptor || descriptor !~ /message FeatureSet /) {
+            printf("the file %y of protobuf is not installed, or defines no features: no extensions of features are "
+                "tested\n", Descriptor);
             return;
         }
         TmpDir dir();
@@ -1063,7 +1235,7 @@ class ProtobufSchemaTextNestingTest inherits QUnit::Test {
             f.open2(dir.path + "/" + name, O_CREAT | O_WRONLY | O_TRUNC);
             f.write(text);
         };
-        write(Descriptor, ReadOnlyFile::readTextFile(include + Descriptor));
+        write(Descriptor, descriptor);
         write("my.proto", "edition = \"2023\"; package pb; import \"google/protobuf/descriptor.proto\"; "
             "extend google.protobuf.FeatureSet { My my = 9990; } message My { My sub = 1; bool x = 2 ["
             "retention = RETENTION_RUNTIME, targets = TARGET_TYPE_FILE, feature_support = { edition_introduced: "

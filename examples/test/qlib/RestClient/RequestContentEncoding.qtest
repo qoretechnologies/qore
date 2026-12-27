@@ -450,6 +450,10 @@ class RequestContentEncodingTest inherits QUnit::Test {
 
     noValueTest() {
         foreach string cls in (Clients) {
+            check(cls + ": omit a default in another case", "gzip", plain, True, ("ok",), sub () {
+                getClient(cls, {"headers": {"content-encoding": "identity"}}).restDoRequest("POST", "/", plain,
+                    {"Content-Encoding": NOTHING});
+            });
             check(cls + ": in the request", "gzip", plain, True, ("ok",), sub () {
                 getClient(cls).restDoRequest("POST", "/", plain, {"Content-Encoding": NOTHING});
             });
@@ -462,20 +466,21 @@ class RequestContentEncodingTest inherits QUnit::Test {
                 string label = sprintf("%s, send encoding of the client: %y", opt, client_encoding);
                 hash<auto> opts = {"send_encoding": client_encoding};
                 check(label + ": header in the request", "gzip", packed, False, ("ok",), sub () {
-                    getClient("RestClientIo", opts).restDoRequestWithOptions("POST", "/", packed,
+                    cast<RestClientIo>(getClient("RestClientIo", opts))
+                        .restDoRequestWithOptions("POST", "/", packed,
                         {"Content-Encoding": "gzip"}, {opt: "gzip"});
                 });
                 check(label + ": header in the default headers", "gzip", packed, False, ("ok",), sub () {
-                    getClient("RestClientIo", opts + {"headers": {"content-encoding": "gzip"}})
+                    cast<RestClientIo>(getClient("RestClientIo", opts + {"headers": {"content-encoding": "gzip"}}))
                         .restDoRequestWithOptions("POST", "/", packed, NOTHING, {opt: "gzip"});
                 });
                 check(label + ": no header", "gzip", plain, True, ("ok",), sub () {
-                    getClient("RestClientIo", opts).restDoRequestWithOptions("POST", "/", plain, NOTHING,
-                        {opt: "gzip"});
+                    cast<RestClientIo>(getClient("RestClientIo", opts))
+                        .restDoRequestWithOptions("POST", "/", plain, NOTHING, {opt: "gzip"});
                 });
                 check(label + ": no header, identity", NOTHING, plain, False, ("ok",), sub () {
-                    getClient("RestClientIo", opts).restDoRequestWithOptions("POST", "/", plain, NOTHING,
-                        {opt: "identity"});
+                    cast<RestClientIo>(getClient("RestClientIo", opts))
+                        .restDoRequestWithOptions("POST", "/", plain, NOTHING, {opt: "identity"});
                 });
             }
         }

@@ -252,6 +252,8 @@ struct ModuleLoadFailKey {
     QoreParseOptions caller_po_restrictions;
     QoreParseOptions caller_po_positive;
     bool caller_untrusted = false;
+    //! true if the messages of the load are those for sandboxed code (module_msg_hides_other_loads(), qore#9004)
+    bool msg_limited = false;
     bool caller_may_load_native = true;
     int target_exec_mode = -1;
     bool target_library_module = false;
@@ -263,14 +265,15 @@ struct ModuleLoadFailKey {
         return std::tie(spec, script_dir, op, version, po_restrictions, dep_restrictions, aot_relief_dom,
             load_opt, warning_mask, has_target_pgm, msg_restricted, target_sandboxed, own_sm_id, creator_sm_id,
             caller_sandboxed, caller_sb_pgm_id, caller_sm_id, caller_policy_sm_id, lift_sm_id,
-            caller_po_unresolved, caller_po_restrictions, caller_po_positive, caller_untrusted,
+            caller_po_unresolved, caller_po_restrictions, caller_po_positive, caller_untrusted, msg_limited,
             caller_may_load_native, target_exec_mode, target_library_module, prepended_paths, appended_paths,
             reexport_imports)
             < std::tie(o.spec, o.script_dir, o.op, o.version, o.po_restrictions, o.dep_restrictions,
                 o.aot_relief_dom, o.load_opt, o.warning_mask, o.has_target_pgm, o.msg_restricted,
                 o.target_sandboxed, o.own_sm_id, o.creator_sm_id, o.caller_sandboxed, o.caller_sb_pgm_id,
                 o.caller_sm_id, o.caller_policy_sm_id, o.lift_sm_id, o.caller_po_unresolved,
-                o.caller_po_restrictions, o.caller_po_positive, o.caller_untrusted, o.caller_may_load_native,
+                o.caller_po_restrictions, o.caller_po_positive, o.caller_untrusted, o.msg_limited,
+                o.caller_may_load_native,
                 o.target_exec_mode, o.target_library_module, o.prepended_paths, o.appended_paths,
                 o.reexport_imports);
     }
@@ -2710,6 +2713,7 @@ bool QoreModuleManager::reserveCompiledModuleName(const char* name, ExceptionSin
         e.desc.clear();
         e.err_sandboxed = false;
         e.err_pgm_id = 0;
+        e.loader_pgm_id = 0;
         return true;
     }
     module_load_map.insert(module_load_map_t::value_type(name, ModuleLoadEntry(q_gettid())));
@@ -3087,6 +3091,9 @@ struct QoreModuleLoadFrame {
     //! restricted loads by a path; a file in such a directory that restricted code names by its path keeps the rule
     //! of a module that is not library code for its options (it can be any file beneath such a directory)
     bool own_options = false;
+    //! true if the load, or one that encloses it, is made for sandboxed code (qore#9004): decided before the
+    //! initialization barrier of the module is set, which hides that code from the loads that the module makes
+    bool for_sandboxed = false;
 };
 
 //! the innermost module load in progress in this thread
@@ -3124,6 +3131,7 @@ public:
     QoreModuleLoadFrameHelper(const char* feature, bool trusted, bool tenant_chosen = false,
             QoreSandboxManager* owner = nullptr, qore_program_id_t owner_pgm_id = QORE_NO_PROGRAM_ID)
             : frame{feature, trusted, tenant_chosen, owner, owner_pgm_id, module_load_frame} {
+        frame.for_sandboxed = (frame.prev && frame.prev->for_sandboxed) || qore_caller_is_sandboxed();
         module_load_frame = &frame;
     }
 
@@ -4065,6 +4073,31 @@ void QoreModuleManager::loadModuleForReexport(ExceptionSink& xsink, const char* 
 // the mask of the masked module load in progress in this thread, if any; see QoreModuleManager::runTimeLoadModuleMasked()
 static thread_local const QoreModuleParseOptionMask* thread_load_po_mask = nullptr;
 
+//! Returns true if a message about a load of a module into \a pgm must not say what other code loaded (qore#9004)
+/** What the code of other Programs loaded, from where, and whether a sandbox governs it, is not told to the code of a
+    sandboxed Program, nor to the sandboxed code that a load serves, also where a library module that it loads requires
+    the module (see QoreModuleLoadFrame::for_sandboxed), or where library module code makes the load for it: the
+    exception can reach the sandboxed code.  Code that has only restrictive parse options gets the whole message
+*/
+static bool module_msg_hides_other_loads(const QoreProgram* pgm) {
+    return qore_program_is_sandboxed(pgm) || (module_load_frame && module_load_frame->for_sandboxed)
+        || qore_module_init_for_sandboxed_code() || qore_caller_is_sandboxed();
+}
+
+//! Raises the exception for a module that code that is not trusted loaded, which \a pgm must not use (issue #5986)
+static void module_raise_tenant_module_refused(ExceptionSink& xsink, const QoreAbstractModule& mi, const char* name,
+        const QoreProgram* pgm) {
+    if (module_msg_hides_other_loads(pgm)) {
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot use module '%s': it is not "
+            "available to this code", name);
+        return;
+    }
+    xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot use module '%s' (%s): it was "
+        "loaded from outside the module path by code that a sandbox governs or whose functional domains are "
+        "restricted, and cannot be used by other code, nor by code with another sandbox", name,
+        qore_msg_path(mi.getFileName()).c_str());
+}
+
 // Check both when recording a failure and when reporting it. A masked load also covers its dependencies.
 static bool module_init_detail_allowed(const QoreAbstractModule& mi) {
     return !qore_msg_restricted() && !thread_load_po_mask && !mi.isTenantChosen()
@@ -4117,6 +4150,12 @@ void QoreAbstractModule::setInitFailed(ExceptionSink& xsink) {
 // a static AOT registration may merge its namespace again (qore#9248).
 void QoreAbstractModule::reportInitFailure(ExceptionSink& xsink, const char* name) const {
     module_load_last_init_failed = true;
+    if (module_msg_hides_other_loads(nullptr)) {
+        // the attempt can be that of other code (qore#9004)
+        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name),
+            "module '%s' cannot be loaded because its initialization failed", name);
+        return;
+    }
     xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name),
         "module '%s' cannot be loaded because its initialization failed on a prior attempt", name);
     if (!init_failure_detail.empty() && module_init_detail_allowed(*this)) {
@@ -4202,10 +4241,7 @@ int QoreModuleManager::registerAOTStaticModuleIntern(ExceptionSink& xsink, QoreP
     // with the same sandbox, and not by other code (issue #5986)
     if (mi && mi->isTenantChosen() && !mayUseTenantModule(*mi, tpgm)) {
         module_load_last_policy_refused = true;
-        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(feature), "cannot use module '%s' (%s): it "
-            "was loaded from outside the module path by code that a sandbox governs or whose functional domains are "
-            "restricted, and cannot be used by other code, nor by code with another sandbox", feature,
-            qore_msg_path(mi->getFileName()).c_str());
+        module_raise_tenant_module_refused(xsink, *mi, feature, tpgm);
         return -1;
     }
     if (mi && mi->isInitFailed()) {
@@ -4667,6 +4703,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
         fail_key.caller_po_unresolved = qore_caller_program_creation_restrictions(fail_key.caller_po_restrictions,
             caller_po_lock, fail_key.caller_po_positive);
         fail_key.caller_untrusted = qore_caller_or_switch_target_is_untrusted_module_loader();
+        fail_key.msg_limited = module_msg_hides_other_loads(ctx_pgm);
         fail_key.caller_may_load_native = qore_caller_may_load_native_code();
         fail_key.load_opt = load_opt;
         fail_key.warning_mask = warning_mask;
@@ -4939,8 +4976,16 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
             const bool err_sandboxed = e.err_sandboxed;
             const qore_program_id_t err_pgm_id = e.err_pgm_id;
             const bool err_host_origin = e.err_host_origin;
+            const qore_program_id_t loader_pgm_id = e.loader_pgm_id;
             if (e.waiters == 0) {
                 module_load_map.erase(i);       // last observer GCs the terminal entry
+            }
+            // sandboxed code is told neither that the load was that of other code nor the error of that code: only
+            // the error of a load that the code of the same Program made (qore#9004)
+            if (module_msg_hides_other_loads(ctx_pgm)
+                    && !(loader_pgm_id && qore_module_load_requester_id() == loader_pgm_id)) {
+                xsink.raiseException("LOAD-MODULE-ERROR", "module '%s' failed to load", name);
+                return nullptr;
             }
             xsink.raiseException(err.c_str(), "module '%s' failed to load in another thread%s%s",
                 name, desc.empty() ? "" : ": ", desc.c_str());
@@ -4969,10 +5014,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleInternBody(ExceptionSink& xsink
     // reloaded by, other code, nor code with another sandbox: its file and its state are the choice of that code
     if (mi && mi->isTenantChosen() && !mayUseTenantModule(*mi, pgm)) {
         module_load_last_policy_refused = true;
-        xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "cannot use module '%s' (%s): it was "
-            "loaded from outside the module path by code that a sandbox governs or whose functional domains are "
-            "restricted, and cannot be used by other code, nor by code with another sandbox", name,
-            qore_msg_path(mi->getFileName()).c_str());
+        module_raise_tenant_module_refused(xsink, *mi, name, pgm);
         return nullptr;
     }
 
@@ -7894,6 +7936,11 @@ QoreAbstractModule* QoreModuleManager::setupUserModule(ExceptionSink& xsink, std
                 }
                 return omi;
             }
+            if (module_msg_hides_other_loads(mi->getProgram())) {
+                xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "module '%s': feature '%s' is "
+                    "already registered", qore_msg_path(mi->getFileName()).c_str(), name);
+                return nullptr;
+            }
             xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "module '%s': feature '%s' "
                 "already registered by '%s'", qore_msg_path(mi->getFileName()).c_str(), name,
                 qore_msg_path(omi->getFileName()).c_str());
@@ -9576,6 +9623,11 @@ QoreAbstractModule* QoreModuleManager::loadBinaryModuleFromDesc(ExceptionSink& x
         if (mi->isPath(path)) {
             return mi;
         }
+        if (module_msg_hides_other_loads(path_pgm)) {
+            xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "module '%s': feature '%s' is "
+                "already registered", qore_msg_path(path).c_str(), name);
+            return nullptr;
+        }
         xsink.raiseExceptionArg("LOAD-MODULE-ERROR", new QoreStringNode(name), "module '%s': feature '%s' already "
             "registered by '%s'", qore_msg_path(path).c_str(), name, qore_msg_path(mi->getFileName()).c_str());
         return nullptr;
@@ -10985,7 +11037,63 @@ QoreHashNode* ModuleManager::getModuleHash() {
    return QMM.getModuleHash();
 }
 
-QoreHashNode* QoreModuleManager::getModuleHash() {
+//! Returns the entry of a module in the listings
+/** @param limited if true, the entry does not say how the module was first loaded, nor with which error the load of a
+    child module failed, as other code can have loaded it (qore#9004)
+*/
+static QoreHashNode* module_listing_entry(const QoreAbstractModule& mi, bool with_filename, bool limited) {
+    ReferenceHolder<QoreHashNode> h(mi.getHash(with_filename), nullptr);
+    if (limited) {
+        h->removeKey("injected", nullptr);
+        h->removeKey("reinjected", nullptr);
+        // the hashes were made for this entry: each has one reference
+        QoreValue children = h->getKeyValue("child-modules");
+        if (children.getType() == NT_HASH) {
+            HashIterator i(children.get<QoreHashNode>());
+            while (i.next()) {
+                QoreHashNode* child = i.get().get<QoreHashNode>();
+                assert(child->is_unique());
+                child->removeKey("err", nullptr);
+                child->removeKey("desc", nullptr);
+            }
+        }
+    }
+    return h.release();
+}
+
+//! Returns the sandboxed Program whose code runs in \a pgm, or nullptr if the code is not that of one (qore#9004)
+/** Code compiled in another Program than the one that it runs in is that Program's code (qore#7202)
+*/
+static const QoreProgram* module_listing_program(const QoreProgram* pgm) {
+    const QoreProgram* code_pgm = qore_foreign_calling_code_program();
+    if (qore_program_is_sandboxed(code_pgm)) {
+        return code_pgm;
+    }
+    return qore_program_is_sandboxed(pgm) ? pgm : nullptr;
+}
+
+//! Sets \a features to the features of \a pgm if its code may see only the modules that it has itself (qore#9004)
+/** Read before the lock of the module manager is taken
+
+    @return true if \a pgm is sandboxed; false if the code of \a pgm sees every module that is not private
+*/
+static bool module_listing_limited(const QoreProgram* pgm, strset_t& features) {
+    pgm = module_listing_program(pgm);
+    if (!pgm) {
+        return false;
+    }
+    qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getFeatures(features);
+    return true;
+}
+
+bool QoreModuleManager::isListed(const QoreProgram* pgm, const char* name) {
+    pgm = module_listing_program(pgm);
+    return !pgm || qore_program_private::get(*const_cast<QoreProgram*>(pgm))->hasFeature(name);
+}
+
+QoreHashNode* QoreModuleManager::getModuleHash(QoreProgram* pgm) {
+    strset_t features;
+    const bool limited = module_listing_limited(pgm, features);
     // the paths of the modules are external information, also for the code of a host Program called for a borrower
     // restricted from it (qore#7693)
     bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
@@ -10993,8 +11101,9 @@ QoreHashNode* QoreModuleManager::getModuleHash() {
     qore_hash_private* ph = qore_hash_private::get(**h);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {
-        if (!i->second->isPrivate())
-            ph->setKeyValueIntern(i->second->getName(), i->second->getHash(with_filename));
+        if (!i->second->isPrivate() && (!limited || features.count(i->second->getName()))) {
+            ph->setKeyValueIntern(i->second->getName(), module_listing_entry(*i->second, with_filename, limited));
+        }
     }
     return h.release();
 }
@@ -11003,15 +11112,18 @@ QoreListNode* ModuleManager::getModuleList() {
    return QMM.getModuleList();
 }
 
-QoreListNode* QoreModuleManager::getModuleList() {
+QoreListNode* QoreModuleManager::getModuleList(QoreProgram* pgm) {
+    strset_t features;
+    const bool limited = module_listing_limited(pgm, features);
     // the paths of the modules are external information, also for the code of a host Program called for a borrower
     // restricted from it (qore#7693)
     bool with_filename = !(runtime_get_parse_options() & PO_NO_EXTERNAL_INFO) && !runtime_no_external_info();
     ReferenceHolder<QoreListNode> l(new QoreListNode(autoHashTypeInfo), nullptr);
     AutoLocker al(mutex);
     for (module_map_t::const_iterator i = map.begin(); i != map.end(); ++i) {
-        if (!i->second->isPrivate())
-            l->push(i->second->getHash(with_filename), nullptr);
+        if (!i->second->isPrivate() && (!limited || features.count(i->second->getName()))) {
+            l->push(module_listing_entry(*i->second, with_filename, limited), nullptr);
+        }
     }
     return l.release();
 }
@@ -11056,6 +11168,19 @@ bool QoreModuleManager::checkModuleLoadCycle(const char* feature, int owner_tid,
         }
     } catch (std::bad_alloc&) {
         xsink.outOfMemory();
+        return true;
+    }
+    // sandboxed code is not told which modules other threads load (qore#9004)
+    if (module_msg_hides_other_loads(nullptr)) {
+        for (const QoreWaitGraphHop& hop : chain) {
+            if (hop.value_wait) {
+                xsink.raiseException("SHARED-INIT-CYCLE", "feature '%s' cannot be waited for: its load waits for the "
+                    "build of a lazy shared value that waits for this thread", feature);
+                return true;
+            }
+        }
+        xsink.raiseException("CIRCULAR-MODULE-DEPENDENCY", "circular module dependency detected while loading feature "
+            "'%s'", feature);
         return true;
     }
     // format a readable chain, annotating each thread with the feature it is initializing (not with one whose
@@ -11151,6 +11276,9 @@ ModuleLoadMapHelper::ModuleLoadMapHelper(const char* feature, ExceptionSink& xsi
         i = QMM.module_load_map.insert(QoreModuleManager::module_load_map_t::value_type(
             feature, QoreModuleManager::ModuleLoadEntry(q_gettid()))).first;
     }
+    // recorded again for each phase of the load; 0 while the caller is hidden from the initialization of library code,
+    // whose error other threads are then not told
+    i->second.loader_pgm_id = qore_module_load_requester_id();
 
     // increment nested load depth counter
     ++module_load_depth;

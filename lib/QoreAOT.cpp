@@ -26018,7 +26018,15 @@ struct TimeTraceRAII {
         llvm::raw_fd_ostream os(out_path, ec, llvm::sys::fs::OF_Text);
         if (!ec) {
             llvm::timeTraceProfilerWrite(os);
-            fprintf(stderr, "AOT time-trace: wrote %s\n", out_path.c_str());
+            os.flush();
+            if (os.has_error()) {
+                fprintf(stderr, "AOT time-trace: failed to write '%s': %s\n",
+                        out_path.c_str(), os.error().message().c_str());
+                // the destructor of a stream with an error ends the process
+                os.clear_error();
+            } else {
+                fprintf(stderr, "AOT time-trace: wrote %s\n", out_path.c_str());
+            }
         } else {
             fprintf(stderr, "AOT time-trace: failed to open '%s': %s\n",
                     out_path.c_str(), ec.message().c_str());
@@ -26084,7 +26092,10 @@ static bool codegenModuleToObjectOnce(llvm::Module& m, llvm::TargetMachine* tm,
     dest.flush();
 
     if (dest.has_error()) {
-        error = "LLVM code generation failed writing to " + out_o;
+        error = "LLVM code generation failed writing to " + out_o + ": " + dest.error().message();
+        // the error is reported here: the destructor of a stream with an error ends the process, without the cleanup
+        // of the callers (the temporary object file) and their error message
+        dest.clear_error();
         return false;
     }
     return true;  // `dest` closes at scope end -> all bytes on disk
@@ -26971,6 +26982,9 @@ static bool codegenModuleSplit(llvm::Module& module, int jobs, const std::string
         if (codegenModuleToObject(*wm, tm, po, werr[i], false)) {
             objs[i] = po;
             ok[i] = 1;
+        } else {
+            // the object may be incomplete
+            remove(po.c_str());
         }
         delete tm;
     };
@@ -27381,7 +27395,7 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
     // Dump IR before optimization if requested
     if (QORE_ENV_IS_SET("QORE_DUMP_IR_BEFORE_OPT")) {
         fprintf(stderr, "=== IR BEFORE OPTIMIZATION (O%d) ===\n", opt_level);
-        module.print(llvm::errs(), nullptr);
+        qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module.print(os, nullptr); });
         fprintf(stderr, "=== END IR BEFORE OPTIMIZATION ===\n");
     }
 
@@ -27500,7 +27514,7 @@ static bool emitObjectFile(llvm::Module& module, const std::string& path, std::s
     // Dump IR after optimization if requested
     if (QORE_ENV_IS_SET("QORE_DUMP_IR_AFTER_OPT")) {
         fprintf(stderr, "=== IR AFTER OPTIMIZATION (O%d) ===\n", opt_level);
-        module.print(llvm::errs(), nullptr);
+        qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module.print(os, nullptr); });
         fprintf(stderr, "=== END IR AFTER OPTIMIZATION ===\n");
     }
 
@@ -28782,7 +28796,7 @@ bool QoreAOT::compile(QoreProgram* pgm,
 
     // Dump LLVM IR if requested
     if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-        module->print(llvm::errs(), nullptr);
+        qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module->print(os, nullptr); });
     }
 
     // Step 4: Emit object file
@@ -31389,7 +31403,7 @@ bool QoreAOT::compileModule(const char* source_text, int source_len,
     }
 
     if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-        module->print(llvm::errs(), nullptr);
+        qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module->print(os, nullptr); });
     }
 
     // Step 5: Emit PIC object file. In compile_only (.qo) mode the object
@@ -31924,7 +31938,7 @@ bool QoreAOT::compileSeparatedModule(const char* dir_path,
         }
 
         if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-            module->print(llvm::errs(), nullptr);
+            qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module->print(os, nullptr); });
         }
 
         // Step 11: Emit PIC object file. In compile_only (.qo) mode the
@@ -32642,7 +32656,7 @@ static bool emitScriptQoFromParsedProgram(QoreProgram* qpgm,
     }
 
     if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-        module->print(llvm::errs(), nullptr);
+        qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module->print(os, nullptr); });
     }
     if (batch_timing) {
         batch_timing->glue_ns.fetch_add(aotElapsedNs(phase_start), std::memory_order_relaxed);
@@ -34727,7 +34741,7 @@ bool QoreAOT::compileScriptAggregate(
     }
 
     if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-        module->print(llvm::errs(), nullptr);
+        qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module->print(os, nullptr); });
     }
 
     if (!emitObjectFile(*module, output_path, error, opt_level, target_triple)) {
@@ -34814,7 +34828,7 @@ bool QoreAOT::compileScriptRegisterAggregate(
     }
 
     if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-        module->print(llvm::errs(), nullptr);
+        qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module->print(os, nullptr); });
     }
 
     return emitObjectFile(*module, output_path, error, opt_level, target_triple);
@@ -35430,7 +35444,7 @@ bool QoreAOT::compileScriptFile(const char* target_file,
     }
 
     if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-        module->print(llvm::errs(), nullptr);
+        qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module->print(os, nullptr); });
     }
 
     if (!emitObjectFile(*module, output_path, error, opt_level, target_triple, split_codegen)) {
@@ -36009,7 +36023,7 @@ bool QoreAOT::compileSeparatedModuleFile(const char* dir_path,
         }
 
         if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-            module->print(llvm::errs(), nullptr);
+            qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module->print(os, nullptr); });
         }
 
         // Per-file mode always emits a standalone `.qo` (relocatable
@@ -36541,7 +36555,7 @@ bool QoreAOT::compileModuleFromObjects(const char* dir_path,
         }
 
         if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-            module->print(llvm::errs(), nullptr);
+            qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module->print(os, nullptr); });
         }
 
         // Emit the glue `.o` next to the output path.  Intermediate — we
@@ -37131,7 +37145,7 @@ bool QoreAOT::archiveModuleFromObjects(const char* dir_path,
         }
 
         if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-            module->print(llvm::errs(), nullptr);
+            qore_dump_llvm_ir([&](llvm::raw_ostream& os) { module->print(os, nullptr); });
         }
 
         std::string glue_obj = output_path + ".agg.o";

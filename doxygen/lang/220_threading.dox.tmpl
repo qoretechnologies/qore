@@ -524,7 +524,8 @@ queue.push(value: "wrong");  # PARSE-TYPE-ERROR
     @ref Qore::thread_cancelled() "thread_cancelled()" and @ref Qore::thread_cancel_info() "thread_cancel_info()"
     only require \c THREAD_INFO, so any code can poll its own cancellation status.  A
     @ref Qore::Thread::CancellationScope "CancellationScope" needs no domain on its own thread; requesting the scope
-    of another thread needs thread control.
+    of another thread needs thread control (see @ref Qore::Thread::CancellationScope::cancel()
+    "CancellationScope::cancel()").
 
     The argument (\c arg) of every \c THREAD-CANCELLED exception is a hash with the keys of a
     @ref Qore::ThreadCancelInfo "ThreadCancelInfo" hash, which tells the request's \c source (\c "thread" for an

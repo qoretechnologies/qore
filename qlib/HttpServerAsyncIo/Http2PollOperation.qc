@@ -153,12 +153,12 @@ public class Http2PollOperation inherits Http2PollOperationBase, HttpConnectionP
     failResponseSendWatches() {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex slm_pin = stream_listener_mutex;
-        *hash<string, code> callbacks;
-        {
+        # also in a thread that has been cancelled, which gets no lock
+        *hash<string, code> callbacks = defer_thread_cancel(*hash<string, code> sub () {
             AutoLock al(stream_listener_mutex);
             response_send_closed = True;
-            callbacks = remove response_send_callbacks;
-        }
+            return remove response_send_callbacks;
+        });
         if (!callbacks) {
             return;
         }

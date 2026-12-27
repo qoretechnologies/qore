@@ -1,0 +1,652 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - non-blocking HTTP/1.x close-delimited body, TLS, PollPipeline, and Socket::startPollReadHttpBody error state
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../../TestCertificates.qm
+%requires ../../../TestConnectionCount.qm
+
+%exec-class HttpClientCloseDelimitedBodyTest
+
+#! Raw HTTP/1.x test server that sends scripted responses over TCP or TLS
+class RawHttpServer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket listener();
+        bool tls;
+        code handler;
+        Counter stop_flag(1);
+        Counter stopped(1);
+        Counter handlers();
+        Mutex m();
+        int connection_count = 0;
+        int request_count = 0;
+    }
+
+    constructor(bool tls, code handler) {
+        self.tls = tls;
+        self.handler = handler;
+        if (tls) {
+            listener.setCertificate(TestCertificates::CertPem);
+            listener.setPrivateKey(TestCertificates::KeyPem);
+        }
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        port = listener.getPort();
+        background acceptLoop();
+    }
+
+    string getUrl() {
+        return sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", port);
+    }
+
+    int getConnectionCount() {
+        AutoLock al(m);
+        return connection_count;
+    }
+
+    int getRequestCount() {
+        AutoLock al(m);
+        return request_count;
+    }
+
+    stop() {
+        if (!stop_flag.getCount()) {
+            return;
+        }
+        stop_flag.dec();
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, 5s);
+            s.close();
+        } catch () {
+        }
+        stopped.waitForZero(30s);
+        handlers.waitForZero(30s);
+        try { listener.close(); } catch () {}
+    }
+
+    private acceptLoop() {
+        on_exit stopped.dec();
+        while (stop_flag.getCount()) {
+            *Socket c;
+            try {
+                c = listener.accept(200ms);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-TIMEOUT") {
+                    continue;
+                }
+                break;
+            }
+            if (!c || !stop_flag.getCount() || TestConnectionCount::rejectForeign(c)) {
+                try { c.close(); } catch () {}
+                continue;
+            }
+            {
+                AutoLock al(m);
+                ++connection_count;
+            }
+            handlers.inc();
+            background handleConn(c);
+        }
+    }
+
+    private handleConn(Socket c) {
+        on_exit handlers.dec();
+        on_exit try { c.close(); } catch () {}
+        try {
+            if (tls) {
+                c.upgradeServerToSSL(10s);
+            }
+            handler(c, sub () {
+                AutoLock al(m);
+                ++request_count;
+            });
+        } catch () {
+        }
+    }
+}
+
+class HttpClientCloseDelimitedBodyTest inherits QUnit::Test {
+    public {
+        const Timeout = 15s;
+        const Body50K = strmul("0123456789abcdef", 3125);  # 50,000 bytes
+    }
+
+    constructor() : Test("HttpClientCloseDelimitedBodyTest", "1.0", \ARGV) {
+        foreach bool tls in ((False, True)) {
+            string pfx = tls ? "TLS: " : "TCP: ";
+            foreach string ver in (("1.0", "1.1")) {
+                addTestCase(pfx + "HTTP/" + ver + " close-delimited body without framing headers",
+                    \httpClientUndelimitedBodyTest(), (tls, ver));
+                addTestCase(pfx + "HTTP/" + ver + " empty close-delimited body",
+                    \httpClientEmptyUndelimitedTest(), (tls, ver));
+                addTestCase(pfx + "HTTP/" + ver + " close-delimited body over size limit",
+                    \httpClientBodyLimitTest(), (tls, ver));
+                addTestCase(pfx + "PollPipeline HTTP/" + ver + " close-delimited body without Connection: close",
+                    \pollPipelineUndelimitedTest(), (tls, ver));
+            }
+            addTestCase(pfx + "HEAD, 204, and 304 on open keep-alive connection",
+                \noBodyKeepAliveTest(), (tls,));
+            addTestCase(pfx + "CONNECT 2xx has no body (RFC 9112 6.3 rule 2) and 403 reads close-delimited body",
+                \connect2xxNoBodyTest(), (tls,));
+            addTestCase(pfx + "close-delimited read timeout when peer does not close",
+                \closeDelimitedTimeoutTest(), (tls,));
+            addTestCase(pfx + "close-delimited peer reset mid-body fails",
+                \closeDelimitedResetTest(), (tls,));
+        }
+        addTestCase("HTTP/1.0 with Connection: keep-alive and no framing headers reads until EOF",
+            \http10KeepAliveUndelimitedTest());
+        addTestCase("startPollReadHttpBody goalReached() and getOutput() after errors and abort",
+            \startPollReadHttpBodyErrorStateTest());
+        set_return_value(main());
+    }
+
+    private HTTPClient makeClient(string url, bool tls, *hash<auto> extra) {
+        hash<auto> opts = {
+            "url": url,
+            "http_version": "1.1",
+            "connect_timeout": 10s,
+            "timeout": 10s,
+        } + (extra ?? {});
+        if (tls) {
+            opts.ssl_verify_cert = False;
+        }
+        return new HTTPClient(opts);
+    }
+
+    private list<Socket> connectSockets(bool tls) {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        on_exit listener.close();
+
+        Socket client();
+        string target = "127.0.0.1:" + listener.getPort();
+        if (!tls) {
+            client.connect(target, Timeout);
+            return (client, listener.accept(Timeout));
+        }
+        listener.setCertificate(TestCertificates::CertPem);
+        listener.setPrivateKey(TestCertificates::KeyPem);
+        Queue accepted();
+        background sub () {
+            try {
+                accepted.push(listener.acceptSSL(Timeout));
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        client.setSslVerifyMode(SSL_VERIFY_NONE);
+        client.connectSSL(target, Timeout);
+        auto peer = accepted.get(Timeout);
+        assertEq(NT_OBJECT, peer.typeCode(), sprintf("accepted: %y", peer));
+        return (client, peer);
+    }
+
+    private auto drivePollOp(AbstractPollOperation op, int timeout_ms = 15000) {
+        int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
+        while (*hash<SocketPollInfo> pi = op.continuePoll()) {
+            if (clock_get_monotonic_us() >= deadline) {
+                op.abort();
+                throw "TEST-POLL-TIMEOUT", sprintf("poll operation %y timed out in state %y",
+                    op.getGoal(), op.getState());
+            }
+            usleep(1ms);
+        }
+        return op.getOutput();
+    }
+
+    httpClientUndelimitedBodyTest(bool tls, string ver) {
+        RawHttpServer srv(tls, sub (Socket c, code count_req) {
+            c.readHTTPHeader(Timeout);
+            count_req();
+            c.send(sprintf("HTTP/%s 200 OK\r\nContent-Type: text/plain\r\n\r\n%s", ver, Body50K));
+            c.shutdown();
+            c.close();
+        });
+        on_exit srv.stop();
+
+        HTTPClient hc = makeClient(srv.getUrl(), tls);
+        on_exit hc.disconnect();
+
+        *string body1 = hc.get("/first");
+        assertEq(Body50K.size(), body1.size(), "full 50KB body received");
+        assertEq(Body50K, body1, "body content matches");
+
+        # Connection must not be reused after a close-delimited response
+        *string body2 = hc.get("/second");
+        assertEq(Body50K, body2, "second request gets full body on fresh connection");
+        assertEq(2, srv.getConnectionCount(), "each close-delimited response used a separate connection");
+        assertEq(2, srv.getRequestCount());
+    }
+
+    http10KeepAliveUndelimitedTest() {
+        # HTTP/1.0 with explicit Connection: keep-alive but no Content-Length/chunked:
+        # RFC 9112 section 6.3 still delimits the body by connection close and prohibits reuse.
+        RawHttpServer srv(False, sub (Socket c, code count_req) {
+            c.readHTTPHeader(Timeout);
+            count_req();
+            c.send("HTTP/1.0 200 OK\r\nConnection: keep-alive\r\nContent-Type: text/plain\r\n\r\n" + Body50K);
+            c.shutdown();
+            c.close();
+        });
+        on_exit srv.stop();
+
+        HTTPClient hc = makeClient(srv.getUrl(), False);
+        on_exit hc.disconnect();
+
+        assertEq(Body50K, hc.get("/a"));
+        assertEq(Body50K, hc.get("/b"));
+        assertEq(2, srv.getConnectionCount(), "connection was not reused");
+    }
+
+    httpClientEmptyUndelimitedTest(bool tls, string ver) {
+        RawHttpServer srv(tls, sub (Socket c, code count_req) {
+            c.readHTTPHeader(Timeout);
+            count_req();
+            c.send(sprintf("HTTP/%s 200 OK\r\nContent-Type: text/plain\r\n\r\n", ver));
+            c.shutdown();
+            c.close();
+        });
+        on_exit srv.stop();
+
+        HTTPClient hc = makeClient(srv.getUrl(), tls);
+        on_exit hc.disconnect();
+
+        hash<auto> info;
+        hash<auto> resp = hc.send(NOTHING, "GET", "/empty", NOTHING, True, \info);
+        assertEq(200, resp.status_code);
+        assertNothing(resp.body, "empty close-delimited body returns NOTHING");
+        assertEq(1, srv.getConnectionCount());
+    }
+
+    httpClientBodyLimitTest(bool tls, string ver) {
+        RawHttpServer srv(tls, sub (Socket c, code count_req) {
+            c.readHTTPHeader(Timeout);
+            count_req();
+            c.send(sprintf("HTTP/%s 200 OK\r\nContent-Type: text/plain\r\n\r\n%s", ver, Body50K));
+            c.shutdown();
+            c.close();
+        });
+        on_exit srv.stop();
+
+        HTTPClient hc = makeClient(srv.getUrl(), tls, {"max_response_body_size": 10000});
+        on_exit hc.disconnect();
+
+        assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", \hc.get(), "/over-limit");
+    }
+
+    noBodyKeepAliveTest(bool tls) {
+        # HEAD, 204, and 304 never have a body even without Content-Length/Transfer-Encoding,
+        # so they complete at the end of the headers and keep the HTTP/1.1 connection reusable.
+        RawHttpServer srv(tls, sub (Socket c, code count_req) {
+            while (True) {
+                hash<auto> req = c.readHTTPHeader(Timeout);
+                count_req();
+                if (req.method == "HEAD") {
+                    c.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n");
+                } else if (req.path == "/204") {
+                    c.send("HTTP/1.1 204 No Content\r\n\r\n");
+                } else if (req.path == "/304") {
+                    c.send("HTTP/1.1 304 Not Modified\r\n\r\n");
+                } else {
+                    c.send("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                }
+            }
+        });
+        on_exit srv.stop();
+
+        HTTPClient hc = makeClient(srv.getUrl(), tls, {"error_passthru": True});
+        on_exit hc.disconnect();
+
+        hash<auto> r_head = hc.send(NOTHING, "HEAD", "/head", NOTHING, True);
+        assertEq(200, r_head.status_code);
+        assertNothing(r_head.body);
+
+        hash<auto> r_204 = hc.send(NOTHING, "GET", "/204", NOTHING, True);
+        assertEq(204, r_204.status_code);
+        assertNothing(r_204.body);
+
+        hash<auto> r_304 = hc.send(NOTHING, "GET", "/304", NOTHING, True);
+        assertEq(304, r_304.status_code);
+        assertNothing(r_304.body);
+
+        assertEq("ok", hc.get("/ok"));
+        assertEq(1, srv.getConnectionCount(), "all four requests reused the same open connection");
+        assertEq(4, srv.getRequestCount());
+    }
+
+    connect2xxNoBodyTest(bool tls) {
+        # RFC 9112 section 6.3 rule 2: any 2xx response to CONNECT has no body (the connection
+        # becomes a tunnel immediately after the header), so HTTPClient, HttpClientConnectionManager,
+        # and PollPipeline must return 200 at once on a keep-open server without timing out.
+        # Non-2xx responses (such as 403) still follow the normal framing rules, including close-delimited bodies.
+        Queue release();
+        RawHttpServer srv(tls, sub (Socket c, code count_req) {
+            hash<auto> hdr = c.readHTTPHeader(Timeout);
+            count_req();
+            if (hdr.path =~ /forbidden/) {
+                c.send("HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nconnect-denied");
+                c.shutdown();
+                c.close();
+                return;
+            }
+            c.send("HTTP/1.1 200 Connection Established\r\n\r\n");
+            try { release.get(Timeout); } catch () {}
+        });
+        on_exit {
+            release.push(True);
+            release.push(True);
+            srv.stop();
+        }
+
+        # 1. HTTPClient::send("CONNECT") returns 200 immediately without waiting for EOF
+        {
+            HTTPClient hc = makeClient(srv.getUrl(), tls, {"timeout": 1500ms});
+            on_exit hc.disconnect();
+            hash<auto> resp = hc.send(NOTHING, "CONNECT", "example.com:443", NOTHING, True);
+            assertEq(200, resp.status_code, "HTTPClient CONNECT 200 returned without timeout");
+            assertNothing(resp.body, "HTTPClient CONNECT 200 has no body");
+        }
+
+        # 2. HttpClientConnectionManager::request("CONNECT") returns 200 immediately without waiting for EOF
+        {
+            hash<HttpClientIo::HttpClientConnectionManagerOptions> mopts = <HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "connect_timeout": 10s,
+                "request_timeout": 1500ms,
+            };
+            if (tls) {
+                mopts.ssl_verify_mode = SSL_VERIFY_NONE;
+            }
+            HttpClientIo::HttpClientConnectionManager mgr(mopts);
+            on_exit mgr.closeAll();
+            hash<auto> resp = mgr.request(srv.getUrl(), "CONNECT", "example.com:443");
+            assertEq(200, resp.status_code, "HttpClientConnectionManager CONNECT 200 returned without timeout");
+            assertNothing(resp.body, "HttpClientConnectionManager CONNECT 200 has no body");
+        }
+
+        # 3. PollPipeline::addReadHttpBody("CONNECT") returns immediately on 200 without EOF
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit {
+                try { l[0].close(); } catch () {}
+                try { l[1].close(); } catch () {}
+            }
+            l[1].send("HTTP/1.1 200 Connection Established\r\n\r\n");
+            PollPipeline p(l[0]);
+            p.addReadHttpHeader();
+            p.addReadHttpBody("CONNECT");
+            auto got = drivePollOp(p, 5000);
+            assertTrue(p.goalReached(), "PollPipeline CONNECT 200 completed without EOF");
+            assertEq(Type::Hash, got.type());
+            assertEq(200, got.hdr.status_code);
+        }
+
+        # 4. Non-2xx response (403) to CONNECT still reads a close-delimited body
+        {
+            HTTPClient hc = makeClient(srv.getUrl(), tls, {"timeout": 5s, "error_passthru": True});
+            on_exit hc.disconnect();
+            hash<auto> resp = hc.send(NOTHING, "CONNECT", "/forbidden", NOTHING, True);
+            assertEq(403, resp.status_code);
+            assertEq("connect-denied", resp.body, "HTTPClient CONNECT 403 reads close-delimited error body");
+        }
+        {
+            hash<HttpClientIo::HttpClientConnectionManagerOptions> mopts = <HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "connect_timeout": 10s,
+                "request_timeout": 5s,
+            };
+            if (tls) {
+                mopts.ssl_verify_mode = SSL_VERIFY_NONE;
+            }
+            HttpClientIo::HttpClientConnectionManager mgr(mopts);
+            on_exit mgr.closeAll();
+            hash<auto> resp = mgr.request(srv.getUrl(), "CONNECT", "/forbidden");
+            assertEq(403, resp.status_code);
+            assertEq("connect-denied", resp.body, "HttpClientConnectionManager CONNECT 403 reads close-delimited error body");
+        }
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit l[0].close();
+            l[1].send("HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nconnect-denied");
+            l[1].shutdown();
+            l[1].close();
+            PollPipeline p(l[0]);
+            p.addReadHttpHeader();
+            p.addReadHttpBody("CONNECT");
+            binary got = drivePollOp(p, 5000);
+            assertTrue(p.goalReached());
+            assertEq(binary("connect-denied"), got, "PollPipeline CONNECT 403 reads close-delimited error body");
+        }
+    }
+
+    closeDelimitedTimeoutTest(bool tls) {
+        Queue release();
+        RawHttpServer srv(tls, sub (Socket c, code count_req) {
+            c.readHTTPHeader(Timeout);
+            count_req();
+            c.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\npartial");
+            # Hold the socket open without closing until the test finishes
+            try { release.get(Timeout); } catch () {}
+        });
+        on_exit {
+            release.push(True);
+            release.push(True);
+            srv.stop();
+        }
+
+        # 1. HTTPClient timeout message names the arrived response header and missing body length
+        {
+            HTTPClient hc = makeClient(srv.getUrl(), tls, {"timeout": 400ms});
+            on_exit hc.disconnect();
+
+            *hash<ExceptionInfo> ex;
+            try {
+                hc.get("/hang");
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertTrue(exists ex, "HTTPClient timed out waiting for close-delimited EOF");
+            assertEq("SOCKET-TIMEOUT", ex.err, sprintf("expected SOCKET-TIMEOUT, got %y: %s", ex.err, ex.desc));
+            assertRegex("response header arrived", ex.desc,
+                sprintf("HTTPClient timeout should note arrived header: %s", ex.desc));
+            assertRegex("Content-Length", ex.desc,
+                sprintf("HTTPClient timeout should note missing body length: %s", ex.desc));
+        }
+
+        # 2. HttpClientConnectionManager timeout message names the arrived response header and missing body length
+        {
+            hash<HttpClientIo::HttpClientConnectionManagerOptions> mopts = <HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h1",
+                "connect_timeout": 10s,
+                "request_timeout": 400ms,
+                "max_request_retries": 0,
+            };
+            if (tls) {
+                mopts.ssl_verify_mode = SSL_VERIFY_NONE;
+            }
+            HttpClientIo::HttpClientConnectionManager mgr(mopts);
+            on_exit mgr.closeAll();
+
+            *hash<ExceptionInfo> ex;
+            try {
+                mgr.request(srv.getUrl(), "GET", "/hang");
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertTrue(exists ex, "HttpClientConnectionManager timed out waiting for close-delimited EOF");
+            assertEq("HTTPCLIENT-TIMEOUT", ex.err,
+                sprintf("expected HTTPCLIENT-TIMEOUT, got %y: %s", ex.err, ex.desc));
+            assertRegex("response header arrived", ex.desc,
+                sprintf("HttpClientConnectionManager timeout should note arrived header: %s", ex.desc));
+            assertRegex("Content-Length", ex.desc,
+                sprintf("HttpClientConnectionManager timeout should note missing body length: %s", ex.desc));
+        }
+    }
+
+    closeDelimitedResetTest(bool tls) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_reset_socket() is only available in debug builds");
+        }
+        RawHttpServer srv(tls, sub (Socket c, code count_req) {
+            c.readHTTPHeader(Timeout);
+            count_req();
+            c.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n" + Body50K);
+            call_function("dbg_reset_socket", c);
+        });
+        on_exit srv.stop();
+
+        HTTPClient hc = makeClient(srv.getUrl(), tls);
+        on_exit hc.disconnect();
+
+        *hash<ExceptionInfo> ex;
+        try {
+            hc.get("/reset");
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertTrue(exists ex, "reset mid-body must raise an error, not return partial body");
+        assertTrue(ex.err == "SOCKET-RECV-ERROR" || ex.err == "SOCKET-SSL-ERROR" || ex.err == "SOCKET-CLOSED",
+            sprintf("expected socket recv/ssl/closed error on mid-body reset, got %y: %s", ex.err, ex.desc));
+    }
+
+    pollPipelineUndelimitedTest(bool tls, string ver) {
+        # 1. Response without Content-Length, Transfer-Encoding, or Connection: close reads until EOF
+        {
+            list<Socket> l = connectSockets(tls);
+            on_exit l[0].close();
+            l[1].send(sprintf("HTTP/%s 200 OK\r\nContent-Type: text/plain\r\n\r\n%s", ver, Body50K));
+            l[1].shutdown();
+            l[1].close();
+
+            PollPipeline p(l[0]);
+            p.addReadHttpHeader();
+            p.addReadHttpBody("GET");
+            binary got = drivePollOp(p);
+            assertTrue(p.goalReached());
+            assertEq(binary(Body50K), got);
+        }
+
+        # 2. HEAD, 204, and 304 on an open socket complete immediately without waiting for EOF
+        foreach hash<auto> row in ((
+            {"method": "HEAD", "status": 200, "resp": sprintf("HTTP/%s 200 OK\r\nContent-Type: text/plain\r\n\r\n", ver)},
+            {"method": "GET", "status": 204, "resp": sprintf("HTTP/%s 204 No Content\r\n\r\n", ver)},
+            {"method": "GET", "status": 304, "resp": sprintf("HTTP/%s 304 Not Modified\r\n\r\n", ver)},
+        )) {
+            list<Socket> l = connectSockets(tls);
+            on_exit {
+                try { l[0].close(); } catch () {}
+                try { l[1].close(); } catch () {}
+            }
+            l[1].send(row.resp);
+
+            PollPipeline p(l[0]);
+            p.addReadHttpHeader();
+            p.addReadHttpBody(row.method);
+            auto got = drivePollOp(p, 5000);
+            assertTrue(p.goalReached(), sprintf("%s %y completed without EOF", row.method, row.resp));
+            # READ_HTTP_BODY returns NOTHING for bodyless responses, leaving the header hash as last_output
+            assertEq(Type::Hash, got.type());
+            assertEq(row.status, got.hdr.status_code);
+        }
+    }
+
+    startPollReadHttpBodyErrorStateTest() {
+        # 1. Premature EOF on Content-Length body: goalReached() is False, getOutput() is NOTHING
+        {
+            list<Socket> l = connectSockets(False);
+            on_exit l[0].close();
+            l[1].send("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npartial-data");
+            l[1].shutdown();
+            l[1].close();
+
+            l[0].readHTTPHeader(Timeout);
+            AbstractPollOperation op = l[0].startPollReadHttpBody(1000, False, False);
+            assertThrows("SOCKET-CLOSED", \drivePollOp(), (op,));
+            assertFalse(op.goalReached(), "Content-Length premature EOF: goalReached() is False");
+            assertNothing(op.getOutput(), "Content-Length premature EOF: getOutput() is NOTHING");
+            assertEq("error", op.getState(), "Content-Length premature EOF: state is error");
+            # Calling continuePoll() again after error does not flip goalReached() to True
+            assertNothing(op.continuePoll());
+            assertFalse(op.goalReached());
+        }
+
+        # 2. Invalid chunk size after first valid chunk: goalReached() is False, partial chunk not returned
+        {
+            list<Socket> l = connectSockets(False);
+            on_exit l[0].close();
+            l[1].send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\nZZZZ\r\n");
+            l[1].shutdown();
+            l[1].close();
+
+            l[0].readHTTPHeader(Timeout);
+            AbstractPollOperation op = l[0].startPollReadHttpBody(-1, True, False);
+            assertThrows("READ-HTTP-CHUNK-ERROR", \drivePollOp(), (op,));
+            assertFalse(op.goalReached(), "invalid chunk size: goalReached() is False");
+            assertNothing(op.getOutput(), "invalid chunk size: getOutput() drops partial chunk");
+            assertEq("error", op.getState());
+        }
+
+        # 3. Chunked body exceeding socket max_chunked_body_size: goalReached() is False, getOutput() is NOTHING
+        {
+            list<Socket> l = connectSockets(False);
+            on_exit l[0].close();
+            l[1].send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\nworld!\r\n0\r\n\r\n");
+            l[1].shutdown();
+            l[1].close();
+
+            l[0].setMaxChunkedBodySize(8);
+            l[0].readHTTPHeader(Timeout);
+            AbstractPollOperation op = l[0].startPollReadHttpBody(-1, True, False);
+            assertThrows("HTTP-BODY-TOO-LARGE", \drivePollOp(), (op,));
+            assertFalse(op.goalReached(), "chunked body too large: goalReached() is False");
+            assertNothing(op.getOutput(), "chunked body too large: getOutput() drops partial body");
+            assertEq("error", op.getState());
+        }
+
+        # 4. Premature EOF mid-chunked body: goalReached() is False, getOutput() is NOTHING
+        {
+            list<Socket> l = connectSockets(False);
+            on_exit l[0].close();
+            l[1].send("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n");
+            l[1].shutdown();
+            l[1].close();
+
+            l[0].readHTTPHeader(Timeout);
+            AbstractPollOperation op = l[0].startPollReadHttpBody(-1, True, False);
+            assertThrows("SOCKET-CLOSED", \drivePollOp(), (op,));
+            assertFalse(op.goalReached(), "chunked premature EOF: goalReached() is False");
+            assertNothing(op.getOutput(), "chunked premature EOF: getOutput() is NOTHING");
+            assertEq("error", op.getState());
+        }
+
+        # 5. Aborting an in-progress close-delimited read leaves goalReached() False and getOutput() NOTHING
+        {
+            list<Socket> l = connectSockets(False);
+            on_exit {
+                try { l[0].close(); } catch () {}
+                try { l[1].close(); } catch () {}
+            }
+            l[1].send("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\npartial");
+
+            l[0].readHTTPHeader(Timeout);
+            AbstractPollOperation op = l[0].startPollReadHttpBody(-1, False, True);
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            assertTrue(exists pi, "in-progress close-delimited body waits for more data");
+            op.abort();
+            assertFalse(op.goalReached(), "aborted body read: goalReached() is False");
+            assertNothing(op.getOutput(), "aborted body read: getOutput() is NOTHING");
+            assertEq("error", op.getState());
+        }
+    }
+}

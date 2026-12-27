@@ -1,0 +1,18 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%include UnionCheckLimit.qc
+
+%exec-class UnionCheckLimitPart9
+
+#! runs part 9 of 9 of the cases of UnionCheckLimitBase: the state after a check
+class UnionCheckLimitPart9 inherits UnionCheckLimitBase {
+    constructor() : UnionCheckLimitBase("UnionCheckLimitPart9", 9) {
+    }
+}

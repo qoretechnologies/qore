@@ -2168,12 +2168,12 @@
           "message": "Необроблений"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.short_desc": {
-          "source": "The complete message as base64url-encoded MIME data",
-          "message": "Повне повідомлення у вигляді даних MIME, закодованих у base64url"
+          "source": "The complete message as MIME data",
+          "message": "Повне повідомлення у вигляді даних MIME"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.desc": {
-          "source": "The complete message as base64url-encoded MIME data in `raw`; the body is not parsed",
-          "message": "Повне повідомлення у вигляді даних MIME, закодованих у base64url, у `raw`; тіло не розбирається"
+          "source": "The complete message as MIME data in `raw`, which is a binary value; the body is not parsed",
+          "message": "Повне повідомлення у вигляді даних MIME у `raw`, що є двійковим значенням; тіло не розбирається"
         },
         "app.R21haWw.action.c2VuZC1kcmFmdA.display_name": {
           "source": "Send a draft",

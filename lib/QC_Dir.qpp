@@ -553,12 +553,15 @@ try {
 }
     @endcode
 
+    @throw DIR-CHOWN-PARAMETER-ERROR \a owner does not fit in 32 bits
     @throw DIR-CHOWN-ERROR cannot change directory owner; no directory is set
     @throw DIR-CHOWN-FAILURE error changing directory owner (\c arg will be assigned to the errno value)
  */
 nothing Dir::chown(int owner) [flags=NAMED_ARGS] {
 #ifdef HAVE_CHOWN
-    d->chown((uid_t)owner, (gid_t)-1, xsink);
+    if (!qore_check_user_group_id("DIR-CHOWN-PARAMETER-ERROR", "user ID", owner, xsink)) {
+        d->chown((uid_t)owner, (gid_t)-1, xsink);
+    }
     return QoreValue();
 #else
     return missing_method_error("Dir::chown", "UNIX_FILEMGT", xsink);
@@ -622,13 +625,16 @@ try {
 }
     @endcode
 
+    @throw DIR-CHGRP-PARAMETER-ERROR \a group does not fit in 32 bits
     @throw DIR-CHOWN-ERROR cannot change directory owner; no directory is set
     @throw DIR-CHOWN-FAILURE error changing directory owner (\c arg will be assigned to the errno value)
  */
 nothing Dir::chgrp(int group) [flags=NAMED_ARGS] {
 #ifdef HAVE_CHOWN
-   d->chown((uid_t)-1, (gid_t)group, xsink);
-   return QoreValue();
+    if (!qore_check_user_group_id("DIR-CHGRP-PARAMETER-ERROR", "group ID", group, xsink)) {
+        d->chown((uid_t)-1, (gid_t)group, xsink);
+    }
+    return QoreValue();
 #else
    return missing_method_error("Dir::chgrp", "UNIX_FILEMGT", xsink);
 #endif

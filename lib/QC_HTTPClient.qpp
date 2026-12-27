@@ -41,6 +41,8 @@
 #include "qore/intern/ssl_constants.h"
 #include "qore/intern/QoreHttpClientObjectIntern.h"
 #include "qore/intern/qore_socket_private.h"
+#include "qore/intern/qore_thread_intern.h"
+#include "qore/intern/QC_SSLTrustStore.h"
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreSandboxProvenance.h"
@@ -465,6 +467,13 @@ hash<auto> resp = hc.send(NOTHING, "GET", "/data");
 
     The blocking methods and the poll operations returned by @ref startPollSendRecv() deliver the same body for
     the same response.
+
+    For HTTP/1.x responses that carry neither a \c Content-Length header nor \c Transfer-Encoding: \c chunked (other
+    than responses that never have a body per RFC 9112 section 6.3: \c HEAD responses, \c 1xx, \c 204, and \c 304
+    responses, and \c 2xx responses to \c CONNECT), the body is delimited by the end of the connection even when
+    \c Connection: \c close is not sent: the client reads until the server closes the connection and does not reuse
+    the connection afterwards.  If a server omits both \c Content-Length and \c Transfer-Encoding: \c chunked on a
+    connection that stays open, the client waits until its timeout expires.
 
     A text body that is not valid in its character encoding is checked (since %Qore 3.0; issue #6554), also in a
     response with an error status: a body of HTML or other text (or a body without a \c Content-Type) is given in
@@ -4708,6 +4717,34 @@ static bool HTTPClient::isCredentialHeader(string name) [flags=CONSTANT] {
 */
 static bool HTTPClient::isOriginBoundHeader(string name) [flags=CONSTANT] {
     return qore_http_is_origin_bound_header(name->c_str(), name->size());
+}
+
+//! Returns the CA certificates that the given client verifies its servers against, as a trust store
+/** For a module that makes connections for a client which its caller may have borrowed: the certificates are those that
+    the client itself has, also if the calling code could not read the files that they are in.  CA locations that the
+    client reads by name (\c ssl_ca_file and \c ssl_ca_path) are read for each call.  No method of the client is called,
+    so a class that inherits this class cannot give other locations.
+
+    Only the code of library modules can call this method.
+
+    @param client the client
+
+    @return the trust store, or @ref nothing if the client has no CA certificates of its own
+
+    @throw PERMISSION-DENIED the calling code is not the code of a library module
+    @throw SSLTRUSTSTORE-ERROR the CA certificates of the client cannot be read; the exception does not tell where they
+    are
+
+    @since %Qore 3.0
+*/
+static *SSLTrustStore HTTPClient::getCaTrustStore(HTTPClient[QoreHttpClientObject] client) {
+    if (!qore_builtin_caller_is_library_code()) {
+        xsink->raiseException("PERMISSION-DENIED", "HTTPClient::getCaTrustStore() can be called only by the code of "
+            "library modules");
+        return QoreValue();
+    }
+    QoreSSLTrustStore* ts = qore_http_client_object_ops(**client).getCaTrustStore(xsink);
+    return ts ? new QoreObject(QC_SSLTRUSTSTORE, getProgram(), ts) : QoreValue();
 }
 
 //! Sets the default path used by the object if no path is set in the URL

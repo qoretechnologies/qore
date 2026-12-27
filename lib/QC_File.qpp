@@ -1263,7 +1263,8 @@ f.chown(0, 0);
     @param owner The user id of the user to change to; -1 means do not change uid
     @param group The group id of the user to change to; -1 means do not change gid
 
-    @throw FILE-CHOWN-ERROR %File is not open or the chown operation failed
+    @throw FILE-CHOWN-ERROR %File is not open, \a owner or \a group does not fit in 32 bits, or the chown operation
+    failed
     @throw MISSING-FEATURE-ERROR this method is not supported on this platform; check Option::HAVE_UNIX_FILEMGT before calling this method to avoid this exception
     @throw ILLEGAL-EXPRESSION this exception is only thrown if called with a system constant object (@ref stdin, @ref stdout, @ref stderr) when @ref no-terminal-io is set
     @throw FILESYSTEM-ACCESS-DENIED the @ref Qore::SandboxManager "sandbox" filesystem policy does not allow writing
@@ -1280,6 +1281,11 @@ nothing File::chown(softint owner, softint group = -1) [flags=NAMED_ARGS] {
 
    if (check_standard_stream_change(self, *f, "File::chown", xsink))
       return QoreValue();
+
+   if (qore_check_user_group_id("FILE-CHOWN-ERROR", "user ID", owner, xsink)
+         || qore_check_user_group_id("FILE-CHOWN-ERROR", "group ID", group, xsink)) {
+      return QoreValue();
+   }
 
    f->chown((uid_t)owner, (gid_t)group, xsink);
    return QoreValue();

@@ -49,21 +49,42 @@ class AsyncIoPollCountsTest inherits QUnit::Test {
     }
 
     testIdle() {
+        bool old_autostop = AsyncIoController::getAutostop();
+        AsyncIoController::setAutostop(False);
+        on_exit AsyncIoController::setAutostop(old_autostop);
+
         hash<string, list<int>> start = getPollCounts();
-        for (int i = 0; i < 20; ++i) {
+        assertGt(0, start.size(), "at least one I/O thread is running");
+        int thread_mismatches = 0;
+        int negative_polls = 0;
+        int extra_polls = 0;
+        int immediate_polls = 0;
+        for (int i = 0; i < 5000; ++i) {
             hash<string, list<int>> end = getPollCounts();
-            assertEq(keys start, keys end, "the same I/O threads run");
-            foreach string idx in (keys end) {
-                # the thread answered the previous getInfo() and polled again, unless the command of the next came
-                # first, then answered the next; a stale notification must not wake an idle thread a second time
-                # (qore#10195)
-                int polls = end{idx}[0] - start{idx}[0];
-                assertGe(0, polls, "thread " + idx + " polls: not negative");
-                assertLe(1, polls, "thread " + idx + " polled at most once for getInfo() #" + string(i + 1));
-                assertEq(start{idx}[1], end{idx}[1], "thread " + idx + " made no immediate poll");
+            if (keys start != keys end) {
+                ++thread_mismatches;
+            } else {
+                foreach string idx in (keys end) {
+                    # the thread answered the previous getInfo() and polled again, unless the command of the next came
+                    # first, then answered the next; a stale notification must not wake an idle thread a second time
+                    # (qore#10195)
+                    int polls = end{idx}[0] - start{idx}[0];
+                    if (polls < 0) {
+                        ++negative_polls;
+                    } else if (polls > 1) {
+                        ++extra_polls;
+                    }
+                    if (end{idx}[1] != start{idx}[1]) {
+                        ++immediate_polls;
+                    }
+                }
             }
             start = end;
         }
+        assertEq(0, thread_mismatches, "the same I/O threads ran across all 5000 getInfo() calls");
+        assertEq(0, negative_polls, "no I/O thread poll count decreased across 5000 getInfo() calls");
+        assertEq(0, extra_polls, "no idle I/O thread polled more than once between consecutive getInfo() calls");
+        assertEq(0, immediate_polls, "no idle I/O thread made an immediate poll across 5000 getInfo() calls");
     }
 
     testTimers() {

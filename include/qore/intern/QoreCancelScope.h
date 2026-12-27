@@ -100,6 +100,20 @@ public:
     */
     DLLLOCAL bool request(const char* reason, bool expired);
 
+    //! Makes the request of the scope as request() does if the calling code sees the owner's thread
+    /** For code that may control threads only with the domains that its module declares: such code must see the owner's
+        thread, as for cancel_thread() (qore#10133).  The calling thread is not the owner.
+
+        @param reason the reason of the request, or nullptr for the scope's own reason
+        @param vis what the calling code sees (qore_get_thread_visibility())
+
+        @return 1 if this call made the request, 0 if the scope had been requested or released or its owner no longer
+        runs, -1 if the calling code does not see the owner
+
+        May throw std::bad_alloc (only for a reason given), before anything is changed
+    */
+    DLLLOCAL int requestVisible(const char* reason, const QoreThreadVisibility& vis);
+
     //! Releases the scope: it delivers nothing from now on; idempotent; never throws and allocates nothing
     /** On the owner's thread the scope is also unlinked from the owner's list (the list's reference is released);
         on another thread it stays linked until the owner's next walk of its scopes or its end
@@ -233,6 +247,9 @@ public:
     bool linked = false;
 
 private:
+    // wins the request under the thread list's lock (QoreThreadList::requestVisibleScopeCancel())
+    friend class QoreThreadList;
+
     //! the process-unique ID
     int64 id;
     //! the owner's TID

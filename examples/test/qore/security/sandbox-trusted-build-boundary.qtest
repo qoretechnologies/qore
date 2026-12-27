@@ -1,0 +1,194 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# In a trusted build (SandboxManager::createTrustedBuildCall()) and in the initialization of a library module, nothing
+# of the calling code counts, whatever code of the object that is checked started it: the constructor or a method of
+# the object, whose own provenance frame is then the innermost one of the calling code, or a static method; the same for
+# plain calls of sandboxed code and for its closures (qore#10196)
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/sandbox-trusted-build-boundary"
+%requires QUnit
+%requires Util
+%requires TrustedBuildBoundary
+%requires ../../TestInterpreter.qm
+%include sandbox-trusted-build-boundary/Tenant.qc
+
+%exec-class TrustedBuildBoundaryTest
+
+class TrustedBuildBoundaryTest inherits QUnit::Test {
+    public {
+        const Err = "SANDBOX-OBJECT-ACCESS-ERROR";
+    }
+
+    constructor() : QUnit::Test("boundary of trusted builds", "1.0", \ARGV) {
+        addTestCase("an owner check in the constructor", \constructorTest());
+        addTestCase("an owner check started by a method and by a static method", \ownerCheckTest());
+        addTestCase("a build of a Program that has a sandbox", \governedBuildTest());
+        addTestCase("a build with the policy of the caller", \callerPolicyTest());
+        addTestCase("serialization", \serializationTest());
+        addTestCase("the task of a thread pool", \threadPoolTest());
+        addTestCase("an object that a builtin method creates", \creationTest());
+        addTestCase("the initialization of a module", \moduleInitTest());
+        set_return_value(main());
+    }
+
+    #! the expected results of Tenant::callAll()
+    private static hash<auto> all(auto v) {
+        return map {$1: v}, Tenant::Ways;
+    }
+
+    constructorTest() {
+        Tenant t("constructor");
+        assertEq(all("ok"), t.callAll("inConstructor", "build"), "in a build");
+        assertEq(all(Err), t.callAll("inConstructor", "directly"), "without a build");
+        assertEq(all("ok"), t.callAll("inHostConstructor", "build"), "the host's object, in a build");
+        assertEq({"build": "ok", "directly": "ok"}, new Thing().in_constructor, "the host");
+    }
+
+    ownerCheckTest() {
+        Tenant t("caller");
+        Tenant other("other");
+        Host host();
+        hash<string, object> objs = {
+            "its own object": t.make("Thing"),
+            "the object of another sandbox": other.make("Thing"),
+            "the host's object": host.make("Thing"),
+        };
+        foreach hash<auto> i in (objs.pairIterator()) {
+            foreach string method in ("fromMethod", "fromStatic") {
+                string label = i.key + ", " + method;
+                foreach string op in ("owner check", "owner query") {
+                    # the build runs for the host, whatever object it checks
+                    assertEq(all("ok"), t.callAll(method, i.value, "build", op), label + ", in a build: " + op);
+                    # without a build, the object was created by host code
+                    assertEq(all(op == "owner check" ? Err : "not owned"), t.callAll(method, i.value, "directly", op),
+                        label + ", without a build: " + op);
+                    assertEq("ok", call_object_method(host, method, i.value, "directly", op),
+                        label + ", the host: " + op);
+                }
+            }
+        }
+    }
+
+    #! the sandbox of the Program that created the capability governs the build: it decides, and nothing else
+    governedBuildTest() {
+        Program creator(PO_MODERN);
+        creator.parse("%modern
+nothing sub check(object obj) {
+    SandboxManager::checkObjectOwnedByCaller(obj, \"change\");
+}
+code sub make_check() {
+    code build = SandboxManager::createTrustedBuildCall(\\check());
+    return string sub (object obj) {
+        try {
+            call_function(build, obj);
+            return \"ok\";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    };
+}
+code sub make_method_check() {
+    return SandboxManager::createTrustedBuildCall(\\check());
+}", "creator");
+        code check = creator.callFunction("make_check");
+        code build = creator.callFunction("make_method_check");
+        SandboxManager sm();
+        sm.setIsolationDomain("creator");
+        sm.setUncontrolledApiPolicy(True);
+        creator.setSandboxManager(sm);
+        CodeThing obj();
+        Tenant t("governed");
+        assertEq(all(Err), t.callAll("codeFromMethod", obj, check), "through a closure of the Program");
+        # directly from the method of the object
+        foreach string way in (Tenant::Ways) {
+            assertThrows(Err, "change", \call_object_method(), (t, way, "codeFromMethod", obj, build), way);
+        }
+    }
+
+    callerPolicyTest() {
+        Tenant t("caller policy");
+        t.sm.addFilesystemDeniedPath(get_script_path());
+        Thing obj = t.make("Thing");
+        foreach string method in ("fromMethod", "fromStatic") {
+            string how = "caller policy build";
+            assertEq(all("ok"), t.callAll(method, obj, how, "owner check"), method + ": the owner check");
+            assertEq(all("FILESYSTEM-ACCESS-DENIED"), t.callAll(method, obj, how, "read file", get_script_path()),
+                method + ": the policy of the caller");
+            assertEq(all("ok"), t.callAll(method, obj, "build", "read file", get_script_path()),
+                method + ": in a build without it");
+        }
+    }
+
+    serializationTest() {
+        Tenant t("serialization");
+        SecretThing obj = t.make("SecretThing");
+        foreach string method in ("fromMethod", "fromStatic") {
+            assertEq(all("ok"), t.callAll(method, obj, "build", "serialize"), method + ": in a build");
+            assertEq(all("SERIALIZATION-ERROR"), t.callAll(method, obj, "directly", "serialize"),
+                method + ": without a build");
+        }
+    }
+
+    #! a task counts against the thread limit of the code that submits it
+    threadPoolTest() {
+        foreach string method in ("fromMethod", "fromStatic") {
+            foreach string way in (Tenant::Ways) {
+                foreach string how in ("build", "directly") {
+                    # the worker of a new pool starts for its first task
+                    Tenant t("pool");
+                    Pool pool = t.make("Pool");
+                    Queue gate();
+                    t.holdThreads(gate);
+                    on_exit {
+                        # one for the thread and one for the task, if any
+                        gate.push(True);
+                        gate.push(True);
+                        pool.stopWait();
+                    }
+                    assertEq(how == "build" ? "ok" : "THREAD-CREATION-FAILURE",
+                        call_object_method(t, way, method, pool, how, "submit", gate),
+                        sprintf("%s, %s, %s", method, way, how));
+                }
+            }
+        }
+    }
+
+    creationTest() {
+        foreach string method in ("fromMethod", "fromStatic") {
+            foreach string way in (Tenant::Ways) {
+                Tenant t("creation");
+                foreach string how in ("build", "directly") {
+                    Pool obj = t.make("Pool");
+                    object future = call_object_method(t, way, method, obj, how, "future");
+                    # the build creates it for the host; without a build, it is created for the calling code
+                    assertEq(how == "build" ? "SANDBOX-ACCESS-ERROR" : "ok", t.plain("transfer", future),
+                        sprintf("%s, %s, %s", method, way, how));
+                }
+            }
+        }
+    }
+
+    #! in the initialization of a library module, in child processes, as a module is initialized once
+    moduleInitTest() {
+        string dir = normalize_dir(get_script_dir());
+        string fixtures = dir + "/sandbox-trusted-build-boundary";
+        string module_path = (fixtures, normalize_dir(dir + "/../../../../qlib")).join(PathSep);
+        if (*string env_path = ENV.QORE_MODULE_DIR) {
+            module_path += PathSep + env_path;
+        }
+        foreach string method in ("initFromMethod", "initFromStatic") {
+            foreach string way in (Tenant::Ways) {
+                string out = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' %s '%s/module-init.q' %s %s 2>&1",
+                    module_path, TestInterpreter::qore_interpreter(),
+                    TestInterpreter::quoted_child_interpreter_options(), fixtures, method, way));
+                assertEq("owner check: ok, submit: ok", trim(out), method + ", " + way);
+            }
+        }
+    }
+}

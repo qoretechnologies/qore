@@ -140,6 +140,10 @@ class TestGmailAttachmentWatch inherits GmailAttachmentWatchDataProvider {
             : GmailAttachmentWatchDataProvider(rest, options) {
     }
 
+    data readAttachment(string text, string mime) {
+        return getAttachment({"data": text}, {"Content-Type": mime}).body;
+    }
+
     hash<WatchCycleInfo> runCycle() { return runWatchCycle(fetchWatchItems()); }
 }
 
@@ -580,6 +584,17 @@ public class GmailActionRequestsTest inherits QUnit::Test {
         assertEq("t-1", event.thread_id, "and the source message's thread");
         assertEq("report.csv", event.filename);
         assertEq("a,b,c", event.body);
+        assertEq(<fbff>, watch.readAttachment("-_8=", "application/octet-stream"));
+        foreach string mime in (("text/plain", "application/octet-stream")) {
+            try {
+                watch.readAttachment("YQ==YQ==", mime);
+                fail("the watcher accepted a truncated attachment");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TYPE-VALUE-ERROR", ex.err);
+                assertTrue(ex.desc.contains("attachment member 'data'"));
+                assertFalse(ex.desc.contains("YQ=="));
+            }
+        }
 
         # the example event and the event type say the same
         assertEq({"message_id": "m1", "thread_id": "t-1"},

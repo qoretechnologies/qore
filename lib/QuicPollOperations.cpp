@@ -1887,13 +1887,14 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
         assert(!rv);
         return nullptr;
     }
-    // the readers of datagrams are told that the server closed the connection or that it failed, as on a server; an
-    // application that uses this operation directly may keep the socket and the operation
+    // the readers of datagrams and of stream data are told that the server closed the connection or that it failed, as
+    // on a server; an application that uses this operation directly may keep the socket and the operation
     if ((*xsink || qcs_state == QCS::CLOSED) && quic_session && quic_session->reportCloseIfNew()) {
         std::shared_ptr<QuicSession> session = quic_session;
         // releases the registered Queues
         poll_lock.unlock();
         session->endDatagrams();
+        session->notifyStreamData();
     }
     return rv;
 }
@@ -3267,6 +3268,7 @@ void SocketQuicServerPollOperation::cleanupClosedSessions() {
             if (it->second->reportCloseIfNew()) {
                 collectEndedTunnels(it->first, *it->second);
                 it->second->endDatagrams();
+                it->second->notifyStreamData();
                 lifecycle_closed_sessions_.push_back(it->first);
             }
             // why the session ended, for diagnostics (qore#7443); formatted only for a session that closes
@@ -3383,6 +3385,8 @@ void SocketQuicServerPollOperation::collectSessionLifecycleEvents() {
                 "session closed=%lld\n", (long long)entry.first);
             collectEndedTunnels(entry.first, *entry.second);
             entry.second->endDatagrams();
+            // a handler that waits for more of a request body reads its end (HTTP-BODY-INCOMPLETE)
+            entry.second->notifyStreamData();
             entry.second->cleanupStreamInputStreams();
             lifecycle_closed_sessions_.push_back(entry.first);
         }

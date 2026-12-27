@@ -93,7 +93,9 @@ public enum HttpVersionMode : string {
     Http11 = "1.1",
     #! HTTP/2.0
     Http20 = "2.0",
-    #! HTTP/2 cleartext
+    #! HTTP/3.0
+    Http30 = "3.0",
+    #! HTTP/2 cleartext (prior knowledge)
     H2c = "h2c",
     #! HTTP/3 over QUIC (UDP)
     H3 = "h3",
@@ -3743,9 +3745,11 @@ public class HttpAsyncSocketIoController {
         @param cert SSL certificate (SSLCertificate object or PEM/DER data, required if ssl)
         @param key SSL private key (SSLPrivateKey object or PEM/DER data, required if ssl)
         @param http_version HTTP version mode: "auto" (default), "1.0", "1.1", or "2.0"
-        @param ssl_verify_flags SSL verify flags for client certificate verification
+        @param ssl_verify_flags SSL verify flags for client certificate verification; flags without
+        @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" are refused, as the server would request no certificate
         @param ssl_accept_all_certs if True, accept all client certificates including self-signed
-        @param get_remote_certs if True, capture remote (client) certificates
+        @param get_remote_certs if True, capture remote (client) certificates: adds
+        @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER" to \a ssl_verify_flags
         @param max_request_body_size maximum request body size in bytes (0 = unlimited)
         @param http_listener optional HttpListenerInterface for handler dispatch and logging;
         when provided, this is passed to callbacks instead of the raw socket
@@ -3761,6 +3765,10 @@ public class HttpAsyncSocketIoController {
         @assert(listener, "listener socket cannot be null");
         @assert(target, "target cannot be null");
         @assert(!ssl || (cert && key), "SSL mode requires certificate and key");
+        # as for an HTTP/3 listener: the server requests a certificate only with this flag
+        if (ssl && get_remote_certs) {
+            ssl_verify_flags |= SSL_VERIFY_PEER;
+        }
         string lhash = get_object_unique_hash(listener);
         int registration;
         # the listener's address is read once here, so that the messages of failed TLS handshakes, a flood of which a
@@ -3800,6 +3808,11 @@ public class HttpAsyncSocketIoController {
             };
             # a listener added again is no longer removed
             remove removed_listeners{http_listener ? get_object_unique_hash(http_listener) : lhash};
+        }
+        # a listener whose accept operations cannot be made, as with verification flags or a certificate that are not
+        # valid, is not kept, so that it can be added again
+        on_error {
+            removeListenerIntern(lhash, listener, registration);
         }
 
         # Submit N concurrent accept operations
@@ -3946,6 +3959,11 @@ public class HttpAsyncSocketIoController {
         # Configure SSL verification mode for mTLS (mutual TLS) if requested
         if (get_remote_certs) {
             ssl_verify_flags |= SSL_VERIFY_PEER;
+        }
+        # a server asks for no certificate without SSL_VERIFY_PEER, whatever the other flags say
+        if (ssl_verify_flags && !(ssl_verify_flags & SSL_VERIFY_PEER)) {
+            throw "CONTROLLER-ADD-LISTENER-ERROR", sprintf("SSL verification flags %d without SSL_VERIFY_PEER request "
+                "no client certificate; add SSL_VERIFY_PEER, or give SSL_VERIFY_NONE", ssl_verify_flags);
         }
         if (ssl_verify_flags != SSL_VERIFY_NONE) {
             listener.setSslVerifyMode(ssl_verify_flags);
@@ -4662,11 +4680,18 @@ public class HttpAsyncSocketIoController {
         removeListenerIntern(listener_hash);
     }
 
+    #! Returns @ref True "True" if \a registration is given (not \c 0) and is not the one of the listener
+    private:internal static bool isOtherRegistration(*hash<HttpListenerInfo> linfo, int registration) {
+        return registration && (!linfo || linfo.registration != registration);
+    }
+
     #! Removes the listener with the given hash
     /** @param listener_hash the hash of the listener
         @param listener the listener object, if the listener was given by it
+        @param registration the registration of the listener to remove; \c 0 for the current registration: a listener
+        that another thread removed or added again since the caller's decision is left as it is
     */
-    private removeListenerIntern(string listener_hash, *Socket listener) {
+    private removeListenerIntern(string listener_hash, *Socket listener, int registration = 0) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         RWLock m_pin = m;
         # the drain token of an HTTP/3 listener that stopped accepting and whose operation has not ended
@@ -4682,6 +4707,9 @@ public class HttpAsyncSocketIoController {
                 lhash = quic_listener_hash_by_http_listener{listener_hash};
                 linfo = listeners{lhash};
             }
+            if (isOtherRegistration(linfo, registration)) {
+                return;
+            }
             # the hash of the listener interface, which may have been deleted (qore#8017)
             if (linfo && linfo.http_listener_hash) {
                 conn_listener_hash = linfo.http_listener_hash;
@@ -4694,6 +4722,9 @@ public class HttpAsyncSocketIoController {
         # submitConnectionOpIntern() ends it (qore#5991)
         {
             AutoWriteLock al(m_pin);
+            if (isOtherRegistration(listeners{lhash}, registration)) {
+                return;
+            }
             purgeRemovedListeners();
             # a listener object that was deleted is no value (qore#7760), and is not recorded: its connections, which
             # refer to the deleted object, are ended when the controller stops (qore#8017)
@@ -4712,6 +4743,9 @@ public class HttpAsyncSocketIoController {
             AutoLock asm_al(asm_pin);
             if (linfo) {
                 AutoWriteLock al(m_pin);
+                if (isOtherRegistration(listeners{lhash}, registration)) {
+                    return;
+                }
                 if (listeners{lhash}) {
                     stopped_accepting{lhash} = True;
                     # the operation of an HTTP/3 listener can have been replaced since; no other one follows
@@ -4728,6 +4762,9 @@ public class HttpAsyncSocketIoController {
         list<string> conn_keys;
         {
             AutoReadLock al(m_pin);
+            if (isOtherRegistration(listeners{lhash}, registration)) {
+                return;
+            }
             foreach string uh in (keys connections) {
                 *HttpServer::HttpListenerInterface li = connections{uh}.listener;
                 if (li && get_object_unique_hash(li) == conn_listener_hash) {
@@ -4758,11 +4795,15 @@ public class HttpAsyncSocketIoController {
 
         {
             AutoWriteLock al(m_pin);
+            if (isOtherRegistration(listeners{lhash}, registration)) {
+                return;
+            }
             if (quic_listener_hash_by_http_listener.hasKey(listener_hash)
                     && quic_listener_hash_by_http_listener{listener_hash} == lhash) {
                 remove quic_listener_hash_by_http_listener{listener_hash};
             }
-            if (linfo && linfo.http_listener_hash) {
+            if (linfo && linfo.http_listener_hash
+                    && quic_listener_hash_by_http_listener{linfo.http_listener_hash} == lhash) {
                 remove quic_listener_hash_by_http_listener{linfo.http_listener_hash};
             }
             # the drain of the listener has ended (qore#7692)
@@ -8736,13 +8777,8 @@ public class HttpAsyncSocketIoController {
                         submitConnectionOp(uh, new_cinfo);
                     }
                 } else if (h3op.isClosed()) {
-                    # why the listener's operation ended (qore#7443)
-                    *hash<auto> h3err = h3op.getError();
-                    logIntern(LoggerLevel::DEBUG, "HTTP/3 connection closed: %y%s", uh,
-                        h3err ? sprintf(" (%s: %s)", h3err.err, log_get_masked_exception_desc(h3err)) : "");
-                    recordConnectionClose(uh, "h3", "the HTTP/3 listener's operation ended", h3err);
-                    # the rest of the end, also if the code of a listener cancels the thread (see
-                    # handleHttp2ConnectionClosed())
+                    # the end of the operation, also if code that runs here (the log or a listener) cancels the thread;
+                    # the last of these runs first (see handleHttp2ConnectionClosed())
                     on_exit defer_thread_cancel(sub () {
                         signalPersistentQueuesForPrefix(uh + ":");
                         {
@@ -8755,7 +8791,12 @@ public class HttpAsyncSocketIoController {
                     });
                     # Notify stream listeners (e.g., WebSocketStreamProcessor) so
                     # handler threads blocked in stream_done.waitForZero() wake up
-                    notifyStreamsClosed(h3op);
+                    on_exit notifyStreamsClosed(h3op);
+                    # why the listener's operation ended (qore#7443)
+                    *hash<auto> h3err = h3op.getError();
+                    logIntern(LoggerLevel::DEBUG, "HTTP/3 connection closed: %y%s", uh,
+                        h3err ? sprintf(" (%s: %s)", h3err.err, log_get_masked_exception_desc(h3err)) : "");
+                    recordConnectionClose(uh, "h3", "the HTTP/3 listener's operation ended", h3err);
                 }
                 break;
             }
@@ -8777,13 +8818,16 @@ public class HttpAsyncSocketIoController {
                     }
                     submitConnectionOp(uh, new_cinfo);
                 } else if (h3op.isClosed() || h3op.hasError()) {
+                    # also if the log cancels the thread
+                    on_exit defer_thread_cancel(sub () {
+                        {
+                            AutoWriteLock al(m_pin);
+                            remove connections{uh};
+                        }
+                        # the operation of a draining listener has ended (qore#5899)
+                        endH3Operation(get_object_unique_hash(cinfo.sock));
+                    });
                     logIntern(LoggerLevel::DEBUG, "HTTP/3 send error: %y", uh);
-                    {
-                        AutoWriteLock al(m_pin);
-                        remove connections{uh};
-                    }
-                    # the operation of a draining listener has ended (qore#5899)
-                    endH3Operation(get_object_unique_hash(cinfo.sock));
                 }
                 break;
             }
@@ -12451,9 +12495,18 @@ public class HttpAsyncSocketIoController {
         chain
     */
     private:internal notifyStreamsClosed(object op, *int before) {
+        code<int()> listeners = int sub () {
+            return defer_thread_cancel(int sub () { return op.getStreamRegistrationInfo().listeners; });
+        };
+        # a thread that has been cancelled already runs none of this code, also not the callbacks of the watched
+        # responses, which are called only once; as this thread ends no stream, it does not count for the next one
+        if (!exists before && thread_cancelled()) {
+            startStreamsClosed(op, listeners() + 1);
+            return;
+        }
         on_exit if (thread_cancelled()) {
             # not in the deferral: the listeners run in this thread if no other one can be started
-            int left = defer_thread_cancel(int sub () { return op.getStreamRegistrationInfo().listeners; });
+            int left = listeners();
             if (left && (!exists before || left < before)) {
                 startStreamsClosed(op, left);
             }

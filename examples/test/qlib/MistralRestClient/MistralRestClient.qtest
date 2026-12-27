@@ -21,6 +21,16 @@
 
 %exec-class MistralRestClientTest
 
+#! Gives the test the path of the chat requests of the provider
+class MistralPathProbe inherits MistralRestClient::MistralLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : MistralLlmProvider(config) {
+    }
+
+    string getPath() {
+        return getChatCompletionsPath();
+    }
+}
+
 #! Builds the request without opening a connection
 class MistralBodyTestProvider inherits MistralRestClient::MistralLlmProvider {
     constructor(hash<QoreLlmUtils::LlmBackendConfig> cfg) : MistralRestClient::MistralLlmProvider(cfg) {
@@ -195,12 +205,12 @@ public class MistralRestClientTest inherits QUnit::Test {
     }
 
     private chatPathTest() {
-        MistralRestClient::MistralLlmProvider p(
+        MistralPathProbe p(
             <QoreLlmUtils::LlmBackendConfig>{
                 "model": "mistral-large-latest",
                 "api_key": "k",
             });
-        assertEq("/v1/chat/completions", p.getChatCompletionsPath());
+        assertEq("/v1/chat/completions", p.getPath());
     }
 
     private restOptionsTest() {

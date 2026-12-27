@@ -1417,7 +1417,27 @@ reports `isActive() == False`.  `~ThreadData()` releases any that are left.
 
 **Sandboxing.**  No domain is needed to create or use a scope on the current thread: a scope only adds a request
 against its own code, and cannot withdraw, reorder or defer another request; sandboxed code still never runs
-deferred.  `cancel()` of a scope of another thread needs thread control (`PO_NO_THREAD_CONTROL` refuses it).  The
+deferred.  `cancel()` of a scope of another thread needs thread control (`PO_NO_THREAD_CONTROL` refuses it).  Two rules
+apply (qore#10133):
+
+- Code that has thread control itself may request every scope whose object it has, whether or not it sees the scope's
+  thread: whoever holds the scope may request it.  `cancel_thread()` takes a TID, which anyone can guess, so it returns
+  `False` for a thread that the calling code does not see (qore#6750).
+- A library module's own code that runs for a sandboxed caller without thread control has it if the module declares
+  `THREAD_CONTROL`, as for builtin code of a declared domain
+  (`qore_relieve_running_module_code_declared_domains()`, see `design/user-functional-domains.md`).  **This also applies
+  outside a trusted call.**  Then the thread must be visible to the code, as for `cancel_thread()`, so that the
+  declaration allows no request to a thread that the code does not see.  The visibility is decided and the request made
+  under `thread_list.lck` (`QoreThreadList::requestVisibleScopeCancel()`).  The answer differs in form: `cancel()`
+  raises `CANCELLATION-SCOPE-ERROR` where `cancel_thread()` returns `False`.  For a caller that no sandbox governs,
+  module code runs with the options of its own module, so it needs no declaration.
+
+The two requests also differ in what they apply to: a request of sandboxed code made with `cancel_thread()` applies only
+to the code of the requesting `Program` (see [Program Scope](#program-scope-who-can-cancel-whom)), while the request of
+a scope is not bound to the caller's `Program` and applies to all code that the scope covers.
+
+The caller's own code that such a module calls (a closure, a reference to `cancel()` that the caller created) runs in the
+caller's `Program` and stays refused.  Test: `cancellation-scope-module.qtest`.  The
 memory of a scope is charged to the memory limit of the sandbox call that creates it, and a thread can have at most
 1024 linked scopes (`CANCELLATION-SCOPE-ERROR`), which bounds the watchdog events per thread.
 

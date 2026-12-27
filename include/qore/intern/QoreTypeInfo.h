@@ -6187,7 +6187,9 @@ static inline void qore_note_refused_type(const QoreTypeInfo* ti) {
 //! Raises TYPE-LIMIT-ERROR for a choice made while qore_get_type_refusals() changed, with the reason of the last one
 DLLLOCAL void qore_raise_type_refusal_error(ExceptionSink* xsink, const char* what, const char* name);
 
-//! Returns how often qore_get_type_beyond_stack() was called in this thread
+//! Returns how often this thread had not enough stack for a type, also for one that was read from a text
+/** Only a change of the number tells something: one refusal can be counted more than once
+*/
 DLLLOCAL unsigned qore_get_type_stack_refusals();
 
 //! Returns the type that stands for the type of the last text read in this thread, or nullptr if it was not refused
@@ -6491,10 +6493,12 @@ public:
     /** Uses standard variance rules:
         - Return type: covariant (assigned callable can return more specific type)
         - Parameter types: contravariant (assigned callable can accept more general type)
-        @param sig the function signature to check
+        @param sig the function signature to check, including its default arguments
+        @param bound the signature with the closure's captured type arguments, if any
         @return true if the signature is compatible, false otherwise
     */
-    DLLLOCAL bool isSignatureCompatible(const class AbstractFunctionSignature* sig) const;
+    DLLLOCAL bool isSignatureCompatible(const class AbstractFunctionSignature* sig,
+        const QoreComplexCodeTypeInfo* bound = nullptr) const;
 
     //! Returns true if \a n is a closure or call reference that this type accepts (qore#6660)
     /** A callable whose function is not known, or that has no variant, is accepted; a call reference to a function

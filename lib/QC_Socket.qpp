@@ -2240,7 +2240,8 @@ const SSL_VERIFY_PEER = SSL_VERIFY_PEER;
     with binary or).
 
     @par Client Mode
-    Ignored
+    The server certificate is verified, as with every mode except @ref Qore::SSL_VERIFY_NONE; the flag has no other
+    effect
 
     @note must be used with @ref Qore::SSL_VERIFY_PEER (combined with binary or)
 */
@@ -2253,7 +2254,8 @@ const SSL_VERIFY_FAIL_IF_NO_PEER_CERT = SSL_VERIFY_FAIL_IF_NO_PEER_CERT;
     (combined with binary or).
 
     @par Client Mode
-    Ignored
+    The server certificate is verified, as with every mode except @ref Qore::SSL_VERIFY_NONE; the flag has no other
+    effect
 
     @note must be used with @ref Qore::SSL_VERIFY_PEER (combined with binary or)
 */
@@ -11773,9 +11775,11 @@ nothing Socket::submitQuicConnectResponse(int session_id, int stream_id, int sta
     @endcode
 
     @par Session Closure
-    If the QUIC session is closed (e.g., server shutdown or peer disconnect) while
-    this method is waiting, it raises a \c QUIC-ERROR exception immediately rather
-    than waiting for the timeout to expire.
+    If the QUIC session is closed while this method is waiting, the read ends at once, and not when the timeout expires.
+    If the client closed the connection, the connection failed, or its idle timeout expired, the data that arrived
+    before is returned first, and then a body that the client had not ended ends with an \c HTTP-BODY-INCOMPLETE
+    exception.  If the server closed the session (for example, because it is shutting down), a \c QUIC-ERROR
+    exception is raised.
 
     @param session_id the QUIC session ID (from \c cx."header-info".session_id)
     @param stream_id the HTTP/3 stream ID (from \c cx."header-info".stream_id)
@@ -11793,9 +11797,9 @@ nothing Socket::submitQuicConnectResponse(int session_id, int stream_id, int sta
     before the request was dispatched; raised after all buffered data has been returned, instead of the end of the
     body
     @throw HTTP-BODY-INCOMPLETE the request body ended before the client sent FIN: the client reset the stream, the
-    stream was closed, or the server stopped reading it (for example, because the server is stopping); raised after
-    all buffered data has been returned, instead of the end of the body, so the data returned is only a part of the
-    body
+    stream or the connection was closed, or the server stopped reading it (for example, because the server is
+    stopping); raised after all buffered data has been returned, instead of the end of the body, so the data returned
+    is only a part of the body
 
     @see @ref cleanupQuicStream()
     @see @ref isQuicStreamComplete()

@@ -1,0 +1,382 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The language model providers and the embedders give the timeouts of their configuration to their REST clients
+    (qore#10218).
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires ../../LiveProviderTest.qm
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires json
+%requires QoreLlmTypes
+%requires QoreLlmUtils
+%requires QoreRagTypes
+%requires QoreRagUtils
+%requires AnthropicRestClient
+%requires AzureOpenAiRestClient
+%requires BedrockRestClient
+%requires BgeM3RestClient
+%requires CohereRestClient
+%requires FireworksRestClient
+%requires GeminiRestClient
+%requires JinaRestClient
+%requires MistralRestClient
+%requires OllamaRestClient
+%requires OpenAiRestClient
+%requires SGLangRestClient
+%requires TogetherRestClient
+%requires VertexAiRestClient
+%requires VoyageRestClient
+
+%exec-class LlmClientTimeoutsTest
+
+# each class makes the client that the provider or embedder makes for its first request
+class OpenAiTestProvider inherits OpenAiLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : OpenAiLlmProvider(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class AnthropicTestProvider inherits AnthropicLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : AnthropicLlmProvider(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class GeminiTestProvider inherits GeminiLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : GeminiLlmProvider(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class VertexAiTestProvider inherits VertexAiLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : VertexAiLlmProvider(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class BedrockTestProvider inherits BedrockLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : BedrockLlmProvider(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class CohereTestProvider inherits CohereLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : CohereLlmProvider(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class AzureOpenAiTestProvider inherits AzureOpenAiLlmProvider {
+    constructor(hash<LlmBackendConfig> config) : AzureOpenAiLlmProvider(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class OpenAiTestEmbedder inherits OpenAiEmbedder {
+    constructor(hash<EmbedderConfig> config) : OpenAiEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class MistralTestEmbedder inherits MistralEmbedder {
+    constructor(hash<EmbedderConfig> config) : MistralEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class JinaTestEmbedder inherits JinaEmbedder {
+    constructor(hash<EmbedderConfig> config) : JinaEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class SGLangTestEmbedder inherits SGLangEmbedder {
+    constructor(hash<EmbedderConfig> config) : SGLangEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class VertexAiTestEmbedder inherits VertexAiEmbedder {
+    constructor(hash<EmbedderConfig> config) : VertexAiEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class OllamaTestEmbedder inherits OllamaEmbedder {
+    constructor(hash<EmbedderConfig> config) : OllamaEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class TogetherTestEmbedder inherits TogetherEmbedder {
+    constructor(hash<EmbedderConfig> config) : TogetherEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class GeminiTestEmbedder inherits GeminiEmbedder {
+    constructor(hash<EmbedderConfig> config) : GeminiEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class CohereTestEmbedder inherits CohereEmbedder {
+    constructor(hash<EmbedderConfig> config) : CohereEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class VoyageTestEmbedder inherits VoyageEmbedder {
+    constructor(hash<EmbedderConfig> config) : VoyageEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class BgeM3FastApiTestEmbedder inherits BgeM3FastApiEmbedder {
+    constructor(hash<EmbedderConfig> config) : BgeM3FastApiEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class FireworksTestEmbedder inherits FireworksEmbedder {
+    constructor(hash<EmbedderConfig> config) : FireworksEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+class BedrockTestEmbedder inherits BedrockEmbedder {
+    constructor(hash<EmbedderConfig> config) : BedrockEmbedder(config) {
+    }
+
+    object makeClient() {
+        makeOwned("rest_client");
+        return rest_client;
+    }
+}
+
+#! Answers late, so that a request with a short timeout fails first
+class LateHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! how long the answer waits
+        date delay = 0s;
+        #! ends the wait
+        Queue release();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (delay) {
+            try {
+                release.get(delay);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "QUEUE-TIMEOUT") {
+                    rethrow;
+                }
+            }
+        }
+        return makeResponse({"Content-Type": MimeTypeJson}, 200, "%s", make_json({
+            "message": {"role": "assistant", "content": ({"type": "text", "text": "hello"},)},
+            "finish_reason": "COMPLETE",
+        }));
+    }
+}
+
+class LlmClientTimeoutsTest inherits QUnit::Test {
+    private {
+        const Url = "http://127.0.0.1:1";
+        const ProviderOptions = {
+            "gcp_project_id": "p",
+            "azure_deployment": "d",
+            "aws_region": "eu-west-1",
+            "aws_keyid": "id",
+            "aws_secret": "secret",
+        };
+    }
+
+    constructor() : QUnit::Test("LlmClientTimeouts", "1.0", \ARGV) {
+        addTestCase("the timeouts of a language model provider", \providers());
+        addTestCase("the timeouts of an embedder", \embedders());
+        addTestCase("the timeout of a call of the Cohere provider", \cohereCall());
+        set_return_value(main());
+    }
+
+    providers() {
+        hash<LlmBackendConfig> conf = <LlmBackendConfig>{
+            "mode": "test",
+            "url": Url,
+            "model": "m",
+            "api_key": "k",
+            "timeout_ms": 12345,
+            "connect_timeout_ms": 2345,
+            "provider_options": ProviderOptions,
+        };
+        foreach object provider in (
+            new OpenAiTestProvider(conf),
+            new AnthropicTestProvider(conf),
+            new GeminiTestProvider(conf),
+            new VertexAiTestProvider(conf),
+            new BedrockTestProvider(conf),
+            new CohereTestProvider(conf),
+            new AzureOpenAiTestProvider(conf),
+        ) {
+            object client = provider.makeClient();
+            assertEq(12345, client.getTimeout(), provider.className() + ": timeout_ms");
+            assertEq(2345, client.getConnectTimeout(), provider.className() + ": connect_timeout_ms");
+        }
+    }
+
+    embedders() {
+        hash<EmbedderConfig> conf = <EmbedderConfig>{
+            "url": Url,
+            "model": "m",
+            "api_key": "k",
+            "timeout": 12345ms,
+            "connect_timeout": 2345ms,
+            "options": ProviderOptions,
+        };
+        foreach object embedder in (
+            new OpenAiTestEmbedder(conf),
+            new MistralTestEmbedder(conf),
+            new JinaTestEmbedder(conf),
+            new SGLangTestEmbedder(conf),
+            new VertexAiTestEmbedder(conf),
+            new OllamaTestEmbedder(conf),
+            new TogetherTestEmbedder(conf),
+            new GeminiTestEmbedder(conf),
+            new CohereTestEmbedder(conf),
+            new VoyageTestEmbedder(conf),
+            new BgeM3FastApiTestEmbedder(conf),
+            new FireworksTestEmbedder(conf),
+            new BedrockTestEmbedder(conf),
+        ) {
+            object client = embedder.makeClient();
+            assertEq(12345, client.getTimeout(), embedder.className() + ": timeout");
+            assertEq(2345, client.getConnectTimeout(), embedder.className() + ": connect_timeout");
+        }
+        # without the options, the defaults of the client apply
+        remove conf.timeout;
+        remove conf.connect_timeout;
+        RestClientIo::RestClientIo plain({"url": Url});
+        foreach object embedder in (new BedrockTestEmbedder(conf), new VertexAiTestEmbedder(conf)) {
+            object client = embedder.makeClient();
+            assertEq(plain.getTimeout(), client.getTimeout(), embedder.className() + ": default timeout");
+            assertEq(plain.getConnectTimeout(), client.getConnectTimeout(),
+                embedder.className() + ": default connect_timeout");
+        }
+    }
+
+    cohereCall() {
+        LateHandler handler();
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelFatal())});
+        on_exit {
+            handler.release.push(True);
+            server.stop();
+        }
+        server.setDefaultHandler("late", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        CohereLlmProvider provider(<LlmBackendConfig>{
+            "mode": "cohere",
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "model": "m",
+            "api_key": "k",
+        });
+        list<hash<ChatMessage>> messages = (<ChatMessage>{"role": "user", "content": "x"},);
+        assertEq("hello", provider.chat(messages).content);
+        # the answer comes in time for the timeout of the configuration, but not for the one of the call
+        handler.delay = 3s;
+        *hash<ExceptionInfo> err;
+        try {
+            provider.chat(messages, NOTHING, <LlmRequestOptions>{"timeout_ms": 200});
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex;
+        }
+        assertEq("LLM-ERROR", err.err, "the call ended at its own timeout");
+        assertEq("HTTPCLIENT-TIMEOUT", err.arg.err);
+    }
+}

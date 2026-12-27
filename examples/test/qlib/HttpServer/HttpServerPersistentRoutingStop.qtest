@@ -47,6 +47,9 @@
 #! a hang guard only, never a timing assertion
 const HangGuard = 30s;
 
+#! the limit of the requests in globalSetUp(), which take the code into use before the test cases
+const FirstUseLimit = 300s;
+
 #! The handler of the session: makes the connection persistent and reports the end of the session
 class SessionHandler inherits AbstractHttpRequestHandler {
     public {
@@ -222,6 +225,24 @@ LoanHandler sub mk() { return new LoanHandler(); }
             \closeAfterOtherTest());
         addTestCase("the code of a handler cannot replace the dispatch counter of its listener", \counterAccessTest());
         set_return_value(main());
+    }
+
+    #! takes the code of the client and the server into use with a request whose response is not checked
+    /** The first request of the process and the first stop of a server parse and lower the code that they use, which
+        can take longer on a slow host than a test case waits for its response
+    */
+    globalSetUp() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        StopHandler other();
+        other.server := server;
+        server.setHandler("other", "^other", NOTHING, other);
+        hash<auto> li = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        server.waitForAsyncIo();
+
+        HTTPClient client({"url": "http://127.0.0.1:" + li.port, "timeout": FirstUseLimit});
+        on_exit client.disconnect();
+        client.get("/other/stop-server");
     }
 
     #! a request for another handler stops the server or its listener; the stop returns and the request is answered

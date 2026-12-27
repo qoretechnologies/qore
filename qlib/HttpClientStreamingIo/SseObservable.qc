@@ -277,6 +277,12 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         #! The number of the last start: an observer can start the stream again when it hears of the end of a start
         int start_id = 0;
 
+        #! The number of the start that a thread makes in @ref startStream(), by its thread ID
+        /** Another start can be made meanwhile, in the same or in another thread, so it is not the last one in any
+            case; see @ref getStartId()
+        */
+        hash<string, int> thread_starts;
+
         #! The number of the start of a recorded stream until its notifier poll operation is started
         *int stream_id;
 
@@ -454,13 +460,30 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         }
 
         if (startsStream()) {
+            string thread_key = gettid().toString();
+            *int outer_start;
             {
                 AutoLock al(m);
-                # another thread can have started the stream again meanwhile
-                if (id == start_id) {
-                    startup_active = True;
-                    remove startup_cancel;
+                # the stream can have been started again meanwhile, by the closure that ended the last start or by
+                # another thread: a request that nobody waits for is not made
+                if (id != start_id) {
+                    return;
                 }
+                startup_active = True;
+                remove startup_cancel;
+                outer_start = thread_starts{thread_key};
+                thread_starts{thread_key} = id;
+            }
+            # also in a cancelled thread, which gets no lock
+            on_exit {
+                defer_thread_cancel(sub () {
+                    AutoLock al(m_pin);
+                    if (exists outer_start) {
+                        thread_starts{thread_key} = outer_start;
+                    } else {
+                        remove thread_starts{thread_key};
+                    }
+                });
             }
             *code<bool()> cancel_cb;
             try {
@@ -566,9 +589,10 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         startNotifierPoll();
     }
 
-    #! Returns the number of the last start
-    /** A startup operation gets it when it is started and gives it to @ref activateStartedStream() and
-        @ref startupFailed(), so that it cannot touch a later start
+    #! Returns the number of the start that the calling thread makes, or that of the last start
+    /** A startup operation gets it when it is started in @ref startStream(), in the same thread, and gives it to
+        @ref activateStartedStream() and @ref startupFailed(), so that it cannot touch a later start, also one that was
+        made in the meantime.  Outside of @ref startStream() it is the number of the last start.
 
         @since HttpClientStreamingIo 1.5
     */
@@ -576,7 +600,7 @@ public class SseObservable inherits DataProvider::DelayedObservable {
         # Pin @c m across this method: see @ref sse_lock_pin
         Mutex m_pin = m;
         AutoLock al(m);
-        return start_id;
+        return thread_starts{gettid().toString()} ?? start_id;
     }
 
     #! Activates a stream opened by an async startup operation
@@ -1049,7 +1073,8 @@ public class SseObservable inherits DataProvider::DelayedObservable {
                 validateIncomingEvent(evt_hash);
             } catch (hash<ExceptionInfo> ex) {
                 notifyClosed({
-                    "reason": ex.err == "SCHEMA-VALIDATION-ERROR" ? "validation-error" : "deserialize-error",
+                    "reason": ex.err == "SCHEMA-VALIDATION-ERROR" || ex.err == "SCHEMA-CHECK-LIMIT-ERROR"
+                        ? "validation-error" : "deserialize-error",
                     "error": ex,
                     "event": evt_hash,
                 }, id);

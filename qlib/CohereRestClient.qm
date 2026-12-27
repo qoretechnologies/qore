@@ -29,11 +29,11 @@
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo >= 1.17
 %requires(reexport) ConnectionProvider >= 3.1
-%requires QoreLlmTypes >= 1.2
-%requires QoreRagTypes
+%requires QoreLlmTypes >= 1.5
+%requires QoreRagTypes >= 1.4
 
 module CohereRestClient {
-    version = "1.4";
+    version = "1.5";
     desc = "user module for calling Cohere REST services (chat + embed + rerank)";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -104,6 +104,15 @@ module CohereRestClient {
     certificates and a pinned certificate.
 
     @section CohereRestClientRelnotes Release Notes
+
+    @subsection CohereRestClientv1_5 CohereRestClient v1.5
+    - sandboxed code gets the errors of the requests of a provider, an embedder or a reranker that it did not create
+      without the address and the headers of the request
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
+    - the timeouts of the configuration and of a call apply to the requests of
+      @ref CohereRestClient::CohereLlmProvider "CohereLlmProvider"; without them, a request takes at most 120 seconds
+      and a connection 10 seconds, the defaults of the configuration
+      (<a href="https://github.com/qoretechnologies/qore/issues/10218">issue 10218</a>)
 
     @subsection CohereRestClientv1_4 CohereRestClient v1.4
     - what \c CohereLlmProvider, \c CohereEmbedder and \c CohereReranker make for the first request belongs to the code
@@ -527,15 +536,16 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
 
         hash<auto> resp;
         try {
-            if (opts.cancellation) {
-                resp = callCancellable(hash<auto> sub () {
-                    return rest_client.restDoCancellableRequestTarget("POST", <RestClient::RestRequestTarget>{"path": "/chat"},
-                        body, NOTHING, getRequestTimeoutMs(opts),
+            resp = callCancellable(hash<auto> sub () {
+                if (opts.cancellation) {
+                    return rest_client.restDoCancellableRequestTarget("POST",
+                        <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts),
                         getRequestCancelRegistration(opts));
-                }, opts);
-            } else {
-                resp = rest_client.restPost("/chat", body);
-            }
+                }
+                # the request's own timeout (LlmRequestOptions::timeout_ms), not only the client's
+                return rest_client.restDoRequestTargetWithTimeout("POST",
+                    <RestClient::RestRequestTarget>{"path": "/chat"}, body, NOTHING, getRequestTimeoutMs(opts));
+            }, opts);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "LLM-CANCELLED") { rethrow; }
             throw "LLM-ERROR", sprintf("Cohere chat request failed: %s", ex.desc), ex;
@@ -704,6 +714,8 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
         # type of its initial value
         hash<auto!> opts = {
             "apikey": config_h.api_key,
+            "connect_timeout": config_h.connect_timeout_ms,
+            "timeout": config_h.timeout_ms,
         };
         if (config_h.url.val()) {
             opts.url = config_h.url;
@@ -977,7 +989,7 @@ public class CohereReranker inherits AbstractReranker, HttpClientIo::AbstractOwn
             }
         }
 
-        hash<auto> resp = rest_client.restPost("/rerank", body);
+        hash<auto> resp = callForCaller(auto sub () { return rest_client.restPost("/rerank", body); });
 
         list<hash<auto>> data = resp.body.results ?? ();
         list<hash<RerankResult>> result = ();

@@ -154,6 +154,8 @@ public const hash<auto> DataTypeMap = {
     such read closes a constant-initialization cycle (@ref AbstractDataProviderTypeMap -> this map -> the type ->
     @ref AbstractDataProviderTypeMap) that Qore rejects nondeterministically depending on constant commit order.
     Reference the leaf Qore reflection @ref Qore::Type "Type" constants (e.g. \c StringType) directly instead.
+    They must also not create a @ref DataProvider::QoreUnionDataType "QoreUnionDataType", which reads
+    @ref AbstractDataProviderTypeMap when it is created.
 
     @since %DataProvider 3.6
 */
@@ -612,15 +614,15 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     #! Returns the error code for reporting an error raised when a part of a value, such as a field, was checked
     /** A value that a type refuses is reported with \c TYPE-VALUE-ERROR.  A type never refuses a value with one of
         the %Qore language errors (a type error in the code, a call that no variant accepts, or an exhausted stack),
-        with \c THREAD-CANCELLED (the thread checking the value was cancelled), nor with
+        with an error that ends the thread's work (see @ref isCheckEnded()), nor with
         \c SCHEMA-DOCUMENT-DESTROYED, which a schema type raises when the document it needs to check the value no
-        longer exists: they mean that the check itself failed, so they keep their code, to be told apart from a value
-        that was refused.
+        longer exists, or with \c SCHEMA-CHECK-LIMIT-ERROR (see @ref dataprovider_check_limit): they mean that the check
+        itself failed, so they keep their code, to be told apart from a value that was refused.
 
         @param err the code of the error raised when the part of the value was checked
 
-        @return the error code to report: \a err if it is a language error, \c THREAD-CANCELLED or
-        \c SCHEMA-DOCUMENT-DESTROYED, otherwise \c TYPE-VALUE-ERROR
+        @return the error code to report: \a err if it is a language error, an error that ends the
+        thread's work, \c SCHEMA-DOCUMENT-DESTROYED or \c SCHEMA-CHECK-LIMIT-ERROR, otherwise \c TYPE-VALUE-ERROR
 
         @since DataProvider 3.11
     */
@@ -628,15 +630,37 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         switch (err) {
             case "RUNTIME-TYPE-ERROR":
             case "RUNTIME-OVERLOAD-ERROR":
-            case "STACK-LIMIT-EXCEEDED":
-            # the check was cancelled with its thread; it did not refuse the value (qore#7734)
-            case "THREAD-CANCELLED":
             # a schema whose document has been destroyed cannot check the value (see the OpenApi3 and Swagger
             # modules); this is a condition of the lifetime of the type, not a refused value
             case "SCHEMA-DOCUMENT-DESTROYED":
+            # the check was ended before it was known if the value is valid; see ValueCheckBudget
+            case "SCHEMA-CHECK-LIMIT-ERROR":
                 return err;
         }
-        return "TYPE-VALUE-ERROR";
+        # the check was ended with the work of its thread; it did not refuse the value (qore#7734)
+        return AbstractDataProviderType::isCheckEnded(err) ? err : "TYPE-VALUE-ERROR";
+    }
+
+    #! Returns True if an error means that the work of the thread was ended while a value was checked
+    /** The stack was exhausted, the thread was cancelled, its Program was interrupted, or a limit of a sandbox was
+        reached.  Such an error says nothing about the value, so it is never taken as a refusal.
+
+        @param err the code of the error raised when the value was checked
+
+        @return True if the check was ended
+
+        @since DataProvider 3.49
+    */
+    static bool isCheckEnded(string err) {
+        switch (err) {
+            case "STACK-LIMIT-EXCEEDED":
+            case "THREAD-CANCELLED":
+            case "PROGRAM-INTERRUPTED":
+            case "SANDBOX-TIMEOUT":
+            case "SANDBOX-MEMORY-LIMIT":
+                return True;
+        }
+        return False;
     }
 
     #! Returns the error code for reporting an error raised when a part of a value that may be missing was checked
@@ -663,9 +687,9 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     #! Returns True if an error raised when one alternative of a union checked a value means that the check failed
     /** A union tries its alternatives in turn, and an alternative that refuses the value does not match it.  An
         error that means that the check itself failed (a call that no variant accepts, an exhausted stack, a cancelled
-        thread or a schema whose document no longer exists) must be raised instead of trying the next alternative.
-        \c RUNTIME-TYPE-ERROR is not one of them here, as a type from outside this module may still refuse a value
-        with it.
+        or interrupted thread or a schema whose document no longer exists) must be raised instead of trying the next
+        alternative.  \c RUNTIME-TYPE-ERROR is not one of them here, as a type from outside this module may still refuse
+        a value with it.
 
         @param err the code of the error raised by the alternative
 
@@ -857,10 +881,25 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         - \c types_returned
         - \c fields
         - \c base_type
+
+        @note A type whose example needs too many values is described without an example; see getExampleValue()
+
+        @since DataProvider 3.49 the number of values made for the examples in one description has a limit
     */
     hash<DataTypeInfo> getInputInfo(*bool simple) {
+        # the examples of all fields in the description have one count
+        bool first_example = Priv::open_examples();
+        on_exit if (first_example) {
+            remove Priv::exmade;
+        }
         # to catch recursive fields
         string uh = get_object_unique_hash(self);
+        # the descriptions of the fields' types are kept until the outermost description ends, as in getInfo()
+        bool toplevel = !rimap;
+        on_exit if (toplevel) {
+            remove imap;
+            remove itrunc;
+        }
         bool recursive = rimap{uh} ?? False;
         if (!recursive) {
             rimap{uh} = True;
@@ -879,7 +918,20 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     }
 
     #! Returns a description of the type as a hash
+    /** @param simple if @ref True, return simplified type names in \c types_accepted and \c types_returned
+
+        @return a description of the type
+
+        @note A type whose example needs too many values is described without an example; see getExampleValue()
+
+        @since DataProvider 3.49 the number of values made for the examples in one description has a limit
+    */
     hash<DataTypeInfo> getInfo(*bool simple) {
+        # the examples of all fields in the description have one count
+        bool first_example = Priv::open_examples();
+        on_exit if (first_example) {
+            remove Priv::exmade;
+        }
         # to catch recursive fields
         string uh = get_object_unique_hash(self);
 
@@ -998,9 +1050,12 @@ hash<DataTypeGraphInfo> graph = node.getInfoGraph();
 AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph);
         @endcode
 
+        @note A type whose example needs too many values is described without an example; see getExampleValue()
+
         @see getFromGraph()
 
         @since DataProvider 3.11
+        @since DataProvider 3.49 the number of values made for the examples in one description has a limit
     */
     hash<DataTypeGraphInfo> getInfoGraph(*bool simple) {
         DataTypeGraphBuilder builder(simple);
@@ -1065,6 +1120,10 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     }
 
     #! Returns True if this type can be assigned from values of the argument type
+    /** @throw TYPE-COMPARISON-ERROR more than 16384 alternatives of unions would have to be compared for the result
+
+        @since DataProvider 3.49 the number of alternatives compared has a limit
+    */
     bool isAssignableFrom(AbstractDataProviderType t) {
         *Type othertype = t.getValueType();
         if (!othertype) {
@@ -1903,9 +1962,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         @return a value accepted by this type, or @ref nothing if no valid example can be generated
 
-        @note Generated examples larger than 1000 values are omitted to bound validation of shared type graphs.
+        @note Generated examples larger than 1000 values are omitted to bound validation of shared type graphs; there is
+        also no example if more than 10000 values would have to be made and checked for it, or 25000 for all examples in
+        one description of a type.  A value is counted when it is made and in the check of each type that holds it.
 
         @since DataProvider 3.0
+        @since DataProvider 3.49 the number of values made for examples has a limit
     */
     auto getExampleValue(*hash<string, bool> emap, *string fname) {
         string u = get_object_unique_hash(self);
@@ -1914,8 +1976,18 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         # one parent (i.e. any shared subtype in a type DAG) therefore has its example value rebuilt at every
         # occurrence, which is exponential in the depth of the graph.  Memoize per traversal instead: values are
         # shared by reference, so this bounds the time and the memory by the number of distinct (type, field) pairs
-        bool toplevel = !exists emap;
-        on_exit if (toplevel) {
+        # the outermost call sets the limit for the whole example and removes what is kept for it on every way out, also
+        # if the caller gives \a emap
+        bool first_example = Priv::open_examples();
+        on_exit if (first_example) {
+            remove Priv::exmade;
+        }
+        bool outermost = !exlimit;
+        if (outermost) {
+            exlimit = min(exmade + Priv::MaxExampleValues, Priv::MaxDescriptionExampleValues);
+        }
+        on_exit if (outermost) {
+            remove exlimit;
             remove exmap;
             remove extrunc;
         }
@@ -1931,17 +2003,29 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             extrunc = (extrunc ?? 0) + 1;
             return;
         }
+        # checked before anything below the type is made: the values of a type under different names, such as the keys
+        # of a hash, are different examples, and a type truncated by a cycle is made again
+        if (exmade >= exlimit) {
+            return;
+        }
+        ++exmade;
         emap{u} = True;
 
         int trunc0 = extrunc ?? 0;
         auto rv = getExampleValueImpl(emap, fname);
+        if (exmade >= exlimit) {
+            # parts can be missing, so there is no example
+            return;
+        }
         if (exists rv) {
             int budget = 1000;
             if (!AbstractDataProviderType::exampleFitsBudget(rv, \budget)) {
                 # A small shared type DAG can describe an exponentially large value. Do not expand it during
                 # validation after the memoized generator has finished building its shared representation.
                 remove rv;
+                exmade += 1000;
             } else {
+                exmade += 1000 - budget;
                 try {
                     rv = acceptsValue(rv);
                 } catch (hash<ExceptionInfo> ex) {
@@ -2113,6 +2197,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     #! Returns an appropriate object for the given type
     /** @param typename the name of the type; should be a valid Qore type string
         @param options type options for the data type object
+
+        @throw UNKNOWN-TYPE the type string has more than 4096 bytes, or it is a union with more than 128 alternatives or
+        with an empty one
+
+        @since DataProvider 3.49 the type string and the number of alternatives have limits
     */
     static AbstractDataProviderType get(string typename, *hash<auto> options) {
         # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
@@ -2141,34 +2230,52 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     /** @param typename the type string to split
         @return a list of top-level union alternatives, or @ref NOTHING if the type is not a union
 
-        @throw UNKNOWN-TYPE a top-level union delimiter has an empty type alternative
+        @throw UNKNOWN-TYPE a top-level union delimiter has an empty type alternative, the type string is too long, or
+        the union has more than 128 alternatives
 
         @since DataProvider 3.5.1
+        @since DataProvider 3.49 the type string and the number of alternatives have limits
     */
     static *list<string> splitTypeUnion(string typename) {
+        Priv::check_type_text(typename);
+        if (typename.find("|") < 0) {
+            return;
+        }
+
+        # the text is read as bytes, as all delimiters are ASCII characters
+        string text = typename.encoding() == "UTF-8" ? typename : convert_encoding(typename, "UTF-8");
+        binary data = binary(text);
         int angle_depth = 0;
         int square_depth = 0;
         int paren_depth = 0;
         int start = 0;
         list<string> rv = ();
+        int count = 0;
 
-        for (int i = 0; i < typename.length(); ++i) {
-            string ch = typename[i];
-            switch (ch) {
-                case "<": ++angle_depth; break;
-                case ">": if (angle_depth) --angle_depth; break;
-                case "[": ++square_depth; break;
-                case "]": if (square_depth) --square_depth; break;
-                case "(": ++paren_depth; break;
-                case ")": if (paren_depth) --paren_depth; break;
-                case "|":
+        code<nothing(int)> add = sub (int end) {
+            string alternative = end > start ? trim(data.substr(start, end - start).toString("UTF-8")) : "";
+            if (!alternative.val()) {
+                throw "UNKNOWN-TYPE", sprintf("invalid union type %y: empty alternative",
+                    Priv::get_type_text_shown(typename));
+            }
+            if (++count <= Priv::MaxTypeTextAlternatives) {
+                rv += alternative;
+            }
+            start = end + 1;
+        };
+
+        int size = data.size();
+        for (int i = 0; i < size; ++i) {
+            switch (data[i]) {
+                case 0x3c: ++angle_depth; break;                        # <
+                case 0x3e: if (angle_depth) --angle_depth; break;       # >
+                case 0x5b: ++square_depth; break;                       # [
+                case 0x5d: if (square_depth) --square_depth; break;     # ]
+                case 0x28: ++paren_depth; break;                        # (
+                case 0x29: if (paren_depth) --paren_depth; break;       # )
+                case 0x7c:                                              # |
                     if (!angle_depth && !square_depth && !paren_depth) {
-                        string alternative = trim(typename.substr(start, i - start));
-                        if (!alternative.val()) {
-                            throw "UNKNOWN-TYPE", sprintf("invalid union type %y: empty alternative", typename);
-                        }
-                        rv += alternative;
-                        start = i + 1;
+                        add(i);
                     }
                     break;
             }
@@ -2177,12 +2284,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         if (!rv) {
             return;
         }
-
-        string alternative = trim(typename.substr(start));
-        if (!alternative.val()) {
-            throw "UNKNOWN-TYPE", sprintf("invalid union type %y: empty alternative", typename);
+        add(size);
+        if (count > Priv::MaxTypeTextAlternatives) {
+            throw "UNKNOWN-TYPE", sprintf("cannot use a union that starts with type %y: it has %d alternatives; a "
+                "union given as text can have at most %d", Priv::get_type_text_shown(rv[0]), count,
+                Priv::MaxTypeTextAlternatives);
         }
-        rv += alternative;
         return rv;
     }
 
@@ -2194,8 +2301,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @return the type registered with the description's \c path in this process, if any, otherwise a type
         restored from the structure in the description
 
+        @throw UNKNOWN-TYPE the name of a type that only its name describes (without alternatives, fields, an element
+        type or a type of other fields) has more than 4096 bytes, or the name of a list with a described element type
+        or of a hash type with a described type of other fields has more than 20480 bytes
         @throw TYPE-ARG-ERROR the description has a \c path that is not registered in this process, and no name or
-        base type to restore the type from, or it refers to a type graph that it is not part of
+        base type to restore the type from, or it refers to a type graph that it is not part of, or it is nested in
+        more than 256 levels
 
         @note Each type of a description is restored once: a type described again at another place in the
         description, which has the same \c unique_key and name, is the type already restored, and a recursion marker
@@ -2222,6 +2333,8 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         @note The fields of a restored type are @ref DescribedDataField objects, which give the example that their
         descriptions give, and none if the description gives none
+
+        @since DataProvider 3.49 the name and the levels of the description have limits
     */
     static AbstractDataProviderType get(hash<DataTypeInfo> info) {
         # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
@@ -2250,7 +2363,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         number of types in the graph
 
         @throw TYPE-ARG-ERROR the description refers to a type that is not in its type table, or a description cannot
-        be restored (see get(hash<DataTypeInfo>))
+        be restored (see get(hash<DataTypeInfo>)), or the types refer to each other in more than 256 levels
 
         @par Example:
         @code{.py}
@@ -2259,6 +2372,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @endcode
 
         @since DataProvider 3.11
+        @since DataProvider 3.49 the levels of references have a limit
     */
     static AbstractDataProviderType getFromGraph(hash<DataTypeGraphInfo> graph) {
         # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
@@ -2286,14 +2400,34 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 && (rctx.pending{key} || t.getName() == info.name)) {
             return t;
         }
+        # the name of a type can be another one than that of its description, ex: that of a union
+        if (key && (*AbstractDataProviderType t = rctx.named{key}{info.name ?? ""})) {
+            return t;
+        }
+        *hash<DataTypeInfo> entry;
         if (info.type_ref) {
-            *hash<DataTypeInfo> entry = rctx.graph{info.type_ref};
+            if (*AbstractDataProviderType t = rctx.entries{info.type_ref}) {
+                return t;
+            }
+            entry = rctx.graph{info.type_ref};
             if (!entry) {
                 throw "TYPE-ARG-ERROR", sprintf("type %y refers to type %y, which is not in the type table of a type "
                     "graph description; a reference is restored by AbstractDataProviderType::getFromGraph()",
                     info.name, info.type_ref);
             }
-            return AbstractDataProviderType::getRestored(entry);
+            # a reference and the type that it leads to are one level
+            if (!entry.type_ref) {
+                return rctx.entries{info.type_ref} = AbstractDataProviderType::getRestored(entry);
+            }
+        }
+        if (rctx.depth >= Priv::MaxDescriptionLevels) {
+            throw "TYPE-ARG-ERROR", sprintf("the description of type %y is nested too deeply; a description can have at "
+                "most %d levels", Priv::get_type_text_shown(info.name ?? ""), Priv::MaxDescriptionLevels);
+        }
+        ++rctx.depth;
+        on_exit --rctx.depth;
+        if (entry) {
+            return rctx.entries{info.type_ref} = AbstractDataProviderType::getRestored(entry);
         }
         bool shared;
         bool done;
@@ -2314,6 +2448,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
         if (key) {
             rctx.types{key} = rv;
+            rctx.named{key}{info.name ?? ""} = rv;
         }
         return rv;
     }
@@ -2376,9 +2511,12 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             return rv;
         }
         # a hash type is restored by its name and description when the name is not a Qore type, even if it has no
-        # fields
-        if (info.fields || (info.base_type == "hash" && (!AbstractDataProviderType::isQoreTypeName(info.name)
-                || info.default_field_type_info))) {
+        # fields; the name is only read as the name of a Qore type if nothing else describes the type
+        if (!info.fields && info.base_type == "hash" && info.default_field_type_info) {
+            Priv::check_composite_name(info.name);
+        }
+        if (info.fields || (info.base_type == "hash" && (info.default_field_type_info
+                || !AbstractDataProviderType::isQoreTypeName(info.name)))) {
             hash<string, AbstractDataField> no_fields = {};
             HashDataType rv(info.mandatory ? AutoHashType : AutoHashOrNothingType, info.name, no_fields,
                 info.options, info.tags, info.default_value, attr ? cast<hash<NameDescInfo>>(attr) : NOTHING);
@@ -2403,14 +2541,18 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             return rv;
         }
         if ((info.base_type == "list" || info.name =~ /^.?list</) && info.element_type) {
+            # the name of a list is made of the name of its element type and is not read, except below
+            Priv::check_composite_name(info.name);
             *hash<NameDescInfo> name_desc = attr ? cast<hash<NameDescInfo>>(attr) : NOTHING;
             # like a soft scalar type, a soft list converts a single element to a list, so restoring it as a plain
             # list would reject values the original type accepts; a description written by an earlier version only
             # says so with the type's name
             bool soft = exists info.soft_list ? info.soft_list : (info.name =~ /^\*?softlist</);
             # a mandatory soft list type that accepts no value is a Qore soft list type, which converts no value to an
-            # empty list; it is restored as get(Type) returns it
+            # empty list; it is restored as get(Type) returns it.  A name that is too long to be read is not an error,
+            # as the element type is described: the list is restored from it, and then it does not accept no value
             if (soft && info.mandatory && inlist("nothing", info.types_accepted)
+                    && info.name.size() <= Priv::MaxTypeTextSize
                     && AbstractDataProviderType::isQoreTypeName(info.name)) {
                 AbstractDataProviderType rv = Priv::get_data_type(new Type(info.name), info.options,
                     info.tags, info.default_value, name_desc);
@@ -2441,6 +2583,10 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             }
             rv.updateElementType(Priv::get_data_type(info.element_type), True);
             return rv;
+        }
+        # from here on, the name is read as the name of a Qore type
+        if (info.name) {
+            Priv::check_type_text(info.name);
         }
         *Type t = DataTypeMap{info.name};
         # the map has aliases (e.g. "any" for "auto"); the type named by the description is restored under that name
@@ -2567,12 +2713,15 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 
         @return @ref True if @a name is a Qore type name
 
+        @throw UNKNOWN-TYPE the name has more than 4096 bytes
+
         @since DataProvider 3.8
     */
     private static bool isQoreTypeName(string name) {
         if (DataTypeMap{name}) {
             return True;
         }
+        Priv::check_type_text(name);
         try {
             Type t(name);
             return True;
@@ -2607,6 +2756,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.11 the field gives the example that its description gives
     */
     private static AbstractDataField getDataField(hash<auto> field) {
+        # the type is restored once, before the example is checked: an error in the type is always raised, and only an
+        # example that the restored type refuses is left out
+        if (field.type instanceof hash<DataTypeInfo>) {
+            field = field + {"type": Priv::get_data_type(field.type)};
+        }
         try {
             return new DescribedDataField(field);
         } catch (hash<ExceptionInfo> ex) {
@@ -2766,6 +2920,72 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 }
 
 namespace Priv {
+#! The longest text of a type that is read, in bytes
+/** The type of a value can have 64 levels of lists and hashes, which need 832 bytes as
+    <tt>hash\<string, ...\></tt>
+*/
+const int MaxTypeTextSize = 4096;
+
+#! The most alternatives of a union that is read from a text
+/** The comparison of two unions compares each alternative of one with those of the other.  A union that is made from a
+    list of alternatives can have more
+*/
+const int MaxTypeTextAlternatives = 128;
+
+#! The most levels of descriptions in each other that are restored
+/** The type of a value can have 64 levels of lists and hashes, each of which can be described as an alternative
+    of a union, so that the description of such a type has 128 levels at most; types that refer to each other
+    can be described more deeply
+*/
+const int MaxDescriptionLevels = 256;
+
+#! Raises an exception if the text of a type is too long to be read
+sub check_type_text(string typename) {
+    # the size is in bytes and known without reading the text
+    if (typename.size() > MaxTypeTextSize) {
+        throw "UNKNOWN-TYPE", sprintf("cannot resolve %y to any known type: it is too long; it can have at most %d "
+            "bytes", get_type_text_shown(typename), MaxTypeTextSize);
+    }
+}
+
+#! The longest name of a union, in bytes
+/** Each union in a union adds the names of all its alternatives to the name, however short their description is
+*/
+const int MaxUnionNameSize = 16384;
+
+#! The longest name of a list with a described element type or of a hash type with described other fields, in bytes
+/** Such a name is made of the name of the other type; it can have the longest name of a union in it, and 16 bytes for
+    each level of descriptions around it, such as <tt>*softlist\<...\></tt>
+*/
+const int MaxCompositeNameSize = MaxUnionNameSize + 16 * MaxDescriptionLevels;
+
+#! Raises an exception if the name of a type that is made of the name of another type is too long
+sub check_composite_name(*string name) {
+    if (name.size() > MaxCompositeNameSize) {
+        throw "UNKNOWN-TYPE", sprintf("the name of type %y is too long; it can have at most %d bytes",
+            get_type_text_shown(name), MaxCompositeNameSize);
+    }
+}
+
+#! Returns the name of a union with the given names of its alternatives
+string sub join_type_names(list<string> names) {
+    # the size is known before the names are joined
+    int size = names.size() - 1;
+    foreach string name in (names) {
+        size += name.size();
+        if (size > MaxUnionNameSize) {
+            throw "UNKNOWN-TYPE", sprintf("cannot use a union that starts with type %y: its name is too long; it can "
+                "have at most %d bytes", get_type_text_shown(names[0]), MaxUnionNameSize);
+        }
+    }
+    return names.join("|");
+}
+
+#! Returns the text of a type as errors show it
+string sub get_type_text_shown(string typename) {
+    return typename.size() > 200 ? typename.substr(0, 200) + "..." : typename;
+}
+
 #! Runs a write of a cache of an object of the module that is not shared (no update scope)
 /** For a registered object that is not shared, the write is checked as a change of a registered object (qore#8934):
     code that a sandbox governs cannot store an object that no registration accepted, and code under an isolation
@@ -2856,6 +3076,12 @@ hashdecl TypeRestoreState {
         name yet
     */
     hash<string, bool> pending = {};
+    #! unique key -> the name in the description -> the type restored
+    hash<string, hash<string, AbstractDataProviderType>> named = {};
+    #! key of the type table -> the type restored from the entry
+    hash<string, AbstractDataProviderType> entries = {};
+    #! The number of descriptions being restored, each of which is in the one before it
+    int depth = 0;
 }
 
 #! The type graph being described in this thread, if any
@@ -2895,12 +3121,35 @@ thread_local hash<string, hash<auto!>> exmap;
 #! Counts cycle truncations during a getExampleValue() traversal, so that path-dependent values are not memoized
 thread_local int extrunc;
 
+#! The number of values made and checked for examples in this thread since open_examples()
+thread_local *int exmade;
+
+#! The number of values at which the example being made in this thread is given up, if any
+thread_local *int exlimit;
+
+#! The most values that are made and checked for one example
+const int MaxExampleValues = 10000;
+
+#! The most values that are made and checked for all examples in one description of a type
+const int MaxDescriptionExampleValues = 25000;
+
+#! Starts the count of the values made for examples if there is none in this thread
+/** @return @ref True if the caller must remove the count when it ends, without a call, as a call can fail at the stack
+    limit
+*/
+bool sub open_examples() {
+    if (exists exmade) {
+        return False;
+    }
+    exmade = 0;
+    return True;
+}
+
 #! An entry in the soft type conversion memo
 hashdecl SoftTypeMemoInfo {
-    #! The source type, retained so that no other type can take its identity while the memo is live
-    /** The engine's identity of an object (get_object_unique_hash()) is based on its address, so a source type released
-        during the conversion could otherwise be replaced at the same address by an unrelated type, which would
-        then be given the first type's soft type.  Holding a reference here keeps the address unavailable.
+    #! The source type
+    /** The memo is keyed by the engine's identity of this object (get_object_unique_hash()), which is never used again
+        for another object, also after the object has been released
     */
     AbstractDataProviderType src;
 

@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires reflection
+%requires QUnit
+%requires DataProvider
+
+%exec-class TypeRestoreOnceTest
+
+#! each type of a description is restored once, also if the type restored has another name than its description
+public class TypeRestoreOnceTest inherits QUnit::Test {
+    constructor() : Test("TypeRestoreOnce", "1.0") {
+        addTestCase("union with another name", \unionTest());
+        addTestCase("table entries without keys", \entryTest());
+        addTestCase("key used for several names", \keyTest());
+        addTestCase("types that refer to themselves", \ringTest());
+        addTestCase("descriptions of types", \describedTest());
+        set_return_value(main());
+    }
+
+    private unionTest() {
+        foreach int levels in (2, 4, 6, 30) {
+            hash<string, hash<DataTypeInfo>> types = table(levels, True);
+            AbstractDataProviderType t = AbstractDataProviderType::getFromGraph(<DataTypeGraphInfo>{
+                "type": refer("h0"),
+                "types": types,
+            });
+            # one hash and one union for each level
+            assertEq(2 * levels, objects(t), levels + " levels");
+            QoreUnionDataType u = cast<QoreUnionDataType>(t.getFields().a.getType());
+            assertEq(u.uniqueHash(), t.getFields().b.getType().uniqueHash());
+            # the name is that of the alternatives
+            assertNeq("choice 0", u.getName());
+            assertEq({"a": 1, "b": 1}, t.getFields().firstValue().getType().acceptsValue({"a": 1, "b": 1}));
+        }
+    }
+
+    private entryTest() {
+        foreach int levels in (2, 4, 6, 30) {
+            hash<string, hash<DataTypeInfo>> types = table(levels, False);
+            AbstractDataProviderType t = AbstractDataProviderType::getFromGraph(<DataTypeGraphInfo>{
+                "type": refer("h0"),
+                "types": types,
+            });
+            assertEq(2 * levels, objects(t), levels + " levels");
+        }
+    }
+
+    private keyTest() {
+        # the same key for other names, one after the other and again
+        list<hash<DataTypeInfo>> l = map fieldsInfo($1, "k", {"f" + $1: leaf()}), ("A", "B", "A", "C", "B");
+        AbstractDataProviderType t = AbstractDataProviderType::get(hashInfo("top", "t", l));
+        assertEq(("A", "B", "A", "C", "B"), (map $1.getType().getName(), t.getFields().iterator()));
+        assertEq(("fA", "fB", "fA", "fC", "fB"),
+            (map $1.getType().getFields().firstKey(), t.getFields().iterator()));
+        # each of the three types is restored once
+        assertEq(4, objects(t));
+    }
+
+    private ringTest() {
+        # a hash whose fields refer to a union with the hash
+        hash<string, hash<DataTypeInfo>> types = table(1, True);
+        types.u0.union_types = (leaf(), refer("h0"));
+        AbstractDataProviderType t = AbstractDataProviderType::getFromGraph(<DataTypeGraphInfo>{
+            "type": refer("h0"),
+            "types": types,
+        });
+        assertEq(2, objects(t));
+        assertEq({"a": {"a": 1, "b": 2}, "b": 3}, t.acceptsValue({"a": {"a": 1, "b": 2}, "b": 3}));
+        # without a key, the types cannot be known while they are restored
+        types = table(1, False);
+        types.u0.union_types = (leaf(), refer("h0"));
+        # the limit for levels or that for the stack of the thread is reached
+        try {
+            AbstractDataProviderType::getFromGraph(<DataTypeGraphInfo>{"type": refer("h0"), "types": types});
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(inlist(ex.err, ("TYPE-ARG-ERROR", "STACK-LIMIT-EXCEEDED")), ex.err);
+        }
+    }
+
+    private describedTest() {
+        AbstractDataProviderType part = AbstractDataProviderType::get("int|string");
+        HashDataType h("H");
+        map h.addField(new QoreDataField($1, NOTHING, part)), ("a", "b");
+        AbstractDataProviderType t = AbstractDataProviderType::getFromGraph(h.getInfoGraph());
+        assertEq((keys h.getFields()), (keys t.getFields()));
+        assertEq(part.getName(), t.getFields().a.getType().getName());
+        assertEq(t.getFields().a.getType().uniqueHash(), t.getFields().b.getType().uniqueHash());
+    }
+
+    #! returns the number of different types with fields and unions
+    private static int objects(AbstractDataProviderType start) {
+        hash<string, bool> seen;
+        list<AbstractDataProviderType> todo = (start,);
+        while (todo) {
+            AbstractDataProviderType t = pop todo;
+            bool u = t instanceof QoreUnionDataType;
+            if (seen{t.uniqueHash()} || (!u && !(t instanceof HashDataType))) {
+                continue;
+            }
+            seen{t.uniqueHash()} = True;
+            if (u) {
+                todo += cast<QoreUnionDataType>(t).getUnionTypes();
+            } else {
+                todo += (map $1.getType(), t.getFields().iterator()) ?? ();
+            }
+        }
+        return seen.size();
+    }
+
+    #! returns a table of hashes, each with two fields for the same union with the next hash
+    private static hash<string, hash<DataTypeInfo>> table(int levels, bool with_keys) {
+        hash<string, hash<DataTypeInfo>> rv;
+        for (int i = 0; i < levels; ++i) {
+            rv{"h" + i} = cast<hash<DataTypeInfo>>(leaf() + {
+                "name": "hash " + i,
+                "base_type": "hash",
+                "unique_key": with_keys ? "h" + i : "",
+                "fields": map {$1: <DataFieldInfo>{"name": $1, "type": refer("u" + i)}}, ("a", "b"),
+            });
+            rv{"u" + i} = cast<hash<DataTypeInfo>>(leaf() + {
+                "name": "choice " + i,
+                "unique_key": with_keys ? "u" + i : "",
+                "union_types": i < levels - 1 ? (leaf(), refer("h" + (i + 1))) : (leaf(), leaf()),
+            });
+        }
+        return rv;
+    }
+
+    private static hash<DataTypeInfo> hashInfo(string name, string key, list<hash<DataTypeInfo>> types) {
+        hash<string, hash<DataTypeInfo>> fields;
+        foreach hash<DataTypeInfo> type in (types) {
+            fields{"f" + $#} = type;
+        }
+        return fieldsInfo(name, key, fields);
+    }
+
+    private static hash<DataTypeInfo> fieldsInfo(string name, string key, hash<string, hash<DataTypeInfo>> types) {
+        return cast<hash<DataTypeInfo>>(leaf() + {
+            "name": name,
+            "base_type": "hash",
+            "unique_key": key,
+            "fields": map {$1.key: <DataFieldInfo>{"name": $1.key, "type": $1.value}}, types.pairIterator(),
+        });
+    }
+
+    private static hash<DataTypeInfo> refer(string entry) {
+        return cast<hash<DataTypeInfo>>(leaf() + {"name": "reference to " + entry, "type_ref": entry});
+    }
+
+    private static hash<DataTypeInfo> leaf() {
+        hash<DataTypeInfo> info = AbstractDataProviderType::get("int").getInfo();
+        remove info.path;
+        info.unique_key = "";
+        return info;
+    }
+}

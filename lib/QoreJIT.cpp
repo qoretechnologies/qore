@@ -3075,10 +3075,11 @@ bool QoreJIT::compileFunctionInternal(const QoreIRFunction& source, std::string&
 
     // Dump LLVM IR if requested (after optimization)
     if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-        llvm::raw_fd_ostream llvm_dump(2, false);
-        llvm_dump << "=== LLVM IR for " << func_name << " ===\n";
-        module->print(llvm_dump, nullptr);
-        llvm_dump << "=== END LLVM IR ===\n";
+        qore_dump_llvm_ir([&](llvm::raw_ostream& os) {
+            os << "=== LLVM IR for " << func_name << " ===\n";
+            module->print(os, nullptr);
+            os << "=== END LLVM IR ===\n";
+        });
     }
 
     if (bgCheckDetached()) {
@@ -4082,10 +4083,11 @@ bool QoreJIT::compileFunctionBatchInternal(const QoreIRFunction& source_root, st
 
     // Dump LLVM IR if requested (after optimization)
     if (QORE_ENV_IS_SET("QORE_DUMP_LLVM_IR")) {
-        llvm::raw_fd_ostream llvm_dump(2, false);
-        llvm_dump << "=== LLVM IR (batch) for " << root_func_name << " ===\n";
-        module->print(llvm_dump, nullptr);
-        llvm_dump << "=== END LLVM IR ===\n";
+        qore_dump_llvm_ir([&](llvm::raw_ostream& os) {
+            os << "=== LLVM IR (batch) for " << root_func_name << " ===\n";
+            module->print(os, nullptr);
+            os << "=== END LLVM IR ===\n";
+        });
     }
 
     if (bgCheckDetached()) {

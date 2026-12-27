@@ -1,0 +1,345 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GoogleRestClient
+%requires GoogleDataProvider
+%requires GmailDataProvider
+%requires json
+%exec-class GmailBinaryDataTest
+
+#! Records requests and answers them with the given bodies without performing authentication or I/O
+class BinaryDataClient inherits GoogleRestClient::GoogleRestClientIo {
+    public {
+        #! path without the query -> response body
+        hash<auto> replies = {};
+        #! the body of the last request
+        auto sent;
+    }
+
+    constructor() : GoogleRestClientIo(BinaryDataClient::getRestOptions()) {
+    }
+
+    #! Returns REST options that do not narrow when the client copies them
+    static hash<auto!> getRestOptions() {
+        hash<auto!> opts = {
+            "api_profile": "gmail",
+            "url": "https://example.com/client-root",
+            "oauth2_client_id": "test",
+            "oauth2_client_secret": "test",
+            "oauth2_redirect_url": "https://localhost",
+            "token": "test",
+        };
+        return opts;
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestTarget(string method,
+            hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr) {
+        return restDoRequest(method, resolveRequestTarget(target, method).path, body, hdr);
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequest(string method, string path, auto body, *hash<auto> hdr) {
+        sent = body;
+        string key = path.split("?")[0].split("/users/me/").last();
+        return <RestClient::RestResponseInfo>{
+            "status_code": 200,
+            "headers": {},
+            "body": replies{key} ?? {"id": "1"},
+        };
+    }
+}
+
+#! Publishes a document of its own in the cache of the base class; the API name is used by this test only
+class BinarySchemaPublisher inherits GoogleDataProviderBase {
+    static publish(string api, hash<auto> doc) {
+        registerSchemaInfo(api, doc);
+    }
+}
+
+#! Binary data in the responses and requests of the Gmail API
+public class GmailBinaryDataTest inherits QUnit::Test {
+    private {
+        #! data whose base64 text has "+", "/" and padding, and is different in base64url
+        const Data = <fbefff00c3a9fb>;
+        const Base64 = "++//AMOp+w==";
+        const Base64Url = "--__AMOp-w";
+    }
+
+    constructor() : Test("Gmail binary data", "1.0") {
+        addTestCase("the data in responses is decoded", \responseTest());
+        addTestCase("send response", \sendResponseTest());
+        addTestCase("modify response", \modifyResponseTest());
+        addTestCase("response alphabet and padding", \encodingTest());
+        addTestCase("a message part without data", \emptyTest());
+        addTestCase("the messages of list-with-metadata are decoded once", \listTest());
+        addTestCase("requests send base64url text", \requestTest());
+        addTestCase("data that was read can be sent", \roundTripTest());
+        addTestCase("an error names the member and not the value", \invalidTest());
+        addTestCase("the message event of the watch has decoded data", \eventTest());
+        addTestCase("a result written as JSON has the data in base64 once", \jsonTest());
+        addTestCase("types with required, optional and repeated data", \typeTest());
+        set_return_value(main());
+    }
+
+    #! Makes a request and returns the response
+    private auto request(BinaryDataClient rest, string action, hash<auto> req) {
+        return (new GoogleApiDataProvider(rest, "gmail", action, {"userId": "me"})).doRequest(req);
+    }
+
+    #! Returns a message with the text as the data of its body and of a part
+    private static hash<auto> getMessage(string text) {
+        return {
+            "id": "1",
+            "raw": text,
+            "payload": {
+                "mimeType": "multipart/mixed",
+                "body": {"size": 1, "data": text},
+                "parts": (
+                    {"partId": "0", "mimeType": "text/plain", "body": {"size": 1, "data": text}},
+                ),
+            },
+        };
+    }
+
+    #! Checks the data of a message from getMessage()
+    private checkMessage(binary expected, hash<auto> msg, string label) {
+        assertEq(expected, msg.raw, label + ": raw");
+        assertEq(expected, msg.payload.body."data", label + ": body");
+        assertEq(expected, msg.payload.parts[0].body."data", label + ": part");
+    }
+
+    responseTest() {
+        # the texts "OK" and "test1234" are valid base64url text themselves
+        foreach binary data in ((Data, binary("OK"), binary("test1234"), binary("a"), binary("line\r\n"))) {
+            string text = make_base64_url_string(data);
+            string label = make_hex_string(data);
+            hash<auto> msg = GmailBinaryDataTest::getMessage(text);
+            BinaryDataClient rest();
+            rest.replies = {
+                "messages/1": msg,
+                "messages/1/attachments/a": {"size": data.size(), "data": text},
+                "drafts/1": {"id": "1", "message": msg},
+                "threads/1": {"id": "1", "messages": (msg,)},
+                "history": {"history": ({"id": "1", "messages": (msg,)},)},
+            };
+            checkMessage(data, request(rest, "users/messages/get", {"id": "1"}), label + " message");
+            assertEq(data, request(rest, "users/messages/attachments/get", {"messageId": "1", "id": "a"})."data",
+                label + " attachment");
+            checkMessage(data, request(rest, "users/drafts/get", {"id": "1"}).message, label + " draft");
+            checkMessage(data, request(rest, "users/threads/get", {"id": "1"}).messages[0], label + " thread");
+            checkMessage(data, request(rest, "users/history/list", {"startHistoryId": "1"}).history[0].messages[0],
+                label + " history");
+        }
+
+        # with padding characters as well
+        BinaryDataClient rest();
+        rest.replies."messages/1" = GmailBinaryDataTest::getMessage(Base64Url + "==");
+        checkMessage(Data, request(rest, "users/messages/get", {"id": "1"}), "padding");
+    }
+
+    sendResponseTest() {
+        BinaryDataClient rest();
+        rest.replies."messages/send" = GmailBinaryDataTest::getMessage(Base64Url);
+        checkMessage(Data, request(rest, "users/messages/send", {"raw": Base64}), "send");
+    }
+
+    modifyResponseTest() {
+        BinaryDataClient rest();
+        rest.replies."messages/1/modify" = GmailBinaryDataTest::getMessage(Base64Url);
+        checkMessage(Data, request(rest, "users/messages/modify", {"id": "1", "addLabelIds": ("x",)}), "modify");
+    }
+
+    encodingTest() {
+        BinaryDataClient rest();
+        foreach string value in (("YQ==YQ==", "YQ=", "YQ===", "YQ==.", "YWI==", Base64, "YQ==\n", "YR==")) {
+            rest.replies."messages/1" = {"raw": value};
+            rest.replies."messages/1/attachments/a" = {"data": value};
+            checkError("raw", value, sub () { request(rest, "users/messages/get", {"id": "1"}); }, "message");
+            checkError("data", value, sub () {
+                request(rest, "users/messages/attachments/get", {"messageId": "1", "id": "a"});
+            }, "attachment");
+        }
+        rest.replies."messages/1" = {"raw": "YWI="};
+        assertEq(binary("ab"), request(rest, "users/messages/get", {"id": "1"}).raw);
+    }
+
+    emptyTest() {
+        BinaryDataClient rest();
+        rest.replies."messages/1" = {
+            "id": "1",
+            "payload": {
+                "mimeType": "multipart/mixed",
+                # a container has no data, and an empty part can have an empty text
+                "body": {"size": 0},
+                "parts": ({"partId": "0", "body": {"size": 0, "data": ""}},),
+            },
+        };
+        hash<auto> msg = request(rest, "users/messages/get", {"id": "1"});
+        assertEq({"size": 0}, msg.payload.body);
+        assertFalse(msg.payload.body.hasKey("data"));
+        assertNothing(msg.payload.parts[0].body."data");
+        assertNothing(msg.raw);
+    }
+
+    listTest() {
+        foreach binary data in ((Data, binary("OK"))) {
+            BinaryDataClient rest();
+            rest.replies = {
+                "messages": {"messages": ({"id": "1", "threadId": "1"},), "resultSizeEstimate": 1},
+                "messages/1": GmailBinaryDataTest::getMessage(make_base64_url_string(data)),
+            };
+            hash<auto> res = (new GmailListWithMetadataDataProvider(rest)).doRequest({"q": "x", "format": "full"});
+            assertEq(1, res.messages.size());
+            checkMessage(data, res.messages[0], make_hex_string(data));
+        }
+    }
+
+    requestTest() {
+        list<auto> values = (Data, Base64, Base64Url, Base64.substr(0, 10), Base64Url + "==");
+        foreach auto value in (values) {
+            string label = sprintf("%y", value);
+            BinaryDataClient rest();
+            request(rest, "users/messages/send", {"raw": value});
+            assertEq({"raw": Base64Url}, rest.sent, label);
+            assertEq("{\"raw\":\"" + Base64Url + "\"}", make_json(rest.sent), label);
+
+            # in a nested record
+            request(rest, "users/drafts/create", {"message": {"raw": value}});
+            assertEq({"message": {"raw": Base64Url}}, rest.sent, label + " draft");
+        }
+
+        # no data
+        BinaryDataClient rest();
+        request(rest, "users/messages/send", {"raw": ""});
+        assertEq({"raw": ""}, rest.sent, "an empty text");
+        request(rest, "users/messages/send", {"raw": NOTHING});
+        assertTrue(rest.sent.hasKey("raw"));
+        assertNothing(rest.sent.raw, "no value");
+        request(rest, "users/messages/send", {"threadId": "1"});
+        assertEq({"threadId": "1"}, rest.sent, "not given");
+    }
+
+    roundTripTest() {
+        foreach binary data in ((Data, binary("OK"), binary("From: a@example.com\r\n\r\ntext"))) {
+            string text = make_base64_url_string(data);
+            BinaryDataClient rest();
+            rest.replies."messages/1" = {"id": "1", "raw": text};
+            hash<auto> msg = request(rest, "users/messages/get", {"id": "1", "format": "raw"});
+            request(rest, "users/messages/import", {"raw": msg.raw});
+            assertEq({"raw": text}, rest.sent);
+        }
+    }
+
+    #! Makes a call that must fail and checks that the error names the member and nowhere has the value
+    private checkError(string field, string value, code call, string label) {
+        try {
+            call();
+            fail(label + ": no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TYPE-VALUE-ERROR", ex.err, label);
+            assertRegex("\"" + field + "\"", ex.desc, label);
+            assertRegex("not valid base64url data", ex.desc, label);
+            # the call stack has no arguments, so the whole exception is searched
+            assertFalse(sprintf("%N", ex).contains(value), label + ": the value");
+            assertFalse(sprintf("%N", ex).contains("ascii"), label + ": a character of the value");
+        }
+    }
+
+    invalidTest() {
+        # not base64 characters, and texts that are cut off
+        foreach string value in (("private text", "private.text", "cHJpdmF0Z", "privät")) {
+            BinaryDataClient rest();
+            rest.replies = {
+                "messages/1": {"id": "1", "raw": value},
+                "messages/2": {"id": "2", "payload": {"body": {"size": 1, "data": value}}},
+                "messages/1/attachments/a": {"size": 1, "data": value},
+                "messages": {"messages": ({"id": "2", "threadId": "1"},)},
+            };
+            checkError("raw", value, sub () { request(rest, "users/messages/get", {"id": "1"}); }, value + " raw");
+            checkError("data", value, sub () { request(rest, "users/messages/get", {"id": "2"}); }, value + " body");
+            checkError("data", value, sub () {
+                request(rest, "users/messages/attachments/get", {"messageId": "1", "id": "a"});
+            }, value + " attachment");
+            checkError("data", value, sub () {
+                (new GmailListWithMetadataDataProvider(rest)).doRequest({"q": "x", "format": "full"});
+            }, value + " list");
+
+            remove rest.sent;
+            checkError("raw", value, sub () { request(rest, "users/messages/send", {"raw": value}); },
+                value + " request");
+            assertNothing(rest.sent, "no request is made");
+        }
+
+        # values of other types
+        foreach auto value in ((1, {"a": "private"}, ("private",))) {
+            try {
+                request(new BinaryDataClient(), "users/messages/send", {"raw": value});
+                fail("no error");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("TYPE-VALUE-ERROR", ex.err);
+                assertRegex("\"raw\"", ex.desc);
+                assertFalse(sprintf("%N", ex).contains("private"));
+            }
+        }
+    }
+
+    eventTest() {
+        AbstractDataProviderType type = GmailMessageWatchDataProvider::getMessageEventType();
+        assertEq(Data, type.getField("raw").acceptsValue(Base64Url), "raw");
+        AbstractDataProviderType payload = type.getField("payload").getType();
+        hash<auto> body = {"size": 7, "data": Base64Url};
+        assertNothing(payload.getField("body").acceptsValue({"data": ""})."data");
+        assertEq(body + {"data": Data}, payload.getField("body").acceptsValue(body), "body");
+        AbstractDataProviderType part = payload.getField("parts").getType().getElementType();
+        assertEq(body + {"data": Data}, part.getField("body").acceptsValue(body), "part");
+    }
+
+    jsonTest() {
+        BinaryDataClient rest();
+        rest.replies."messages/1/attachments/a" = {"size": 7, "data": Base64Url};
+        string json = make_json(request(rest, "users/messages/attachments/get", {"messageId": "1", "id": "a"}));
+        assertEq(Base64, parse_json(json)."data");
+    }
+
+    typeTest() {
+        hash<auto> properties = {
+            "optional": {"type": "string", "format": "byte", "description": "test"},
+            "required": {"type": "string", "format": "byte", "description": "test", "required": True},
+            "repeated": {
+                "type": "array",
+                "description": "test",
+                "items": {"type": "string", "format": "byte", "description": "test"},
+            },
+        };
+        BinarySchemaPublisher::publish("gmail-binary-data-test", {
+            "schemas": {"Record": {"type": "object", "properties": properties}},
+            "basePath": "",
+        });
+        AbstractDataProviderType output = GoogleDataProviderBase::getApi("gmail-binary-data-test").Record;
+        AbstractDataProviderType input
+            = GoogleDataProviderBase::getInputSchemasForApi("gmail-binary-data-test").Record;
+        foreach string name in (("optional", "required")) {
+            AbstractDataProviderType out_type = output.getField(name).getType();
+            AbstractDataProviderType in_type = input.getField(name).getType();
+            foreach auto value in ((Data, Base64, Base64Url)) {
+                if (value !== Base64) {
+                    assertEq(Data, out_type.acceptsValue(value), name + " in a response");
+                }
+                assertEq(Base64Url, in_type.acceptsValue(value), name + " in a request");
+            }
+        }
+        assertNothing(output.getField("optional").getType().acceptsValue(NOTHING));
+        assertNothing(input.getField("optional").getType().acceptsValue(NOTHING));
+        assertThrows("TYPE-VALUE-ERROR", \output.getField("required").getType().acceptsValue(), (NOTHING,));
+        assertThrows("TYPE-VALUE-ERROR", \input.getField("required").getType().acceptsValue(), (NOTHING,));
+        # a type made optional takes no value
+        assertNothing(input.getField("required").getType().getOrNothingType().acceptsValue(NOTHING));
+        assertNothing(output.getField("required").getType().getOrNothingType().acceptsValue(NOTHING));
+
+        assertEq((Data, Data), output.getField("repeated").acceptsValue((Base64Url, Base64Url + "==")));
+        assertEq((Base64Url, Base64Url), input.getField("repeated").acceptsValue((Data, Base64)));
+    }
+}

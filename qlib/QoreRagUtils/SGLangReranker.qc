@@ -100,7 +100,7 @@ public class SGLangReranker inherits AbstractReranker, HttpClientIo::AbstractOwn
         # rerankWithScores() already sorts by descending score and truncates to
         # top_k; map its hits to RerankResult, echoing the source document text
         list<hash<QoreTokenizerUtils::RerankerScoredHit>> hits =
-            reranker.rerankWithScores(query, documents, top_k);
+            callForCaller(auto sub () { return reranker.rerankWithScores(query, documents, top_k); });
 
         list<hash<RerankResult>> result = ();
         foreach hash<QoreTokenizerUtils::RerankerScoredHit> hit in (hits) {

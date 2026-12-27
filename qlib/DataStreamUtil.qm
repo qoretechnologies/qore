@@ -947,8 +947,9 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
         are known to be complete before one that is refused are delivered; messages that the sender compressed together
         in one compressed stream are limited together, as the stream is decompressed before they are told apart
         @param max_record_size the maximum size in bytes of each message, whether it is compressed or not; it applies
-        while a message is decompressed and while it arrives in several buffers; 0 or a negative value means no such
-        limit
+        while a message is decompressed and while it arrives in several buffers; messages that the sender compressed
+        together in one compressed stream are limited together, as for \a max_decoded_size; 0 or a negative value means
+        no such limit
 
         @return a @ref call_reference "call reference" useful for receiving HTTP chunked data with %Qore methods
         taking receive callbacks; when HTTP headers are received, the closure sets up content decoding by calling

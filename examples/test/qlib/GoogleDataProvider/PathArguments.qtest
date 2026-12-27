@@ -1,0 +1,212 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires GoogleDataProvider
+%requires json
+%exec-class GooglePathArgumentsTest
+
+#! Publishes a document of its own in the cache of the base class; the API name is used by this test only
+class PathSchemaPublisher inherits GoogleDataProviderBase {
+    static publish(string api, hash<auto> doc) {
+        registerSchemaInfo(api, doc);
+    }
+}
+
+#! Records requests without performing authentication or I/O
+class RecordingPathClient inherits RestClientIo::RestClientIo {
+    public {
+        #! the requests: method, path, body
+        list<hash<auto>> calls = ();
+        #! the answer
+        hash<auto> reply = {};
+    }
+
+    constructor() : RestClientIo({"url": "https://www.googleapis.com/client-root"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRequestTarget(string method,
+            hash<RestClient::RestRequestTarget> target, auto body, *hash<auto> hdr) {
+        calls += {"method": method, "path": resolveRequestTarget(target, method).path, "body": body};
+        return <RestClient::RestResponseInfo>{"body": reply};
+    }
+}
+
+#! Path arguments whose name is also the name of a member of the request body
+public class GooglePathArgumentsTest inherits QUnit::Test {
+    private {
+        #! Gmail's methods with such an argument: argument, HTTP method, path with "ID" for the argument, a member
+        const Methods = {
+            "users/drafts/update": ("id", "PUT", "drafts/ID", {"message": {"threadId": "t"}}),
+            "users/labels/update": ("id", "PUT", "labels/ID", {"name": "n"}),
+            "users/labels/patch": ("id", "PATCH", "labels/ID", {"name": "n"}),
+            "users/settings/sendAs/update":
+                ("sendAsEmail", "PUT", "settings/sendAs/ID", {"displayName": "n"}),
+            "users/settings/sendAs/patch":
+                ("sendAsEmail", "PATCH", "settings/sendAs/ID", {"displayName": "n"}),
+            "users/settings/cse/identities/patch":
+                ("emailAddress", "PATCH", "settings/cse/identities/ID", {"primaryKeyPairId": "n"}),
+        };
+    }
+
+    constructor() : Test("Google path arguments", "1.0") {
+        addTestCase("the methods with an argument and a member of the same name", \inventoryTest());
+        addTestCase("the argument is given in the request", \requestTest());
+        addTestCase("the argument is given in the constructor", \constructorTest());
+        addTestCase("the argument is given in both", \bothTest());
+        addTestCase("the argument is missing", \missingTest());
+        addTestCase("an update that is completed, and arguments that are not in the path", \otherApiTest());
+        set_return_value(main());
+    }
+
+    #! Makes a request and returns the only call
+    private hash<auto> call(string action, hash<auto> path_args, hash<auto> req) {
+        RecordingPathClient rest();
+        (new GoogleApiDataProvider(rest, "gmail", action, path_args)).doRequest(req);
+        assertEq(1, rest.calls.size(), action);
+        return rest.calls[0];
+    }
+
+    #! Collects the methods of the shipped document that have such an argument
+    private static hash<string, string> getMethods(hash<auto> doc, hash<auto> resources, string prefix = "") {
+        hash<string, string> rv();
+        foreach hash<auto> r in (resources.pairIterator()) {
+            foreach hash<auto> m in ((r.value.methods ?? {}).pairIterator()) {
+                *hash<auto> body = m.value.request ? doc.schemas{m.value.request."$ref"}.properties : NOTHING;
+                foreach string name in (keys m.value.parameters) {
+                    if (body{name}) {
+                        rv{prefix + r.key + "/" + m.key} = name;
+                    }
+                }
+            }
+            if (r.value.resources) {
+                rv += GooglePathArgumentsTest::getMethods(doc, r.value.resources, prefix + r.key + "/");
+            }
+        }
+        return rv;
+    }
+
+    inventoryTest() {
+        hash<auto> doc = GoogleDataProviderBase::getSchemaInfo("gmail");
+        hash<string, string> methods = GooglePathArgumentsTest::getMethods(doc, doc.resources);
+        assertEq(sort(keys Methods), sort(keys methods));
+        map assertEq($1.value[0], methods{$1.key}, $1.key), Methods.pairIterator();
+        doc = GoogleDataProviderBase::getSchemaInfo("calendar");
+        assertEq({}, GooglePathArgumentsTest::getMethods(doc, doc.resources));
+    }
+
+    #! Checks a call for the given argument value
+    private checkCall(string action, string id, hash<auto> res) {
+        list<auto> m = Methods{action};
+        assertEq(m[1], res.method, action);
+        assertEq("/gmail/v1/users/me/" + replace(m[2], "ID", encode_url(id, True)), res.path, action);
+        assertEq(m[3], res.body, action + ": the argument is not in the body");
+    }
+
+    requestTest() {
+        foreach string action in (keys Methods) {
+            string arg = Methods{action}[0];
+            foreach string id in (("a@example.com", "a/b?c#d")) {
+                checkCall(action, id, call(action, {"userId": "me"}, Methods{action}[3] + {arg: id}));
+                # also the other argument
+                checkCall(action, id, call(action, {}, Methods{action}[3] + {arg: id, "userId": "me"}));
+            }
+            AbstractDataField field = GoogleDataProviderBase::getRequestTypeForSchema("gmail", action).getField(arg);
+            assertEq("path", field.getAttributes().location, action);
+            assertTrue(field.isMandatory(), action);
+        }
+    }
+
+    constructorTest() {
+        foreach string action in (keys Methods) {
+            checkCall(action, "x", call(action, {"userId": "me", Methods{action}[0]: "x"}, Methods{action}[3]));
+        }
+    }
+
+    bothTest() {
+        # as for every other argument, the request is refused, whether or not the values are the same
+        foreach string action in (keys Methods) {
+            string arg = Methods{action}[0];
+            foreach string id in (("x", "y")) {
+                checkRefused(action, {"userId": "me", arg: "x"}, Methods{action}[3] + {arg: id}, "invalid keys");
+            }
+        }
+        checkRefused("users/labels/get", {"userId": "me", "id": "x"}, {"id": "y"}, "invalid keys");
+    }
+
+    missingTest() {
+        foreach string action in (keys Methods) {
+            checkRefused(action, {"userId": "me"}, Methods{action}[3], "\"" + Methods{action}[0] + "\"");
+        }
+    }
+
+    #! Checks that no request is made
+    private checkRefused(string action, hash<auto> path_args, hash<auto> req, string text) {
+        RecordingPathClient rest();
+        GoogleApiDataProvider provider(rest, "gmail", action, path_args);
+        try {
+            provider.doRequest(req);
+            fail(action + ": no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertTrue(ex.desc.contains(text), sprintf("%s: %s: %s", action, ex.err, ex.desc));
+        }
+        assertEq((), rest.calls, action);
+    }
+
+    otherApiTest() {
+        hash<auto> parameters = {
+            "id": {"type": "string", "location": "path", "required": True, "description": "test"},
+            "kind": {"type": "string", "location": "query", "description": "test"},
+        };
+        PathSchemaPublisher::publish("path-arguments-test", {
+            "basePath": "/test/",
+            "schemas": {
+                "Item": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string", "description": "test", "default": "none"},
+                        "kind": {"type": "string", "description": "test"},
+                        "name": {"type": "string", "description": "test"},
+                        "note": {"type": "string", "description": "test"},
+                    },
+                },
+            },
+            "resources": {
+                "items": {
+                    "methods": {
+                        "get": {
+                            "path": "items/{id}",
+                            "httpMethod": "GET",
+                            "parameters": parameters{"id",},
+                            "response": {"$ref": "Item"},
+                        },
+                        "update": {
+                            "path": "items/{id}",
+                            "httpMethod": "PUT",
+                            "parameters": parameters,
+                            "request": {"$ref": "Item"},
+                            "response": {"$ref": "Item"},
+                        },
+                    },
+                },
+            },
+        });
+        RecordingPathClient rest();
+        rest.reply = {"id": "1", "kind": "k", "name": "old", "note": "kept"};
+        (new GoogleApiDataProvider(rest, "path-arguments-test", "items/update")).doRequest({"id": "1", "name": "new"});
+        assertEq(("GET", "PUT"), (map $1.method, rest.calls));
+        assertEq(("/test/items/1", "/test/items/1"), (map $1.path, rest.calls));
+        # the values that were read are sent as for every completed update
+        assertEq(rest.reply + {"name": "new"}, rest.calls[1].body);
+
+        # a member with the name of an argument in the query is sent in the body, as before
+        rest.calls = ();
+        (new GoogleApiDataProvider(rest, "path-arguments-test", "items/update"))
+            .doRequest({"id": "1", "kind": "other"});
+        assertEq("/test/items/1", rest.calls[1].path);
+        assertEq("other", rest.calls[1].body.kind);
+    }
+}

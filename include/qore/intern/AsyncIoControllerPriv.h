@@ -4456,7 +4456,9 @@ private:
     //! Adds the registration and poll counts of an I/O thread to its hash in getInfo(); must run on the I/O thread
     DLLLOCAL void setRegistrationInfo(QoreHashNode* entry, const IoThreadContext& t, ExceptionSink* xsink);
 
-    //! Notifies an I/O thread's EventNotifier only if it is entering or waiting in poll(); must hold @ref m (qore#10195)
+    //! Notifies an I/O thread's EventNotifier only if it is entering or waiting in poll()
+    /** Must hold @ref m (qore#10195).
+    */
     DLLLOCAL void notifyIoThreadLocked(IoThreadContext& t) {
         if (t.waiting_in_poll) {
             t.waiting_in_poll = false;

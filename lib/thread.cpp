@@ -2151,6 +2151,9 @@ public:
         //! the number of the thread's entries of code compiled in another Program than the one it runs in
         //! (foreign_code_entries) when it was set: only those made since run under it (qore#7202)
         size_t foreign_entries = 0;
+        //! true if the code that the initialization or the build runs for is sandboxed (qore_caller_is_sandboxed()),
+        //! also if an outer barrier hides that code: the exceptions raised under the barrier can reach it (qore#9004)
+        bool loader_sandboxed = false;
     };
     std::vector<ModuleInitBarrier> module_init_barriers;
     // the module initialization barriers of library code (and of trusted builds) that could not be recorded for lack
@@ -13130,13 +13133,15 @@ static bool visit_thread_provenance(ThreadData* td, bool policy, bool skip_inher
         if (policy && td->trusted_policy_depth && frame == td->trusted_policy_boundary) {
             break;
         }
+        // the provenance of the code that loads a module is not that of the module's initialization, nor is that of the
+        // caller of a trusted build that of the build; tested before the skip, as the innermost frame of that code can
+        // be one that does not count, below which the walk would go on into the code that is hidden (qore#10196)
+        if (mib && frame == mib->provenance) {
+            break;
+        }
         // a frame that does not count (see QoreProvenanceFrameSkip)
         if (skip && skip->skips(frame)) {
             continue;
-        }
-        // the provenance of the code that loads a module is not that of the module's initialization
-        if (mib && frame == mib->provenance) {
-            break;
         }
         const QoreSandboxContext* ctx = frame->getContext();
         // the provenance of host code created where only an inherited sandbox governed does not count for the
@@ -14033,6 +14038,30 @@ void qore_thread_program_stack(std::vector<QoreProgram*>& pgms) {
     for (const ProgramThreadCountContextHelper* ch = td->current_pgm_ctx; ch; ch = ch->getOldContext()) {
         add(ch->getOldProgram());
     }
+}
+
+bool qore_module_init_for_sandboxed_code() {
+    ThreadData* td = thread_data.get();
+    return td && !td->module_init_barriers.empty() && td->module_init_barriers.back().loader_sandboxed;
+}
+
+qore_program_id_t qore_module_load_requester_id() {
+    qore_program_id_t id = 0;
+    if (!qore_caller_is_sandboxed(&id)) {
+        return 0;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td) {
+        return 0;
+    }
+    // the caller that a switch to another Program hid, which the walk above finds first unless the initialization of
+    // library code hides it: its requester was found when the switch was made
+    if (td->sandboxed_caller && (td->module_init_barriers.empty() || td->module_init_barriers.back().lift
+            || td->sandboxed_caller->getBarrierDepth() >= td->module_init_barriers.size())) {
+        return td->sandboxed_caller->getRequesterProgramId();
+    }
+    // the Program that the load switched to is not the calling code
+    return td->switch_helper && td->switch_helper->isSwitchTarget(td->current_pgm, td->current_pgm_ctx) ? 0 : id;
 }
 
 bool qore_caller_in_untrusted_module_init() {
@@ -18605,11 +18634,13 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(const Qor
     if (!td) {
         return;
     }
+    const bool loader_sandboxed = qore_module_init_for_sandboxed_code() || qore_caller_is_sandboxed();
     // a trusted loader: nothing below the barrier is the loader's, as for library code that trusted code loads
     try {
         td->module_init_barriers.push_back({td->current_pgm_ctx, td->current_pgm, td->sandbox_provenance,
             td->sandbox_context, td->inherited_sandbox_context, false, false, nullptr, QORE_NO_PROGRAM_ID, true,
             nullptr, tag.creator});
+        td->module_init_barriers.back().loader_sandboxed = loader_sandboxed;
         td->module_init_barriers.back().seq = ++td->grant_seq;
         td->module_init_barriers.back().pch_count = td->programContextSaveCount();
         td->module_init_barriers.back().foreign_entries = td->foreign_code_entries.size();
@@ -18642,6 +18673,7 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
         return;
     }
     if (active) {
+        const bool loader_sandboxed = qore_module_init_for_sandboxed_code() || qore_caller_is_sandboxed();
         // the code that loads the library module, which nested loads are checked for (see
         // qore_caller_is_untrusted_module_loader(): any sandbox, qore#7745, and restricted code below module code,
         // qore#7860)
@@ -18681,6 +18713,7 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
                 qore_caller_may_load_native_code(), policy.operator->()});
             td->module_init_barriers.back().seq = ++td->grant_seq;
             td->module_init_barriers.back().loader_restricted = restricted;
+            td->module_init_barriers.back().loader_sandboxed = loader_sandboxed;
             td->module_init_barriers.back().pch_count = td->programContextSaveCount();
             td->module_init_barriers.back().foreign_entries = td->foreign_code_entries.size();
             owner.release();
@@ -18710,12 +18743,14 @@ QoreModuleInitSandboxBarrierHelper::QoreModuleInitSandboxBarrierHelper(bool acti
     }
     const qore_program_id_t pgm_id = top.loader_pgm_id;
     const bool loader_restricted = top.loader_restricted;
+    const bool loader_sandboxed = top.loader_sandboxed;
     try {
         td->module_init_barriers.push_back({td->current_pgm_ctx, td->current_pgm, td->sandbox_provenance,
             td->sandbox_context, td->inherited_sandbox_context, true, true, sm, pgm_id, false, nullptr, nullptr,
             top.caller_may_select_native_file});
         td->module_init_barriers.back().seq = ++td->grant_seq;
         td->module_init_barriers.back().loader_restricted = loader_restricted;
+        td->module_init_barriers.back().loader_sandboxed = loader_sandboxed;
         td->module_init_barriers.back().pch_count = td->programContextSaveCount();
         td->module_init_barriers.back().foreign_entries = td->foreign_code_entries.size();
         pushed = true;
@@ -21448,6 +21483,8 @@ QoreCallerSandboxHelper::QoreCallerSandboxHelper(const QoreProgram* target, Exce
     if (qore_caller_is_sandboxed(&sandboxed_pgm_id)) {
         // decided before this record is pushed: an outer record of the caller is still the thread's
         restricted = qore_caller_has_restricted_code();
+        // the caller can be the target of an outer switch, whose code did not request the load (qore#9004)
+        requester_pgm_id = qore_module_load_requester_id();
         // the application that the caller acts for, which the host's code that runs for it in the other Program acts
         // for (qore#7148): none for the work of a thread that module code started, for example
         // (qore_caller_is_sandboxed() returned true above)
@@ -30302,12 +30339,42 @@ int QoreThreadList::requestScopeCancel(int tid, uint64_t serial) {
     if (!e.active() || e.release_count != serial) {
         return -1;
     }
+    setScopeCancelLocked(tid);
+    return 0;
+}
+
+void QoreThreadList::setScopeCancelLocked(int tid) {
     // seq_cst pairs with the waiter side exactly as in cancelThread()
-    e.cancel_requested.fetch_or(QCR_SCOPE_CANCEL, std::memory_order_seq_cst);
+    entry[tid].cancel_requested.fetch_or(QCR_SCOPE_CANCEL, std::memory_order_seq_cst);
     // not a limit: a wait that only a sandbox limit can end (in a trusted destructor) is not woken
     wakeCondWaiter(tid);
     signalWaitingFd(tid);
-    return 0;
+}
+
+int QoreThreadList::requestVisibleScopeCancel(qore_cancel_scope& scope, QoreStringNode* reason,
+        const QoreThreadVisibility& vis) {
+    SimpleRefHolder<QoreStringNode> r(reason);
+    const int tid = scope.tid;
+    assert(tid > 0 && tid < MAX_QORE_THREADS);
+    AutoLocker al(lck);
+    const ThreadEntry& e = entry[tid];
+    // the owner has ended, and its scopes were released: a thread with its TID now is not the owner, and what the
+    // calling code sees of it says nothing about the scope
+    if (!e.active() || e.release_count != scope.serial) {
+        return 0;
+    }
+    if (!visibleLocked(tid, vis)) {
+        return -1;
+    }
+    // the state is REQUESTED before the bit is set, as in qore_cancel_scope::publish()
+    if (!scope.win(r.release(), false)) {
+        return 0;
+    }
+    // released meanwhile by the owner, which does not take this lock: nothing is delivered
+    if (scope.getState() == qore_cancel_scope::REQUESTED) {
+        setScopeCancelLocked(tid);
+    }
+    return 1;
 }
 
 //! Returns the outermost requested scope of the thread, or nullptr; takes no lock and does not change the list
@@ -32336,6 +32403,18 @@ bool qore_cancel_scope::request(const char* r, bool exp) {
     }
     publish();
     return true;
+}
+
+int qore_cancel_scope::requestVisible(const char* r, const QoreThreadVisibility& vis) {
+    assert(!isOwner());
+    // allocated before anything is changed
+    int rc = thread_list.requestVisibleScopeCancel(*this, r ? new QoreStringNode(r) : nullptr, vis);
+    if (rc > 0 && timeout_ms > 0) {
+        // the deadline has nothing more to do; after the thread list's lock, as the watchdog's lock is not taken
+        // under it
+        qore_watchdog.unschedule(this);
+    }
+    return rc;
 }
 
 void qore_cancel_scope::release() {

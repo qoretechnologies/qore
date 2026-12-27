@@ -1,0 +1,101 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# a library module that declares THREAD_CONTROL, for cancellation-scope-module.qtest, which also makes a copy of it
+# without the declaration ("ScopeNoControl"); the test gives the directory of both to its children as a module directory
+
+%modern
+
+module ScopeControl {
+    version = "1.0";
+    desc = "cancels another thread with cancel_thread() and with CancellationScope::cancel()";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+    domains = "THREAD_CONTROL";
+    init = sub () { ScopeControl::ScopeControl::init(); };
+}
+
+public namespace ScopeControl {
+#! What a module does for its caller to cancel a thread
+public class ScopeControl {
+    private {
+        #! the capabilities, created when the module is initialized, by trusted code
+        static code trusted_act;
+        static code trusted_run;
+    }
+
+    public {
+        #! gets a value when the init closure of a copy of ScopeInit runs
+        static Queue init_entered();
+        #! the init closure goes on when it gets a value
+        static Queue init_go();
+        #! gets what the wait of the init closure ended with
+        static Queue init_ended();
+    }
+
+    #! The init closure of a copy of ScopeInit
+    static waitInInit() {
+        init_entered.push(True);
+        string rv;
+        try {
+            rv = init_go.get(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            rv = ex.err;
+        }
+        init_ended.push(rv);
+    }
+
+    static init() {
+        trusted_act = SandboxManager::createTrustedBuildCall(\ScopeControl::act());
+        trusted_run = SandboxManager::createTrustedBuildCall(\ScopeControl::runCode());
+    }
+
+    #! The module's own code cancels the thread
+    /** @param how \c "tid" for cancel_thread(), \c "scope" for the scope
+        @param trusted in a trusted call
+        @param thread on a thread that the module starts there
+    */
+    static string cancel(string how, bool trusted, bool thread, *object scope, *int tid) {
+        return trusted ? call_function(trusted_act, how, thread, scope, tid)
+            : ScopeControl::act(how, thread, scope, tid);
+    }
+
+    #! The module calls code of its caller
+    static auto run(bool trusted, code c, *softlist<auto> args) {
+        return trusted ? call_function(trusted_run, c, args) : ScopeControl::runCode(c, args);
+    }
+
+    #! Returns a reference that the module creates
+    static code getReference(string how, *CancellationScope scope) {
+        return how == "scope" ? \scope.cancel() : \cancel_thread();
+    }
+
+    private:internal static auto runCode(code c, *softlist<auto> args) {
+        return call_function_args(c, args);
+    }
+
+    private:internal static string act(string how, bool thread, *object scope, *int tid) {
+        if (!thread) {
+            return ScopeControl::one(how, scope, tid);
+        }
+        Queue q();
+        background sub () { q.push(ScopeControl::one(how, scope, tid)); }();
+        try {
+            return q.get(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "SCOPE-CONTROL-ERROR", sprintf("no answer of the module's thread that makes the request (%s): %s: %s",
+                how, ex.err, ex.desc);
+        }
+    }
+
+    private:internal static string one(string how, *object scope, *int tid) {
+        try {
+            return (how == "scope" ? scope.cancel() : cancel_thread(tid)) ? "True" : "False";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+}

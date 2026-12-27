@@ -1,0 +1,18 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%include UnionCheckLimit.qc
+
+%exec-class UnionCheckLimitPart7
+
+#! runs part 7 of 9 of the cases of UnionCheckLimitBase: the highest number of checks and a cancelled check
+class UnionCheckLimitPart7 inherits UnionCheckLimitBase {
+    constructor() : UnionCheckLimitBase("UnionCheckLimitPart7", 7) {
+    }
+}

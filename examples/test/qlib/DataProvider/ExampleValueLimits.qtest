@@ -1,0 +1,289 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires reflection
+%requires QUnit
+%requires DataProvider
+
+%exec-class ExampleValueLimitsTest
+
+#! a type that counts the examples made and the values checked
+class CountingType inherits QoreIntDataType {
+    public {
+        static int made = 0;
+        bool fail = False;
+    }
+
+    auto acceptsValue(auto value) {
+        ++made;
+        if (fail) {
+            throw "COUNTING-ERROR", "value refused";
+        }
+        return QoreIntDataType::acceptsValue(value);
+    }
+}
+
+#! a hash whose values have the given type; its example has two values
+class PairType inherits HashDataType {
+    private {
+        AbstractDataProviderType element;
+    }
+
+    constructor(AbstractDataProviderType element) : HashDataType(AutoHashType, "pair", {}) {
+        self.element = element;
+        setDefaultOtherFieldType(element);
+    }
+
+    *AbstractDataProviderType getElementType() {
+        return element;
+    }
+}
+
+#! a hash whose example has one value of the given type
+class HolderType inherits PairType {
+    constructor(AbstractDataProviderType element) : PairType(element) {
+    }
+
+    private auto getExampleValueImpl(*hash<string, bool> emap, *string fname) {
+        return {"a": element.getExampleValue(emap, "a")};
+    }
+}
+
+#! a field whose example raises an exception
+class FailingField inherits QoreDataField {
+    constructor(string name) : QoreDataField(name, NOTHING, AbstractDataProviderTypeMap."int") {
+    }
+
+    auto getExampleValue(*hash<string, bool> emap, *string fname) {
+        throw "FAILING-FIELD", "no example";
+    }
+}
+
+#! the number of values that are made and checked for examples has a limit
+public class ExampleValueLimitsTest inherits QUnit::Test {
+    public {
+        #! the most values for one example
+        const ExampleValues = 10000;
+
+        #! the most values for the examples in one description
+        const DescriptionValues = 25000;
+    }
+
+    constructor() : Test("ExampleValueLimits", "1.0") {
+        # the other rows are only for a module that has the limits; this type has fewer than 1000 values
+        if (exists held(two(450), 9).getExampleValue()) {
+            throw "TEST-ERROR", sprintf("the DataProvider module that is loaded (%s) has no limit for the values made "
+                "for an example", get_module_hash().DataProvider.filename);
+        }
+        addTestCase("examples within the limit", \withinTest());
+        addTestCase("one example", \exampleTest());
+        addTestCase("all examples of a description", \descriptionTest());
+        addTestCase("the count ends with the example", \endTest());
+        addTestCase("examples are kept for one call only", \keptTest());
+        set_return_value(main());
+    }
+
+    private withinTest() {
+        assertEq({"a": {"a": 100, "b": 100}, "b": {"a": 100, "b": 100}}, nested(2).getExampleValue());
+        AbstractDataProviderType t = nested(4);
+        assertEq(16, leaves(t.getExampleValue()));
+        assertEq({"x": 100, "a": {"x": 100}, "b": {"x": 100}}, shared(2).getExampleValue());
+        # values are counted again in each hash that holds them, so that the size alone does not decide
+        assertEq(300, two(300).getExampleValue().a.size());
+        hash<auto> wide_example = two(450).getExampleValue();
+        assertEq(900, leaves(wide_example));
+        # the same type in more and more hashes: just below and just above the limit
+        assertEq(900, leaves(held(two(450), 8).getExampleValue()));
+        assertNothing(held(two(450), 9).getExampleValue());
+        # about 50 values below the limit: a change in what is counted can be seen here
+        assertEq(900, leaves(enclosed(wide(900), 9).getExampleValue()));
+        assertNothing(enclosed(wide(900), 12).getExampleValue());
+    }
+
+    private exampleTest() {
+        # a type with more values than the limit has no example, instead of a part of one
+        foreach int levels in (40,) {
+            CountingType::made = 0;
+            assertNothing(shared(levels).getExampleValue());
+            assertLt(ExampleValues + 100, CountingType::made, levels + " levels");
+            CountingType::made = 0;
+            assertNothing(nested(levels).getExampleValue());
+            assertLt(ExampleValues + 100, CountingType::made, levels + " levels");
+        }
+    }
+
+    private descriptionTest() {
+        CountingType::made = 0;
+        # fields with separate types: those after the limit have no examples; the description is complete
+        int fields = 40;
+        HashDataType t("many");
+        # one field is above the limit for one example, although the description has room for it after the first fields
+        int large_field = 3;
+        for (int i = 0; i < fields; ++i) {
+            t.addField(new QoreDataField("f" + i, "field " + i, i == large_field ? enclosed(wide(900), 12) : wide(300)));
+        }
+        # a default value is not made
+        t.addField(new QoreDataField("last", "field " + fields, AbstractDataProviderTypeMap."int", 5));
+        hash<DataTypeInfo> info = t.getInfo();
+        assertLt(DescriptionValues + 1000, CountingType::made);
+        assertEq(fields + 1, info.fields.size());
+        assertEq(5, info.fields.last.example_value);
+        remove info.fields.last;
+        hash<DataFieldInfo> large = remove info.fields{"f" + large_field};
+        assertNothing(large.example_value);
+        assertEq("field " + large_field, large.desc);
+        hash<DataTypeInfo> inner = large.type;
+        for (int i = 0; i < 12; ++i) {
+            inner = inner.element_type;
+        }
+        assertEq(900, inner.fields.size());
+        int with = 0;
+        foreach hash<DataFieldInfo> f in (info.fields.iterator()) {
+            assertEq(300, f.type.fields.size());
+            if (exists f.example_value) {
+                # complete or none
+                assertEq(300, f.example_value.size());
+                ++with;
+            }
+            assertEq("field ", f.desc.substr(0, 6));
+        }
+        # the fields after the large one have examples until the limit for the description
+        assertGt(large_field + 3, with);
+        assertLt(fields - 1, with);
+        # the same for the types of a table
+        CountingType::made = 0;
+        hash<DataTypeGraphInfo> graph = t.getInfoGraph();
+        assertLt(DescriptionValues + 1000, CountingType::made);
+        # the type itself, one type for each field, and the type in the hashes without declared fields
+        assertEq(fields + 1, graph.types.size());
+        # the same for a description as an input type
+        CountingType::made = 0;
+        hash<DataTypeInfo> input = t.getInputInfo();
+        assertLt(DescriptionValues + 1000, CountingType::made);
+        assertEq(fields + 1, input.fields.size());
+        assertEq(300, input.fields.f0.example_value.size());
+        assertNothing(input.fields{"f" + (fields - 1)}.example_value);
+        # an example that is made after a description that reached its limit
+        assertEq(300, wide(300).getExampleValue().size());
+    }
+
+    private endTest() {
+        hash<auto> small = {"a": 100, "b": 100};
+        # after an example that reached the limit
+        assertNothing(nested(20).getExampleValue());
+        assertEq(small, nested(1).getExampleValue());
+        # after an exception in an example and in a description
+        HashDataType t("failing");
+        t.addField(new QoreDataField("f", NOTHING, wide(20)));
+        t.addField(new FailingField("e"));
+        for (int i = 0; i < 3; ++i) {
+            assertThrows("FAILING-FIELD", \t.getExampleValue());
+            assertThrows("FAILING-FIELD", \t.getInfo());
+            assertThrows("FAILING-FIELD", \t.getInfoGraph());
+            assertThrows("FAILING-FIELD", \t.getInputInfo());
+        }
+        assertEq(small, nested(1).getExampleValue());
+        assertEq(small, field(nested(1)).getInfo().fields.f.example_value);
+        assertEq(300, wide(300).getExampleValue().size());
+        # a value that the type refuses is no example
+        CountingType no();
+        no.fail = True;
+        assertNothing(no.getExampleValue());
+    }
+
+    private keptTest() {
+        AbstractDataProviderType t = nested(2);
+        hash<auto> example = {"a": {"a": 100, "b": 100}, "b": {"a": 100, "b": 100}};
+        CountingType::made = 0;
+        assertEq(example, t.getExampleValue());
+        int made = CountingType::made;
+        assertGt(0, made);
+        # code of a restricted Program asks for the example and gives the hash that is meant for calls in the call
+        Program p(PO_NEW_STYLE);
+        p.loadModule("DataProvider");
+        p.parse("%modern\nauto sub f(object t) { return t.getExampleValue({}); }", "restricted");
+        p.setSandboxManager(new SandboxManager());
+        for (int i = 0; i < 2; ++i) {
+            CountingType::made = 0;
+            assertEq(example, p.callFunction("f", t));
+            assertEq(made, CountingType::made);
+            # the next call makes its example itself
+            CountingType::made = 0;
+            assertEq(example, t.getExampleValue());
+            assertEq(made, CountingType::made);
+        }
+    }
+
+    private static HashDataType field(AbstractDataProviderType type) {
+        HashDataType rv("field");
+        rv.addField(new QoreDataField("f", NOTHING, type));
+        return rv;
+    }
+
+    #! returns hashes in each other, each with an example of two keys
+    private static AbstractDataProviderType nested(int levels) {
+        AbstractDataProviderType rv = new CountingType();
+        for (int i = 0; i < levels; ++i) {
+            rv = new PairType(rv);
+        }
+        return rv;
+    }
+
+    #! returns a type with two fields for the type of the next level
+    private static HashDataType shared(int levels) {
+        HashDataType rv("last");
+        rv.addField(new QoreDataField("x", NOTHING, new CountingType()));
+        for (int i = 1; i < levels; ++i) {
+            HashDataType h("level" + i);
+            h.addField(new QoreDataField("x", NOTHING, new CountingType()));
+            h.addField(new QoreDataField("a", NOTHING, rv));
+            h.addField(new QoreDataField("b", NOTHING, rv));
+            rv = h;
+        }
+        return rv;
+    }
+
+    #! returns a type with two fields with hashes of the given size
+    private static HashDataType two(int fields) {
+        HashDataType rv("two");
+        rv.addField(new QoreDataField("a", NOTHING, wide(fields)));
+        rv.addField(new QoreDataField("b", NOTHING, wide(fields)));
+        return rv;
+    }
+
+    #! returns a hash type in the given number of hashes with one field
+    private static HashDataType held(HashDataType type, int levels) {
+        for (int i = 0; i < levels; ++i) {
+            HashDataType h("held" + i);
+            h.addField(new QoreDataField("t", NOTHING, type));
+            type = h;
+        }
+        return type;
+    }
+
+    #! returns the given type in the given number of hashes without declared fields
+    private static AbstractDataProviderType enclosed(AbstractDataProviderType type, int levels) {
+        for (int i = 0; i < levels; ++i) {
+            type = new HolderType(type);
+        }
+        return type;
+    }
+
+    #! returns a type with many fields
+    private static HashDataType wide(int fields) {
+        HashDataType rv("wide");
+        CountingType type();
+        map rv.addField(new QoreDataField("f" + $1, NOTHING, type)), xrange(fields);
+        return rv;
+    }
+
+    private static int leaves(auto v) {
+        return v.typeCode() == NT_HASH ? (foldl $1 + $2, (map leaves($1), v.iterator())) : 1;
+    }
+}

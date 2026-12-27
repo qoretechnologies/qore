@@ -432,6 +432,14 @@ public:
         decode_body.store(decode, std::memory_order_relaxed);
     }
 
+    //! Returns true while the response header has arrived and the client is reading a close-delimited body until EOF
+    /** Can be called from any thread (for example, to enrich a timeout diagnostic when a server omits Content-Length
+        and Transfer-Encoding: chunked and leaves the connection open; qore#10081).
+    */
+    DLLLOCAL bool isWaitingCloseDelimitedBody() const {
+        return waiting_close_delimited_body.load(std::memory_order_acquire);
+    }
+
     //! Sets the connect-phase timeout for this connection (microseconds)
     /** Bounds the time the connection may spend establishing itself — TCP connect,
         TLS handshake and proxy \c CONNECT tunnel — independently of the caller's
@@ -785,6 +793,9 @@ private:
     //! If a whole text response body is decoded to a string; see setDecodeBody()
     // atomic: set from the thread configuring the connection while the I/O thread reads it for each response
     std::atomic<bool> decode_body{true};
+
+    //! True while the response header has arrived and the client is reading a close-delimited body until EOF (qore#10081)
+    std::atomic<bool> waiting_close_delimited_body{false};
 
     //! Deadline for the current idle period (epoch us); 0 = not yet in idle wait
     /** Set on first handleIdle entry with no pending request; cleared when a

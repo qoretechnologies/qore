@@ -1420,13 +1420,15 @@ HEADERS or DATA) and `QuicStreamInfo::fin_received` (set in `h3EndHeadersCallbac
   A registration that replaces another one takes over the stream and the data held back for it; the Queue that it
   replaces gets no end.  The operation of an HTTP/3 listener ends the streams of all its sessions when it closes; a
   tunnel that the client ended before can get a second NOTHING then.
-- HTTP/3: `readQuicStreamDataBlock()` raises `HTTP-BODY-INCOMPLETE` after the buffered data when the stream is
-  complete without `FIN` (`QuicSession::getStreamBodyIncompleteReason()`): the peer reset it, it was closed, or
-  `shutdownStreamReads()` aborted the reads of all streams (`stream_data_aborted`).  A read canceled for one stream
-  with `cancelQuicStreamRead()` still returns a clean EOF, as documented: its caller knows it canceled the read and
-  tells the cancel from the end of the body by its own state (`AbstractStreamRequest`'s `h3_body_aborted`).  A
-  dispatched stream stays in the session until its handler cleans it up, so a stream that is gone while its body is
-  read ends with the error too.
+- HTTP/3: `readQuicStreamDataBlock()` raises `HTTP-BODY-INCOMPLETE` after the buffered data when the stream is complete
+  without `FIN` (`QuicSession::getStreamBodyIncompleteReason()`): the peer reset it, it was closed, or
+  `shutdownStreamReads()` aborted the reads of all streams (`stream_data_aborted`). The close of the connection by the
+  peer, by an error or by the idle timeout closes no stream: the read then ends the same way after the buffered data
+  (`QuicSession::isClosed()`), and the thread that sees the close wakes the readers (`notifyStreamData()`). A read
+  canceled for one stream with `cancelQuicStreamRead()` still returns a clean EOF, as documented: its caller knows it
+  canceled the read and tells the cancel from the end of the body by its own state (`AbstractStreamRequest`'s
+  `h3_body_aborted`). A dispatched stream stays in the session until its handler cleans it up, so a stream that is gone
+  while its body is read ends with the error too.
 
 Every consumer treats an error hash as an exception: `AbstractStreamRequest` throws it without telling the handler
 that the body ended (as for `HTTP-BODY-TOO-LARGE` on HTTP/1.1 chunked bodies), HttpServer's buffered-body path throws

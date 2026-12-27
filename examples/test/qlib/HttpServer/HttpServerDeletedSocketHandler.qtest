@@ -1,0 +1,249 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  HttpServerDeletedSocketHandler.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    A dedicated socket handler that is deleted while its connection is open (qore#10149): the other handlers of the
+    listener still get the start of the closing handshake and the stop when the server or the listener stops
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpServerDeletedSocketHandlerTest
+
+#! Records the log messages of the server
+class LogRecorder inherits LoggerAppenderWithLayout {
+    private {
+        list<string> msgs = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("recorder", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    #! Returns the messages with the given text
+    list<string> get(string text) {
+        AutoLock al(lck);
+        return map $1, msgs, $1.find(text) >= 0;
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lck);
+            push msgs, string(params);
+        }
+    }
+}
+
+#! The calls that the handlers get, in their order
+class HandlerCalls {
+    private {
+        Mutex m();
+        list<string> calls = ();
+    }
+
+    note(string call) {
+        AutoLock al(m);
+        # the end of a stop calls the handlers that it told to stop once more
+        if (!calls.contains(call)) {
+            calls += call;
+        }
+    }
+
+    list<string> get() {
+        AutoLock al(m);
+        return calls;
+    }
+}
+
+#! A dedicated socket handler whose connection stays open until it is stopped, also if the handler is deleted
+class DeletableHandler inherits AbstractHttpSocketHandler {
+    public {
+        #! zero when the connection of the handler has started
+        Counter started(1);
+        #! zero when the thread of the connection ends; an object of its own, so that the thread outlives the handler
+        Counter release(1);
+        #! called at the start of the closing handshake
+        *code<nothing()> closing;
+    }
+
+    private {
+        HandlerCalls calls;
+        string tag;
+        bool handshake;
+    }
+
+    constructor(HandlerCalls calls, string tag, bool handshake = False) {
+        self.calls = calls;
+        self.tag = tag;
+        self.handshake = handshake;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        return <HttpResponseInfo>{"code": 101, "hdr": {"Upgrade": "deleted-test", "Connection": "Upgrade"}};
+    }
+
+    *date startClosingConnections(*softstring lid) {
+        calls.note("closing " + tag);
+        if (closing) {
+            closing();
+        }
+        return handshake ? now_us() + 30s : NOTHING;
+    }
+
+    waitForConnectionsClosed(date deadline, *softstring lid) {
+        calls.note("closed " + tag);
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        Counter release = self.release;
+        started.dec();
+        release.waitForZero();
+        return False;
+    }
+
+    private stopImpl(string lid) {
+        stopped();
+    }
+
+    private stopImpl() {
+        stopped();
+    }
+
+    private stopped() {
+        calls.note("stop " + tag);
+        DeletableHandler::end(release);
+    }
+
+    #! Ends the thread of a connection once
+    static end(Counter release) {
+        if (release.getCount()) {
+            release.dec();
+        }
+    }
+}
+
+#! A server with three connections of dedicated socket handlers, of which the test deletes the second one
+class DeletedHandlerServer {
+    public {
+        HandlerCalls calls();
+        HttpServer server;
+        int id;
+        hash<string, DeletableHandler> handlers;
+        #! the same objects, for the check that the second one was deleted
+        list<*DeletableHandler> made = ();
+        hash<string, Counter> releases;
+        list<Socket> clients = ();
+        #! the end of the stop
+        Queue ended();
+        LogRecorder log();
+    }
+
+    private {
+        const Tags = ("a", "b", "c");
+    }
+
+    constructor(bool handshake = False) {
+        Logger logger("deleted-handler", LoggerLevel::getLevelError());
+        logger.addAppender(log);
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+        });
+        hash<auto> li = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
+        id = li.id;
+        foreach string tag in (Tags) {
+            DeletableHandler h(calls, tag, handshake);
+            handlers{tag} = h;
+            made += h;
+            releases{tag} = h.release;
+            server.setHandler(tag, "/" + tag, NOTHING, h, NOTHING, False);
+            # one after the other: the listener has the handlers in the order of the connections
+            Socket s();
+            s.connect("127.0.0.1:" + li.port);
+            s.send(sprintf("GET /%s HTTP/1.1\r\nHost: x\r\nUpgrade: deleted-test\r\nConnection: Upgrade\r\n\r\n",
+                tag));
+            clients += s;
+            if (h.started.waitForZero(120s)) {
+                throw "DELETED-HANDLER-TEST-ERROR", sprintf("the connection of handler %y did not start", tag);
+            }
+        }
+    }
+
+    #! Deletes the second handler; the thread of its connection goes on
+    deleteHandler() {
+        delete handlers.b;
+    }
+
+    #! Runs a stop; the thread of the deleted handler ends when the others were told to stop, or after a time limit
+    /** @return the calls that the handlers got
+    */
+    list<string> stop(code<nothing()> stop) {
+        background sub () {
+            try {
+                stop();
+                ended.push("");
+            } catch (hash<ExceptionInfo> ex) {
+                ended.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        releases.a.waitForZero(30s);
+        releases.c.waitForZero(30s);
+        list<string> rv = calls.get();
+        end();
+        return rv;
+    }
+
+    #! Ends the threads of all connections
+    end() {
+        map DeletableHandler::end($1), releases.iterator();
+    }
+}
+
+public class HttpServerDeletedSocketHandlerTest inherits QUnit::Test {
+    constructor() : Test("HttpServer deleted socket handler", "1.0", \ARGV) {
+        addTestCase("the server stops", \testServerStop());
+        addTestCase("the listener stops", \testListenerStop());
+        addTestCase("deleted in the closing handshake", \testDeletedInHandshake());
+
+        set_return_value(main());
+    }
+
+    testServerStop() {
+        DeletedHandlerServer s();
+        on_exit s.end();
+        s.deleteHandler();
+        checkStop(s, sub () { s.server.stop(); }, ("closing a", "closing c", "stop a", "stop c"));
+    }
+
+    testListenerStop() {
+        DeletedHandlerServer s();
+        on_exit { s.end(); s.server.stop(); }
+        s.deleteHandler();
+        checkStop(s, sub () { s.server.stopListenerID(s.id); }, ("closing a", "closing c", "stop a", "stop c"));
+    }
+
+    testDeletedInHandshake() {
+        DeletedHandlerServer s(True);
+        on_exit { s.end(); s.server.stop(); }
+        s.handlers.a.closing = sub () { s.deleteHandler(); };
+        checkStop(s, sub () { s.server.stopListenerID(s.id); },
+            ("closing a", "closing c", "closed a", "closed c", "stop a", "stop c"));
+    }
+
+    private checkStop(DeletedHandlerServer s, code<nothing()> stop, list<string> expected) {
+        assertEq(expected, s.stop(stop), "the calls that the other two handlers got");
+        assertEq("", s.ended.get(60s), "the stop has ended");
+        assertEq((), s.log.get("RUNTIME-"), "no error for the deleted handler");
+        *DeletableHandler h = s.made[1];
+        assertNothing(h, "premise: the handler was deleted");
+    }
+}

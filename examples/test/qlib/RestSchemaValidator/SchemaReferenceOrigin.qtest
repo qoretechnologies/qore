@@ -440,16 +440,24 @@ class SchemaReferenceOriginTest inherits QUnit::Test {
             "list": {"allOf": ({"type": "object"}, {"$ref": ref})},
             "mapping": {
                 "oneOf": ({"$ref": "#/components/schemas/Own"},),
-                "discriminator": {"propertyName": "kind", "mapping": {"cat": ref}},
+                "discriminator": {"propertyName": "kind", "mapping": {"cat/~": ref}},
             },
+        };
+        # the end of the JSON pointer of the reference in the error
+        hash<string, string> places = {
+            "reference": "/schema/\\$ref: ",
+            "relative": "/schema/\\$ref: ",
+            "list": "/schema/allOf/1/\\$ref: ",
+            "mapping": "/schema/discriminator/mapping/cat~1~0: ",
         };
         foreach hash<auto> i in (schemas.pairIterator()) {
             hash<auto> text = getDocument(i.value);
             handler.documents."/import.json" = make_json(text);
             foreach *hash<auto> opts in (options) {
                 string label = sprintf("%s: %y", i.key, opts);
-                assertThrows("PERMISSION-DENIED", "does not come from a local file", run, (url + "/import.json", opts),
-                    label);
+                assertThrows("PERMISSION-DENIED",
+                    "^#/paths/~1x/get/.*" + places{i.key} + ".*does not come from a local file", run,
+                    (url + "/import.json", opts), label);
                 assertFalse(is_file(output), label);
             }
         }

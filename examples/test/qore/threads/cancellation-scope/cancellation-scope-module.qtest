@@ -1,0 +1,183 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class CancellationScopeModuleTest
+
+#! Which code may request the cancellation scope of another thread (qore#10133)
+/** Every case is run with cancel_thread() ("tid") and with CancellationScope::cancel() ("scope") against a thread that
+    waits, for four callers: with and without a sandbox, with and without PO_NO_THREAD_CONTROL.  A case tells the answer
+    and whether the thread was cancelled.
+
+    A library module that declares THREAD_CONTROL (modules/ScopeControl.qm) controls threads for a caller that may not,
+    with both calls; the same module without the declaration (a copy that this test makes), the caller's own code and
+    the caller's code that the module calls do not.  The modules are loaded from a module directory of the child: a
+    module loaded by a prepended path is not a library module, and its declaration does not count.  The rows of
+    cancel_thread() prove that the declaration counts.
+*/
+class CancellationScopeModuleTest inherits QUnit::Test {
+    public {
+        #! the thread is cancelled
+        const Cancelled = "True|THREAD-CANCELLED";
+        #! cancel_thread() does not see the thread
+        const NotSeen = "False|went on";
+        #! the domain check refuses cancel_thread()
+        const NoFunction = "INVALID-FUNCTION-ACCESS|went on";
+        #! the scope refuses the request
+        const NoScope = "CANCELLATION-SCOPE-ERROR|went on";
+
+        #! all cases with an attempt, without those of a thread that the caller sees
+        const Cases = (
+            "own code",
+            "host's trusted call",
+            "declared, trusted call: module",
+            "declared, trusted call: module's thread",
+            "declared, trusted call: callback",
+            "declared, trusted call: caller's reference",
+            "declared: module",
+            "declared: module's thread",
+            "declared: callback",
+            "declared: caller's reference",
+            "declared: module's reference",
+            "undeclared, trusted call: module",
+            "undeclared, trusted call: module's thread",
+            "undeclared, trusted call: callback",
+            "undeclared, trusted call: caller's reference",
+            "undeclared: module",
+            "undeclared: module's thread",
+            "undeclared: callback",
+            "undeclared: caller's reference",
+            "undeclared: module's reference",
+        );
+
+        #! the code of the caller that a module calls, and the caller's own code
+        const CallersCode = "^own code$|: callback$|: caller's reference$";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+        #! the directory with the two modules
+        TmpDir dir("cancellation-scope-module-");
+    }
+
+    constructor() : Test("CancellationScopeModuleTest", "1.0") {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        *string module_dir = ENV.QORE_MODULE_DIR;
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s", libqore_dir, libqore_dir,
+            module_dir ? dir.path + ":" + module_dir : dir.path);
+        string source = ReadOnlyFile::readTextFile(get_script_dir() + "/modules/ScopeControl.qm");
+        writeFile("ScopeControl.qm", source);
+        string copy = replace(source, "ScopeControl", "ScopeNoControl");
+        string declaration = "    domains = \"THREAD_CONTROL\";\n";
+        @assert(copy.find(declaration) >= 0);
+        writeFile("ScopeNoControl.qm", replace(copy, declaration, ""));
+        string init = ReadOnlyFile::readTextFile(get_script_dir() + "/modules/ScopeInit.qm");
+        # one for each of the four callers and both calls
+        map writeFile(sprintf("ScopeInit%d.qm", $1), replace(init, "ScopeInit", "ScopeInit" + $1)), xrange(1, 9);
+
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            addTestCase("the right to request a scope: " + mode, \modeTest(), (mode,));
+        }
+        addTestCase("the right to request a scope: " + ExecModeHarness::IRTierName, \irTierTest());
+        set_return_value(main());
+    }
+
+    private writeFile(string name, string text) {
+        File f();
+        f.open2(dir.path + DirSep + name, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(text);
+    }
+
+    modeTest(string mode) {
+        checkOutput(mode, ExecModeHarness::run(getCommand(mode), ExecModeHarness::NativeCheck::Jit));
+    }
+
+    irTierTest() {
+        checkOutput(ExecModeHarness::IRTierName, ExecModeHarness::run_ir_tier(getCommand("tiered")));
+    }
+
+    private string getCommand(string mode) {
+        return sprintf("%s '%s' -b --enable-debug --exec-mode=%s '%s'", env, qore_bin, mode,
+            get_script_dir() + "/cancellation-scope-module-worker.q");
+    }
+
+    #! Returns the expected rows
+    private hash<string, string> getExpected() {
+        hash<string, string> rv;
+        foreach string mod in ("ScopeControl", "ScopeNoControl") {
+            rv{"loaded|" + mod + "|path"} = dir.path + DirSep + mod + ".qm|-";
+        }
+        foreach string caller in ("unrestricted", "sandbox", "no control", "sandbox without control") {
+            bool control = caller !~ /control/;
+            bool sandbox = caller =~ /sandbox/;
+            # a reference to cancel_thread() is refused where it is created
+            rv{caller + "|creates a reference|tid"} = (control ? "allowed" : "PARSE-EXCEPTION") + "|-";
+            foreach string name in (Cases) {
+                # for a caller without a sandbox, module code runs with the module's own options
+                bool callers_code = name.regex(CallersCode);
+                bool may = control || name == "host's trusted call" || (!callers_code && (!sandbox
+                    || name =~ /^declared/));
+                # a trusted call by the module's own code or by the host's sees every thread
+                bool sees = !sandbox || (!callers_code && name =~ /trusted call/);
+                rv{caller + "|" + name + "|tid"} = !may ? NoFunction : (sees ? Cancelled : NotSeen);
+                # whoever holds the scope may request it, but the declaration alone reaches no thread that
+                # cancel_thread() does not
+                rv{caller + "|" + name + "|scope"} = !may || (!control && !sees) ? NoScope : Cancelled;
+            }
+            foreach string how in ("tid", "scope") {
+                rv{caller + "|declared: module, visible thread|" + how} = Cancelled;
+                # a request of sandboxed code with cancel_thread() applies only to the code of its Program; the request
+                # of a scope applies to all code that the scope covers
+                rv{caller + "|declared: module, visible thread returns to other code|" + how}
+                    = !sandbox || how == "scope" ? Cancelled : "True|went on";
+                # recorded at once, delivered after the closure (qore#10144)
+                rv{caller + "|declared: module, thread in an init closure|" + how}
+                    = "True|closure went on, THREAD-CANCELLED";
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    # only the declaration needs the view of the thread; it is decided with the request
+                    rv{caller + "|declared: module, thread leaves|" + how} = !sandbox || (how == "scope" && control)
+                        ? Cancelled : (how == "tid" ? NotSeen : NoScope);
+                }
+            }
+            rv{caller + "|declared: module, ended thread|scope"} = "False|-";
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                rv{caller + "|declared: module, ended thread, TID taken|scope"} = "False|went on";
+            }
+            rv{caller + "|own scope|scope"} = "True|-";
+        }
+        return rv;
+    }
+
+    private checkOutput(string mode, string out) {
+        hash<string, string> results;
+        foreach string line in (out.split("\n")) {
+            if (!line.val()) {
+                continue;
+            }
+            list<string> l = line.split("|");
+            if (l.size() != 5) {
+                # the unhandled exception of a thread would be reported here
+                fail(sprintf("%s: unexpected output line %y", mode, line));
+            }
+            results{l[0] + "|" + l[1] + "|" + l[2]} = l[3] + "|" + l[4];
+        }
+        hash<string, string> expected = getExpected();
+        # all rows that differ, not only the first
+        list<string> differ = map sprintf("%s: expected %y, got %y", $1.key, $1.value, results{$1.key}),
+            expected.pairIterator(), $1.value != results{$1.key};
+        differ += map sprintf("%s: not expected", $1), keys results, !expected.hasKey($1);
+        assertEq((), differ, sprintf("%s: %d rows", mode, expected.size()));
+    }
+}

@@ -1470,7 +1470,8 @@ public:
     }
 
     //! Returns true exactly once, after the session has closed
-    /** A client's operation uses it to end the datagrams once (@ref endDatagrams()).
+    /** The caller ends the datagrams (@ref endDatagrams()) and wakes the readers of stream data
+        (@ref notifyStreamData()), which get no more of it.
 
         Lets the H3 server poll operation report a per-session close to the
         controller exactly once, so a persistent dedicated handler thread on a
@@ -1508,8 +1509,19 @@ public:
     */
     DLLLOCAL void endDatagrams();
 
+    //! Wakes the controller-backed waiters for stream data, which then test the stream and the connection again
+    DLLLOCAL void notifyStreamData();
+
     //! Check if session has been marked closed via markClosed()
     DLLLOCAL bool isMarkedClosed() const { return closed_.load(std::memory_order_acquire); }
+
+    //! Returns true if this side closed the session: it was marked closed, and not because of the idle timeout
+    /** The data that arrived before the idle timeout stays readable, as with a connection that the peer closed
+    */
+    DLLLOCAL bool isLocallyClosed() const {
+        // closeIdleLocked() sets the idle flag first
+        return isMarkedClosed() && !idle_closed_.load(std::memory_order_acquire);
+    }
 
     //! Get the connection close error (if any)
     DLLLOCAL ngtcp2_ccerr getCloseError() const;
@@ -3655,7 +3667,6 @@ private:
     */
     std::atomic<bool> has_stream_data_waiters_{false};
 
-    DLLLOCAL void notifyStreamData();
     DLLLOCAL void wakeStreamDataWaiters();
 
 public:

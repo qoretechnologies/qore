@@ -57,9 +57,10 @@ class SocketRecvGrowFailureAddressSpaceTest inherits QUnit::Test {
         #! the growth of the address space of the process that the failed reads can cause, in bytes: the failed reads
         #! of the buffers of the Limits grew it by 609 MiB with retained address space (musl), and by at most 24 MiB
         #! without it; a thread that the library starts meanwhile, such as one that compiles code, takes 72 MiB with
-        #! glibc: 64 MiB that are reserved for its arena, and 8 MiB for its stack (three of them during one read were
-        #! seen on a loaded host), so the tolerance is five such threads
-        const Tolerance = 5 * 72 * 1024 * 1024;
+        #! glibc: 64 MiB that are reserved for its arena, and 8 MiB for its stack (five of them during the reads were
+        #! seen on a loaded host), so the tolerance is seven such threads and the growth without retained address space:
+        #! 528 MiB, less than the 609 MiB that retained address space alone adds
+        const Tolerance = (7 * 72 + 24) * 1024 * 1024;
     }
 
     constructor() : Test("SocketRecvGrowFailureAddressSpaceTest", "1.0") {

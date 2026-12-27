@@ -87,6 +87,25 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 "connect_timeout": hc.getConnectTimeout(),
                 "proxy": hc.getProxyURL(),
             };
+            # the server is verified against the CA certificates of the client, if it has any; they come from the
+            # client itself: the calling code can have borrowed it without a right to read the CA files, and the
+            # configuration is that of a class of the calling code if it overrides getHttpConfig()
+            # as the client does, they are read only if the server's certificate is verified against them
+            if (!config.ssl_pinned_cert
+                && (config.ssl_verify_cert ?? (get_global_tls_verify_mode() == TlsVerifyMode::Strict))) {
+                try {
+                    if (*SSLTrustStore store = HTTPClient::getCaTrustStore(hc)) {
+                        mgr_opts.ssl_trust_store = store;
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "SSLTRUSTSTORE-ERROR" || (config.url ?? hc.getURL()) !~ /^http:/i) {
+                        rethrow;
+                    }
+                    # requests to an http:// URL need no certificates; a redirect to a TLS server is refused, as with
+                    # the client
+                    mgr_opts.ssl_trust_store = SSLTrustStore::getEmpty();
+                }
+            }
             bound_mgr = HttpIoSupport::createManager(mgr_opts);
             bound_info = HttpIoSupport::getRequestInfo(config.url ?? hc.getURL(), <HttpIoRequestInfo>{
                 "headers": config.headers ?? {},
@@ -1053,7 +1072,7 @@ class HttpIoSupport {
         @ref HttpIoRequestPollOperation, and cookies are not stored
 
         @param opts location options: \c connect_timeout, \c timeout, \c http_version, \c proxy,
-        \c ssl_verify_cert, \c ssl_pinned_cert, and the client certificate and key options
+        \c ssl_verify_cert, \c ssl_pinned_cert, \c ssl_trust_store, and the client certificate and key options
 
         @return an \c HttpClientIo::HttpClientConnectionManager object
 
@@ -1086,6 +1105,10 @@ class HttpIoSupport {
         # the certificate pinned for the server takes precedence over ssl_verify_cert (qore#8723)
         if (exists opts.ssl_pinned_cert) {
             mgr_opts.ssl_pinned_cert = opts.ssl_pinned_cert;
+        }
+        # the CA certificates that the server is verified against instead of the default ones of the system
+        if (opts.ssl_trust_store) {
+            mgr_opts.ssl_trust_store = opts.ssl_trust_store;
         }
         if (opts.connect_timeout) {
             mgr_opts.connect_timeout = opts.connect_timeout;

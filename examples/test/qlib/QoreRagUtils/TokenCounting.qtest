@@ -94,6 +94,15 @@ public class TokenCountingTest inherits QUnit::Test {
         hash<TokenizerRequirement> req = e.getTokenizerRequirement();
         assertFalse(req.required, "base embedder requires no client-side tokenizer");
         assertNothing(e.getTokenCounter(), "no counter set initially");
+        # without a name, a local model is named by its path; other code than the owner's gets only the name of the file
+        # (LlmRestClients/LentProviderConfig.qtest)
+        LocalOnnxEmbedder o(<EmbedderConfig>{"model_path": "/some/dir/model.onnx"});
+        req = o.getTokenizerRequirement();
+        assertTrue(req.required, "a local model has a tokenizer");
+        assertEq("/some/dir/model.onnx", req.id);
+        assertRegex("/some/dir/model\\.onnx", req.desc);
+        o = new LocalOnnxEmbedder(<EmbedderConfig>{"model_path": "/some/dir/model.onnx", "model": "m"});
+        assertEq("m", o.getTokenizerRequirement().id);
     }
 
     embedderCounterSlotTest() {

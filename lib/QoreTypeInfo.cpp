@@ -7177,9 +7177,14 @@ const QoreTypeInfo* qore_limit_type_arg(const QoreTypeInfo* ti) {
     return stack ? &staticBeyondStackTypeInfo.value : &staticBeyondLimitTypeInfo.value;
 }
 
+//! counts that there was not enough stack for a type; see qore_get_type_stack_refusals()
+static void qore_count_type_stack_refusal() {
+    ++type_stack_refusals;
+}
+
 const QoreTypeInfo* qore_get_type_beyond_stack() {
     qore_count_type_refusal(true);
-    ++type_stack_refusals;
+    qore_count_type_stack_refusal();
     return &staticBeyondStackTypeInfo.value;
 }
 
@@ -7352,8 +7357,11 @@ static QoreTypeTextState qore_check_type_text_limits(const char* str, bool neste
 QoreTypeTextState qore_get_type_text_state(const char* str, bool nested) {
     QoreTypeTextState state = qore_check_type_text_limits(str, nested);
     // a type without type arguments is only looked up
-    return state == QoreTypeTextState::Ok && strchr(str, '<') && qore_type_stack_used()
-        ? QoreTypeTextState::NoStack : state;
+    if (state != QoreTypeTextState::Ok || !strchr(str, '<') || !qore_type_stack_used()) {
+        return state;
+    }
+    qore_count_type_stack_refusal();
+    return QoreTypeTextState::NoStack;
 }
 
 QoreParseTypeInfo* qore_check_type_text(const char* str, bool nested) {
@@ -9925,6 +9933,15 @@ bool QoreComplexCodeTypeInfo::acceptsCallable(const QoreValue& n) const {
     if (!f) {
         return true;
     }
+    // A closure has one signature. Its captured type arguments apply both to exact matches and to the
+    // variance check, which also needs the original signature for default arguments (qore#10190).
+    if (t == NT_RUNTIME_CLOSURE) {
+        const auto* cb = static_cast<const QoreClosureBase*>(cr);
+        if (cb->getTypeContext()) {
+            const QoreComplexCodeTypeInfo* bound = QoreTypeInfo::getComplexCodeType(cb->getCallTypeInfo());
+            return bound && (bound == this || isSignatureCompatible(f->getUniqueSignature(), bound));
+        }
+    }
     // a call reference to a function with more than one variant calls the variant that its arguments select: it is
     // accepted if one of them has a compatible signature
     QoreFunctionIterator i(*f);
@@ -10035,14 +10052,15 @@ static __attribute__((noinline)) bool qore_complex_code_super_set_of(const QoreT
     return QoreTypeInfo::complexCodeTypesEqual(first, second);
 }
 
-bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignature* sig) const {
+bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignature* sig,
+        const QoreComplexCodeTypeInfo* bound) const {
     if (!sig) {
         return false;
     }
 
     // Check return type compatibility (covariant)
     // The callable's return type must be assignable to our return type
-    const QoreTypeInfo* sigReturnType = sig->getReturnTypeInfo();
+    const QoreTypeInfo* sigReturnType = bound ? bound->getReturnType() : sig->getReturnTypeInfo();
     if (qore_code_return_type(returnType)) {
         // We expect a specific return type - check if the callable's return type is compatible
         // Covariant: the callable can return a more specific type
@@ -10066,7 +10084,7 @@ bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignat
     unsigned sigMinParams = 0;
     for (unsigned i = 0; i < sigNumParams; ++i) {
         if (!sig->hasDefaultArg(i)) {
-            const QoreTypeInfo* pt = sig->getParamTypeInfo(i);
+            const QoreTypeInfo* pt = bound ? bound->getParamTypes()[i] : sig->getParamTypeInfo(i);
             if (QoreTypeInfo::hasType(pt) && !QoreTypeInfo::parseAcceptsReturns(pt, NT_NOTHING)) {
                 sigMinParams = i + 1;
             }
@@ -10086,7 +10104,7 @@ bool QoreComplexCodeTypeInfo::isSignatureCompatible(const AbstractFunctionSignat
     // Check each parameter type (contravariant)
     // Our param types must be assignable to the callable's param types
     for (size_t i = 0; i < ourParamCount && i < sigNumParams; ++i) {
-        const QoreTypeInfo* sigParamType = sig->getParamTypeInfo(i);
+        const QoreTypeInfo* sigParamType = bound ? bound->getParamTypes()[i] : sig->getParamTypeInfo(i);
         const QoreTypeInfo* ourParamType = paramTypes[i];
 
         if (ourParamType) {
@@ -14453,6 +14471,7 @@ static const TypedHashDecl* qore_resolve_parse_hashdecl_type(const QoreParseType
     const TypedHashDecl* parameterized_hd = hp->getParameterizedHashDecl(args);
     if (!parameterized_hd) {
         // the hashdecls that its members name could not be made within the stack of this thread
+        qore_count_type_stack_refusal();
         parse_raise_stack_error(loc);
         err = -1;
         return hd;
@@ -14611,6 +14630,7 @@ static const TypedHashDecl* qore_resolve_runtime_hashdecl_type(const QoreParseTy
 
     const TypedHashDecl* rv = hp->getParameterizedHashDecl(args);
     if (!rv) {
+        qore_count_type_stack_refusal();
         type_text_failure = QoreTypeTextState::NoStack;
     }
     return rv;
@@ -14729,6 +14749,7 @@ const QoreTypeInfo* QoreParseTypeInfo::resolveRuntime() const {
 const QoreTypeInfo* QoreParseTypeInfo::resolveRuntimeSubtype() const {
     // called for each level of type arguments
     if (qore_type_stack_used()) {
+        qore_count_type_stack_refusal();
         type_text_failure = QoreTypeTextState::NoStack;
         return nullptr;
     }

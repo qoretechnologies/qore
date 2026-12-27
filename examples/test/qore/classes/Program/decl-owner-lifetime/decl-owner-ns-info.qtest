@@ -758,11 +758,19 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
     #! returns a restricted Program, to whose code the export boundary of a user module applies, with a function
     #! see(object o) that returns whether its code may see the class of \a o (QoreReflectionCaller::canSeeClass(), with
     #! no target Program; qore#8565)
-    private static Program getRestrictedProgram() {
+    /** @param sandboxed if True, the Program has a sandbox, too; otherwise only its parse options restrict it
+    */
+    private static Program getRestrictedProgram(bool sandboxed = False) {
         # its own restrictions apply (not only those of its parent); a restriction of the filesystem, not of process
         # control, which would refuse the debug function
         Program q(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM);
         q.parse("bool sub see(object o) { return call_function(\"dbg_reflection_can_see_class\", o); }", "restricted");
+        if (sandboxed) {
+            SandboxManager sm();
+            # a sandbox refuses the debug function by default
+            sm.setUncontrolledApiPolicy(True);
+            q.setSandboxManager(sm);
+        }
         return q;
     }
 
@@ -820,9 +828,11 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
         # visibility (False: DbgCxH is private) keeps the class hidden from the restricted caller (qore#8784)
         assertFalse(rv.value);
         assertEq({"path": "DbgCxN::DbgCxH", "visible": False}, call_function("dbg_decl_ns_info", "object", o, ""));
-        # once S has released the class and target is NOTHING, the module boundary no longer applies (see
-        # deletingClassExportTest())
-        assertTrue(reader(), "no module boundary once S has released the class");
+        # the boundary of the module still applies to sandboxed code once S has released the class (qore#9252); for
+        # code that only its parse options restrict, the target (none) decides
+        assertFalse(getRestrictedProgram(True).callFunction("see", o), "released, sandboxed caller");
+        assertTrue(reader(), "released, caller restricted by parse options");
+        assertTrue(call_function("dbg_reflection_can_see_class", o), "released, unrestricted caller");
     }
 
     #! the export boundary of a class whose source Program is being deleted (no reference can be taken to it while the
@@ -841,16 +851,20 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
     #! it has released the class
     /** S has no Program object, and the release of its last reference runs its teardown, which is held after its
         cleanup callback, before it releases its classes: S is being deleted then, and the class still has it.  Once
-        S has released the class, the target (none) decides: the boundary does not apply.
+        S has released the class, the boundary of the module that S was still applies to sandboxed code (qore#9252);
+        for code that only its parse options restrict, the target (none) decides.
     */
     private checkDeletingClassExport(bool module) {
         string label = module ? "module" : "no module";
         Program q = getRestrictedProgram();
-        object o = call_function("dbg_detached_program_create", "class DbgCdP {}", "DbgCdP", module);
+        # a sandboxed Program whose code created S, as it can create the container of a module
+        Program creator = getRestrictedProgram(True);
+        object o = call_function("dbg_detached_program_create", "class DbgCdP {}", "DbgCdP", module, creator);
         # the reference of the library is released if a check below fails
         on_exit call_function("dbg_detached_program_release");
         assertEq("DbgCdP", o.className());
         assertEq(!module, q.callFunction("see", o), label + ": alive");
+        assertTrue(creator.callFunction("see", o), label + ": alive, the creator");
 
         call_function("dbg_hold_detached_program_teardown");
         Counter released(1);
@@ -880,7 +894,10 @@ public class DeclOwnerNsInfoTest inherits QUnit::Test {
             assertTrue(call_function("dbg_continue_program_teardown", Timeout), label);
         }
         assertTrue(call_function("dbg_detached_program_wait_torn_down", Timeout).torn_down, label);
-        # S has released the class: the target (none) decides
-        assertTrue(q.callFunction("see", o), label + ": released");
+        # S has released the class, which keeps the boundary of the module that it was declared in for sandboxed code
+        assertEq(!module, getRestrictedProgram(True).callFunction("see", o), label + ": released, sandboxed caller");
+        assertTrue(creator.callFunction("see", o), label + ": released, the creator");
+        assertTrue(q.callFunction("see", o), label + ": released, caller restricted by parse options");
+        assertTrue(call_function("dbg_reflection_can_see_class", o), label + ": released, unrestricted caller");
     }
 }

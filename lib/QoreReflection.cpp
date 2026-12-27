@@ -43,6 +43,8 @@
 #include "qore/intern/QoreSandboxProvenance.h"
 #include "qore/intern/QoreStatementTemps.h"
 
+#include <algorithm>
+
 const char* get_access_string(ClassAccess access) {
     switch (access) {
         case Public: return "public";
@@ -1494,12 +1496,22 @@ bool QoreReflectionCaller::canSeeClass(const QoreProgram* target, const QoreClas
     // its public flag; the source Program, which another thread can delete, is read under the lock of the class,
     // under which it is cleared before it can be freed (as in qore_class_code_restricts_lent_domain()): its options
     // and creators are read without a lock, so the boundary of a source Program that is being deleted is decided as
-    // for a live one (qore#8591); a released source Program, or none, leaves it to the target
+    // for a live one (qore#8591); for sandboxed code, a class that another Program has released keeps the boundary of
+    // the module that it was declared in (qore#9252), as its exported state and that of its namespace are kept with
+    // it; otherwise a released source Program, or none, leaves it to the target
+    const bool sandboxed = member_access && qore_caller_is_sandboxed();
     bool applies;
     {
         std::lock_guard<std::mutex> al(priv->dataLock());
         const QoreProgram* src = priv->spgm.load(std::memory_order_acquire);
         applies = appliesModuleExports(src ? src : target);
+        if (!applies && !src && sandboxed) {
+            const qore_program_id_t released_id = priv->released_spgm_id.load();
+            // nor does it apply to the Programs that created the Program, as for a live one
+            applies = released_id && released_id != pgm_id && priv->released_in_module.load()
+                && std::find(priv->released_creators.begin(), priv->released_creators.end(), pgm_id)
+                    == priv->released_creators.end();
+        }
     }
     if (!applies) {
         return true;

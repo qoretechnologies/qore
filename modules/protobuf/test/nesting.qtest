@@ -1324,11 +1324,14 @@ class ProtobufNestingTest inherits QUnit::Test {
             "repeated N children = 2; }";
         ProtobufSchema schema(Text);
         assertEq(1, schema.decode("N", <0801>).required_number);
-        assertThrows("PROTOBUF-DECODE-ERROR", "required field", \schema.decode(), ("N", <08011200>));
+        assertThrows("PROTOBUF-DECODE-ERROR", "required field is not set \\('children\\[0\\]\\.required_number'\\)",
+            \schema.decode(), ("N", <08011200>));
         assertThrows("PROTOBUF-DECODE-ERROR", "'N'$", \schema.decode(), ("N", <080112>));
         # protobuf ended the process
-        assertThrows("PROTOBUF-ENCODE-ERROR", "required field", \schema.encode(), ("N", {}));
-        assertThrows("PROTOBUF-JSON-ERROR", "required field", \schema.toJson(), ("N", {}));
+        assertThrows("PROTOBUF-ENCODE-ERROR", "required field is not set \\('required_number'\\)",
+            \schema.encode(), ("N", {}));
+        assertThrows("PROTOBUF-JSON-ERROR", "required field is not set \\('required_number'\\)",
+            \schema.toJson(), ("N", {}));
         hash<auto> parent = {"required_number": 1, "children": ({},)};
         assertThrows("PROTOBUF-ENCODE-ERROR", "'N'.*required field", \schema.encode(), ("N", parent));
         assertThrows("PROTOBUF-JSON-ERROR", "'N'.*required field", \schema.toJson(), ("N", parent));
@@ -1344,20 +1347,30 @@ class ProtobufNestingTest inherits QUnit::Test {
             ProtobufSchema chain(Chain);
             chain.decode(first, first == "N" ? <0801> : binary());
             assertThrows("PROTOBUF-DECODE-ERROR", "'A'.*required field", \chain.decode(), ("A", <0a0412021200>));
-            assertThrows("PROTOBUF-ENCODE-ERROR", "'A'.*required field", \chain.encode(),
-                ("A", {"b": {"c": {"n": {}}}}));
+            assertThrows("PROTOBUF-ENCODE-ERROR", "'A'.*required field is not set \\('b\\.c\\.n\\.required_number'\\)",
+                \chain.encode(), ("A", {"b": {"c": {"n": {}}}}));
             assertThrows("PROTOBUF-ENCODE-ERROR", "'B'.*required field", \chain.encode(),
                 ("B", {"a": {"b": {"c": {"n": {}}}}}));
             assertThrows("PROTOBUF-JSON-ERROR", "'C'.*required field", \chain.toJson(), ("C", {"n": {}}));
             assertEq(<0a06120412020801>, chain.encode("A", {"b": {"c": {"n": {"required_number": 1}}}}));
             # an extension field with a message without its required field
-            assertThrows("PROTOBUF-DECODE-ERROR", "'F'.*required field", \chain.decode(), ("F", <0a03a20600>));
+            assertThrows("PROTOBUF-DECODE-ERROR", "'F'.*required field is not set \\('e\\.\\(ext\\)\\.required_number'\\)",
+                \chain.decode(), ("F", <0a03a20600>));
         }
         # field 8 (options), field 999 (uninterpreted_option), field 2 (name): an empty part of a name
         binary descriptor = <4205ba3e021200>;
-        assertThrows("PROTOBUF-SCHEMA-ERROR", "index 0: a required field", sub () {
-            ProtobufSchema s((descriptor,));
-        });
+        assertThrows("PROTOBUF-SCHEMA-ERROR",
+            "index 0: a required field is not set \\('options\\.uninterpreted_option\\[0\\]\\.name\\[0\\]\\.name_part'\\)",
+            sub () {
+                ProtobufSchema s((descriptor,));
+            });
+        # name_part set to "a", required is_extension missing
+        binary descriptor2 = <4208ba3e0512030a0161>;
+        assertThrows("PROTOBUF-SCHEMA-ERROR",
+            "index 0: a required field is not set \\('options\\.uninterpreted_option\\[0\\]\\.name\\[0\\]\\.is_extension'\\)",
+            sub () {
+                ProtobufSchema s((descriptor2,));
+            });
 
         # nothing is written by a process that does the same
         TmpDir dir();

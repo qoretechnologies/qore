@@ -10244,9 +10244,29 @@ static QoreValue qore_rt_get_hash_key_value(const QoreHashNode* h, const char* k
         : h->getKeyValue(key, xsink);
 }
 
+static uint64_t qore_rt_hash_key_access_impl(uint64_t hash_val, const char* key,
+        size_t key_hash, bool prehashed, ExceptionSink* xsink, bool preserve_weak_result);
+
+//! Returns the member \a key of a value that the helpers below take for a hash but is not one (out of line)
+/** As the AST interpreter reads it: a member of an object or of the value of a reference, and NOTHING for a value that
+    has no members
+*/
+static QORE_INTERN_NOINLINE QORE_INTERN_COLD uint64_t qore_rt_hash_key_access_other(uint64_t hash_val,
+        const char* key, size_t key_hash, bool prehashed, ExceptionSink* xsink) {
+    return qore_rt_hash_key_access_impl(hash_val, key, key_hash, prehashed, xsink, false);
+}
+
+// the value has the declared type of a hash, or is NOTHING (a guarded read); any other value is never taken for a hash
 static uint64_t qore_rt_hash_key_access_hash_impl(uint64_t hash_val, const char* key,
         size_t key_hash, bool prehashed, ExceptionSink* xsink) {
-    const QoreHashNode* h = fromBits(hash_val).get<const QoreHashNode>();
+    QoreValue hash_value = fromBits(hash_val);
+    if (hash_value.isNothing()) {
+        return toBits(QoreValue());
+    }
+    if (hash_value.getType() != NT_HASH) [[unlikely]] {
+        return qore_rt_hash_key_access_other(hash_val, key, key_hash, prehashed, xsink);
+    }
+    const QoreHashNode* h = hash_value.get<const QoreHashNode>();
     QoreValue result = qore_rt_get_hash_key_value(h, key, key_hash, prehashed, xsink);
     if (*xsink) {
         return toBits(QoreValue());
@@ -10259,9 +10279,6 @@ static uint64_t qore_rt_hash_key_access_hash_impl(uint64_t hash_val, const char*
     }
     return toBits(result);
 }
-
-static uint64_t qore_rt_hash_key_access_impl(uint64_t hash_val, const char* key,
-        size_t key_hash, bool prehashed, ExceptionSink* xsink, bool preserve_weak_result);
 
 //! Returns the member \a key of the value that the reference \a ref names (qore#6662)
 static QORE_INTERN_NOINLINE QORE_INTERN_COLD uint64_t qore_rt_hash_key_access_through_reference(const QoreValue& ref,
@@ -10393,26 +10410,24 @@ extern "C" DLLEXPORT uint64_t qore_rt_hash_key_access_hash_prehashed(uint64_t ha
 
 extern "C" DLLEXPORT uint64_t qore_rt_hash_key_access_hash_guarded(uint64_t hash_val,
         const char* key, ExceptionSink* xsink) {
-    QoreValue value = fromBits(hash_val);
-    return value.getType() == NT_HASH
-        ? qore_rt_hash_key_access_hash_impl(hash_val, key, 0, false, xsink)
-        : toBits(QoreValue());
+    return qore_rt_hash_key_access_hash_impl(hash_val, key, 0, false, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_hash_key_access_hash_guarded_prehashed(uint64_t hash_val,
         const char* key, uint64_t hash64, uint32_t hash32, ExceptionSink* xsink) {
-    QoreValue value = fromBits(hash_val);
-    return value.getType() == NT_HASH
-        ? qore_rt_hash_key_access_hash_impl(hash_val, key,
-            qore_rt_select_precomputed_hash(hash64, hash32), true, xsink)
-        : toBits(QoreValue());
+    return qore_rt_hash_key_access_hash_impl(hash_val, key,
+        qore_rt_select_precomputed_hash(hash64, hash32), true, xsink);
 }
 
 static uint64_t qore_rt_hashdecl_member_access_slot_impl(uint64_t hash_val,
-        const char* key, int32_t slot, bool guarded, ExceptionSink* xsink) {
+        const char* key, int32_t slot, ExceptionSink* xsink) {
     QoreValue hash_value = fromBits(hash_val);
-    if (guarded && hash_value.getType() != NT_HASH) {
+    // see qore_rt_hash_key_access_hash_impl()
+    if (hash_value.isNothing()) {
         return toBits(QoreValue());
+    }
+    if (hash_value.getType() != NT_HASH) [[unlikely]] {
+        return qore_rt_hash_key_access_other(hash_val, key, 0, false, xsink);
     }
     const QoreHashNode* hash = hash_value.get<const QoreHashNode>();
     const qore_hash_private* hp = qore_hash_private::get(*hash);
@@ -10437,13 +10452,17 @@ static uint64_t qore_rt_hashdecl_member_access_slot_impl(uint64_t hash_val,
 //! As qore_rt_hashdecl_member_access_slot_impl(), with the value borrowed from the hash (qore#8233)
 /** See qore_rt_hashdecl_member_peek_slot(): the member found by its slot is compared by the length of its key first,
     without a call; a weak reference reads as its target, which the weak reference keeps allocated
+
+    A value that is not a hash gives NOTHING, also an object, whose member would have to be returned with a reference:
+    the AST interpreter does not get to the read then, as the hashdecl type of the variable refuses the value
 */
 static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_hashdecl_member_peek_slot_impl(uint64_t hash_val,
-        const char* key, uint32_t key_len, int32_t slot, bool guarded, ExceptionSink* xsink) {
+        const char* key, uint32_t key_len, int32_t slot, ExceptionSink* xsink) {
     QoreValue hash_value = fromBits(hash_val);
-    // the type is tested inline (QoreValue::getType() is not inline): a hash is an ordinary pointer value
-    if (guarded && (!hash_value.isPlainPointer() || !hash_value.getPtr()
-            || hash_value.getPtr()->getType() != NT_HASH)) {
+    // the type is tested inline (QoreValue::getType() is not inline): a hash is held as a pointer or as an opaque
+    // reference; QoreValue::isPointer() tests for the pointer first
+    if (!hash_value.isPointer() || !hash_value.getPtr()
+            || hash_value.getPtr()->getType() != NT_HASH) [[unlikely]] {
         return toBits(QoreValue());
     }
     const QoreHashNode* hash = hash_value.get<const QoreHashNode>();
@@ -10498,33 +10517,38 @@ static QORE_INTERN_ALWAYS_INLINE uint64_t qore_rt_hashdecl_member_peek_slot_impl
 
 extern "C" DLLEXPORT uint64_t qore_rt_hashdecl_member_peek_slot(uint64_t hash_val, const char* key,
         uint32_t key_len, int32_t slot, ExceptionSink* xsink) {
-    return qore_rt_hashdecl_member_peek_slot_impl(hash_val, key, key_len, slot, false, xsink);
+    return qore_rt_hashdecl_member_peek_slot_impl(hash_val, key, key_len, slot, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_hashdecl_member_peek_slot_guarded(uint64_t hash_val, const char* key,
         uint32_t key_len, int32_t slot, ExceptionSink* xsink) {
-    return qore_rt_hashdecl_member_peek_slot_impl(hash_val, key, key_len, slot, true, xsink);
+    return qore_rt_hashdecl_member_peek_slot_impl(hash_val, key, key_len, slot, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_hashdecl_member_access_slot(
         uint64_t hash_val, const char* key, int32_t slot,
         ExceptionSink* xsink) {
     return qore_rt_hashdecl_member_access_slot_impl(
-        hash_val, key, slot, false, xsink);
+        hash_val, key, slot, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_hashdecl_member_access_slot_guarded(
         uint64_t hash_val, const char* key, int32_t slot,
         ExceptionSink* xsink) {
     return qore_rt_hashdecl_member_access_slot_impl(
-        hash_val, key, slot, true, xsink);
+        hash_val, key, slot, xsink);
 }
 
 static int64_t qore_rt_hash_key_truthy_impl(uint64_t hash_val, const char* key,
-        size_t key_hash, bool prehashed, bool guarded, ExceptionSink* xsink) {
+        size_t key_hash, bool prehashed, ExceptionSink* xsink) {
     QoreValue hash_value = fromBits(hash_val);
-    if (guarded && hash_value.getType() != NT_HASH) {
+    // see qore_rt_hash_key_access_hash_impl()
+    if (hash_value.isNothing()) {
         return 0;
+    }
+    if (hash_value.getType() != NT_HASH) [[unlikely]] {
+        ValueHolder member(fromBits(qore_rt_hash_key_access_other(hash_val, key, key_hash, prehashed, xsink)), xsink);
+        return !*xsink && LexicalSemanticPolicy::getAsBoolDefault(*member) ? 1 : 0;
     }
     const QoreHashNode* hash = hash_value.get<const QoreHashNode>();
     QoreValue result = qore_rt_get_hash_key_value(hash, key, key_hash, prehashed, xsink);
@@ -10549,25 +10573,25 @@ static int64_t qore_rt_hash_key_truthy_impl(uint64_t hash_val, const char* key,
 
 extern "C" DLLEXPORT int64_t qore_rt_hash_key_truthy(uint64_t hash_val,
         const char* key, ExceptionSink* xsink) {
-    return qore_rt_hash_key_truthy_impl(hash_val, key, 0, false, false, xsink);
+    return qore_rt_hash_key_truthy_impl(hash_val, key, 0, false, xsink);
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_hash_key_truthy_prehashed(uint64_t hash_val,
         const char* key, uint64_t hash64, uint32_t hash32, ExceptionSink* xsink) {
     return qore_rt_hash_key_truthy_impl(hash_val, key,
-        qore_rt_select_precomputed_hash(hash64, hash32), true, false, xsink);
+        qore_rt_select_precomputed_hash(hash64, hash32), true, xsink);
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_hash_key_truthy_guarded(uint64_t hash_val,
         const char* key, ExceptionSink* xsink) {
-    return qore_rt_hash_key_truthy_impl(hash_val, key, 0, false, true, xsink);
+    return qore_rt_hash_key_truthy_impl(hash_val, key, 0, false, xsink);
 }
 
 extern "C" DLLEXPORT int64_t qore_rt_hash_key_truthy_guarded_prehashed(
         uint64_t hash_val, const char* key, uint64_t hash64, uint32_t hash32,
         ExceptionSink* xsink) {
     return qore_rt_hash_key_truthy_impl(hash_val, key,
-        qore_rt_select_precomputed_hash(hash64, hash32), true, true, xsink);
+        qore_rt_select_precomputed_hash(hash64, hash32), true, xsink);
 }
 
 extern "C" DLLEXPORT __attribute__((noinline)) int64_t qore_rt_hash_key_truthy_throwing(

@@ -18,6 +18,16 @@
 
 %exec-class AzureOpenAiTest
 
+#! Gives the test the path of the chat requests of the provider
+class AzurePathProbe inherits AzureOpenAiRestClient::AzureOpenAiLlmProvider {
+    constructor(hash<QoreLlmUtils::LlmBackendConfig> config) : AzureOpenAiLlmProvider(config) {
+    }
+
+    string getPath() {
+        return getChatCompletionsPath();
+    }
+}
+
 class AzureScopeProbe inherits AzureOpenAiRestClientBase {
     constructor(hash<auto> options) : AzureOpenAiRestClientBase(options) {
     }
@@ -138,7 +148,7 @@ public class AzureOpenAiTest inherits QUnit::Test {
     }
 
     private chatPathTest() {
-        AzureOpenAiRestClient::AzureOpenAiLlmProvider p(<QoreLlmUtils::LlmBackendConfig>{
+        AzurePathProbe p(<QoreLlmUtils::LlmBackendConfig>{
             "url": "https://x.openai.azure.com",
             "api_key": "k",
             "provider_options": {
@@ -147,7 +157,7 @@ public class AzureOpenAiTest inherits QUnit::Test {
             },
         });
         assertEq("/openai/deployments/my-deployment-2024/chat/completions?api-version=2024-12-01-preview",
-            p.getChatCompletionsPath());
+            p.getPath());
 
         # default api version is applied when omitted
         AzureOpenAiRestClient::AzureOpenAiLlmProvider p2(<QoreLlmUtils::LlmBackendConfig>{

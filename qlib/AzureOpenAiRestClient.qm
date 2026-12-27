@@ -29,13 +29,13 @@
 %requires(reexport) RestClient >= 2.12
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 3.1
-%requires OpenAiRestClient
+%requires OpenAiRestClient >= 1.9
 %requires HttpClientIo >= 1.30
 %requires AzureAuth >= 1.2
-%requires QoreLlmTypes
+%requires QoreLlmTypes >= 1.5
 
 module AzureOpenAiRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "Authenticated synchronous and asynchronous Azure OpenAI REST clients and LLM provider "
         "with API key, Entra client credentials, and managed identity authentication";
     author = "Qore Technologies, s.r.o.";
@@ -157,6 +157,11 @@ hash<ChatResponse> r = p.chat((<ChatMessage>{"role": "user", "content": "hi"},))
     given the same options, which apply only when it is reached over \c https (see @ref azureauthintro "AzureAuth").
 
     @section azureopenairestclientrelnotes Release Notes
+
+    @subsection azureopenairestclient_v1_3 AzureOpenAiRestClient v1.3
+    - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()", and
+      its method \c getChatCompletionsPath() is private, as in its base class
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
 
     @subsection azureopenairestclient_v1_2 AzureOpenAiRestClient v1.2
     - \c AzureOpenAiLlmProvider gets the Entra token with the rights of the code that created the object, so that an
@@ -763,6 +768,14 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
         }
     }
 
+    #! Returns the provider options that are harmless for every caller
+    /** See @ref QoreLlmUtils::AbstractLlmProvider::getPublicProviderOptions() "getPublicProviderOptions()"
+    */
+    private list<string> getPublicProviderOptions() {
+        return OpenAiLlmProvider::getPublicProviderOptions()
+            + ("azure_deployment", "azure_api_version", "azure_auth_mode");
+    }
+
     string getMode() {
         return "azure-openai";
     }
@@ -775,7 +788,7 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
     }
 
     #! Returns the Azure-deployment-routed chat completions path
-    string getChatCompletionsPath() {
+    private string getChatCompletionsPath() {
         return sprintf("/openai/deployments/%s/chat/completions?api-version=%s",
             encode_url(deployment, True), encode_url(api_version, True));
     }
@@ -806,7 +819,7 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
     */
     private *hash<auto> getEntraTokenTlsOptions() {
         return RestClient::rest_credential_tls_options(
-            getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions}));
+            getClientTlsOptions(config_h.provider_options{RestClient::ServiceTlsOptions}));
     }
 
     #! Builds the auth header according to the configured auth mode
@@ -817,7 +830,7 @@ public class AzureOpenAiLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider
     private *hash<auto> buildAuthHeader() {
         switch (auth_mode) {
             case AzureOpenAiRestClient::AuthModeApiKey:
-                return {"api-key": getConfig().api_key};
+                return {"api-key": config_h.api_key};
             case AzureOpenAiRestClient::AuthModeEntraClientCredentials:
             case AzureOpenAiRestClient::AuthModeEntraManagedIdentity:
                 # got with the rights of the owner of this object (qore#10148)

@@ -291,7 +291,7 @@ public class GmailMessageEventDataType inherits HashDataType {
     }
 
     constructor() : HashDataType("GmailWatchMessage") {
-        HashDataType t = GoogleDataProviderBase::getInputTypeForSchema(GoogleDiscoveryGmailApiName, "Message");
+        HashDataType t = GoogleDataProviderBase::getTypeForSchema(GoogleDiscoveryGmailApiName, "Message");
         # the type and the fields of Google's type are shared by every caller and frozen: they are never changed here;
         # each field and type that this type changes is a copy that replaces the original in a copy of its holder
         # (qore#8971)

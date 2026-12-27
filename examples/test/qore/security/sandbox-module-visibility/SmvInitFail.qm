@@ -1,0 +1,14 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module SmvInitFail {
+    version = "1.0";
+    desc = "a module whose initialization fails when the host loads it";
+    author = "Qore Technologies, s.r.o.";
+    url = "http://qore.org";
+    init = sub () {
+        throw "SMV-HOST-ERR", "text of the host";
+    };
+}

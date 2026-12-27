@@ -32,7 +32,7 @@
 %requires json
 
 module GeminiBodyShape {
-    version = "1.4";
+    version = "1.5";
     desc = "Shared Gemini generateContent wire format: request/response shapers "
         "plus the common AbstractGeminiModelProvider base — shared between the "
         "native GeminiRestClient provider and the Vertex AI Gemini-on-Vertex "
@@ -249,6 +249,11 @@ try {
     See @subpage geminibodyshaperelnotes "Release Notes" for the changes in each version.
 */
 /** @page geminibodyshaperelnotes Release Notes
+
+    @section geminibodyshape_1_5 GeminiBodyShape v1.5
+    - the method \c createRestClient() of \c AbstractGeminiModelProvider is private, as the client that it makes has
+      the configuration of the owner of the provider; a subclass must implement it as a private method too
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
 
     @section geminibodyshape_1_4 GeminiBodyShape v1.4
     - a provider can get the headers of its own requests with the rights of the code that created it
@@ -2735,7 +2740,7 @@ public class AbstractGeminiModelProvider inherits QoreLlmUtils::AbstractLlmProvi
         the options of @ref QoreLlmUtils::AbstractLlmProvider::getClientTlsOptions() "getClientTlsOptions()" to the
         client, and so must an override of its implementation, or the TLS options are silently dropped
     */
-    abstract RestClientIo::RestClientIo createRestClient();
+    private abstract RestClientIo::RestClientIo createRestClient();
 
     #! Returns the generateContent REST path for the given request
     abstract string getRequestPath(*hash<QoreLlmUtils::LlmRequestOptions> opts);

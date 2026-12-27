@@ -34,6 +34,16 @@ int sub make() {
     on_exit refuse(0);
     return call_function(\"use_type\", 5);
 }
+# the type of a typed hash is read from the text that serialized data has for it
+int sub read_data() {
+    hash<KeyValueInfo<list<int>>> h({\"key\": \"a\", \"value\": (5,)});
+    binary data = Serializable::serialize(h);
+    if (next_call() == 1) {
+        refuse(100);
+    }
+    on_exit refuse(0);
+    return Serializable::deserialize(data).value[0];
+}
 ";
 
 auto sub read(Program p) {
@@ -63,6 +73,7 @@ sub main() {
     check("handled", "const A = f(); int sub f() { try { return make(); } catch () { return 3; } }\n");
     # any other error after it can be a consequence
     check("handled, fails", "const A = f(); int sub f() { try { return make(); } catch () { throw \"FIRST\"; } }\n");
+    check("refused in serialized data", "const A = read_data();\n");
     # an initializer that fails with enough stack is not run again
     check("fails", "const A = f(); int sub f() { next_call(); make(); throw \"FIRST\"; }\n");
 }

@@ -2168,12 +2168,12 @@
           "message": "Grezzo"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.short_desc": {
-          "source": "The complete message as base64url-encoded MIME data",
-          "message": "Il messaggio completo come dati MIME codificati in base64url"
+          "source": "The complete message as MIME data",
+          "message": "Il messaggio completo come dati MIME"
         },
         "app.R21haWw.action.Z2V0LWRyYWZ0.option.Zm9ybWF0.allowed-value.c3RyaW5nOnJhdw.desc": {
-          "source": "The complete message as base64url-encoded MIME data in `raw`; the body is not parsed",
-          "message": "Il messaggio completo come dati MIME codificati in base64url in `raw`; il corpo non viene analizzato"
+          "source": "The complete message as MIME data in `raw`, which is a binary value; the body is not parsed",
+          "message": "Il messaggio completo come dati MIME in `raw`, che è un valore binario; il corpo non viene analizzato"
         },
         "app.R21haWw.action.c2VuZC1kcmFmdA.display_name": {
           "source": "Send a draft",

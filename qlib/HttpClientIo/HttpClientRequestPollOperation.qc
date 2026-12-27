@@ -653,10 +653,11 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         } else if (result.ex) {
             ex = result.ex;
         } else {
+            string detail = HttpClientIoSocketAccess::closeDelimitedTimeoutSuffix(stream);
             ex = <ExceptionInfo>{
                 "err": "HTTPCLIENT-TIMEOUT",
-                "desc": sprintf("no response received for %s %s within the timeout", rf ? rf.getMethod() : method,
-                    http_client_diagnostic_target(rf ? rf.getRequestUrl() : url)),
+                "desc": sprintf("no response received for %s %s within the timeout%s", rf ? rf.getMethod() : method,
+                    http_client_diagnostic_target(rf ? rf.getRequestUrl() : url), detail),
             };
             # a subclass can reimplement it: it is called without the lock and with interrupts enabled
             try {
@@ -1238,9 +1239,11 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     private checkDeadline() {
         *int d = getDeadlineUs();
         if (d && clock_get_monotonic_us() >= d) {
-            string desc = sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
+            string detail = state == ST_RECEIVING
+                ? HttpClientIoSocketAccess::closeDelimitedTimeoutSuffix(stream) : "";
+            string desc = sprintf("timed out waiting for the %s from %s%s", state == ST_CONNECTING
                 ? "connection" : "response",
-                opts.connect_only ? rf.getOrigin() : http_client_diagnostic_target(rf.getRequestUrl()));
+                opts.connect_only ? rf.getOrigin() : http_client_diagnostic_target(rf.getRequestUrl()), detail);
             hash<ExceptionInfo> ex = <ExceptionInfo>{
                 "err": "HTTPCLIENT-TIMEOUT",
                 "desc": desc,
@@ -1261,8 +1264,9 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         timeout io_timeout = mgr.getIoTimeout();
         if (io_timeout > 0 && state == ST_RECEIVING && stream
                 && stream.getInactiveTimeSince(sent_us) >= io_timeout * 1000) {
-            throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms from %s (io_timeout)", io_timeout,
-                http_client_diagnostic_target(rf.getRequestUrl()));
+            string detail = HttpClientIoSocketAccess::closeDelimitedTimeoutSuffix(stream);
+            throw "HTTPCLIENT-TIMEOUT", sprintf("no data received for %d ms from %s (io_timeout)%s", io_timeout,
+                http_client_diagnostic_target(rf.getRequestUrl()), detail);
         }
     }
 
@@ -1316,9 +1320,15 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         }
         # Fall back once even with no connect retries (#9757). The poll error can precede the manager's
         # completion callback, so the next acquisition must select HTTP/1.1 itself (#9979).
-        if (!alpn_h1_fallback_done && err.err == "HTTP2-ALPN-ERROR" && mgr.getProtocolMode() == "auto") {
-            alpn_h1_fallback_done = True;
-            return;
+        # With an explicit protocol (not "auto"), a definitive refusal of HTTP/2 via ALPN is final and not
+        # retried (qore#10094).
+        if (HttpClientConnectionManager::isDefinitiveH2AlpnRefusal(err)) {
+            if (!alpn_h1_fallback_done && mgr.getProtocolMode() == "auto") {
+                alpn_h1_fallback_done = True;
+                return;
+            }
+            throw "HTTPCLIENT-CONNECT-ERROR", sprintf("%s: %s", err.err ?? "UNKNOWN",
+                err.desc ?? "unknown"), err;
         }
         if (!http_is_refused_connect_error(err)
                 && ++failures <= (opts.max_connect_retries ?? mgr.getMaxRequestRetries())) {

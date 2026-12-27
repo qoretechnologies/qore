@@ -58,7 +58,7 @@ public class ModuleHashSerializationTest inherits QUnit::Test {
         }
     }
 
-    # the listings that a sandboxed Program gets have the declared types too
+    # the listings of a sandboxed Program are made for it: they have only its own modules, without some keys
     sandboxedTest() {
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(new SandboxManager());
@@ -68,7 +68,7 @@ public class ModuleHashSerializationTest inherits QUnit::Test {
             auto sub module_list() { return get_module_list(); }", "sandboxed");
         auto h = p.callFunction("modules");
         assertEq("hash<string, hash<auto>>", h.fullType());
-        assertEq("Util", h.Util.name);
+        assertEq(("Util",), keys h{"Util", "QUnit"});
         assertEq(h, Serializable::deserialize(Serializable::serialize(h)));
 
         auto l = p.callFunction("module_list");

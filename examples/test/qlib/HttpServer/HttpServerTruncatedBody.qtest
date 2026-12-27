@@ -82,21 +82,29 @@ class ErrorAppender inherits LoggerAppenderWithLayout {
 class StreamingHandler inherits AbstractHttpRequestHandler {
     private {
         Events events;
+
+        #! if set, the body is read when an entry is in the Queue
+        *Queue gate;
     }
 
-    constructor(Events events) {
+    constructor(Events events, *Queue gate) {
         self.events = events;
+        self.gate = gate;
     }
 
     bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
         return True;
     }
 
-    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket sock, hash<auto> cx, hash<auto> hdr,
+            *data body) {
         int size = 0;
+        if (gate) {
+            events.push("waiting", {"session": cx."header-info".session_id});
+            gate.get(20s);
+        }
         try {
             if (cx."header-info".http3) {
-                Socket sock = cx."header-info".sock;
                 while (True) {
                     *binary chunk = sock.readQuicStreamDataBlock(cx."header-info".session_id,
                         cx."header-info".stream_id, 20s);
@@ -261,6 +269,8 @@ l50Xb2GWQesIt9k5jF5IOw==
 
         Logger logger;
         Events events();
+        #! lets the handler of "/late" read the body
+        Queue gate();
         HttpServer server;
         string h2_url;
         int h2_port;
@@ -278,6 +288,11 @@ l50Xb2GWQesIt9k5jF5IOw==
         addTestCase("H2 buffered body: client reset", \h2BufferedResetTest());
         addTestCase("H2 buffered body: complete body", \h2BufferedCompleteTest());
         addTestCase("H3 streaming handler: client reset", \h3StreamingResetTest());
+        addTestCase("H3 streaming handler: connection closed", \h3StreamingConnectionClosedTest());
+        addTestCase("H3 streaming handler: a body read after the connection was closed", \h3StreamingLateReadTest(),
+            False);
+        addTestCase("H3 streaming handler: a body read after the idle timeout", \h3StreamingLateReadTest(), True);
+        addTestCase("H3 streaming handler: tunnel, connection closed", \h3TunnelConnectionClosedTest());
         addTestCase("H3 streaming handler: complete body", \h3StreamingCompleteTest());
         addTestCase("H3 AbstractStreamRequest: client reset", \h3StreamRequestResetTest());
         addTestCase("H3 buffered body: client reset", \h3BufferedResetTest());
@@ -295,6 +310,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             "quic_headers_only": True,
         });
         server.setHandler("streaming", "/streaming", NOTHING, new StreamingHandler(events));
+        server.setHandler("late", "/late", NOTHING, new StreamingHandler(events, gate));
         server.setHandler("buffered", "/buffered", NOTHING, new BufferedHandler(events));
         server.setHandler("recording", "/recording", NOTHING, new RecordingHandler(events));
 
@@ -321,9 +337,12 @@ l50Xb2GWQesIt9k5jF5IOw==
     }
 
     setUp() {
-        # discard the events of a test that failed before it read them
+        # discard the entries of a test that failed before it read them
         while (events.q.size()) {
             events.q.get();
+        }
+        while (gate.size()) {
+            gate.get();
         }
     }
 
@@ -431,6 +450,84 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     h3StreamingResetTest() {
         streamingAbortTest("h3", False);
+    }
+
+    #! the close of the connection closes no stream: the read must end with it, and not with its time limit
+    h3StreamingConnectionClosedTest() {
+        streamingAbortTest("h3", True);
+    }
+
+    #! what arrived before the connection was closed is read first, also the end of a complete body
+    /** @param idle the idle timeout ends the connection; False: the client closes it
+    */
+    h3StreamingLateReadTest(bool idle) {
+        if (idle && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs the QUIC test clock of a debug build of the library");
+        }
+        foreach bool complete in (True, False) {
+            HttpClientIo::HttpClientConnectionManager mgr = makeMgr("h3");
+            on_exit delete mgr;
+            # the end of this body tells that the server has seen the close
+            HttpClientIo::HttpClientStreamHandle cut = startUpload(mgr, "h3", "/streaming");
+            cut.sendData(makeData(PartSize));
+            assertEq("data", events.get().event);
+
+            HttpClientIo::HttpClientStreamHandle stream = startUpload(mgr, "h3", "/late");
+            bool read;
+            on_exit if (!read) {
+                gate.push(True);
+            }
+            hash<auto> waiting = events.get();
+            assertEq("waiting", waiting.event);
+            assertEq(cut.getConnection().uniqueHash(), stream.getConnection().uniqueHash());
+            stream.sendData(makeData(PartSize * 2), complete);
+            # the server has acknowledged the data, and the end of a complete body with it
+            assertEq(0, stream.waitSendFlushed(20s));
+            # debug-builtin-guard: the check above skips the case without library debugging
+            on_exit if (idle) {
+                call_function("dbg_quic_drop_session_input", waiting.session, False);
+            }
+            if (idle) {
+                # the client's connection ends as well, and the server must not get its close
+                # debug-builtin-guard: the check above skips the case without library debugging
+                call_function("dbg_quic_drop_session_input", waiting.session, True);
+                # debug-builtin-guard: the check above skips the case without library debugging
+                call_function("dbg_quic_advance_clock", 3600 * 1000);
+                # debug-builtin-guard: the check above skips the case without library debugging
+                assertTrue(call_function("dbg_quic_wait_session", waiting.session, "closed", 20s));
+            } else {
+                abort(stream, True);
+            }
+            hash<auto> end = events.get();
+            assertEq("end", end.event);
+            assertEq("HTTP-BODY-INCOMPLETE", end.err);
+            assertEq("error", events.get().event);
+
+            read = True;
+            gate.push(True);
+            assertEq("data", events.get().event);
+            if (complete) {
+                assertEq({"event": "end", "size": PartSize * 2}, events.get());
+            } else {
+                assertEq({"event": "end", "size": PartSize * 2, "err": "HTTP-BODY-INCOMPLETE"}, events.get());
+                assertEq("error", events.get().event);
+            }
+        }
+    }
+
+    #! an extended CONNECT tunnel has no request body: a read of one ends without an error
+    h3TunnelConnectionClosedTest() {
+        if (!h3_url) {
+            testSkip("h3 is not available");
+        }
+        HttpClientIo::HttpClientConnectionManager mgr = makeMgr("h3");
+        on_exit delete mgr;
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(h3_url);
+        stream.startStreaming("CONNECT", "/late", {":protocol": "websocket"}, True);
+        assertEq("waiting", events.get().event);
+        gate.push(True);
+        abort(stream, True);
+        assertEq({"event": "end", "size": 0}, events.get());
     }
 
     h3StreamingCompleteTest() {

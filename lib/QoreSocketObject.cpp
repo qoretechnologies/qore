@@ -667,14 +667,17 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkData(ExceptionSink* xsink)
     if (!ensureSession(xsink)) {
         return -1;
     }
-    if (session->isMarkedClosed()) {
+    if (session->isLocallyClosed()) {
         done = true;
-        xsink->raiseException("QUIC-ERROR",
-            "QUIC session closed during stream read (session %lld, stream %lld)",
-            (long long)session_id, (long long)stream_id);
+        raiseSessionClosed(xsink);
         return -1;
     }
 
+    // a connection that the peer closed, that failed or whose idle timeout expired gets no more data, and its close
+    // closes no stream (ngtcp2 calls no stream close callback for it), so a body that is not complete never will be;
+    // tested before the data is taken, so that all data that arrived before the close is returned first.  The thread
+    // that drives the session wakes the readers when it sees the close (QuicSession::reportCloseIfNew())
+    const bool closed = session->isClosed();
     bool complete = false;
     bool credit_due;
     QoreValue chunk = session->takeStreamData(stream_id, complete, &credit_due);
@@ -689,23 +692,42 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkData(ExceptionSink* xsink)
     }
     if (complete) {
         done = true;
-        // a body that exceeded the maximum size ends with an error after its buffered bytes, so it can never be
-        // taken for a complete body
-        if (session->isStreamBodyTooLarge(stream_id)) {
-            xsink->raiseException("HTTP-BODY-TOO-LARGE", "HTTP/3 request body on stream %lld exceeds the "
-                "maximum request body size", (long long)stream_id);
-            return -1;
+        return checkEnd(xsink);
+    }
+    if (closed) {
+        done = true;
+        // the body of a request ends as when its stream is closed; an extended CONNECT tunnel, whose data has no end
+        // of its own, ends without an error
+        if (session->isServer()) {
+            return checkEnd(xsink);
         }
-        // a body that ended before the client's FIN ends with an error, so it can never be taken for a
-        // complete body
-        if (const char* reason = session->getStreamBodyIncompleteReason(stream_id)) {
-            xsink->raiseException("HTTP-BODY-INCOMPLETE", "HTTP/3 request body on stream %lld ended before the "
-                "client sent FIN: %s", (long long)stream_id, reason);
-            return -1;
-        }
-        return 0;
+        raiseSessionClosed(xsink);
+        return -1;
     }
     return 1;
+}
+
+int QoreSocketObjectQuicStreamDataPollOperation::checkEnd(ExceptionSink* xsink) {
+    // a body that exceeded the maximum size ends with an error after its buffered bytes, so it can never be
+    // taken for a complete body
+    if (session->isStreamBodyTooLarge(stream_id)) {
+        xsink->raiseException("HTTP-BODY-TOO-LARGE", "HTTP/3 request body on stream %lld exceeds the "
+            "maximum request body size", (long long)stream_id);
+        return -1;
+    }
+    // a body that ended before the client's FIN ends with an error, so it can never be taken for a
+    // complete body
+    if (const char* reason = session->getStreamBodyIncompleteReason(stream_id)) {
+        xsink->raiseException("HTTP-BODY-INCOMPLETE", "HTTP/3 request body on stream %lld ended before the "
+            "client sent FIN: %s", (long long)stream_id, reason);
+        return -1;
+    }
+    return 0;
+}
+
+void QoreSocketObjectQuicStreamDataPollOperation::raiseSessionClosed(ExceptionSink* xsink) {
+    xsink->raiseException("QUIC-ERROR", "QUIC session closed during stream read (session %lld, stream %lld)",
+        (long long)session_id, (long long)stream_id);
 }
 
 class QoreSocketObjectQuicDatagramPollOperation : public SocketPollOperationBase {

@@ -9811,6 +9811,15 @@ bool qore_program_is_module(const QoreProgram* pgm) {
     return qore_program_is_module_inline(pgm);
 }
 
+void qore_program_get_creators(const QoreProgram* pgm, std::vector<qore_program_id_t>& ids) noexcept {
+    try {
+        ids = qore_program_private::getCreatorIds(*pgm);
+    } catch (std::bad_alloc&) {
+        // without its creators, the export boundary of the module applies to them as well
+        ids.clear();
+    }
+}
+
 //! sets \a o, which the caller creates without an override, to the override of a call of module code; see
 //! qore_get_module_call_runtime_po_override()
 static void qore_set_module_call_runtime_po_override(QoreCallParseOptionsOverride& o, const QoreProgram* module_pgm,

@@ -116,6 +116,14 @@ class SocketIntegerRangesTest inherits QUnit::Test {
             return new HttpAcceptPollOperationBase(listener, listener.startPollAccept(), False, NOTHING, NOTHING, flags,
                 False, "1.1", False);
         };
+        SSLPrivateKey key = SSLPrivateKey::generate();
+        SSLCertificate cert = SSLCertificate::createSelfSigned(key, <SSLCertificateOptions>{
+            "subject": {"CN": "127.0.0.1"},
+        });
+        code make_tls = object sub (int flags) {
+            return new HttpAcceptPollOperationBase(listener, listener.startPollAccept(), True, cert, key, flags, False,
+                "1.1", False);
+        };
         foreach int mode in (InvalidModes) {
             assertThrows("HTTPACCEPTPOLLOPERATIONBASE-ERROR", sprintf("invalid SSL verification mode %d;", mode), make,
                 mode, sprintf("flags %d", mode));
@@ -124,6 +132,18 @@ class SocketIntegerRangesTest inherits QUnit::Test {
             | SSL_VERIFY_CLIENT_ONCE)) {
             HttpAcceptPollOperationBase op = cast<HttpAcceptPollOperationBase>(make(mode));
             assertEq("http_accept", op.getGoal(), sprintf("flags %d", mode));
+            op.abort();
+        }
+        # a server asks for no certificate without SSL_VERIFY_PEER; the flags are not used without TLS
+        foreach int mode in (xrange(1, 16)) {
+            if (mode & SSL_VERIFY_PEER) {
+                continue;
+            }
+            string label = sprintf("flags %d without SSL_VERIFY_PEER", mode);
+            assertThrows("HTTPACCEPTPOLLOPERATIONBASE-ERROR", sprintf("flags %d without SSL_VERIFY_PEER", mode),
+                make_tls, mode, label);
+            HttpAcceptPollOperationBase op = cast<HttpAcceptPollOperationBase>(make(mode));
+            assertEq("http_accept", op.getGoal(), label + ", no TLS");
             op.abort();
         }
     }

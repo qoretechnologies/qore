@@ -95,8 +95,9 @@ class DeleteTimeLimitHostWaiter {
     #! the thread holds the queue and the counters, not the object
     private static wait(Queue stop, Counter running, Counter ended) {
         on_exit {
-            running.dec();
+            # first, as the destructor goes on at the other one
             ended.dec();
+            running.dec();
         }
         stop.get();
     }

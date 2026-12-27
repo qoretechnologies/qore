@@ -624,7 +624,7 @@ public class DeepSeekLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
         @return the complete URL path of the beta chat-completions endpoint
     */
     private string getBetaChatCompletionsPath() {
-        string root = parse_url(getConfig().url).path ?? "";
+        string root = parse_url(config_h.url).path ?? "";
         return regex_subst(root, "(/v1)?/?$", "") + "/beta/chat/completions";
     }
 

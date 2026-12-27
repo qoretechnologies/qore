@@ -51,6 +51,7 @@ caller-input modules/logger_bin/src/QoreLoggerAppender.cpp QoreLoggerAppender::d
 caller-input modules/logger_bin/src/QoreLoggerAppenderWithLayout.cpp QoreLoggerAppenderWithLayout::serializeImpl  # the layout's format() of the event that the caller logs, as for the appender's filters
 helper qlib/Swagger.qm update_shared_cache  # module-private function: runs the closures of the module's schema classes
 self-derived qlib/Swagger.qm OperationObject::compilePathTemplate  # the Regex of the operation's own path template, compiled at construction and deserialization (qore#6947)
+self-derived qlib/Swagger.qm PathComponent::add  # the Regex of a path template of the component, compiled while the document is built
 self-derived qlib/Swagger.qm SwaggerSchema::getType
 derived-state qlib/Swagger.qm SwaggerSchema::applyCachedType
 derived-state qlib/Swagger.qm SwaggerSchema::undoCachedType

@@ -402,7 +402,8 @@ public class Http1ClientConnection inherits HttpClientConnection {
 
         @note Trailers set before a request is submitted are not sent with it
 
-        @throw HTTPCLIENT-STATE-ERROR the connection carries another request than \a stream_id
+        @throw HTTPCLIENT-STATE-ERROR the request body has ended, the request was cancelled before it was sent, or the
+        connection carries another request than \a stream_id
 
         @since %Qore 3.0
     */

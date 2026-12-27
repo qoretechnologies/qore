@@ -1,0 +1,129 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - every check runs the script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - the report of values nested deeper than the stack of a thread
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class ExceptionReportDeepValueTest
+
+#! The report of an unhandled exception shows a note for a value that cannot be converted to text
+/** The error, the description and the argument of an exception can be values of any type; the conversion of a value to
+    text fails when the value is nested too deeply for the stack of the thread.  The script next to the test
+    (exception-report-deep-value/report.q) raises such exceptions in the main thread, a background thread, a thread of a
+    pool and a Program with a sandbox manager.
+*/
+class ExceptionReportDeepValueTest inherits QUnit::Test {
+    public {
+        #! what holds the deeply nested value, and the line of the report with the note
+        const Kinds = {
+            "err": "EXCEPTION: NOTE, desc: the description",
+            "desc": "THE-ERROR, desc: NOTE",
+            "arg": "THE-ERROR: the description, arg: NOTE",
+        };
+
+        #! the same in the report of an exception of sandboxed code
+        const SandboxedKinds = {
+            "err": "NOTE: the description",
+            "desc": "THE-ERROR: NOTE",
+            "arg": "THE-ERROR: the description, arg: NOTE",
+        };
+
+        #! the note
+        const Note = "<hash: no text available: STACK-LIMIT-EXCEEDED: ";
+    }
+
+    private {
+        string qore_bin;
+        string env;
+    }
+
+    constructor() : QUnit::Test("exception report with deep values", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+        # the script is not called often enough for native code in tiered execution
+        ExecModeHarness::set_default_check(NativeCheck::Jit);
+
+        addTestCase("a background thread", \placeTest(), ("thread", 2000, 0));
+        addTestCase("a thread pool", \placeTest(), ("pool", 2000, 0));
+        addTestCase("a sandbox manager", \placeTest(), ("sandbox", 2000, 0));
+        # the stack of the main thread has room for more levels, and the process ends with the exception
+        addTestCase("the main thread", \placeTest(), ("main", 100000, 3));
+        addTestCase("values that are converted", \flatTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! the report has the note, and the process goes on
+    private placeTest(string place, int levels, int rc) {
+        foreach hash<auto> i in ((place == "sandbox" ? SandboxedKinds : Kinds).pairIterator()) {
+            foreach string mode in (ExecModeHarness::ExecModes) {
+                string label = sprintf("%s: %s: %s", mode, place, i.key);
+                hash<ModeRunResult> r = run(mode, place, i.key, levels);
+                assertEq(rc, r.rc, label + ": exit status: " + r.stderr);
+                assertEq(rc ? "" : "alive\n", r.stdout, label + ": output");
+                assertRegex(noteLine(i.value), r.stderr, label + ": report");
+            }
+        }
+    }
+
+    #! a value that can be converted is shown as it is
+    private flatTest() {
+        foreach string place in ("thread", "sandbox") {
+            hash<ModeRunResult> r = run("ast", place, "arg", 2);
+            assertEq(0, r.rc, place);
+            assertRegex("THE-ERROR: the description, arg: hash: ", r.stderr, place);
+            assertRegex("a : \"core\"", r.stderr, place);
+            assertNRegex("no text available", r.stderr, place);
+        }
+    }
+
+    #! compiles the script with qcc -O0 and -O3 and checks the reports of the executables
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        if (!is_file(qcc_bin)) {
+            testSkip("qcc is not available at " + qcc_bin);
+        }
+        TmpDir dir("exception-report-deep-value-aot-");
+        foreach string opt in ("-O0", "-O3") {
+            string exe = dir.path + "/report" + opt;
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env, qcc_bin, opt, exe, scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            foreach hash<auto> i in (Kinds.pairIterator()) {
+                string label = sprintf("AOT %s: %s", opt, i.key);
+                hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                    "%s REPORT_WHERE=thread REPORT_KIND=%s DEEP_LEVELS=2000 %s", env, i.key, exe));
+                assertEq(0, r.rc, label + ": exit status: " + r.stderr);
+                assertEq("alive\n", r.stdout, label + ": output");
+                assertRegex(noteLine(i.value), r.stderr, label + ": report");
+            }
+        }
+    }
+
+    #! returns the path of the script
+    private static string scriptPath() {
+        return get_script_dir() + "/exception-report-deep-value/report.q";
+    }
+
+    #! runs the script
+    private hash<ModeRunResult> run(string mode, string place, string kind, int levels) {
+        return ExecModeHarness::run_command(sprintf(
+            "%s REPORT_WHERE=%s REPORT_KIND=%s DEEP_LEVELS=%d %s --exec-mode=%s %s", env, place, kind, levels, qore_bin,
+            mode, scriptPath()));
+    }
+
+    #! returns the pattern of the line of the report
+    private static string noteLine(string line) {
+        return replace(line, "NOTE", Note + "[^\n]*>");
+    }
+}

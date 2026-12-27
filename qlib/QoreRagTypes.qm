@@ -29,9 +29,10 @@
 %requires reflection
 %requires SandboxPublication
 %requires RestClientIo
+%requires QoreLlmTypes >= 1.5
 
 module QoreRagTypes {
-    version = "1.3.0";
+    version = "1.4.0";
     desc = "user module providing the provider-neutral hashdecls and abstract "
         "provider classes shared by QoreRagUtils and RAG provider modules";
     author = "Qore Technologies, s.r.o.";
@@ -92,6 +93,12 @@ module QoreRagTypes {
       with FactoryMap lazy-load by config \c type / \c backend
 
     @section qoreragtypesrelnotes Release Notes
+
+    @subsection qoreragtypes_1_4 QoreRagTypes 1.4
+    - an observer that sandboxed code gives with its call to an embedder or reranker which it did not create gets no
+      \c telemetry_context of its configuration, and the errors of such an embedder or reranker do not tell it the
+      address and the headers of the request (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue
+      10152</a>)
 
     @subsection qoreragtypes_1_3 QoreRagTypes 1.3
     - a rate limiter that trusted code shares does not end with the sandboxed code that it acted for first
@@ -1410,7 +1417,11 @@ public class AbstractEmbedder {
                 notifyEmbedderRetry(config, opts ?? {}, backend, event);
             },
         };
-        rv._embedder_retry_policy = newEmbedderRetryPolicy(policy);
+        RestClientIo::RestRetryPolicy retry_policy = newEmbedderRetryPolicy(policy);
+        # the errors of the request tell where the owner of this object sends it, and with which headers
+        rv._embedder_retry_policy = SandboxManager::isObjectOwnedByCaller(self)
+            ? retry_policy
+            : new CallerErrorRetryPolicy(policy, retry_policy);
         return rv;
     }
 
@@ -1426,6 +1437,27 @@ public class AbstractEmbedder {
         return new RestClientIo::RestRetryPolicy(options);
     }
 
+    #! Returns the telemetry context of the events of a call of an embedder or a reranker
+    /** The context of the configuration belongs to the owner of the provider: the observer that sandboxed code gives
+        with its call to a provider which it did not create gets only the context given with the call
+
+        @param provider the embedder or reranker
+        @param opts the options of the call
+        @param config_context the telemetry context of the configuration of the provider
+
+        @return the telemetry context, if any
+
+        @since QoreRagTypes 1.4
+    */
+    static *hash<auto> getTelemetryContext(object provider, *hash<auto> opts,
+            *hash<auto> config_context) {
+        if (exists opts.telemetry_context) {
+            return opts.telemetry_context;
+        }
+        return opts.telemetry_observer && !SandboxManager::isObjectOwnedByCaller(provider)
+            ? NOTHING : config_context;
+    }
+
     #! Reports safe retry metadata through the existing observer contract
     private notifyEmbedderRetry(hash<EmbedderConfig> config, hash<auto> opts, string backend,
             hash<RestClientIo::RestRetryEvent> retry) {
@@ -1439,7 +1471,7 @@ public class AbstractEmbedder {
             "timestamp": now_us(),
             "backend": backend,
             "model": config.model ?? getModel(),
-            "telemetry_context": opts.telemetry_context ?? config.telemetry_context,
+            "telemetry_context": AbstractEmbedder::getTelemetryContext(self, opts, config.telemetry_context),
             "status": "error",
             "error": {"err": retry.err, "retryable": True, "attempt": retry.attempt,
                 "status_code": retry.status_code},
@@ -1656,6 +1688,30 @@ public class AbstractEmbedder {
     }
 }
 
+#! Runs a retry policy for sandboxed code that did not create the object that makes the request
+/** Gives the errors that the policy raises to the caller as
+    @ref QoreLlmUtils::AbstractLlmProvider::getCallerError() "AbstractLlmProvider::getCallerError()" returns them
+*/
+class CallerErrorRetryPolicy inherits RestClientIo::RestRetryPolicy {
+    private {
+        RestClientIo::RestRetryPolicy policy;
+    }
+
+    constructor(hash<RestClientIo::RestRetryOptions> options, RestClientIo::RestRetryPolicy policy)
+            : RestRetryPolicy(options) {
+        self.policy = policy;
+    }
+
+    hash<auto> execute(code<hash<auto>(int)> request) {
+        try {
+            return policy.execute(request);
+        } catch (hash<ExceptionInfo> ex) {
+            ex = QoreLlmUtils::AbstractLlmProvider::getCallerError(ex, False);
+            throw ex.err, ex.desc, ex.arg;
+        }
+    }
+}
+
 #! Abstract base class for cross-encoder rerankers
 /** Concrete subclasses wrap a specific backend (local ONNX cross-encoder,
     Voyage rerank API, gateway HTTP endpoint, etc.) and score a list of
@@ -1718,6 +1774,31 @@ public class AbstractReranker {
             "results": results,
             "usage": estimateRerankUsage(query, documents),
         };
+    }
+
+    #! Makes a request of this object with its own configuration
+    /** To be called with each request, as the errors of the clients tell the address of the server and the headers of
+        the request, which belong to the owner of this object
+
+        @param request makes the request
+
+        @return what \a request returns
+
+        @throw any the error of the request; sandboxed code that did not create this object gets it as
+        @ref QoreLlmUtils::AbstractLlmProvider::getCallerError() "AbstractLlmProvider::getCallerError()" returns it
+
+        @since QoreRagTypes 1.4
+    */
+    private auto callForCaller(code<auto()> request) {
+        try {
+            return request();
+        } catch (hash<ExceptionInfo> ex) {
+            if (SandboxManager::isObjectOwnedByCaller(self)) {
+                rethrow;
+            }
+            ex = QoreLlmUtils::AbstractLlmProvider::getCallerError(ex, False);
+            throw ex.err, ex.desc, ex.arg;
+        }
     }
 
     #! Returns the model name in use (informational)

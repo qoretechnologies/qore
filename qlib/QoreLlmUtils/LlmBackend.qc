@@ -803,7 +803,12 @@ public class LlmBackend {
     constructor(hash<LlmBackendConfig> config) {
         mode = config.mode;
         config_h = config;
-        provider = LlmProviderRegistry::getFactoryEx(mode).create(config);
+        AbstractLlmProviderFactory factory = LlmProviderRegistry::getFactoryEx(mode);
+        # sandboxed code that owns this object owns the provider too, if it has the configuration that this code gave;
+        # the provider of a backend of trusted code that serves sandboxed code remains the host's
+        provider = SandboxManager::isObjectOwnedByCaller(self)
+            ? AbstractLlmProvider::createForCaller(factory, config)
+            : factory.create(config);
     }
 
     /** @return the configured backend mode string */
@@ -1814,7 +1819,15 @@ LlmAsyncOperation op = backend.chatCompletionsAsync(body, <LlmAsyncCallOptions>{
     }
 
     private *hash<auto> getTelemetryContext(*hash<LlmRequestOptions> opts) {
-        return opts.telemetry_context ?? config_h.telemetry_context;
+        if (exists opts.telemetry_context) {
+            return opts.telemetry_context;
+        }
+        # the context of the configuration belongs to the owner of this object: an observer that sandboxed code gives
+        # with its call does not get it (qore#10152)
+        if (opts.telemetry_observer && !SandboxManager::isObjectOwnedByCaller(self)) {
+            return;
+        }
+        return config_h.telemetry_context;
     }
 
     private *string getTelemetryModel(*hash<LlmRequestOptions> opts,

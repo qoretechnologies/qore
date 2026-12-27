@@ -1,0 +1,18 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataProvider
+
+%include UnionCheckLimit.qc
+
+%exec-class UnionCheckLimitPart5
+
+#! runs part 5 of 9 of the cases of UnionCheckLimitBase: long lists and wide hashes
+class UnionCheckLimitPart5 inherits UnionCheckLimitBase {
+    constructor() : UnionCheckLimitBase("UnionCheckLimitPart5", 5) {
+    }
+}

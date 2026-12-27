@@ -49,7 +49,7 @@ module Swagger {
     # SwaggerSchema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.21";
+    version = "2.22";
     desc = "Swagger module providing functionality for Swagger 2.0 schema definitions";
     author = "Ondrej Musil <ondrej.musil@qoretechnologies.com>, David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -148,6 +148,12 @@ RestHandler handler(NOTHING, swagger);
 */
 /** @page swagger_relnotes Swagger Module Release Notes
 
+
+    @section swagger_2_22 Swagger v2.22
+    - a segment of a declared path with a parameter and other text, such as \c "{id}.json", matches only what has that
+      text; it matched any segment if it began with the parameter, and only itself otherwise
+    - each parameter of a segment that also has other text or another parameter has at least one character, as in
+      the OpenApi3 module; the value could be empty
 
     @section swagger_2_21 Swagger v2.21
     - for array, integer, number and boolean definitions, \c getDataType(), \c getTypeForReference() and
@@ -3211,8 +3217,14 @@ public class PathComponent inherits Qore::Serializable {
         #! the PathItemObject associated with this path (if any)
         *PathItemObject pio;
 
-        #! hash of non-wildcard paths to the next level
+        #! literal paths to the next level
         hash<string, PathComponent> paths;
+
+        #! partial templates (segments with parameters and other text), indexed by their pattern without parameter names
+        hash<string, PathComponent> templates;
+
+        #! the compiled patterns of \a templates; not serialized: a deserialized component compiles them again
+        transient *hash<string, Regex> template_res;
     }
 
     #! creates the object
@@ -3235,6 +3247,7 @@ public class PathComponent inherits Qore::Serializable {
                 rethrow;
             }
         }
+        sortAllTemplates();
     }
 
     #! private constructor
@@ -3249,6 +3262,14 @@ public class PathComponent inherits Qore::Serializable {
         splice l0, offset;
         pfx = l0.join("/");
         name = l[offset - 1];
+    }
+
+    #! A deserialized component compiles the patterns of its partial templates again, as they are not serialized
+    private:internal deserializeMembers(*hash<auto> members) {
+        self += members;
+        if (templates) {
+            template_res = map {$1: new Regex($1)}, keys templates;
+        }
     }
 
     #! Splits a URI path into its segments
@@ -3284,7 +3305,18 @@ public class PathComponent inherits Qore::Serializable {
 
         PathComponent next;
         string key = l[offset];
-        if (key =~ /^{/) {
+        if (key =~ /^\{[^{}]+\}$/) {
+            next = wildcard ?? (wildcard = new PathComponent(full_path, l, offset + 1, oh));
+        } else if (key =~ /\{[^{}]+\}/) {
+            string pattern = PathComponent::getTemplatePattern(key);
+            # the pattern is compiled here, while the document is built, not in each request
+            if (!template_res{pattern}) {
+                Regex re(pattern);
+                update_shared_cache(self, sub () { template_res{pattern} = re; });
+            }
+            next = templates{pattern} ?? (templates{pattern} = new PathComponent(full_path, l, offset + 1, oh));
+        } else if (key =~ /^{/) {
+            # braces without a valid parameter are taken as a parameter
             next = wildcard ?? (wildcard = new PathComponent(full_path, l, offset + 1, oh));
         } else {
             next = paths{key} ?? (paths{key} = new PathComponent(full_path, l, offset + 1, oh));
@@ -3311,8 +3343,12 @@ public class PathComponent inherits Qore::Serializable {
 
     #! Returns the Path Item Object that matches a URI path, or @ref nothing if the path has no API definition
     /** Every declared path that matches the whole URI path is a candidate.  The first segment in which two of them
-        differ, from the left, decides their order; the order of the paths in the document does not matter: a literal
-        segment comes before one with a parameter
+        differ, from the left, decides their order; the order of the paths in the document does not matter:
+        - a literal segment comes first
+        - then come segments with parameters and other text, such as \c "{id}.json"; the one with the most characters
+          of other text is the first of them; those with the same number are in the order of their patterns, that is of
+          their text without the names of the parameters
+        - a segment that is only a parameter, such as \c "{id}", comes last
 
         @param path the segments of the URI path; see splitPath()
         @param method the HTTP method of the request (case insensitive), if known
@@ -3354,9 +3390,10 @@ public class PathComponent inherits Qore::Serializable {
             } else {
                 next = w.paths{path[i]};
                 if (!next) {
-                    next = w.wildcard;
-                } else if (w.wildcard) {
-                    push todo, {"node": w.wildcard, "offset": i};
+                    next = w.matchParameters(path[i], i, \todo);
+                } else if (w.templates || w.wildcard) {
+                    # the patterns of the templates are matched only if they are needed
+                    push todo, {"parent": w, "offset": i};
                 }
                 if (!next && i > last_offset) {
                     last = w;
@@ -3366,7 +3403,7 @@ public class PathComponent inherits Qore::Serializable {
             while (!next && todo) {
                 hash<auto> h = pop todo;
                 i = h.offset;
-                next = h.node;
+                next = h.node ?? h.parent.matchParameters(path[i], i, \todo);
             }
             if (!next) {
                 break;
@@ -3384,6 +3421,54 @@ public class PathComponent inherits Qore::Serializable {
         }
         throw "SCHEMA-VALIDATION-ERROR", sprintf("path component %y cannot be matched in %y", path[last_offset],
             path.join("/"));
+    }
+
+    #! Returns the first child with parameters that matches a segment, and adds the others to those still to be tried
+    private *PathComponent matchParameters(string segment, int offset, reference<list<hash<auto>>> todo) {
+        list<PathComponent> l = ();
+        foreach hash<auto> entry in (templates.pairIterator()) {
+            if (template_res{entry.key}.match(segment)) {
+                push l, entry.value;
+            }
+        }
+        if (wildcard) {
+            push l, wildcard;
+        }
+        for (int i = l.size() - 1; i > 0; --i) {
+            push todo, {"node": l[i], "offset": offset};
+        }
+        return l[0];
+    }
+
+    #! Orders the partial templates of this component and of all components below it
+    private sortAllTemplates() {
+        sortTemplates();
+        map $1.sortAllTemplates(), paths.iterator();
+        map $1.sortAllTemplates(), templates.iterator();
+        if (wildcard) {
+            wildcard.sortAllTemplates();
+        }
+    }
+
+    #! Orders the partial templates of this component as tryMatch() tries them, whatever their order in the document
+    private sortTemplates() {
+        if (templates.size() < 2) {
+            return;
+        }
+        hash<string, int> literal = map {$1: PathComponent::getLiteralSize($1)}, keys templates;
+        list<string> l = sort(keys templates, int sub (string a, string b) {
+            return literal{b} <=> literal{a} ?: a <=> b;
+        });
+        templates = map {$1: templates{$1}}, l;
+    }
+
+    #! Returns the number of characters that a pattern made by getTemplatePattern() has outside its parameters
+    private static int getLiteralSize(string pattern) {
+        # the text of the template is escaped, so this is always a parameter
+        string text = replace(pattern, "([^/]+)", "");
+        text =~ s/\\(.)/$1/g;
+        # without the two anchors
+        return text.length() - 2;
     }
 
     #! Returns the Path Item Object of a URI path that ends in a slash, whose last component is this one
@@ -3414,12 +3499,16 @@ public class PathComponent inherits Qore::Serializable {
         if (pio)
             h{pfx} = pio.getMethods();
         map $1.getPathOperationHash(\h), paths.iterator();
-        if (wildcard)
+        map $1.getPathOperationHash(\h), templates.iterator();
+        if (wildcard) {
             wildcard.getPathOperationHash(\h);
+        }
     }
 
     #! Returns an anchored pattern for a path template that captures the value of each of its parameters
-    /** @param path the path template; each parameter is delimited by braces
+    /** A parameter has at least one character, unless it is a whole segment, which can be empty
+
+        @param path the path template or one of its segments; each parameter is delimited by braces
         @return an anchored regular expression with all literal path characters escaped, capturing the value of
         each parameter in template order
 
@@ -3435,8 +3524,9 @@ public class PathComponent inherits Qore::Serializable {
                 throw "INVALID-PATH-COMPONENT", sprintf("Invalid path template %y", path);
             }
             pattern += Util::regex_escape(path.substr(offset, start - offset));
-            pattern += "([^/]*)";
             offset = end + 1;
+            bool whole = (!start || path[start - 1] == "/") && (offset == path.size() || path[offset] == "/");
+            pattern += whole ? "([^/]*)" : "([^/]+)";
         }
         return pattern + Util::regex_escape(path.substr(offset)) + "$";
     }

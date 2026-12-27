@@ -31,7 +31,7 @@
 %requires(reexport) ConnectionProvider >= 3.1
 %requires(reexport) AwsRestClient >= 1.5
 %requires AwsEventStream >= 1.1
-%requires QoreLlmTypes >= 1.3
+%requires QoreLlmTypes >= 1.5
 %requires QoreRagTypes
 # the observable and the observer of an asynchronous ConverseStream
 %requires DataProvider >= 3.9
@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.7.0";
+    version = "1.8.0";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -184,6 +184,12 @@ hash<ChatResponse> r = p.chat((
     without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
+
+    @subsection bedrockrestclient_v1_8_0 BedrockRestClient v1.8.0
+    - the provider names its harmless options for @ref QoreLlmUtils::AbstractLlmProvider::getConfig() "getConfig()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
+    - the embedder gives the timeouts of its configuration to its client
+      (<a href="https://github.com/qoretechnologies/qore/issues/10218">issue 10218</a>)
 
     @subsection bedrockrestclient_v1_7_0 BedrockRestClient v1.7.0
     - @ref BedrockRestClient::BedrockEmbedder "BedrockEmbedder" and
@@ -1051,6 +1057,13 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, Http
 
     string getMode() {
         return "bedrock";
+    }
+
+    #! Returns the provider options that are harmless for every caller
+    /** See @ref QoreLlmUtils::AbstractLlmProvider::getPublicProviderOptions() "getPublicProviderOptions()"
+    */
+    private list<string> getPublicProviderOptions() {
+        return AbstractLlmProvider::getPublicProviderOptions() + ("aws_region",);
     }
 
     #! Returns @ref True: the provider gives @ref QoreLlmUtils::LlmBackendConfig::tls_options to its REST client
@@ -2485,28 +2498,28 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
 
     #! Makes the REST client; see @ref HttpClientIo::AbstractOwnedObjects
     private nothing makeOwned(string what) {
-        string region = BedrockLlmProvider::resolveRegion(getConfig());
+        string region = BedrockLlmProvider::resolveRegion(config_h);
         hash<auto!> opts;
-        opts.url = getConfig().url
+        opts.url = config_h.url
             ?? "https://" + sprintf(BedrockRuntimeHostPattern, region);
         opts.aws_region = region;
         opts.aws_service = BedrockService;
         # forward optional credential knobs from provider_options
         foreach string key in (BedrockAwsCredentialOptions) {
-            if (exists getConfig().provider_options{key}) {
-                opts{key} = getConfig().provider_options{key};
+            if (exists config_h.provider_options{key}) {
+                opts{key} = config_h.provider_options{key};
             }
         }
         # the TLS options of LlmBackendConfig::tls_options, or else those of provider_options; the AWS client
         # verifies its TLS peer unless they opt out, and its STS AssumeRole exchange, another server, takes
         # only their trust options and ssl_verify_cert True (see AwsRestClientBase::assumeRole())
-        opts += getClientTlsOptions(getConfig().provider_options{RestClient::ServiceTlsOptions});
+        opts += getClientTlsOptions(config_h.provider_options{RestClient::ServiceTlsOptions});
         # the RestClientIo option for the response deadline is "timeout" (not the connection manager's
         # "request_timeout"), as for the other LLM clients
-        opts.timeout = getConfig().timeout_ms;
-        opts.connect_timeout = getConfig().connect_timeout_ms;
-        if (getConfig().protocol.val()) {
-            opts.protocol = getConfig().protocol;
+        opts.timeout = config_h.timeout_ms;
+        opts.connect_timeout = config_h.connect_timeout_ms;
+        if (config_h.protocol.val()) {
+            opts.protocol = config_h.protocol;
         }
         rest_client = new BedrockRestClientIo(opts);
     }
@@ -2724,6 +2737,12 @@ public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder, HttpClient
             ?? "https://" + sprintf(BedrockRuntimeHostPattern, region);
         opts.aws_region = region;
         opts.aws_service = BedrockService;
+        if (exists config.timeout) {
+            opts.timeout = config.timeout;
+        }
+        if (exists config.connect_timeout) {
+            opts.connect_timeout = config.connect_timeout;
+        }
         # forward AWS credential/role options and TLS options; the AWS client verifies its TLS peer unless
         # they opt out
         foreach string key in (BedrockAwsCredentialOptions + RestClient::ServiceTlsOptions) {

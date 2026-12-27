@@ -2929,8 +2929,9 @@ static code SandboxManager::createTrustedBuildCall(code call) [dom=UNCONTROLLED_
       with later for a caller, such as another attempt to connect
     - Only the filesystem and network rules are kept: the caller's other restrictions, such as the one on raw
       datasources, do not apply in the build.  This includes the rule for the secrets of the host:
-      callerMayReceiveHostSecrets() answers for the code that created the capability, so a build that must not use the
-      host's credentials for its caller asks before the build
+      callerMayReceiveHostSecrets() answers for the code that created the capability (but @ref False in a method of an
+      object of a sandboxed %Program that the build calls), so a build that must not use the host's credentials for its
+      caller asks before the build
 
     @param call a plain callback; see createTrustedBuildCall(code)
     @param caller_policy if @ref True, the filesystem and network policy of the caller applies in the build; if

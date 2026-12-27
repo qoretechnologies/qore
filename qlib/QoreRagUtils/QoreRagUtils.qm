@@ -31,7 +31,7 @@
 %requires(reexport) RestClient
 %requires(reexport) RestClientIo >= 1.17
 %requires(reexport) QoreTokenizerUtils
-%requires(reexport) QoreRagTypes
+%requires(reexport) QoreRagTypes >= 1.4
 
 # ml provides the local ONNX sessions used by LocalOnnxEmbedder and LocalOnnxReranker, whose
 # content identity accessors name ML hashdecls directly
@@ -43,7 +43,7 @@
 %requires json
 
 module QoreRagUtils {
-    version = "1.4.0";
+    version = "1.4.1";
     # the module\'s code operates on the datasource of its caller
     domains = "DATABASE";
     desc = "user module providing a composable RAG abstraction layer";
@@ -148,6 +148,11 @@ foreach hash<RetrievalHit> hit in (hits) {
     @endcode
 
     @section QoreRagUtilsRelnotes Release Notes
+
+    @subsection QoreRagUtilsv1_4_1 QoreRagUtils v1.4.1
+    - the tokenizer requirement of a local ONNX embedder without a model name gives sandboxed code that the embedder is
+      lent to the name of the model file, not its path; the code that created the embedder gets the path as before
+      (<a href="https://github.com/qoretechnologies/qore/issues/10152">issue 10152</a>)
 
     @subsection QoreRagUtilsv1_4_0 QoreRagUtils v1.4.0
     - what \c HttpGatewayReranker, \c SGLangReranker, \c LocalOnnxEmbedder and \c LocalOnnxReranker make for the first

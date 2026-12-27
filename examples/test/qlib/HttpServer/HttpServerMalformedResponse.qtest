@@ -94,6 +94,10 @@ class BadHandler inherits AbstractHttpRequestHandler {
                     # more data than one frame for a streamed response to HEAD, given at once with its end
                     stream({}, binary(strmul("d", 100000)));
                     break;
+                case "connect-200-stream":
+                    # a 200 streamed response to an extended CONNECT request carries tunnel payload in DATA frames
+                    stream({"x": "y"}, binary("hello"));
+                    break;
                 case "connect-200-cl-invalid":
                 case "connect-304-data": {
                     # a 2xx that opens the tunnel: the client drops its content-length, which is not checked; a 304
@@ -544,6 +548,59 @@ class HttpServerMalformedResponseTest inherits QUnit::Test {
                 } catch (hash<ExceptionInfo> ex) {
                 }
                 stream.cancel();
+                assertEq(200, mgr.request(url, "GET", "/").status_code, msg + ": the connection goes on");
+                checkHeld(msg, mgr, held_id, held);
+            }
+
+            # a 200 streamed response to an extended CONNECT request must deliver its tunnel DATA payload (with a
+            # matching POST request as control); HTTP/2 and HTTP/3 carry tunnel bytes in DATA frames (RFC 9113
+            # section 8.5, RFC 8441 section 5, RFC 9220 section 3; qoretechnologies/qore#10081)
+            foreach string method in ("POST", "CONNECT") {
+                string msg = sprintf("%s %s connect-200-stream", protocol, method);
+                HttpClientConnectionManager mgr = manager(protocol);
+                on_exit delete mgr;
+                string held_id = string(++held_seq);
+                auto held = mgr.requestAsync(url, "GET", "/held/" + held_id);
+                on_exit plain.release(held_id);
+                assertEq(200, mgr.request(url, "GET", "/").status_code, msg + ": the connection is up");
+                HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url + "/bad/connect-200-stream");
+                stream.startStreaming(method, "/bad/connect-200-stream",
+                    method == "POST" ? {"x": "y"} : {":protocol": "test"}, True);
+                if (method == "POST") {
+                    stream.sendData("x", True);
+                }
+                *int status_code;
+                binary payload = binary();
+                bool saw_end = False;
+                while (True) {
+                    auto d = stream.readData(10s);
+                    if (!exists d) {
+                        break;
+                    }
+                    if (d.typeCode() == NT_HASH) {
+                        if (exists d.status_code) {
+                            status_code = d.status_code;
+                        }
+                        if (exists d.body) {
+                            payload += d.body.typeCode() == NT_BINARY ? d.body : binary(d.body);
+                        }
+                        if (d.end_stream) {
+                            saw_end = True;
+                            break;
+                        }
+                        if (d.error || d.err) {
+                            fail(sprintf("%s: stream error %y", msg, d));
+                        }
+                    } else if (d.typeCode() == NT_BINARY) {
+                        payload += d;
+                    } else if (d.typeCode() == NT_STRING) {
+                        payload += binary(d);
+                    }
+                }
+                stream.cancel();
+                assertEq(200, status_code, msg + ": received 200 response headers");
+                assertEq(binary("hello"), payload, msg + ": received streamed tunnel/body payload");
+                assertTrue(saw_end, msg + ": stream ended cleanly");
                 assertEq(200, mgr.request(url, "GET", "/").status_code, msg + ": the connection goes on");
                 checkHeld(msg, mgr, held_id, held);
             }

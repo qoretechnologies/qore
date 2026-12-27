@@ -30,7 +30,7 @@ class TypedCallableSignatureTest inherits QUnit::Test {
         string dir = get_script_dir() + "/typed-callable-signature";
 
         const Modes = ("ast", "ir", "jit", "tiered");
-        const Programs = ("typed-callable-signature", "typed-callable-overload");
+        const Programs = ("typed-callable-signature", "typed-callable-overload", "typed-callable-generic");
 
         #! code that is a parse error: a mismatch known at parse time
         const ParseErrors = {

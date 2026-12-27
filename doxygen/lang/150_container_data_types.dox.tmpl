@@ -236,6 +236,10 @@ foreach float score in (scores) {
 list<*float> boxed = scores.toList();
     @endcode
 
+    With @ref negative-offsets "%negative-offsets", a negative index counts from the end of the buffer.
+    Writing before the start of the buffer raises \c NEGATIVE-BUFFER-INDEX, as does writing at any negative
+    index without this option. Writing at or beyond the buffer length raises \c BUFFER-INDEX-ERROR.
+
     Use \c buffer<T>::sized(size) to allocate a zero-filled buffer and \c buffer<T>::filled(size, value) to allocate
     a buffer initialized with a repeated value.  \c size must be a non-negative \c int, and \c value must be
     assignable to the buffer's element type; for example \c buffer<int8>::filled(10, 1000) raises a

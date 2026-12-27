@@ -472,13 +472,14 @@ public class RestSchemaImporter {
         switch (node.typeCode()) {
             case NT_HASH: {
                 foreach hash<auto> i in (node.pairIterator()) {
-                    string member = path + "/" + i.key;
+                    string member = path + "/" + AbstractRestSchemaObject::schemaIdentityToken(i.key);
                     if (i.key == "$ref" && i.value.typeCode() == NT_STRING) {
                         RestSchemaImporter::checkLocalReference(i.value, member);
                     } else if (i.key == "discriminator" && i.value.typeCode() == NT_HASH
                         && i.value.mapping.typeCode() == NT_HASH) {
                         # a bare name is a schema of the document
-                        map RestSchemaImporter::checkLocalReference($1.value, member + "/mapping/" + $1.key),
+                        map RestSchemaImporter::checkLocalReference($1.value,
+                                member + "/mapping/" + AbstractRestSchemaObject::schemaIdentityToken($1.key)),
                             i.value.mapping.pairIterator(),
                             $1.value.typeCode() == NT_STRING && $1.value =~ /[\/#:]/;
                     }
@@ -536,7 +537,8 @@ public class RestSchemaImporter {
                     }
                 }
                 foreach hash<auto> i in (node.pairIterator()) {
-                    RestSchemaImporter::checkStringEnums(i.value, path + "/" + i.key);
+                    RestSchemaImporter::checkStringEnums(i.value,
+                        path + "/" + AbstractRestSchemaObject::schemaIdentityToken(i.key));
                 }
                 break;
             }
@@ -598,7 +600,8 @@ public class RestSchemaImporter {
         switch (node.typeCode()) {
             case NT_HASH:
                 foreach hash<auto> i in (node.pairIterator()) {
-                    *string rv = RestSchemaImporter::findConvertedScalar(i.value, path + "/" + i.key);
+                    *string rv = RestSchemaImporter::findConvertedScalar(i.value,
+                        path + "/" + AbstractRestSchemaObject::schemaIdentityToken(i.key));
                     if (rv) {
                         return rv;
                     }

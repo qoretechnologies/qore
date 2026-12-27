@@ -36,7 +36,7 @@
 %requires FileLocationHandler >= 3.11
 
 module GoogleDataProvider {
-    version = "2.6";
+    version = "2.7";
     desc = "user module providing a base data provider API for Google REST cloud services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -80,7 +80,37 @@ DataProviderStaticMetadataHelper metadata();
 AbstractDataProviderType event = GoogleDataProviderBase::getResponseTypeForSchema("calendar", "events/get");
     @endcode
 
+    @section googledataprovider_binary Binary Data
+
+    Google's APIs send and receive binary data, such as the body of a Gmail message or an attachment, as base64url
+    text.  The data providers convert it:
+    - in a response, the value is the decoded data as a binary value; an empty value is returned as no value.  Code
+      that uses the value must not decode it.
+    - in a request, the value can be binary data or text in the base64 or base64url encoding, with or without padding
+      characters; it is always sent as base64url text without padding.  Data that was read can be sent as it is.
+
+    Responses accept only base64url text, with correct padding or none. Invalid text is refused with an error that names the member and does not show the text.
+
+    @note When a result is written as JSON, a binary value is written as text in the standard base64 encoding (with
+    \c "+", \c "/" and padding characters).  A reader of the JSON text decodes it once; decoding it twice can give
+    wrong data without an error.
+
+    @par Example
+    @code{.py}
+GoogleApiDataProvider get(rest, "gmail", "users/messages/get");
+hash<auto> msg = get.doRequest({"userId": "me", "id": id, "format": "raw"});
+# the data of the message as it was sent
+string mime = msg.raw.toString();
+    @endcode
+
     @section googledataprovider_relnotes Release Notes
+
+    @subsection googledataprovider_v2_7 GoogleDataProvider v2.7
+    - behaviour change: remove any decoding of @ref googledataprovider_binary "binary response members", which
+      now contain decoded bytes. Requests accept binary data and either base64 alphabet and send base64url
+      (<a href="https://github.com/qoretechnologies/qore/issues/10177">issue 10177</a>)
+    - a path argument in a request takes precedence over a body member of the same name
+      (<a href="https://github.com/qoretechnologies/qore/issues/10178">issue 10178</a>)
 
     @subsection googledataprovider_v2_6 GoogleDataProvider v2.6
     - default values in Google's Discovery documents have the types of their fields, so a boolean member that a
@@ -278,35 +308,134 @@ public class SoftDateDataProviderStringType inherits DataProvider::QoreSoftStrin
     }
 }
 
-#! Data provider type for output types using base64 URL encoding
-public class Base64UrlBinaryOutputType inherits DataProvider::QoreDataType {
+#! Base class of the types of binary data that Google's APIs send and receive as base64url text
+/** The value can be given as binary data or as text in the base64 or base64url encoding, with or without padding
+    characters.  The error for a text that is not encoded data does not show the text, as it can be private data such
+    as the content of a message.
+
+    @since GoogleDataProvider 2.7
+*/
+public class Base64UrlDataTypeBase inherits DataProvider::QoreDataType {
     #! Creates the object
-    constructor() : QoreDataType(DataType) {
+    constructor(Type type) : QoreDataType(type) {
     }
 
-    #! Returns the value after any conversions by the type
-    auto acceptsValue(auto value) {
-        value = QoreDataType::acceptsValue(value);
-        return make_base64_url_string(value);
+    #! Returns the type of the values that this type accepts and returns
+    /** A list converts its elements to this type before this type converts them, so it is a type that does not
+        convert the value itself
+    */
+    *Type getValueType() {
+        return or_nothing_type ? DataOrNothingType : DataType;
+    }
+
+    #! Returns the value as binary data; a value that is not a string is checked by the base class
+    private auto getBinaryValue(auto value) {
+        return QoreDataType::acceptsValue(value.typeCode() == NT_STRING
+            ? Base64UrlDataTypeBase::decode(value)
+            : value);
+    }
+
+    #! Returns the value as base64url text; a missing value that the type accepts is returned as it is
+    private auto getEncodedValue(auto value) {
+        if (value.typeCode() == NT_STRING) {
+            value = replace(replace(value, "+", "-"), "/", "_");
+        }
+        auto rv = getBinaryValue(value);
+        return rv.typeCode() == NT_BINARY ? make_base64_url_string(rv) : rv;
+    }
+
+    #! Decodes one complete base64url value
+    private:internal static binary decode(string value) {
+        try {
+            binary decoded = parse_base64_url_string(value);
+            # The decoder stops at the first padding character. Compare the entire input, including unused bits.
+            string canonical = make_base64_url_string(decoded);
+            if (value == canonical || (canonical.size() % 4 == 2 && value == canonical + "==")
+                    || (canonical.size() % 4 == 3 && value == canonical + "=")) {
+                return decoded;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "BASE64-PARSE-ERROR") {
+                rethrow;
+            }
+        }
+        # a new exception: neither the text nor the decoder's error, which has a character of it, is in it
+        throw "TYPE-VALUE-ERROR", "the text is not valid base64url data";
     }
 }
 
-#! Constant for output types using base64 URL encoding
+#! Data provider type for binary data in responses
+/** Google's APIs give binary data as base64url text; the value of this type is the decoded data as a binary value.
+    A value that is binary already is returned as it is.
+*/
+public class Base64UrlBinaryOutputType inherits Base64UrlDataTypeBase {
+    #! Creates the object
+    constructor() : Base64UrlDataTypeBase(Base64UrlBinaryType) {
+    }
+
+    #! Returns the decoded data
+    auto acceptsValue(auto value) {
+        return getBinaryValue(value);
+    }
+}
+
+#! Constant for binary data in responses
 public const Base64UrlBinaryOutputType = new Base64UrlBinaryOutputType();
 
-#! Data provider type for output types using base64 URL encoding
-public class Base64UrlBinaryOutputOrNothingType inherits DataProvider::QoreDataType {
+#! Data provider type for binary data in responses that can be missing
+/** As @ref Base64UrlBinaryOutputType; an empty value is returned as @ref nothing
+*/
+public class Base64UrlBinaryOutputOrNothingType inherits Base64UrlDataTypeBase {
     #! Creates the object
-    constructor() : QoreDataType(DataOrNothingType) {
+    constructor() : Base64UrlDataTypeBase(Base64UrlBinaryOrNothingType) {
     }
 
-    #! Returns the value after any conversions by the type
+    #! Returns the decoded data or @ref nothing
     auto acceptsValue(auto value) {
-        value = QoreDataType::acceptsValue(value);
-        return value ? make_base64_url_string(value) : NOTHING;
+        auto rv = getBinaryValue(value);
+        return rv.val() ? rv : NOTHING;
     }
 }
 
-#! Constant for output types using base64 URL encoding
+#! Constant for binary data in responses that can be missing
 public const Base64UrlBinaryOutputOrNothingType = new Base64UrlBinaryOutputOrNothingType();
+
+#! Data provider type for binary data in requests
+/** The value of this type is base64url text without padding characters, as Google's APIs document it, for binary data
+    and for text in the base64 and base64url encodings alike.
+
+    @since GoogleDataProvider 2.7
+*/
+public class Base64UrlBinaryInputType inherits Base64UrlDataTypeBase {
+    #! Creates the object
+    constructor() : Base64UrlDataTypeBase(Base64UrlBinaryType) {
+    }
+
+    #! Returns the data as base64url text
+    auto acceptsValue(auto value) {
+        return getEncodedValue(value);
+    }
+}
+
+#! Constant for binary data in requests
+public const Base64UrlBinaryInputType = new Base64UrlBinaryInputType();
+
+#! Data provider type for binary data in requests that can be missing
+/** As @ref Base64UrlBinaryInputType, and accepts also no value
+
+    @since GoogleDataProvider 2.7
+*/
+public class Base64UrlBinaryInputOrNothingType inherits Base64UrlDataTypeBase {
+    #! Creates the object
+    constructor() : Base64UrlDataTypeBase(Base64UrlBinaryOrNothingType) {
+    }
+
+    #! Returns the data as base64url text, or no value if there is none
+    auto acceptsValue(auto value) {
+        return getEncodedValue(value);
+    }
+}
+
+#! Constant for binary data in requests that can be missing
+public const Base64UrlBinaryInputOrNothingType = new Base64UrlBinaryInputOrNothingType();
 }

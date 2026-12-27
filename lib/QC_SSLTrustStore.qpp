@@ -183,14 +183,15 @@ BIO* trust_store_read_checked(const char* path, ExceptionSink* xsink) {
 }
 #endif
 
-// Reads every certificate of a PEM file; returns -1 if an exception was raised
-int trust_store_read_file(const char* path, X509ListHolder& certs, ExceptionSink* xsink) {
+// Reads every certificate of a PEM file; returns -1 if an exception was raised; with caller_policy false, the sandbox
+// policy of the calling code does not apply: only for a location that the policy of the code that gave it allowed
+int trust_store_read_file(const char* path, X509ListHolder& certs, ExceptionSink* xsink, bool caller_policy = true) {
     if (q_check_path(path)) {
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "the path contains a NUL character");
         return -1;
     }
-    bool policy;
-    {
+    bool policy = false;
+    if (caller_policy) {
         QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
         if (smh && !smh->checkFilesystemAccess(path, QSEC_READ, xsink)) {
             return -1;
@@ -259,9 +260,9 @@ bool trust_store_is_hashed_name(const std::string& n) {
 }
 
 // Reads every certificate of the PEM files of a directory, in the order of their names; with hashed_only, only the
-// files that an OpenSSL hashed directory lookup reads
+// files that an OpenSSL hashed directory lookup reads; caller_policy as for trust_store_read_file()
 int trust_store_read_dir(const char* dir, X509ListHolder& certs, bool ignore_empty, ExceptionSink* xsink,
-        bool hashed_only = false) {
+        bool hashed_only = false, bool caller_policy = true) {
     if (q_check_path(dir)) {
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "the path contains a NUL character");
         return -1;
@@ -271,10 +272,10 @@ int trust_store_read_dir(const char* dir, X509ListHolder& certs, bool ignore_emp
     DIR* d;
     {
         QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
-        if (smh && !smh->checkFilesystemAccess(dir, QSEC_READ, xsink)) {
+        policy = caller_policy && smh;
+        if (policy && !smh->checkFilesystemAccess(dir, QSEC_READ, xsink)) {
             return -1;
         }
-        policy = smh;
         // test hook: a concurrent change of the file system after the path was checked
         if (policy) {
             q_dbg_fs_swap_point(dir);
@@ -362,7 +363,7 @@ int trust_store_read_dir(const char* dir, X509ListHolder& certs, bool ignore_emp
 #endif
         // every file is checked: a file in the directory, or a symbolic link to one elsewhere, can be denied to the
         // caller (the policy check resolves the path)
-        {
+        if (caller_policy) {
             QoreSandboxManagerHelper smh(QoreSandboxManagerHelper::Policy);
             if (smh && !smh->checkFilesystemAccess(path.c_str(), QSEC_READ, xsink)) {
                 return -1;
@@ -399,14 +400,19 @@ QoreObject* trust_store_object(QoreSSLTrustStore* ts) {
 }
 }
 
-QoreSSLTrustStore* QoreSSLTrustStore::fromCaLocations(const char* ca_file, const char* ca_path, ExceptionSink* xsink) {
+QoreSSLTrustStore* QoreSSLTrustStore::fromCaLocations(const char* ca_file, const char* ca_path, ExceptionSink* xsink,
+        bool caller_policy) {
     X509ListHolder holder;
-    if (ca_file && trust_store_read_file(ca_file, holder, xsink)) {
+    if (ca_file && trust_store_read_file(ca_file, holder, xsink, caller_policy)) {
         return nullptr;
     }
     // the files of the directory that OpenSSL reads for its CA path: those of its hashed names
-    if (ca_path && trust_store_read_dir(ca_path, holder, true, xsink, true)) {
-        return nullptr;
+    if (ca_path && trust_store_read_dir(ca_path, holder, true, xsink, true, caller_policy)) {
+        // for the locations of a client, as for OpenSSL, a directory that cannot be read only has no certificates
+        if (caller_policy || holder.certs.empty()) {
+            return nullptr;
+        }
+        xsink->clear();
     }
     if (holder.certs.empty()) {
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "the CA locations (file: '%s', path: '%s') have no PEM "
