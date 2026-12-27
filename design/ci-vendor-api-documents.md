@@ -61,14 +61,18 @@ revision, so it is not checked.
 ## Reviewed differences
 
 An entry in `reviewed` has the document (`module`, `url`), the SHA-256 of the version that was read, the `date`, a
-`reason` and the `differences`, word for word as the check prints them.  A vendor may publish a new version every day, so
+`reason`, the `owner` who settles the differences (an issue and its part), the SHA-256 that the module `recorded` and the `differences`, word for word as the check prints them.  A vendor may publish a new version every day, so
 an entry holds for its differences in every later version, and a further breaking difference is reported as new.  For an
 address that is gone an entry has `"gone": true` instead.
+
+An entry holds only as long as the module records the same document.  Once the module is imported again, a difference that
+is still there is reported as new, so nothing stays "known" for good.
 
 After reading the differences, record them and commit the file with the reason:
 
 ```
-test/docker_test/check-vendor-api-documents.py --only Paddle --accept "report types: taken over with the next import"
+test/docker_test/check-vendor-api-documents.py --only Paddle --owner "qore#10251 part 1" \
+    --accept "report types: taken over with the next import"
 ```
 
 An entry whose differences are no longer there is mentioned in the output and can be removed.  When the new document is
@@ -81,8 +85,9 @@ for a short time only: until the import spec is adapted.
 
 - Only public documents are fetched, with https, from the listed hosts, also after a redirect; no credentials are sent
   and no vendor's API is called.  Proxy settings of the environment are not used.
-- A document has a size limit (64 MiB) and a time limit (120 s), and each comparison ends after 600 s with every process
-  that it started.
+- A document has a size limit (64 MiB) and a time limit (120 s for its content; each wait for the server, also for its
+  headers, is limited to 30 s, and the job to 30 minutes).  The content of a redirect is not read.
+- Each run of the importer ends after 600 s with every process that it started, and writes at most 64 MiB per file.
 - There is one attempt per night: a vendor's outage is reported as such and is not retried.
 - The importer reads the document from a server on the loopback address, not from a file.  For a document from a local
   file it would read the files that the document's external references name; one from elsewhere is refused when it has

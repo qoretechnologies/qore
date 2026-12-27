@@ -430,5 +430,57 @@ class NightlyAlertTest(unittest.TestCase):
         self.assertEqual([], requests)
 
 
+class TreeAlreadyTestedTest(unittest.TestCase):
+    """tree-already-tested.sh ends the jobs of a pipeline only for a tree that the pipeline of a push has passed"""
+
+    # answers as GitLab does: the pipelines of the commit with the status and the source that the address names
+    CURL = """#!{python}
+import json, os, sys, urllib.parse
+query = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(sys.argv[-1]).query))
+print(json.dumps([p for p in json.loads(os.environ["PIPELINES"])
+                  if all(p[key] == query[key] for key in ("sha", "status", "source") if key in query)],
+                 separators=(",", ":")))
+"""
+
+    def check(self, *pipelines):
+        """Returns the variables written for the head of a repository with the given (source, status) pipelines"""
+        with tempfile.TemporaryDirectory(prefix="qore-tree-tested-") as tmp:
+            env = {"PATH": tmp + ":" + os.environ["PATH"], "HOME": tmp, "GIT_CONFIG_NOSYSTEM": "1"}
+            curl = Path(tmp, "curl")
+            curl.write_text(self.CURL.replace("{python}", sys.executable))
+            curl.chmod(0o755)
+            repo = Path(tmp, "repo")
+            repo.mkdir()
+
+            def run(*command):
+                return subprocess.run(command, cwd=repo, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      text=True, check=True, timeout=60).stdout
+
+            run("git", "init", "-q")
+            run("git", "-c", "user.name=t", "-c", "user.email=t@localhost", "commit", "-q", "--allow-empty", "-m", "x")
+            sha = run("git", "rev-parse", "HEAD").strip()
+            env.update(CI_API_V4_URL="http://127.0.0.1:9/api/v4", CI_PROJECT_ID="1", CI_JOB_TOKEN="x",
+                       CI_PIPELINE_ID="100", PIPELINES=json.dumps(
+                           [{"id": 200 + i, "sha": sha, "status": status, "source": source}
+                            for i, (source, status) in enumerate(pipelines)]))
+            out = run("sh", str(DOCKER_TEST / "tree-already-tested.sh"))
+            lines = (repo / "tree-tested.env").read_text().splitlines()
+            return dict(line.split("=", 1) for line in lines), sha, out
+
+    def test_only_a_push_counts(self):
+        for pipelines in ((), (("schedule", "success"),), (("web", "success"),), (("api", "success"),),
+                          (("push", "failed"), ("schedule", "success"))):
+            with self.subTest(pipelines=pipelines):
+                variables, _, out = self.check(*pipelines)
+                self.assertEqual({"QORE_TREE_TESTED_CHECKED": "1"}, variables)
+                self.assertIn("running the full pipeline", out)
+
+    def test_the_pipeline_of_a_push_counts(self):
+        variables, sha, out = self.check(("schedule", "success"), ("push", "success"))
+        self.assertEqual({"QORE_TREE_TESTED_CHECKED": "1", "QORE_TREE_TESTED_IN": "201",
+                          "QORE_TREE_TESTED_SHA": sha}, variables)
+        self.assertIn("already passed in pipeline 201", out)
+
+
 if __name__ == "__main__":
     unittest.main()

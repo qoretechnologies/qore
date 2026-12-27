@@ -12,7 +12,7 @@ The importer and the modules that it loads are run by the Qore in the PATH with 
 is needed: the CI image's library is often older than the tree, and the tree's modules may not load in it.  A module of
 the image that was imported from another document than the tree's is reported and not compared.
 
-    check-vendor-api-documents.py [--only TEXT] [--report FILE] [--accept REASON]
+    check-vendor-api-documents.py [--only TEXT] [--report FILE] [--accept REASON --owner OWNER]
 
 Exit codes:
     0   no document has a new breaking difference
@@ -56,6 +56,7 @@ USER_AGENT = "qore-api-document-check"
 MAX_SIZE = 64 * 1024 * 1024
 FETCH_TIMEOUT = 120
 COMPARE_TIMEOUT = 600
+MAX_OUTPUT = 64 * 1024 * 1024
 PINNED = re.compile(r"https://raw\.githubusercontent\.com/([^/]+/[^/]+)/[0-9a-f]{40}/(.+)")
 # the exit code of qore after an unhandled exception
 QORE_EXCEPTION = 3
@@ -167,6 +168,8 @@ def load_config(root, recorded):
             errors.append(name + " is of no listed document")
         if not str(review.get("reason") or "").strip() or not check_date(review.get("date")):
             errors.append(name + " needs a reason and a date (YYYY-MM-DD)")
+        if not str(review.get("owner") or "").strip() or not SHA256.fullmatch(str(review.get("recorded"))):
+            errors.append(name + " needs an owner and the SHA-256 that the module recorded")
         if review.get("gone") is True:
             if review.get("differences") or review.get("sha256"):
                 errors.append(name + " is of a document that is gone: it has no checksum and no differences")
@@ -188,6 +191,8 @@ class ListedHostsOnly(urllib.request.HTTPRedirectHandler):
         if url.scheme != "https" or url.hostname not in self.hosts or url.port not in (None, 443):
             raise Unreachable("redirected to {}://{}, which is not a listed host".format(
                 clean(url.scheme, 20), clean(url.hostname, 100)))
+        # urllib reads the body of the redirect without a limit of its size or time; a closed one reads as empty
+        fp.close()
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -275,8 +280,10 @@ def check_installed(module, root, env):
                                .format(path.name))
 
 
-def run(command, env, cwd, timeout):
-    """Runs a command in a process group of its own, which is ended with it; returns its exit code and output"""
+def run(command, env, cwd, timeout, max_output=MAX_OUTPUT):
+    """Runs a command in a process group of its own, which is ended with it; returns its exit code and output.  A file
+    that it writes, its output included, cannot get larger than max_output"""
+    command = ["prlimit", "--fsize={}".format(max_output), "--core=0", "--"] + command
     with tempfile.TemporaryFile() as output:
         with subprocess.Popen(command, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=output,
                               stderr=subprocess.STDOUT, start_new_session=True) as process:
@@ -429,6 +436,10 @@ def check(doc, recorded, reviews, root, hosts, fetcher=fetch, comparer=compare):
     """Checks one document; returns its result"""
     result = {"module": doc["module"], "url": doc["url"], "recorded": recorded, "sha256": None, "notes": [],
               "compatible": [], "breaking": [], "known": []}
+    # a review holds until the module is imported again: what is still different then is reported
+    if any(review["recorded"] != recorded for review in reviews):
+        result["notes"].append("the module was imported again: its older reviews in {} no longer count".format(CONFIG))
+        reviews = [review for review in reviews if review["recorded"] == recorded]
     try:
         data = fetcher(doc["url"], hosts)
     except Gone as err:
@@ -495,7 +506,7 @@ def exit_code(results):
     return EX_UNAVAILABLE if statuses & set(UNAVAILABLE) else 0
 
 
-def accept(root, config, results, reason):
+def accept(root, config, results, reason, owner):
     """Records what the run found as reviewed, for a commit"""
     today = datetime.date.today().isoformat()
     reviews = config.setdefault("reviewed", [])
@@ -507,7 +518,7 @@ def accept(root, config, results, reason):
             entry.update(sha256=result["sha256"], differences=sorted(set(result["breaking"])))
         else:
             continue
-        entry.update(date=today, reason=reason)
+        entry.update(recorded=result["recorded"], date=today, owner=owner, reason=reason)
         reviews.append(entry)
     (Path(root) / CONFIG).write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -518,9 +529,13 @@ def main(argv=None, root=ROOT, fetcher=fetch, comparer=compare):
     parser.add_argument("--report", metavar="FILE", help="write the results as JSON")
     parser.add_argument("--accept", metavar="REASON", help="after a review: record the new breaking differences and the "
                         "addresses that are gone as reviewed, with today's date and this reason")
+    parser.add_argument("--owner", metavar="OWNER", help="with --accept: who settles the differences, for example an "
+                        "issue and its part")
     args = parser.parse_args(argv)
     if args.accept is not None and not args.accept.strip():
         parser.error("--accept needs a reason")
+    if (args.accept is None) != (not (args.owner or "").strip()):
+        parser.error("--accept and --owner are given together")
     try:
         recorded = recorded_documents(root)
         config = load_config(root, recorded)
@@ -543,7 +558,7 @@ def main(argv=None, root=ROOT, fetcher=fetch, comparer=compare):
     if args.report:
         Path(args.report).write_text(json.dumps(results, indent=2) + "\n")
     if args.accept:
-        accept(root, config, results, args.accept.strip())
+        accept(root, config, results, args.accept.strip(), args.owner.strip())
     return exit_code(results)
 
 

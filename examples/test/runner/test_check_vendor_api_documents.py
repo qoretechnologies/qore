@@ -197,10 +197,10 @@ class ReviewTest(unittest.TestCase):
         return json.loads((self.tree.root / cva.CONFIG).read_text())["reviewed"]
 
     def test_accept_then_only_new_differences_fail(self):
-        self.assertEqual(1, self.tree.run("--accept", " taken over in January ", drift=((), [BROKEN]))[0])
+        self.assertEqual(1, self.tree.run("--accept", " taken over in January ", "--owner", "part 1", drift=((), [BROKEN]))[0])
         review, = self.reviews()
         self.assertEqual({"module": "DemoDataProvider", "url": URL, "sha256": sha(NEW), "differences": [BROKEN],
-                          "reason": "taken over in January"}, {k: v for k, v in review.items() if k != "date"})
+                          "recorded": sha(OLD), "owner": "part 1", "reason": "taken over in January"}, {k: v for k, v in review.items() if k != "date"})
         self.assertTrue(cva.check_date(review["date"]))
         code, out, _ = self.tree.run(drift=((), [BROKEN]))
         self.assertEqual(0, code)
@@ -218,13 +218,13 @@ class ReviewTest(unittest.TestCase):
 
     def test_accept_an_address_that_is_gone(self):
         gone = cva.Gone("HTTP 410")
-        self.assertEqual(1, self.tree.run("--accept", "retired version", error=gone)[0])
+        self.assertEqual(1, self.tree.run("--accept", "retired version", "--owner", "part 1", error=gone)[0])
         self.assertIs(True, self.reviews()[0]["gone"])
         code, out, _ = self.tree.run(error=gone)
         self.assertEqual(0, code)
         self.assertIn("(HTTP 410): retired version", out)
         # it accepts no difference, and a reviewed difference does not accept that the address is gone
-        self.assertEqual(1, self.tree.run("--accept", "later", drift=((), [BROKEN]))[0])
+        self.assertEqual(1, self.tree.run("--accept", "later", "--owner", "part 1", drift=((), [BROKEN]))[0])
         self.tree.config["reviewed"] = self.reviews()[1:]
         self.tree.write()
         self.assertEqual(0, self.tree.run(drift=((), [BROKEN]))[0])
@@ -234,16 +234,38 @@ class ReviewTest(unittest.TestCase):
         for kwargs in ({"data": OLD}, {"drift": (["x: y"], ())}, {"error": cva.Unreachable("HTTP 500")},
                        {"drift": ValueError("x")}):
             with self.subTest(**kwargs):
-                self.tree.run("--accept", "reason", **kwargs)
+                self.tree.run("--accept", "reason", "--owner", "part 1", **kwargs)
                 self.assertEqual([], self.reviews())
-        with self.assertRaises(SystemExit):
-            self.tree.run("--accept", " ")
+        for args in (["--accept", " ", "--owner", "x"], ["--accept", "x"], ["--accept", "x", "--owner", " "],
+                     ["--owner", "x"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                self.tree.run(*args)
+
+    def test_a_review_ends_with_the_next_import(self):
+        self.tree.run("--accept", "later", "--owner", "part 1", drift=((), [BROKEN]))
+        self.assertEqual(0, self.tree.run(drift=((), [BROKEN]))[0])
+        self.tree.record(URL, sha(b"imported"))
+        code, out, _ = self.tree.run(drift=((), [BROKEN]))
+        self.assertEqual(1, code)
+        self.assertIn("NEW BREAKING " + BROKEN, out)
+        self.assertIn("the module was imported again", out)
+        # the same for an address that is gone
+        self.tree.record(URL, sha(OLD))
+        self.tree.config["reviewed"] = []
+        self.tree.write()
+        gone = cva.Gone("HTTP 404")
+        self.tree.run("--accept", "later", "--owner", "part 1", error=gone)
+        self.assertEqual(0, self.tree.run(error=gone)[0])
+        self.tree.record(URL, sha(b"imported"))
+        self.assertEqual(1, self.tree.run(error=gone)[0])
 
     def test_bad_reviews(self):
         good = {"module": "DemoDataProvider", "url": URL, "sha256": sha(NEW), "date": "2026-12-27", "reason": "r",
+                "owner": "part 1", "recorded": sha(OLD),
                 "differences": [BROKEN]}
         for change, message in (({"reason": " "}, "needs a reason"), ({"date": "27.12.2026"}, "needs a reason and a date"),
                                 ({"date": None}, "needs a reason and a date"), ({"sha256": "12"}, "needs the SHA-256"),
+                                ({"owner": ""}, "needs an owner"), ({"recorded": None}, "needs an owner and the SHA"),
                                 ({"differences": []}, "and its differences"), ({"url": URL + "x"}, "no listed document"),
                                 ({"gone": True}, "document that is gone")):
             with self.subTest(change=change):
@@ -338,6 +360,27 @@ class Vendor(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", path[4:])
             self.send_header("Content-Length", "0")
             self.end_headers()
+        elif path in ("/large-redirect", "/slow-redirect"):
+            self.server.ended.clear()
+            self.server.complete = False
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:{}/a".format(self.server.server_address[1]))
+            self.end_headers()
+            try:
+                if path == "/large-redirect":
+                    for _ in range(64):
+                        self.wfile.write(b"x" * (1 << 20))
+                else:
+                    # ends only when the client has gone, or after more time than the test allows
+                    for _ in range(600):
+                        if self.server.stop.wait(0.05):
+                            break
+                        self.wfile.write(b"x")
+                self.server.complete = True
+            except OSError:
+                pass
+            self.server.ended.set()
+            self.close_connection = True
         elif path.startswith("/status/"):
             self.send_response(int(path[8:]))
             self.send_header("Content-Length", "0")
@@ -372,6 +415,7 @@ class FetchTest(unittest.TestCase):
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Vendor)
         self.server.seen = []
         self.server.stop = threading.Event()
+        self.server.ended = threading.Event()
         thread = threading.Thread(target=self.server.serve_forever)
         thread.start()
         self.addCleanup(self.server.server_close)
@@ -409,6 +453,26 @@ class FetchTest(unittest.TestCase):
             self.refused("/status/{}".format(code), "HTTP {}".format(code))
         self.assertEqual(7, len(self.server.seen), "no request is repeated")
 
+    def test_the_body_of_a_redirect_is_not_read(self):
+        class Follow(cva.ListedHostsOnly):
+            """follows a redirect of the plain test server as if it were to a listed https address"""
+
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                secure = "https://127.0.0.1/a"
+                followed = super().redirect_request(req, fp, code, msg, headers, secure)
+                followed.full_url = newurl
+                return followed
+
+        with mock.patch.object(cva, "ListedHostsOnly", Follow):
+            for path in ("/large-redirect", "/slow-redirect"):
+                with self.subTest(path=path):
+                    self.server.seen.clear()
+                    self.assertEqual(NEW, cva.fetch(self.base + path, ["127.0.0.1"], max_size=1000, timeout=20))
+                    self.assertEqual([path, "/a"], [seen[0] for seen in self.server.seen])
+                    # the server could not send the whole body
+                    self.assertTrue(self.server.ended.wait(60))
+                    self.assertFalse(self.server.complete)
+
     def test_no_connection(self):
         with http.server.HTTPServer(("127.0.0.1", 0), Vendor) as closed:
             port = closed.server_address[1]
@@ -427,7 +491,7 @@ class FetchTest(unittest.TestCase):
     def test_a_redirect_to_a_listed_host_is_followed(self):
         handler = cva.ListedHostsOnly(["vendor.example"])
         request = cva.urllib.request.Request(URL)
-        followed = handler.redirect_request(request, None, 302, "Found", {}, "https://vendor.example/new.json")
+        followed = handler.redirect_request(request, io.BytesIO(), 302, "Found", {}, "https://vendor.example/new.json")
         self.assertEqual("https://vendor.example/new.json", followed.full_url)
 
 
@@ -595,6 +659,12 @@ class CompareTest(unittest.TestCase):
                 self.assertEqual(b"", os.read(reader, 100))
             finally:
                 os.close(reader)
+
+    def test_output_limit(self):
+        with tempfile.TemporaryDirectory(prefix="qore-vendor-api-") as tmp:
+            code, text = cva.run(["yes"], {"PATH": "/usr/bin:/bin"}, tmp, 60, 1 << 20)
+            self.assertNotIn(code, (0, None), "the command ends with the limit, not with the time")
+            self.assertEqual(1 << 20, len(text))
 
     def test_text_for_the_log(self):
         self.assertEqual("a  b", cva.clean("a\r\nb"))

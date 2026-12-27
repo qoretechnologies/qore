@@ -261,7 +261,9 @@
       "differences": [
         "create-chat-completion: model: option \"model\" changed type from \"softstring\" to \"*softstring\""
       ],
+      "recorded": "c4e63a8ade2d2635891051b9cd9928abaaab85b11f513a40a61632821fe774a0",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 3",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -271,7 +273,9 @@
       "differences": [
         "(import): REST-SCHEMA-IMPORT-ERROR: operation \"GET /v3/token\" was selected, but the document declares no such path"
       ],
+      "recorded": "c770ff4800eb3a154af97ccfc179a6e0b353c501e4aa87e80c9eeb61d54c37bd",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 3",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -281,7 +285,9 @@
       "differences": [
         "transcribe-short-audio: \"POST /transcribe\" no longer resolves: path \"/transcribe\" is not declared in the schema"
       ],
+      "recorded": "d30eefd9efecd3e9d086c96abdbf5e25793a0ad6c836161a16c1d8cbb6d711e6",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 3",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -291,7 +297,9 @@
       "differences": [
         "(import): REST-SCHEMA-IMPORT-ERROR: operation \"GET /v1/token\" was selected, but the document declares only [\"post\"] for \"/v1/token\""
       ],
+      "recorded": "6d86ce378f569e822561aa2158962f7585424522659789b42cb61cfe046918cd",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 3",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -301,14 +309,18 @@
       "differences": [
         "create-transcript: \"POST /v2/transcript\" no longer resolves: element_allowed_values offers \"universal-3-5-pro\", which the schema does not accept (TYPE-VALUE-ERROR: type \"softstring\" does not accept value \"universal-3-5-pro\"; accepted values: [\"assemblyai-stt-3-7\", \"universal-2\"]); an action may offer a narrower choice than the API, never a wider one (while applying the overlay for body value \"speech_models\") (while building action \"create-transcript\" from \"POST /v2/transcript\")"
       ],
+      "recorded": "9c5f65722ea83c49c173608173ac8de5b79c13bbb65843b064b67fb33b6902bc",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 3",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
       "module": "AzureOpenAiDataProvider",
       "url": "https://raw.githubusercontent.com/Azure/azure-rest-api-specs/HEAD/specification/cognitiveservices/data-plane/AzureOpenAI/inference/preview/2025-04-01-preview/inference.json",
       "gone": true,
+      "recorded": "431bd065fda5fcd73f0e08eec37b3790a1dd266dcac2ebe1c0e5141a9fad4190",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 4",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -320,7 +332,9 @@
         "searchTeam: \"GET /teams/{username}/search/code\" no longer resolves: path \"/teams/{username}/search/code\" is not declared in the schema",
         "searchWorkspace: \"GET /workspaces/{workspace}/search/code\" no longer resolves: path \"/workspaces/{workspace}/search/code\" is not declared in the schema"
       ],
+      "recorded": "8c7911c0a9109be263a3528b0307f1f3418bf0fabac26bdd50d7f3841af94f89",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 4",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -330,7 +344,9 @@
       "differences": [
         "transcribe: the output fields changed; removed: [\"text\"], added: null"
       ],
+      "recorded": "6f64ec87c66df5857f14283d43c816da5d6a729ca98edd25f23807cd4989a599",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 2",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -355,7 +371,9 @@
         "update-monitor: the output fields changed; removed: [\"createdAt\", \"id\", \"metadata\", \"name\", \"nextRunAt\", \"outputSchema\", \"search\", \"status\", \"trigger\", \"updatedAt\", \"webhook\"], added: null",
         "update-monitor: trigger: option \"trigger\" changed type from \"*triggerAnyOf\" to \"*triggerAnyOf|*SearchMonitorTrigger|*SearchMonitorTrigger|*SearchMonitorTrigger\""
       ],
+      "recorded": "3ff2f0fdc6d9f483e8e416bfa6addba79d1a542d017ec45beb672dbb6b908c62",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 2",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -387,7 +405,9 @@
         "update-evaluator: source: option \"source\" changed type from \"*EvaluatorSource\" to \"*gatewayEvaluatorSource\"",
         "update-model: the output fields changed; removed: [\"rlFullParameterTunable\", \"supervisedFullParameterTunable\", \"tunable\"], added: [\"createdBy\", \"enableVisionEncoderTuning\", \"rewardModelDetails\", \"supportsServerlessLora\", \"supportsServerlessTraining\", \"uploadValidation\"]"
       ],
+      "recorded": "53dd9744f09db2b79834b8fe6e5d673ee28c65f4fc57d3e24cbe494f41b58427",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 3",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -432,7 +452,9 @@
         "putApiV4ProjectsIdMergeRequestsMergeRequestIid: approval_rules_attributes: option \"approval_rules_attributes\" is no longer declared",
         "putApiV4ProjectsIdMergeRequestsMergeRequestIid: merge_after: option \"merge_after\" changed type from \"*softstring\" to \"*softdate\""
       ],
+      "recorded": "1c16d4750bd37b52386a7ea58216398434152f2789e9405a3f60af3c41e63b1b",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 4",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -446,7 +468,9 @@
         "list-classifiers: \"GET /v1/classifiers\" no longer resolves: path \"/v1/classifiers\" is not declared in the schema",
         "train-classifier: \"POST /v1/train\" no longer resolves: path \"/v1/train\" is not declared in the schema"
       ],
+      "recorded": "87677e535552b380947607577f5c806fca1d1a90f528a2d5778bc5d725d8fc7f",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 3",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -459,7 +483,9 @@
         "list_campaigns: channel: option \"channel\" changed type from \"string\" to \"*string\"",
         "update_campaign: \"PATCH /api/campaigns/{id}\" no longer resolves: overlay entry \"name\" does not name any value the operation declares; addressable values: [\"body.data.id\", \"body.definition\", \"data.id\", \"definition\", \"fields[campaign]\", \"header.revision\", \"id\", \"path.id\", \"query.fields[campaign]\", \"revision\"] (while building action \"update_campaign\" from \"PATCH /api/campaigns/{id}\")"
       ],
+      "recorded": "c7eae914d2d7b7c0955d90e545648a74a2e98ccda9d12773e0d26bf8373c9e12",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 1",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -469,7 +495,9 @@
       "differences": [
         "(import): REST-SCHEMA-IMPORT-ERROR: the repair \"The text/event-stream response of POST /v1/audio/speech declares its event types under a local $defs but refers to them as #/$defs/..., which in an OpenAPI 3.1 document without $id resolves against the document root, where no $defs exist, so the references dangle (qore#6190, document fetched 2026-11-17). The generate-speech action does not stream (its stream option is ignored) and returns the JSON response; drop the streaming response, keeping application/json. Source: https://docs.mistral.ai/openapi.yaml\" expects {application/json: {schema: {type: \"object... [740abbc90cf33771]"
       ],
+      "recorded": "7652f1307b3bc6cb7a10526c28788a430246f641cb9785a9f1b7b0dd912cdfae",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 3",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -479,7 +507,9 @@
       "differences": [
         "create_report: body: option \"body\" changed type from \"ReportAdjustmentsCreateModel|ReportTransactionsCreateModel|ReportProductsPricesCreateModel|ReportDiscountsCreateModel|ReportBalanceCreateModel|ReportPayoutReconciliationCreateModel|ReportCheckoutsCreateModel\" to \"ReportAdjustmentsCreateModel|ReportTransactionsCreateModel|ReportProductsPricesCreateModel|ReportDiscountsCreateModel|ReportBalanceCreateModel|ReportPayoutReconciliationCreateModel|ReportCheckoutsCreateModel|ReportSubscriptionsCreateModel\""
       ],
+      "recorded": "e1ac347eb3c5ff208fdbd6af9c4b3f7e9e4e9212be881468ee4f97792058734b",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 1",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -490,7 +520,9 @@
         "create-namespace: schema: option \"schema\" changed type from \"*schema\" to \"*MetadataSchema\"",
         "search-documents: \"POST /namespaces/{namespace}/documents/search\" no longer resolves: cannot override fields of body value \"score_by\": type \"score_by\" has no fields (while applying the overlay for body value \"score_by\") (while building action \"search-documents\" from \"POST /namespaces/{namespace}/documents/search\")"
       ],
+      "recorded": "de555d09663b998350701196302f86d80119ba37e39de3eda889ee406d01dcc1",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 2",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -500,7 +532,9 @@
       "differences": [
         "create-payment-intent: payment_method_types: option \"payment_method_types\" is no longer declared"
       ],
+      "recorded": "3653ad45bbec54fcbe461c541c908355b715018bdf455a0e11b27bedb2cbdee5",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 1",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -510,7 +544,9 @@
       "differences": [
         "(import): REST-SCHEMA-IMPORT-ERROR: the repair \"Together publishes string defaults for numeric and boolean fields, and contradictory scalar types for the documented boolean-or-auto train_on_inputs union. Preserve the declared numeric values and oneOf alternatives; omit invalid null string defaults. Source: https://docs.together.ai/openapi.yaml\" expects {oneOf: [{type: \"boolean\"}, {type: \"string\", enum: [\"auto\"]}], type: \"boolean\", default: \"auto\", description: \"Whether to mask user messages in conversational data or prompts in instruction data.\", deprecated: True} at \"#/paths/~1fine-tunes/post/requestBo... [6d162345a5573ce7]"
       ],
+      "recorded": "b74f4746f29ad6c18d210c53c321c30d2d9aa934fbe5d3c8334dd1947e3a7c16",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 3",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     },
     {
@@ -525,7 +561,9 @@
         "update-destination: config: option \"config\" changed type from \"AstraDBConnectorConfigInput|CouchbaseDestinationConnectorConfigInput|DatabricksVolumesConnectorConfigInput|DatabricksVDTDestinationConnectorConfigInput|DeltaTableConnectorConfigInput|ElasticsearchConnectorConfigInput|GCSDestinationConnectorConfigInput|KafkaCloudDestinationConnectorConfigInput|MilvusDestinationConnectorConfigInput|MongoDBConnectorConfigInput|Neo4jDestinationConnectorConfigInput|OneDriveDestinationConnectorConfigInput|PineconeDestinationConnectorConfigInput|PostgresDestinationConnectorConfigInput|RedisDestinationConn... [b1b6237965299049]",
         "update-source: config: option \"config\" changed type from \"AstraDBConnectorConfigInput|BoxSourceConnectorConfigInput|ConfluenceSourceConnectorConfigInput|CouchbaseSourceConnectorConfigInput|DatabricksVolumesConnectorConfigInput|DropboxSourceConnectorConfigInput|ElasticsearchConnectorConfigInput|GCSSourceConnectorConfigInput|GoogleDriveSourceConnectorConfigInput|KafkaCloudSourceConnectorConfigInput|MongoDBConnectorConfigInput|OneDriveSourceConnectorConfigInput|OutlookSourceConnectorConfigInput|PostgresSourceConnectorConfigInput|SalesforceSourceConnectorConfigInput|SharePointSourceConnectorConfig... [5d33699e80da70f3]"
       ],
+      "recorded": "9b28b84bb2178a284fece364fd5dda6d833fd46e3436757709e4b93eda3b36cc",
       "date": "2026-12-27",
+      "owner": "qore#10251 part 2",
       "reason": "found when this check was introduced; not decided yet, to be settled with the next import of the module"
     }
   ]
