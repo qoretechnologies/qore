@@ -59,6 +59,7 @@ public class TypeInfoLimitTest inherits QUnit::Test {
         addTestCase("a description within the limit is complete", \withinTest());
         addTestCase("too many descriptions of types are refused", \madeTest());
         addTestCase("a type that is used at many places counts once", \sharedTest());
+        addTestCase("a record with more fields of one type than the limit", \oneTypeTest());
         addTestCase("the error names the type that is described", \errorTest());
         addTestCase("the alternatives of a union and the type of other fields count", \partsTest());
         addTestCase("a type is described after a refused description", \countTest());
@@ -124,6 +125,20 @@ public class TypeInfoLimitTest inherits QUnit::Test {
             AbstractDataProviderType::get("string")));
         assertEq(200, shared.getInfo().fields.f199.type.fields.size(), "getInfo()");
         assertEq(200, shared.getInputInfo().fields.f199.type.fields.size(), "getInputInfo()");
+    }
+
+    oneTypeTest() {
+        # two types and the type of the values are described; every further field takes the type from the memo
+        HashDataType record = getShared("record", MadeLimit + 1, AbstractDataProviderType::get("string"));
+        hash<DataTypeInfo> info = record.getInfo();
+        assertEq(MadeLimit + 1, info.fields.size(), "getInfo()");
+        string last = "f" + MadeLimit;
+        assertEq("string", info.fields{last}.type.name, "getInfo(): the type of the last field");
+        hash<auto> data = DataProvider::getInfoAsData({"events": {"changed": {"type": record}}}, True);
+        assertEq("record", data.events.changed.type, "getInfoAsData()");
+        assertEq(MadeLimit + 1, data.events.changed.type_info.fields.size(), "getInfoAsData(): the fields");
+        assertEq("string", data.events.changed.type_info.fields{last}.type.name,
+            "getInfoAsData(): the type of the last field");
     }
 
     errorTest() {

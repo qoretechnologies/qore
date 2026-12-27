@@ -2458,6 +2458,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       up the memory of the process;
       @ref DataProvider::AbstractDataProviderType::getInfoGraph() "AbstractDataProviderType::getInfoGraph()" describes
       each type once and has no such limit
+    - a @ref DataProvider::DpqlActionSession "DpqlActionSession" keeps its context when \c dpql-set-context ends with an
+      error, and the error of a field that cannot be described names the field: before, the session could answer from the
+      context that was refused; setting the context again does not delete a provider that its factory keeps
     - types of hashdecls that refer to themselves, directly, through lists or through other hashdecls, can be described:
       @ref DataProvider::AbstractDataProviderType::getInfo() "AbstractDataProviderType::getInfo()",
       @ref DataProvider::AbstractDataProviderType::getInputInfo() "AbstractDataProviderType::getInputInfo()" and
