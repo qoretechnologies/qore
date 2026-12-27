@@ -1890,8 +1890,9 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         AbstractDataProviderType::softTypeScopeEnter();
         on_exit AbstractDataProviderType::softTypeScopeExit();
         string uh = Priv::get_described_identity(type);
-        # publishSoftType() publishes a type for the one object that it is given
-        if (*hash<SoftTypeMemoInfo> cached = smap{uh} ?? smap{get_object_unique_hash(type)}) {
+        # publishSoftType() publishes a type for the one object that it is given, whatever other types of the same
+        # hashdecl were converted to
+        if (*hash<SoftTypeMemoInfo> cached = smap{get_object_unique_hash(type)} ?? smap{uh}) {
             return cached.soft;
         }
         AbstractDataProviderType rv = type.getSoftType();

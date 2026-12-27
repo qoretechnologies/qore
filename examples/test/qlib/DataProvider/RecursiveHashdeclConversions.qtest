@@ -159,6 +159,11 @@ class RecursiveHashdeclConversionsTest inherits QUnit::Test {
         on_exit AbstractDataProviderType::softTypeScopeExit();
         AbstractDataProviderType::publishSoftType(a, published);
         assertEq(published.uniqueHash(), AbstractDataProviderType::getSoftTypeShared(a).uniqueHash());
+        # also if another type of the same hashdecl was converted before
+        AbstractDataProviderType c = getType("hash<ConvPoint>");
+        assertEq("hash<ConvPoint>", AbstractDataProviderType::getSoftTypeShared(b).getName());
+        AbstractDataProviderType::publishSoftType(c, published);
+        assertEq(published.uniqueHash(), AbstractDataProviderType::getSoftTypeShared(c).uniqueHash());
         # another type of the same hashdecl, also as a field
         AbstractDataProviderType soft = AbstractDataProviderType::getSoftTypeShared(b);
         assertEq("hash<ConvPoint>", soft.getName());
