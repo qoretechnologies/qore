@@ -49437,6 +49437,66 @@ public:
             }
         }
 
+        // A connection closed by its idle timeout, whose state ngtcp2 does not change, reads no more packets (qore#9817)
+        {
+            sockaddr_in local = {}, peer = {};
+            auto s = makeSession(c, local, peer);
+            if (s) {
+                QuicReceivedPacket batch[3];
+                makeBatch(batch, local, peer, garbage, sizeof(garbage));
+                state = {s.get(), -1, 0, false, 0};
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->closeIdleLocked();
+                }
+                UT_ASSERT(c, s->isClosed(), "QUIC idle close: the session is closed");
+                ExceptionSink xsink;
+                UT_ASSERT_EQ(c, 0, s->readPacketBatch(batch, 3, &xsink), "QUIC idle close: the batch read returns 0");
+                UT_ASSERT_EQ(c, 0, s->readPacket(garbage, sizeof(garbage), batch[0].path, &xsink),
+                    "QUIC idle close: the single read returns 0");
+                UT_ASSERT_EQ(c, 0, state.calls, "QUIC idle close: no packet is processed");
+                UT_ASSERT(c, !xsink, "QUIC idle close: no exception");
+                xsink.clear();
+            }
+        }
+
+        // The first end of a request body counts, whoever ends it: the client, the connection or the server (qore#9817)
+        {
+            sockaddr_in local = {}, peer = {};
+            auto s = makeSession(c, local, peer, true);
+            if (s) {
+                // returns who ended the body of the stream
+                auto ended_by = [&s](int64_t id) -> std::string {
+                    const char* rv;
+                    const char* reason = s->getStreamBodyIncompleteReason(id, rv);
+                    return reason ? (rv ? rv : "unknown") : "none";
+                };
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    for (int64_t id : {0, 4, 8}) {
+                        s->streams_[id] = std::make_unique<QuicStreamInfo>();
+                    }
+                    s->streams_[0]->peer_reset_received = true;
+                }
+                s->shutdownStreamReads();
+                UT_ASSERT(c, ended_by(0) == "client", "QUIC body end: reset, then the server stops");
+                UT_ASSERT(c, ended_by(4) == "server", "QUIC body end: the server stops");
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->streams_[4]->peer_reset_received = true;
+                    s->closeIdleLocked();
+                }
+                UT_ASSERT(c, ended_by(4) == "server", "QUIC body end: the server stops, then a reset and the close");
+                UT_ASSERT(c, ended_by(8) == "server", "QUIC body end: the server stops, then the close");
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->streams_[12] = std::make_unique<QuicStreamInfo>();
+                }
+                s->shutdownStreamReads();
+                UT_ASSERT(c, ended_by(12) == "connection", "QUIC body end: the close, then the server stops");
+            }
+        }
+
         // 9. Wire-level end-to-end verification through handleDispatchReadError() over a loopback UDP socketpair:
         // proves that the peer decodes the actual CONNECTION_CLOSE error code (NGTCP2_CRYPTO_ERROR | alert for
         // CRYPTO, NGTCP2_FRAME_ENCODING_ERROR for protocol error), both for batch (batch_count > 0) and non-Linux
@@ -60779,6 +60839,8 @@ static QoreValue f_dbg_quic_connect_queue_stats(const QoreListNode* params, Runt
 
 std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent{0};
 std::atomic<int64_t> qore_dbg_quic_stateless_resets_received{0};
+std::atomic<int64_t> qore_dbg_quic_read_ends_reset{0};
+std::atomic<int64_t> qore_dbg_quic_read_ends_close{0};
 std::atomic<int64_t> qore_dbg_quic_responses_on_closed_streams{0};
 std::atomic<int64_t> qore_dbg_quic_server_retries_sent{0};
 std::atomic<int64_t> qore_dbg_quic_server_validated_drops{0};
@@ -60805,6 +60867,18 @@ static QoreValue f_dbg_quic_stateless_reset_counts(const QoreListNode* params, R
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
     h->setKeyValue("sent", qore_dbg_quic_stateless_resets_sent.load(std::memory_order_relaxed), xsink);
     h->setKeyValue("received", qore_dbg_quic_stateless_resets_received.load(std::memory_order_relaxed), xsink);
+    return h.release();
+}
+
+//! returns how often the HTTP/3 servers of the process woke the reads of request bodies because the body ended early
+/** As a hash with the keys \c reset (a client reset a stream) and \c close (a connection closed; once for each),
+    counted since the process started.  A read can also run again for another reason, such as a packet of any client, so
+    its result does not tell whether it was woken (qore#9817)
+*/
+static QoreValue f_dbg_quic_read_ends(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
+    h->setKeyValue("reset", qore_dbg_quic_read_ends_reset.load(std::memory_order_relaxed), xsink);
+    h->setKeyValue("close", qore_dbg_quic_read_ends_close.load(std::memory_order_relaxed), xsink);
     return h.release();
 }
 
@@ -69591,6 +69665,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_quic_release_stream_data", f_dbg_quic_release_stream_data, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
     qns.addBuiltinVariant("dbg_quic_stateless_reset_counts", f_dbg_quic_stateless_reset_counts, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, hashTypeInfo);
+    qns.addBuiltinVariant("dbg_quic_read_ends", f_dbg_quic_read_ends, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, hashTypeInfo);
     qns.addBuiltinVariant("dbg_http2_fail_next_submit", f_dbg_http2_fail_next_submit, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);

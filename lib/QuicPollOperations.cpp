@@ -291,6 +291,23 @@ static void quic_send_stateless_reset(int fd, QoreDatagramDispatcher& dispatcher
     }
 }
 
+//! Ends the dispatch of packets to a session: handles the error of the read, and a connection that has closed
+/** Logs the details of an error, emits CONNECTION_CLOSE if required, and continues: a single session error should not
+    stop the server from receiving packets for other sessions.
+
+    The operations that send a response read the packets of all the sessions of the listener, whose own operation does
+    not run meanwhile, or sees the close only with the next timer of a connection: the threads that read from a session
+    whose connection closed are told here (issue #9817).
+*/
+static void endDispatch(int fd, QuicSession* target, ExceptionSink* xsink, int batch_count) {
+    if (*xsink) {
+        handleDispatchReadError(fd, target, xsink, batch_count);
+    }
+    if (target->isServer() && target->isClosed()) {
+        target->endReads();
+    }
+}
+
 //! Batch-receive and dispatch QUIC packets via recvmmsg (Linux) or recvmsg (other).
 /** Receives all available packets from the socket and dispatches them to their
     target QuicSession via CID-based routing.  On Linux, uses recvmmsg + readPacketBatch
@@ -440,9 +457,7 @@ static int recvAndDispatchQuicPackets(int fd, QoreDatagramDispatcher& dispatcher
                 // Different session — flush current batch first
                 if (batch_count > 0) {
                     batch_target->readPacketBatch(batch, batch_count, xsink);
-                    if (*xsink) {
-                        handleDispatchReadError(fd, batch_target, xsink, batch_count);
-                    }
+                    endDispatch(fd, batch_target, xsink, batch_count);
                 }
                 // Start new batch for the different session.
                 // saved_idx captures where the current packet's pktinfo was
@@ -472,9 +487,7 @@ static int recvAndDispatchQuicPackets(int fd, QoreDatagramDispatcher& dispatcher
         // Flush remaining batch
         if (batch_target && batch_count > 0) {
             batch_target->readPacketBatch(batch, batch_count, xsink);
-            if (*xsink) {
-                handleDispatchReadError(fd, batch_target, xsink, batch_count);
-            }
+            endDispatch(fd, batch_target, xsink, batch_count);
         }
 
         // If we received fewer than the batch size, the buffer is drained
@@ -560,11 +573,7 @@ static int recvAndDispatchQuicPackets(int fd, QoreDatagramDispatcher& dispatcher
 
         // an error is reported in xsink
         target->readPacket(recv_buf, static_cast<size_t>(nread), path, xsink);
-        if (*xsink) {
-            // Log exception details, emit CONNECTION_CLOSE if required, and continue; a single session error
-            // should not stop the server from receiving packets for other sessions
-            handleDispatchReadError(fd, target, xsink, 0);
-        }
+        endDispatch(fd, target, xsink, 0);
     }
 #endif
 }
@@ -1903,8 +1912,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
         std::shared_ptr<QuicSession> session = quic_session;
         // releases the registered Queues
         poll_lock.unlock();
-        session->endDatagrams();
-        session->notifyStreamData();
+        session->endReads();
     }
     return rv;
 }
@@ -3265,12 +3273,7 @@ void SocketQuicServerPollOperation::cleanupClosedSessions() {
             // Any response transmission results are taken first so that they are
             // delivered before the close fails the session's remaining watches.
             collectResponseSendResults(it->first, *it->second);
-            if (it->second->reportCloseIfNew()) {
-                collectEndedTunnels(it->first, *it->second);
-                it->second->endDatagrams();
-                it->second->notifyStreamData();
-                lifecycle_closed_sessions_.push_back(it->first);
-            }
+            reportSessionClose(it->first, *it->second);
             // why the session ended, for diagnostics (qore#7443); formatted only for a session that closes
             qore_async_io_log(QORE_LOG_LEVEL_DEBUG, "QUIC: server session %lld closed: %s", (long long)it->first,
                 QuicSession::getCloseReasonName(it->second->getCloseReason()));
@@ -3380,17 +3383,19 @@ void SocketQuicServerPollOperation::collectSessionLifecycleEvents() {
             lifecycle_released_tunnels_.emplace_back(entry.first, stream_id);
         }
         collectResponseSendResults(entry.first, *entry.second);
-        if (entry.second->reportCloseIfNew()) {
-            ASYNC_IO_TRACE("SocketQuicServerPollOperation::collectSessionLifecycleEvents "
-                "session closed=%lld\n", (long long)entry.first);
-            collectEndedTunnels(entry.first, *entry.second);
-            entry.second->endDatagrams();
-            // a handler that waits for more of a request body reads its end (HTTP-BODY-INCOMPLETE)
-            entry.second->notifyStreamData();
-            entry.second->cleanupStreamInputStreams();
-            lifecycle_closed_sessions_.push_back(entry.first);
-        }
+        reportSessionClose(entry.first, *entry.second);
     }
+}
+
+void SocketQuicServerPollOperation::reportSessionClose(int64_t session_id, QuicSession& session) {
+    if (!session.reportCloseIfNew()) {
+        return;
+    }
+    ASYNC_IO_TRACE("SocketQuicServerPollOperation::reportSessionClose session closed=%lld\n", (long long)session_id);
+    collectEndedTunnels(session_id, session);
+    session.endReads();
+    session.cleanupStreamInputStreams();
+    lifecycle_closed_sessions_.push_back(session_id);
 }
 
 QoreHashNode* SocketQuicServerPollOperation::continuePoll(ExceptionSink* xsink) {

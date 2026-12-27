@@ -395,6 +395,11 @@ DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_sent;
 
 DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_stateless_resets_received;
 
+//! see dbg_quic_read_ends()
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_read_ends_reset;
+//! see dbg_quic_read_ends()
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_quic_read_ends_close;
+
 //! Adds to the bytes that bounded CONNECT stream Queues had no room for (negative to remove them; issue #5877)
 /** Tells the Queue that dbg_quic_connect_queue_watch() gave, once, when the bytes reach its threshold
 */

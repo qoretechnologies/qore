@@ -40,7 +40,7 @@
 %requires reflection
 
 module RestHandler {
-    version = "1.18";
+    version = "1.21";
     desc = "user module for implementing REST services with the Qore HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -487,6 +487,12 @@ Content-Length: 16
     @endcode
 */
 /** @page resthandler_relnotes RestHandler Release Notes
+
+    @section rh_1_21 RestHandler v1.21
+    - a REST method that does not catch the \c HTTP-BODY-INCOMPLETE error of an HTTP/3 request body that ended early is
+      answered with status \c 400 if the client or the connection ended it, and with \c 503 if the server stopped
+      reading it, instead of \c 500
+      (<a href="https://github.com/qoretechnologies/qore/issues/9817">issue 9817</a>)
 
     @section rh_1_18 RestHandler v1.18
     - @ref RestHandler::RestStreamRequest::constructor() now checks the return values of \c setSendTimeout() and
@@ -2477,6 +2483,20 @@ public namespace RestHandler {
                         rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(413,
                             sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
                         break;
+                    # the client or the connection ended the body before its end; no error of the client if the server
+                    # stops reading it (qore#9817); without this information, as any other error (a method can raise
+                    # this error itself, with any argument)
+                    case "HTTP-BODY-INCOMPLETE":
+                        *int code;
+                        if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("ended_by")
+                                && ex.arg.ended_by.typeCode() == NT_STRING) {
+                            code = {"client": 400, "connection": 400, "server": 503}{ex.arg.ended_by};
+                        }
+                        if (code) {
+                            rv = cast<hash<HttpHandlerResponseInfo>>(AbstractHttpRequestHandler::makeResponse(code,
+                                sprintf("%s: %s", ex.err, ex.desc), errorResponseHeaders(cx) ?? {}));
+                            break;
+                        }
                     default:
                         # the location of the exception in the server's code and its call stack are given to the
                         # client only with debugging enabled (qore#6780)

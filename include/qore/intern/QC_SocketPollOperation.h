@@ -188,11 +188,8 @@ public:
     }
 
     DLLLOCAL ~QoreSocketObjectQuicStreamDataPollOperation() override {
+        cleanup();
         ExceptionSink xsink;
-        cleanup(&xsink);
-        if (xsink) {
-            xsink.clear();
-        }
         sock->deref(&xsink);
         if (xsink) {
             xsink.clear();
@@ -203,10 +200,18 @@ public:
         return done;
     }
 
-    DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
+    //! Ends the operation; data that a step has read stays its result, as the stream does not have it any more
+    DLLLOCAL virtual void abort(ExceptionSink*) override {
+        // without data, takeOutput() tests the stream (again): the end that a step has reached is found again, also
+        // the one whose exception was not delivered.  That includes a read whose last step found the regular end of the
+        // body: if its stream was cleaned up between this step and the abort, a complete body would be reported as
+        // incomplete.  The controller aborts no operation between its last step and the delivery of its result; a change
+        // of this must keep the end that the step has found
+        if (!data) {
+            aborted = true;
+        }
         done = true;
-        data.discard();
-        cleanup(xsink);
+        cleanup();
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
@@ -219,9 +224,12 @@ public:
         return done ? "quic-stream-data-read" : "waiting-quic-stream-data";
     }
 
-    DLLLOCAL BinaryNode* takeOutput() {
-        return data.release();
-    }
+    //! Returns the data that was read, or nullptr if the stream is complete; for the thread that waited for the result
+    /** An operation that was aborted without data, as its socket was closed under it, has delivered no end: the stream
+        is tested here then, and an exception is raised if it is not complete, so that a body that was cut off is not
+        taken for a complete one
+    */
+    DLLLOCAL BinaryNode* takeOutput(ExceptionSink* xsink);
 
 private:
     DLLLOCAL bool ensureSession(ExceptionSink* xsink);
@@ -232,6 +240,9 @@ private:
     //! returns 0 if the body ended with the client's FIN, -1 if not, after raising the exception that says why
     DLLLOCAL int checkEnd(ExceptionSink* xsink);
 
+    //! raises HTTP-BODY-INCOMPLETE; \a ended_by can be nullptr
+    DLLLOCAL void raiseIncomplete(const char* ended_by, const char* reason, ExceptionSink* xsink);
+
     //! raises the exception for a connection that was closed during the read
     DLLLOCAL void raiseSessionClosed(ExceptionSink* xsink);
 
@@ -239,37 +250,26 @@ private:
         if (!ensureSession(xsink)) {
             return -1;
         }
-        ReferenceHolder<QoreObject> obj(getReferencedSocketObject(xsink), xsink);
-        if (*xsink) {
-            return -1;
-        }
-        session->registerStreamDataWaiter(*obj, xsink);
-        if (*xsink) {
-            return -1;
-        }
-        waiter_sock_obj = obj.release();
+        session->registerStreamDataWaiter(sock->getIoIdentityHash());
         registered = true;
         return 0;
     }
 
-    DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        if (registered && waiter_sock_obj && session) {
-            session->unregisterStreamDataWaiter(waiter_sock_obj, xsink);
+    DLLLOCAL void cleanup() {
+        if (registered) {
+            session->unregisterStreamDataWaiter(sock->getIoIdentityHash());
             registered = false;
-        }
-        if (waiter_sock_obj) {
-            waiter_sock_obj->deref(xsink);
-            waiter_sock_obj = nullptr;
         }
     }
 
     QoreSocketObject* sock;
     std::shared_ptr<QuicSession> session;
     SimpleRefHolder<BinaryNode> data;
-    QoreObject* waiter_sock_obj = nullptr;
     int64_t session_id;
     int64_t stream_id;
     bool done = false;
+    //! the operation was aborted before it had data
+    bool aborted = false;
     bool registered = false;
     bool wake_requested = false;
 };
@@ -2934,6 +2934,12 @@ public:
             // concurrent socket destruction (lock ordering: priv->m → quic_sessions_lock)
             AutoLocker al(sock->priv->m);
             int fd = qore_socket_ops(sock->priv->socket).getDescriptor();
+            // the server ends the bodies that are being read: a reader must not take the close below for one of the
+            // client, also if the operation ends with an error of its own (qore#9817); the readers are woken as by
+            // markClosed() below, with the same lock held
+            for (auto& [id, session] : sessions_) {
+                session->shutdownStreamReads();
+            }
             // Graceful QUIC shutdown (nginx pattern, see nginx-1.29.4
             // src/event/quic/ngx_event_quic.c:468-620):
             //   1. Send HTTP/3 GOAWAY on each session so clients stop opening
@@ -3152,6 +3158,12 @@ private:
         Cheap to fold into the existing per-session passes in continuePoll().
     */
     DLLLOCAL void collectSessionLifecycleEvents();
+
+    //! Reports the close of a session once, and ends what waits for it; sock->priv->m held
+    /** The one place for a session that this operation sees closed: its tunnels, its datagrams, the threads that read
+        its streams and its InputStreams; does nothing for a session that is open or was reported
+    */
+    DLLLOCAL void reportSessionClose(int64_t session_id, QuicSession& session);
 
     //! Per-session lifecycle events accumulated during continuePoll(), drained by
     //! takeSessionLifecycleEvents().  Protected by sock->priv->m.

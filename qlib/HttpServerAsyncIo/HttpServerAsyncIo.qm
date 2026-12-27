@@ -38,7 +38,7 @@
 module HttpServerAsyncIo {
     # NOTE: this module is new in Qore 3.0 and has not been in a release yet; its version counts the changes that
     # callers may need to require (%requires HttpServerAsyncIo >= <version>) until then
-    version = "1.15";
+    version = "1.16";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -212,6 +212,11 @@ module HttpServerAsyncIo {
     background from a listener where every handshake fails.
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_16 Version 1.16
+    - an HTTP/3 request is not handled if the server stops reading its body before its end, before the request is given
+      to its handler; the part that had arrived could be taken for the complete body
+      (<a href="https://github.com/qoretechnologies/qore/issues/9817">issue 9817</a>)
 
     @subsection httpserverasyncio_v1_15 Version 1.15
     - the end of an HTTP/2 or HTTP/3 connection without stream listeners and watched responses starts no thread to notify

@@ -249,87 +249,47 @@ static void quic_ngtcp2_log_printf(void* /*user_data*/, const char* fmt, ...) {
     va_end(ap);
 }
 
-static void quicRegisterSocketWaiter(std::mutex& waiters_mtx,
-        std::unordered_map<QoreObject*, size_t>& waiters, QoreObject* sock_obj,
-        std::atomic<bool>* has_waiters = nullptr) {
-    assert(sock_obj);
+// The waiters are kept by the I/O identity hash of their socket, which no other object has while the process runs, and
+// not by a reference: a session wakes them with its lock held, on the I/O thread and in callbacks of ngtcp2, where the
+// release of the last reference to a reader's object, and with it to the Program of the reader, could run other code or
+// wait for it (qore#9817).  A hash whose socket is gone finds no operation, and nothing is woken.
+static void quicRegisterSocketWaiter(std::mutex& waiters_mtx, std::unordered_map<std::string, size_t>& waiters,
+        const std::string& sock_hash, std::atomic<bool>* has_waiters = nullptr) {
+    assert(!sock_hash.empty());
     std::lock_guard<std::mutex> lock(waiters_mtx);
-    auto [it, inserted] = waiters.emplace(sock_obj, 0);
-    if (inserted) {
-        sock_obj->ref();
-    }
-    ++it->second;
+    ++waiters[sock_hash];
     if (has_waiters) {
         has_waiters->store(true, std::memory_order_seq_cst);
     }
 }
 
-static void quicUnregisterSocketWaiter(std::mutex& waiters_mtx,
-        std::unordered_map<QoreObject*, size_t>& waiters, QoreObject* sock_obj,
-        ExceptionSink* xsink, std::atomic<bool>* has_waiters = nullptr) {
-    if (!sock_obj) {
+static void quicUnregisterSocketWaiter(std::mutex& waiters_mtx, std::unordered_map<std::string, size_t>& waiters,
+        const std::string& sock_hash, std::atomic<bool>* has_waiters = nullptr) {
+    std::lock_guard<std::mutex> lock(waiters_mtx);
+    auto it = waiters.find(sock_hash);
+    if (it == waiters.end()) {
         return;
     }
-
-    QoreObject* deref_obj = nullptr;
-    {
-        std::lock_guard<std::mutex> lock(waiters_mtx);
-        auto it = waiters.find(sock_obj);
-        if (it == waiters.end()) {
-            return;
+    assert(it->second > 0);
+    if (!--it->second) {
+        waiters.erase(it);
+        if (has_waiters && waiters.empty()) {
+            has_waiters->store(false, std::memory_order_seq_cst);
         }
-        assert(it->second > 0);
-        if (!--it->second) {
-            deref_obj = it->first;
-            waiters.erase(it);
-            if (has_waiters && waiters.empty()) {
-                has_waiters->store(false, std::memory_order_seq_cst);
-            }
-        }
-    }
-
-    if (deref_obj) {
-        deref_obj->deref(xsink);
     }
 }
 
-static void quicWakeSocketWaiters(std::mutex& waiters_mtx,
-        std::unordered_map<QoreObject*, size_t>& waiters) {
-    std::vector<QoreObject*> waiter_objs;
+static void quicWakeSocketWaiters(std::mutex& waiters_mtx, const std::unordered_map<std::string, size_t>& waiters) {
+    std::vector<std::string> hashes;
     {
         std::lock_guard<std::mutex> lock(waiters_mtx);
-        waiter_objs.reserve(waiters.size());
-        for (auto& [obj, count] : waiters) {
-            (void)count;
-            obj->ref();
-            waiter_objs.push_back(obj);
+        hashes.reserve(waiters.size());
+        for (const auto& i : waiters) {
+            hashes.push_back(i.first);
         }
     }
-    if (waiter_objs.empty()) {
-        return;
-    }
-
-    ExceptionSink xsink;
-    ReferenceHolder<QoreObject> ctl_obj(qore_get_async_io_controller_obj(&xsink), &xsink);
-    ReferenceHolder<AsyncIoControllerPriv> ctrl(
-        ctl_obj
-            ? static_cast<AsyncIoControllerPriv*>(
-                (*ctl_obj)->getReferencedPrivateData(CID_ASYNCIOCONTROLLER, &xsink))
-            : nullptr,
-        &xsink);
-    if (!xsink && ctrl) {
-        for (QoreObject* obj : waiter_objs) {
-            ctrl->wakeSocketByObject(obj, &xsink);
-            if (xsink) {
-                break;
-            }
-        }
-    }
-    for (QoreObject* obj : waiter_objs) {
-        obj->deref(&xsink);
-    }
-    if (xsink) {
-        xsink.clear();
+    for (const std::string& hash : hashes) {
+        qore_http_stream_wake_socket(hash);
     }
 }
 
@@ -1400,21 +1360,6 @@ QuicSession::~QuicSession() {
         quic_test_held_sessions.erase(this);
     }
 #endif
-    {
-        ExceptionSink xsink;
-        std::unordered_map<QoreObject*, size_t> waiters;
-        {
-            std::lock_guard<std::mutex> lock(drain_waiters_mtx_);
-            waiters.swap(drain_waiters_);
-        }
-        for (auto& [obj, count] : waiters) {
-            (void)count;
-            obj->deref(&xsink);
-        }
-        if (xsink) {
-            xsink.clear();
-        }
-    }
 
     // Unregister all CIDs from the dispatcher before destroying the connection
     // (no-op if already done at session-removal time).
@@ -2956,8 +2901,11 @@ int QuicSession::readPacketLocked(const uint8_t* data, size_t len,
         xsink->raiseException("QUIC-ERROR", "QUIC connection not initialized");
         return -1;
     }
-    // a dropped or fatally-errored connection must not process further packets
-    if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
+    // a dropped or fatally-errored connection must not process further packets, nor one closed by its idle timeout:
+    // ngtcp2 does not change its state then and would process them, so a late packet could add data to a body that was
+    // reported as incomplete (issue #9817)
+    if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)
+            || idle_closed_.load(std::memory_order_acquire)) {
         return 0;
     }
 
@@ -3214,8 +3162,9 @@ int QuicSession::readPacketBatch(const QuicReceivedPacket* packets, int count,
     for (int i = 0; i < count; ++i) {
         ngtcp2_pkt_info pi{};
 
-        if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)) {
-            break;  // a dropped or fatally-errored connection processes no further packets
+        if (dropped_.load(std::memory_order_acquire) || fatal_error_.load(std::memory_order_acquire)
+                || idle_closed_.load(std::memory_order_acquire)) {
+            break;  // a dropped, fatally-errored or idle-closed connection processes no further packets
         }
         last_rx_ts_ = nowLocked();
         // guard ngtcp2_conn_read_pkt() just like readPacketLocked() so failed packet reads
@@ -5141,13 +5090,12 @@ void QuicSession::notifyStreamDrain() {
 #endif
 }
 
-void QuicSession::registerStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    (void)xsink;
-    quicRegisterSocketWaiter(drain_waiters_mtx_, drain_waiters_, sock_obj);
+void QuicSession::registerStreamDrainWaiter(const std::string& sock_hash) {
+    quicRegisterSocketWaiter(drain_waiters_mtx_, drain_waiters_, sock_hash);
 }
 
-void QuicSession::unregisterStreamDrainWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    quicUnregisterSocketWaiter(drain_waiters_mtx_, drain_waiters_, sock_obj, xsink);
+void QuicSession::unregisterStreamDrainWaiter(const std::string& sock_hash) {
+    quicUnregisterSocketWaiter(drain_waiters_mtx_, drain_waiters_, sock_hash);
 }
 
 void QuicSession::wakeStreamDrainWaiters() {
@@ -5160,17 +5108,12 @@ void QuicSession::notifyStreamData() {
     }
 }
 
-void QuicSession::registerStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    (void)xsink;
-    if (!sock_obj) {
-        return;
-    }
-    quicRegisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_obj, &has_stream_data_waiters_);
+void QuicSession::registerStreamDataWaiter(const std::string& sock_hash) {
+    quicRegisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_hash, &has_stream_data_waiters_);
 }
 
-void QuicSession::unregisterStreamDataWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    quicUnregisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_obj, xsink,
-        &has_stream_data_waiters_);
+void QuicSession::unregisterStreamDataWaiter(const std::string& sock_hash) {
+    quicUnregisterSocketWaiter(stream_data_waiters_mtx_, stream_data_waiters_, sock_hash, &has_stream_data_waiters_);
 }
 
 void QuicSession::wakeStreamDataWaiters() {
@@ -5180,8 +5123,14 @@ void QuicSession::wakeStreamDataWaiters() {
 void QuicSession::shutdownStreamReads() {
     {
         std::lock_guard<QuicSessionMutex> lock(mtx_);
+        // the first end of a body counts: one that the client or the connection has ended before is not marked, so that
+        // getStreamBodyIncompleteReason() gives that end (qore#9817)
+        const bool closed = is_server_ && (isMarkedClosed() || isClosed());
         for (auto& [id, info] : streams_) {
             (void)id;
+            if (closed || (is_server_ && info->peer_reset_received)) {
+                continue;
+            }
             info->stream_data_shutdown = true;
             info->stream_data_aborted = true;
         }
@@ -5213,13 +5162,12 @@ void QuicSession::notifyDatagramData() {
     wakeDatagramWaiters();
 }
 
-void QuicSession::registerDatagramWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    (void)xsink;
-    quicRegisterSocketWaiter(datagram_waiters_mtx_, datagram_waiters_, sock_obj);
+void QuicSession::registerDatagramWaiter(const std::string& sock_hash) {
+    quicRegisterSocketWaiter(datagram_waiters_mtx_, datagram_waiters_, sock_hash);
 }
 
-void QuicSession::unregisterDatagramWaiter(QoreObject* sock_obj, ExceptionSink* xsink) {
-    quicUnregisterSocketWaiter(datagram_waiters_mtx_, datagram_waiters_, sock_obj, xsink);
+void QuicSession::unregisterDatagramWaiter(const std::string& sock_hash) {
+    quicUnregisterSocketWaiter(datagram_waiters_mtx_, datagram_waiters_, sock_hash);
 }
 
 void QuicSession::wakeDatagramWaiters() {
@@ -6703,32 +6651,41 @@ bool QuicSession::isStreamBodyTooLarge(int64_t stream_id) const {
     return it != streams_.end() && it->second->body_too_large;
 }
 
-const char* QuicSession::getStreamBodyIncompleteReason(int64_t stream_id) const {
+const char* QuicSession::getStreamBodyIncompleteReason(int64_t stream_id, const char*& ended_by) const {
+    ended_by = nullptr;
     std::lock_guard<QuicSessionMutex> lock(mtx_);
     auto it = streams_.find(stream_id);
     if (it == streams_.end()) {
         // a dispatched stream stays in the map until its handler cleans it up, so a stream that is gone was reset
         // or canceled before its body was read completely
-        return peer_reset_streams_.find(stream_id) != peer_reset_streams_.end()
-            ? "the client reset the stream"
-            : "the stream was closed";
+        if (peer_reset_streams_.find(stream_id) != peer_reset_streams_.end()) {
+            ended_by = "client";
+            return "the client reset the stream";
+        }
+        return "the stream was closed";
     }
     const QuicStreamInfo& info = *it->second;
     if (info.fin_received || info.is_connect) {
         return nullptr;
     }
     if (info.stream_data_aborted) {
+        ended_by = "server";
         return "the server stopped reading the stream";
     }
     if (info.stream_data_shutdown) {
         // the read was canceled with shutdownStreamRead(); its caller tells the cancel from the end of the body
         return nullptr;
     }
-    if (info.peer_stop_sending) {
+    if (info.peer_reset_received || info.peer_stop_sending) {
+        ended_by = "client";
         return "the client reset the stream";
     }
     // the close of a connection closes no stream
-    return !info.body_complete && isClosed() ? "the connection was closed" : "the stream was closed";
+    if (!info.body_complete && (isMarkedClosed() || isClosed())) {
+        ended_by = "connection";
+        return "the connection was closed";
+    }
+    return "the stream was closed";
 }
 
 int QuicSession::resetStream(int64_t stream_id) {
@@ -6818,7 +6775,11 @@ QoreValue QuicSession::takeStreamData(int64_t stream_id, bool& complete, bool* c
     // QuicSession::shutdownStreamReads().  Already-buffered body bytes are
     // still returned on this call; the next call (with empty body) reports
     // complete=true.
-    complete = it->second->body_complete || it->second->stream_data_shutdown;
+    // On a server, no more data arrives either once the client has reset the stream; ngtcp2 closes the stream later
+    // than that, or never (issue #9817).  The caller tests the close of the connection, and
+    // getStreamBodyIncompleteReason() tells it why the body ended.
+    complete = it->second->body_complete || it->second->stream_data_shutdown
+        || (is_server_ && it->second->peer_reset_received);
 
     if (it->second->body.empty()) {
         return QoreValue();  // NOTHING — caller checks 'complete' to decide next step
@@ -6951,6 +6912,21 @@ void QuicSession::endDatagrams() {
 
     // Also wake controller-backed datagram read waiters.
     notifyDatagramData();
+}
+
+void QuicSession::endReads() {
+    assert(isClosed());
+    if (reads_ended_.exchange(true, std::memory_order_acq_rel)) {
+        return;
+    }
+#ifdef DEBUG
+    if (is_server_) {
+        // counted for dbg_quic_read_ends(), which only a debug build has, before a reader can see its end
+        qore_dbg_quic_read_ends_close.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
+    endDatagrams();
+    notifyStreamData();
 }
 
 #ifdef DEBUG
@@ -9221,6 +9197,16 @@ int QuicSession::streamResetCallback(ngtcp2_conn* /* conn */, int64_t stream_id,
         if (it != session->streams_.end()) {
             it->second->peer_reset_received = true;
             it->second->peer_reset_error_code = app_error_code;
+            // a thread that reads the body of the request is told now: the stream closes only once the client has
+            // acknowledged this side's reset, which it does not do if it closes the connection next (issue #9817);
+            // the readers of a client are woken in recordPeerStreamReset()
+            if (session->is_server_) {
+#ifdef DEBUG
+                // counted for dbg_quic_read_ends(), which only a debug build has, before a reader can see its end
+                qore_dbg_quic_read_ends_reset.fetch_add(1, std::memory_order_relaxed);
+#endif
+                session->notifyStreamData();
+            }
         }
         // a request stream of this client (a client-initiated bidirectional stream, RFC 9000 section 2.1); its entry
         // can be gone already, as that of a streaming response whose end was delivered: its side is reset then too,

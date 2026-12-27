@@ -569,15 +569,16 @@ private:
         if (!ensureSession(xsink)) {
             return -1;
         }
+        if (quic) {
+            quic->registerStreamDrainWaiter(sock->getIoIdentityHash());
+            registered = true;
+            return 0;
+        }
         ReferenceHolder<QoreObject> obj(getReferencedSocketObject(xsink), xsink);
         if (*xsink) {
             return -1;
         }
-        if (h2) {
-            h2->registerStreamDrainWaiter(*obj, xsink);
-        } else {
-            quic->registerStreamDrainWaiter(*obj, xsink);
-        }
+        h2->registerStreamDrainWaiter(*obj, xsink);
         if (*xsink) {
             return -1;
         }
@@ -587,11 +588,11 @@ private:
     }
 
     DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        if (registered && waiter_sock_obj) {
-            if (h2) {
+        if (registered) {
+            if (quic) {
+                quic->unregisterStreamDrainWaiter(sock->getIoIdentityHash());
+            } else {
                 h2->unregisterStreamDrainWaiter(waiter_sock_obj, xsink);
-            } else if (quic) {
-                quic->unregisterStreamDrainWaiter(waiter_sock_obj, xsink);
             }
             registered = false;
         }
@@ -638,19 +639,19 @@ QoreHashNode* QoreSocketObjectQuicStreamDataPollOperation::continuePoll(Exceptio
 
     int rc = checkData(xsink);
     if (rc != 1) {
-        cleanup(xsink);
+        cleanup();
         return nullptr;
     }
 
     if (!registered && registerWaiter(xsink)) {
         done = true;
-        cleanup(xsink);
+        cleanup();
         return nullptr;
     }
 
     rc = checkData(xsink);
     if (rc != 1) {
-        cleanup(xsink);
+        cleanup();
         return nullptr;
     }
 
@@ -669,7 +670,9 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkData(ExceptionSink* xsink)
     if (!ensureSession(xsink)) {
         return -1;
     }
-    if (session->isLocallyClosed()) {
+    // on a server, the data that arrived is read first whoever closed the session, and checkEnd() tells who did: the
+    // result does not depend on whether the read runs before or after the session is marked closed (qore#9817)
+    if (!session->isServer() && session->isLocallyClosed()) {
         done = true;
         raiseSessionClosed(xsink);
         return -1;
@@ -679,7 +682,9 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkData(ExceptionSink* xsink)
     // closes no stream (ngtcp2 calls no stream close callback for it), so a body that is not complete never will be;
     // tested before the data is taken, so that all data that arrived before the close is returned first.  The thread
     // that drives the session wakes the readers when it sees the close (QuicSession::reportCloseIfNew())
-    const bool closed = session->isClosed();
+    // a session that is only marked closed is tested as a safeguard: whatever marks a server's session closed ends its
+    // streams or makes isClosed() true as well (qore#9817)
+    const bool closed = session->isMarkedClosed() || session->isClosed();
     bool complete = false;
     bool credit_due;
     QoreValue chunk = session->takeStreamData(stream_id, complete, &credit_due);
@@ -719,12 +724,41 @@ int QoreSocketObjectQuicStreamDataPollOperation::checkEnd(ExceptionSink* xsink) 
     }
     // a body that ended before the client's FIN ends with an error, so it can never be taken for a
     // complete body
-    if (const char* reason = session->getStreamBodyIncompleteReason(stream_id)) {
-        xsink->raiseException("HTTP-BODY-INCOMPLETE", "HTTP/3 request body on stream %lld ended before the "
-            "client sent FIN: %s", (long long)stream_id, reason);
+    const char* ended_by;
+    if (const char* reason = session->getStreamBodyIncompleteReason(stream_id, ended_by)) {
+        raiseIncomplete(ended_by, reason, xsink);
         return -1;
     }
     return 0;
+}
+
+void QoreSocketObjectQuicStreamDataPollOperation::raiseIncomplete(const char* ended_by, const char* reason,
+        ExceptionSink* xsink) {
+    // the argument tells an error of the client from a server that stops
+    ReferenceHolder<QoreHashNode> arg(xsink);
+    if (ended_by) {
+        arg = new QoreHashNode(autoTypeInfo);
+        arg->setKeyValue("ended_by", new QoreStringNode(ended_by), xsink);
+    }
+    xsink->raiseExceptionArg("HTTP-BODY-INCOMPLETE", arg.release(), "HTTP/3 request body on stream %lld ended before "
+        "the client sent FIN: %s", (long long)stream_id, reason);
+}
+
+BinaryNode* QoreSocketObjectQuicStreamDataPollOperation::takeOutput(ExceptionSink* xsink) {
+    // no other thread uses the operation any more
+    if (aborted && checkData(xsink) == 1) {
+        // the stream is still open, and nothing more arrives on the closed socket
+        if (!session->isServer()) {
+            raiseSessionClosed(xsink);
+        } else {
+            // the data of an extended CONNECT tunnel has no end of its own: its read ends without an error
+            const char* ended_by;
+            if (session->getStreamBodyIncompleteReason(stream_id, ended_by)) {
+                raiseIncomplete("server", "the server closed its socket", xsink);
+            }
+        }
+    }
+    return *xsink ? nullptr : data.release();
 }
 
 void QoreSocketObjectQuicStreamDataPollOperation::raiseSessionClosed(ExceptionSink* xsink) {
@@ -741,11 +775,8 @@ public:
     }
 
     DLLLOCAL ~QoreSocketObjectQuicDatagramPollOperation() override {
+        cleanup();
         ExceptionSink xsink;
-        cleanup(&xsink);
-        if (xsink) {
-            xsink.clear();
-        }
         sock->deref(&xsink);
         if (xsink) {
             xsink.clear();
@@ -756,10 +787,10 @@ public:
         return done;
     }
 
-    DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
+    DLLLOCAL virtual void abort(ExceptionSink*) override {
         done = true;
         data.discard();
-        cleanup(xsink);
+        cleanup();
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
@@ -769,19 +800,19 @@ public:
 
         int rc = checkData(xsink);
         if (rc != 1) {
-            cleanup(xsink);
+            cleanup();
             return nullptr;
         }
 
         if (!registered && registerWaiter(xsink)) {
             done = true;
-            cleanup(xsink);
+            cleanup();
             return nullptr;
         }
 
         rc = checkData(xsink);
         if (rc != 1) {
-            cleanup(xsink);
+            cleanup();
             return nullptr;
         }
 
@@ -790,7 +821,7 @@ public:
             wakeIoThread(xsink);
             if (*xsink) {
                 done = true;
-                cleanup(xsink);
+                cleanup();
                 return nullptr;
             }
         }
@@ -853,34 +884,21 @@ private:
         if (!ensureSession(xsink)) {
             return -1;
         }
-        ReferenceHolder<QoreObject> obj(getReferencedSocketObject(xsink), xsink);
-        if (*xsink) {
-            return -1;
-        }
-        session->registerDatagramWaiter(*obj, xsink);
-        if (*xsink) {
-            return -1;
-        }
-        waiter_sock_obj = obj.release();
+        session->registerDatagramWaiter(sock->getIoIdentityHash());
         registered = true;
         return 0;
     }
 
-    DLLLOCAL void cleanup(ExceptionSink* xsink) {
-        if (registered && waiter_sock_obj && session) {
-            session->unregisterDatagramWaiter(waiter_sock_obj, xsink);
+    DLLLOCAL void cleanup() {
+        if (registered) {
+            session->unregisterDatagramWaiter(sock->getIoIdentityHash());
             registered = false;
-        }
-        if (waiter_sock_obj) {
-            waiter_sock_obj->deref(xsink);
-            waiter_sock_obj = nullptr;
         }
     }
 
     QoreSocketObject* sock;
     std::shared_ptr<QuicSession> session;
     SimpleRefHolder<BinaryNode> data;
-    QoreObject* waiter_sock_obj = nullptr;
     int64_t session_id;
     int64_t stream_id;
     bool done = false;
@@ -3213,7 +3231,7 @@ static BinaryNode* qore_socket_object_exec_quic_stream_data(QoreSocketObject* s,
         return nullptr;
     }
 
-    return stream_data_poller->takeOutput();
+    return stream_data_poller->takeOutput(xsink);
 }
 
 static QoreValue qore_socket_object_exec_quic_datagram(QoreSocketObject* s,
