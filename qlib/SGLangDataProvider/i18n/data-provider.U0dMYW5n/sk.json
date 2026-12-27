@@ -912,8 +912,8 @@
           "message": "Vyprázdniť vyrovnávaciu pamäť KV na serveri SGLang"
         },
         "app.U0dMYW5n.action.Zmx1c2gtY2FjaGU.desc": {
-          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  Safe to call at any time; does not interrupt in-flight requests.",
-          "message": "Inštruuje server SGLang, aby vyprázdnil svoju vyrovnávaciu pamäť KV. Užitočné po zmene pracovného zaťaženia alebo na uvoľnenie pamäte. Bezpečné volať kedykoľvek; nepreruší prebiehajúce požiadavky."
+          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  SGLang refuses it with an error while requests are running or waiting, and does not interrupt them.",
+          "message": "Inštruuje server SGLang, aby vyprázdnil svoju vyrovnávaciu pamäť KV. Užitočné po zmene pracovného zaťaženia alebo na uvoľnenie pamäte. Kým nejaké požiadavky bežia alebo čakajú, SGLang volanie odmietne s chybou; tieto požiadavky nepreruší."
         }
       }
     }

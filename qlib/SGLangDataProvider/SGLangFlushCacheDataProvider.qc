@@ -46,7 +46,7 @@ public class SGLangFlushCacheResponseDataType inherits HashDataType {
 
 #! Data provider for the SGLang <tt>/flush_cache</tt> administrative endpoint
 /** Instructs the server to flush its KV cache.  Useful after switching workloads or
-    to free memory.  Safe to call at any time; does not interrupt in-flight requests.
+    to free memory.  SGLang refuses it with an error while requests are running or waiting, and does not interrupt them.
 */
 public class SGLangFlushCacheDataProvider inherits SGLangDataProviderCommon {
     public {

@@ -912,8 +912,8 @@
           "message": "SGLang サーバーの KV キャッシュをフラッシュ"
         },
         "app.U0dMYW5n.action.Zmx1c2gtY2FjaGU.desc": {
-          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  Safe to call at any time; does not interrupt in-flight requests.",
-          "message": "SGLang サーバーに KV キャッシュのフラッシュを指示します。ワークロードの切り替え後やメモリ解放に役立ちます。いつでも安全に呼び出すことができ、処理中のリクエストを中断することはありません。"
+          "source": "Instructs the SGLang server to flush its KV cache.  Useful after switching workloads or for freeing memory.  SGLang refuses it with an error while requests are running or waiting, and does not interrupt them.",
+          "message": "SGLang サーバーに KV キャッシュのフラッシュを指示します。ワークロードの切り替え後やメモリ解放に役立ちます。実行中または待機中のリクエストがある間、SGLang は呼び出しをエラーで拒否します。それらのリクエストが中断されることはありません。"
         }
       }
     }

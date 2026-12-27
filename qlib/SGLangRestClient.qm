@@ -143,7 +143,8 @@ printf("%s\n", ans.body.text);
     - added @ref SGLangRestClient::SGLangRestClientBase::getNativeTarget() "getNativeTarget()" for the endpoints at the
       root of the server, and the constant \c LegacyServerInfoEndpoint; \c ServerInfoEndpoint is now the current
       <tt>/server_info</tt>
-    - the default ping of a connection whose URL has the path of a proxy asks for the server information below that path
+    - the default ping of a connection is now <tt>/v1/models</tt>, which every version of SGLang has, instead of the
+      deprecated <tt>/get_server_info</tt>; it keeps the path of a proxy in the URL
 
     @subsection SGLangRestClientv1_3 SGLangRestClient v1.3
     - what \c SGLangEmbedder makes for the first request belongs to the code that created the object, so that an object
@@ -184,10 +185,10 @@ public class SGLangRestClientBase {
         #! Default ping method
         const DefaultPingMethod = "GET";
 
-        #! Default ping path — lightweight native endpoint, no body required
-        /** Older versions of SGLang have only this path; newer ones have <tt>/server_info</tt> too and call this one
-            deprecated */
-        const DefaultPingPath = "/get_server_info";
+        #! Default ping path: the list of the served model, sent below the API root of the connection
+        /** Every version of SGLang has this endpoint.  It checks the API key, which <tt>/health</tt> does not, and it
+            generates nothing */
+        const DefaultPingPath = "/v1/models";
 
         #! Default ping headers
         const DefaultPingHeaders = {
@@ -375,7 +376,7 @@ public class SGLangRestConnection inherits RestClient::RestConnection {
             "desc": "A connection to an [SGLang](https://github.com/sgl-project/sglang) "
                 "model server.\n\n"
                 "SGLang exposes an OpenAI-compatible API at `/v1/*` plus SGLang-native "
-                "endpoints (`/generate` for constrained decoding, `/get_server_info`, "
+                "endpoints (`/generate` for constrained decoding, `/server_info`, "
                 "`/flush_cache`).\n\n"
                 "The target instance serves exactly one model; the `model` option is "
                 "required.  If the deployment requires authentication, set `apikey`.\n\n"
@@ -473,13 +474,17 @@ public class SGLangRestConnection inherits RestClient::RestConnection {
         return create_object("SGLangDataProvider", getAsync());
     }
 
-    #! Returns the ping path; the default one is on the server's root, below the path of a proxy in the URL
+    #! Returns the ping path; the default one is below the API root, also with a proxy's path or another \c api option
     private *string getPingPath() {
         *string path = RestConnection::getPingPath();
         return path == SGLangRestClientBase::DefaultPingPath
-            ? SGLangRestClientBase::getNativePath(parse_url(real_url).path, path,
-                string(opts.api ?? SGLangRestClientBase::DefaultApiVersion))
+            ? getDefaultPingPath(opts.api.val() ? string(opts.api) : SGLangRestClientBase::DefaultApiVersion)
             : path;
+    }
+
+    #! Returns the default ping path for the given version segment of the OpenAI-compatible API
+    private:internal string getDefaultPingPath(string api) {
+        return SGLangRestClientBase::getNativePath(parse_url(real_url).path, api + "/models", api);
     }
 
     #! Sets child data provider capabilities

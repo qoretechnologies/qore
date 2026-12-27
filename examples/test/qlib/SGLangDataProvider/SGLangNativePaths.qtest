@@ -22,6 +22,7 @@ class SGLangRoutes inherits AbstractHttpRequestHandler {
             "GET /server_info": {"version": "1.0.1"},
             "POST /generate": {"text": "delivery", "meta_info": {"completion_tokens": 1}},
             "POST /flush_cache": "Cache flushed.\n",
+            "GET /v1/models": {"object": "list", "data": ({"id": "qwen3-30b-a3b", "object": "model"},)},
             "POST /v1/chat/completions": {"choices": ({"index": 0, "message": {"role": "assistant",
                 "content": "ok"}},)},
         };
@@ -52,9 +53,14 @@ class SGLangRoutes inherits AbstractHttpRequestHandler {
             return makeResponse(error[0], error[1]);
         }
         auto answer = Routes{route};
-        # as the server does: a list of prompts is answered with a list, whatever its size
-        if (route == "POST /generate" && bodies.last().text.typeCode() == NT_LIST) {
-            answer = map Routes{route}, bodies.last().text;
+        # as the server does: a list of prompts is answered with a list, whatever its size, and so are several samples
+        if (route == "POST /generate") {
+            auto prompts = bodies.last().text ?? bodies.last().input_ids;
+            if (bodies.last().sampling_params.n > 1) {
+                answer = map Routes{route}, xrange(bodies.last().sampling_params.n);
+            } else if (prompts.typeCode() == NT_LIST && prompts[0].typeCode() != NT_INT) {
+                answer = map Routes{route}, prompts;
+            }
         }
         if (!exists answer) {
             return makeResponse(404, make_json({"detail": "Not Found"}), {"Content-Type": MimeTypeJson});
@@ -113,6 +119,7 @@ class SGLangNativePathsTest inherits QUnit::Test {
         addTestCase("the OpenAI API stays below /v1", \chatTest());
         addTestCase("requests with both clients", \clientsTest());
         addTestCase("values of the answers", \answersTest());
+        addTestCase("prompts and answers of generate", \generateTest());
         addTestCase("server info of older servers", \legacyServerTest());
         addTestCase("errors are not hidden", \errorsTest());
         addTestCase("the ping of a connection", \pingTest());
@@ -242,7 +249,7 @@ class SGLangNativePathsTest inherits QUnit::Test {
         routes.take();
         # a list of prompts gives a list
         assertEq(("delivery", "delivery"), (map $1.text, prov.getChildProviderEx("generate").doRequest({
-            "text": ("Topic:", "Subject:")})));
+            "text": ("Topic:", "Subject:")}).results));
         assertEq(("Topic:", "Subject:"), routes.bodies[0].text);
         assertEq("1.0.1", prov.getChildProviderEx("server-info").doRequest(NOTHING).version);
         AbstractDataProvider flush = prov.getChildProviderEx("flush-cache");
@@ -250,6 +257,49 @@ class SGLangNativePathsTest inherits QUnit::Test {
         assertEq({"message": "Cache flushed.\n"}, answer);
         # the answer has the type that the action declares
         assertEq(answer, flush.getResponseType().acceptsValue(answer));
+    }
+
+    #! The answers of generate have the declared type, and it takes a text or token IDs
+    private generateTest() {
+        AbstractDataProvider prov = new SGLangDataProvider({"url": "http://" + origin, "model": Model})
+            .getChildProviderEx("generate");
+        # each request, with the number of answers in "results"; NOTHING for a single answer
+        foreach list<auto> row in ((
+            ({"text": "Topic:"}, NOTHING),
+            ({"text": ("Topic:",)}, NOTHING),
+            ({"text": ("Topic:", "Subject:")}, 2),
+            ({"text": "Topic:", "sampling_params": {"n": 3}}, 3),
+            # the hash with integers takes the other fields
+            ({"text": "Topic:", "sampling_params": {"n": 3}, "temperature": 0.5, "regex": "(a|b)"}, 3),
+            ({"input_ids": (1, 2, 3)}, NOTHING),
+            ({"input_ids": ((1, 2), (3, 4))}, 2),
+            # a field that is left empty is not given
+            ({"text": (), "input_ids": (1, 2, 3)}, NOTHING),
+        )) {
+            string label = sprintf("%y", row[0]);
+            hash<auto> answer = prov.doRequest(row[0]);
+            assertEq(answer, prov.getResponseType().acceptsValue(answer), label);
+            if (exists row[1]) {
+                assertEq(row[1], answer.results.size(), label);
+                assertEq("delivery", answer.results[0].text, label);
+                assertEq(NOTHING, answer.text, label);
+            } else {
+                assertEq("delivery", answer.text, label);
+                assertFalse(answer.hasKey("results"), label);
+            }
+        }
+        routes.take();
+        prov.doRequest({"input_ids": (1, 2, 3)});
+        assertEq({"input_ids": (1, 2, 3)}, routes.bodies[0]);
+        routes.take();
+        foreach list<auto> row in ((
+            ({"temperature": 0.5}, "neither"),
+            ({"text": ()}, "neither"),
+            ({"text": "Topic:", "input_ids": (1, 2)}, "both"),
+        )) {
+            assertThrows("SGLANG-REQUEST-ERROR", row[1], sub () { prov.doRequest(row[0]); });
+        }
+        assertEq((), routes.take(), "a refused request is not sent");
     }
 
     private legacyServerTest() {
@@ -287,6 +337,8 @@ class SGLangNativePathsTest inherits QUnit::Test {
     }
 
     private pingTest() {
+        # the path that the connection's options show as the default
+        assertEq("/v1/models", SGLangRestConnection::ConnectionScheme.options.ping_path.default_value);
         foreach hash<auto> i in (UrlPaths.pairIterator()) {
             routes.prefix = i.value;
             on_exit routes.prefix = "";
@@ -295,7 +347,23 @@ class SGLangNativePathsTest inherits QUnit::Test {
             routes.take();
             hash<auto> info = conn.ping();
             assertTrue(info.ok, sprintf("%s: %s", conn.getUrl(), info.info));
-            assertEq((at(i.value, "GET /get_server_info"),), routes.take(), conn.getUrl());
+            assertEq((at(i.value, "GET /v1/models"),), routes.take(), conn.getUrl());
+            # the polling ping sends the same request
+            AbstractPollOperation op = conn.startPollConnect();
+            while (*hash<SocketPollInfo> wait = op.continuePoll()) {
+                Socket::poll((wait,), 10s);
+            }
+            assertTrue(op.goalReached(), conn.getUrl());
+            assertEq((at(i.value, "GET /v1/models"),), routes.take(), conn.getUrl());
+        }
+        # another version of the OpenAI API
+        foreach string path in ("", "/v2") {
+            SGLangRestConnection conn("sglang-test", "test", "sglang://" + origin + path, {"monitor": False},
+                {"model": Model, "api": "v2"});
+            routes.take();
+            # the server does not have this version
+            assertFalse(conn.ping().ok);
+            assertEq(("GET /v2/models",), routes.take(), "v2: " + path);
         }
         # a ping path of the user is taken as it is
         SGLangRestConnection conn("sglang-test", "test", "sglang://" + origin + "/proxy/v1", {"monitor": False},
