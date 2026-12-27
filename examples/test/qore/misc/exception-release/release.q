@@ -73,12 +73,14 @@ class Finite {
 
 # a connection pool with one resource placed in an exception's argument: releasing the exception destroys the pool,
 # which runs destroyResource() during the release.  This exercises the one built-in place that runs during a release
-# (ConnectionPool), to show it is memory-safe; the pool's destructor swallows any exception, so it does not chain
+# (ConnectionPool), to show it is memory-safe; this pool's destroyResource() raises nothing, so this single-pool
+# case does not chain (unlike the PoolChain case below)
 class PoolRes inherits Qore::Thread::AbstractPoolableResource {
     nothing close() {}
 }
 class PoolHolder inherits Qore::Thread::AbstractConnectionPool {
-    constructor() : Qore::Thread::AbstractConnectionPool(new hash<Qore::Thread::ConnectionPoolOptions>(('min': 1, 'max': 1))) {
+    constructor() : Qore::Thread::AbstractConnectionPool(
+            new hash<Qore::Thread::ConnectionPoolOptions>(('min': 1, 'max': 1))) {
         init();
     }
     Qore::Thread::AbstractPoolableResource createResource() {
@@ -91,9 +93,11 @@ class PoolHolder inherits Qore::Thread::AbstractConnectionPool {
 
 # a chain of connection pools: each pool's destroyResource() raises an exception whose argument is the next pool, so
 # releasing it destroys that pool during the release, which runs its destroyResource() through ConnectionPool's
-# nested ExceptionSink::clear() - the one C++ path that starts a release inside a release.  destroyResource() is a
-# pool method, not a destructor, so the exception-release cap (which skips only destructors) does not limit it; each
-# level nests one more C++ frame, and the chain is bounded by the Qore stack-depth guard, which trips cleanly
+# nested ExceptionSink::clear() - the one C++ path that starts a release inside a release.  The pool runs through
+# its builtin destructor (so the release cap's destructor helper does see it), but the release count does not grow
+# with the chain: object deletions recurse only to QORE_OBJECT_DELETE_RECURSION_DEPTH and defer deeper ones to the
+# thread deletion loop, so each nested release returns its count and the peak stays near that depth, below the cap;
+# the chain is bounded instead by the Qore stack-depth guard (the stack of the elided recursion is charged to it)
 class PoolChainRes inherits Qore::Thread::AbstractPoolableResource {
     nothing close() {}
 }
@@ -102,7 +106,8 @@ class PoolChain inherits Qore::Thread::AbstractConnectionPool {
         int n;
         Counter c;
     }
-    constructor(int n, Counter c) : Qore::Thread::AbstractConnectionPool(new hash<Qore::Thread::ConnectionPoolOptions>(('min': 1, 'max': 1))) {
+    constructor(int n, Counter c) : Qore::Thread::AbstractConnectionPool(
+            new hash<Qore::Thread::ConnectionPoolOptions>(('min': 1, 'max': 1))) {
         self.n = n;
         self.c = c;
         init();
@@ -115,6 +120,26 @@ class PoolChain inherits Qore::Thread::AbstractConnectionPool {
         if (n > 1) {
             throw 'POOLCHAIN', 'pool: ' + n, new PoolChain(n - 1, c);
         }
+    }
+}
+
+# a connection pool whose destroyResource() counts (raising nothing): used by the trusted_pool kind, where a trusted
+# TPoolChain chain carries one of these per link and drives the release to the hard cap; the pool destroyed at the cap
+# has its destroyResource() skipped by QoreConnectionPool::destroyResourceImpl(), so the counter stops one short
+class TrustedPool inherits Qore::Thread::AbstractConnectionPool {
+    private {
+        Counter c;
+    }
+    constructor(Counter n_c) : Qore::Thread::AbstractConnectionPool(
+            new hash<Qore::Thread::ConnectionPoolOptions>(('min': 1, 'max': 1))) {
+        c = n_c;
+        init();
+    }
+    Qore::Thread::AbstractPoolableResource createResource() {
+        return new PoolRes();
+    }
+    destroyResource(Qore::Thread::AbstractPoolableResource resource) {
+        c.inc();
     }
 }
 
@@ -143,7 +168,8 @@ class PoolAgain inherits Qore::Thread::AbstractConnectionPool {
         int l;
         Counter c;
     }
-    constructor(int l, Counter c) : Qore::Thread::AbstractConnectionPool(new hash<Qore::Thread::ConnectionPoolOptions>(('min': 1, 'max': 1))) {
+    constructor(int l, Counter c) : Qore::Thread::AbstractConnectionPool(
+            new hash<Qore::Thread::ConnectionPoolOptions>(('min': 1, 'max': 1))) {
         self.l = l;
         self.c = c;
         init();
@@ -247,6 +273,7 @@ auto sub get(string kind, int count, Counter c, Gate g) {
         case 'nested_cap': return new NestedCap(count, count, c);
         case 'trusted': return new TrustedChain::TChain();
         case 'trusted_holder': return new TrustedChain::THolder(g);
+        case 'trusted_pool': return new TrustedChain::TPoolChain(auto sub () { return new TrustedPool(c); });
     }
     return new Finite(count, c);
 }
@@ -289,7 +316,7 @@ sub raise(string place, string kind, int count, Counter c, Gate g) {
 ";
 
 # the trusted kinds (and the reset scenario, which releases a trusted chain) need the TrustedChain library module
-const Trusted = Kind == "trusted" || Kind == "trusted_holder" || Where == "reset";
+const Trusted = Kind == "trusted" || Kind == "trusted_holder" || Kind == "trusted_pool" || Where == "reset";
 const Src = (Trusted ? "%requires TrustedChain\n" : "") + Classes + (Trusted ? GetTrusted : GetInline) + Raise;
 
 Program p(PO_NEW_STYLE);

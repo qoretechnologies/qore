@@ -256,8 +256,9 @@ void qore_es_private::releaseExceptions(QoreException* e, ExceptionSink& xs) {
         ++starting_chain;
     }
     // the release state is kept on the thread, so a destructor that re-enters the release (by clearing another sink)
-    // shares one budget with this release and the total recursion stays bounded however the destructors nest; a
-    // nested release counts its starting chain against the limit while it runs
+    // shares one budget with this release and the total counted recursion stays bounded (a chain that keeps raising
+    // ends at the cap; nested releases whose count returns are bounded by the stack-depth check); a nested release
+    // counts its starting chain against the limit while it runs
     QoreExceptionReleaseScope scope(starting_chain, xs.priv);
     // only the outermost release holds the recorder of the classes left out and reports the summary
     std::optional<QoreDestructorSkipHelper> skip;

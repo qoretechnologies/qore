@@ -5137,8 +5137,10 @@ private:
     nested release would start its own and the recursion would be unbounded.  The soft limit
     (QORE_EXCEPTION_RELEASE_MAX) leaves out the destructors of Qore classes that are not part of a library
     module; the hard cap
-    (QORE_EXCEPTION_RELEASE_HARD_MAX) leaves out every Qore destructor and lets only builtin destructors run, so the
-    release ends however the destructors nest.  The limit counts exceptions, not rounds: the number seen at once is
+    (QORE_EXCEPTION_RELEASE_HARD_MAX) leaves out every Qore destructor and lets only builtin destructors run, so a
+    release that keeps raising ends at the cap; a chain of nested releases whose count returns (object deletions
+    deferred past the deletion-recursion depth) is bounded instead by the stack-depth check.  The limit counts
+    exceptions, not rounds: the number seen at once is
     the finished-and-reported count plus the chain the working sink still holds plus the starting chains of the
     nested releases that are still running.  Only the thread that creates the helper reads or writes the state it
     changes.

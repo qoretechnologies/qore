@@ -16,7 +16,7 @@
 
 #! The release of an exception ends, also if the destructors that it runs raise further exceptions again and again
 /** The release of an unhandled exception runs the destructor of an object in its argument, which can raise an exception
-    with an object of the same class.  After 100 exceptions raised so, the destructors of Qore code are not run any more:
+    with an object of the same class.  After 100 such exceptions, the destructors of Qore code are not run any more:
     the members of the object are released, and a last exception names its class.  A chain of trusted library-module
     objects, whose destructors are not left out at that soft limit, is instead ended at a hard limit of 200 with one
     report that names no class; the members of the skipped objects are still released, so a lock that such an object
@@ -59,6 +59,7 @@ class ExceptionReleaseTest inherits QUnit::Test {
         addTestCase("a connection pool released during an exception release", \poolReleaseTest());
         addTestCase("a chain of connection pools released during an exception release", \poolChainTest());
         addTestCase("a trusted chain ended at the hard limit", \hardCapTest());
+        addTestCase("a connection pool held by a trusted chain at the hard limit", \poolGuardTest());
         addTestCase("a normal release after one ended at the hard limit", \resetTest());
         addTestCase("a nested release shares the per-thread budget", \nestedReleaseTest());
         addTestCase("a thread resource whose cleanup raises a chain", \threadResourceTest());
@@ -274,7 +275,9 @@ class ExceptionReleaseTest inherits QUnit::Test {
     #! deletes each still-set resource during the release, and AbstractThreadResource::destructor() runs cleanup()
     #! then.  Each cleanup() raises, so the release reaches the hard limit; cleanup() is a method, not a destructor,
     #! so the soft-cap destructor skip does not bound it - only the hard-cap guard in QoreThreadResource::cleanup()
-    #! leaves out the remaining cleanups once the hard cap is reached, so exactly HardMax of them run
+    #! leaves out the remaining cleanups once the hard cap is reached, so exactly HardMax of them run.
+    #! Mutant this kills: remove the hard-cap guard in QoreThreadResource::cleanup() -> more than HardMax of the 300
+    #! cleanups run in threadResourceChainTest() (observed 300).
     private threadResourceChainTest() {
         foreach string mode in (ExecModeHarness::ExecModes) {
             foreach string place in ("thread", "pool") {
@@ -357,6 +360,30 @@ class ExceptionReleaseTest inherits QUnit::Test {
             r.stderr, label + ": the report is the hard-limit form");
         # the hard-limit report names no class (unlike the soft-limit report)
         assertEq(0, occurrences(r.stderr, "was not run"), label + ": the report names no class");
+    }
+
+    #! a trusted chain whose exceptions each hold a connection pool reaches the hard limit; the pool that would be
+    #! destroyed at the cap has its destroyResource() skipped by QoreConnectionPool::destroyResourceImpl() (a script
+    #! destroyResource() is not run at the cap, as it could raise with a new pool and extend the release), so exactly
+    #! HardMax - 1 pools are destroyed and the one report is the hard-limit form.
+    #! Mutants this kills: (A) remove the hard-cap guard in QoreConnectionPool::destroyResourceImpl() -> the pool at
+    #! the cap runs its destroyResource() too and HardMax (200) are destroyed; (B) remove the !cls->sys guard in
+    #! qore_class_private::deletionTimeOver() (lib/thread.cpp) -> TPoolChain is not a sys class (sys=0) and keeps its
+    #! destructor by the declaring-Program (library-module) trust test, which this mutant does not touch; the mutant
+    #! instead subjects the builtin (sys=1) pool destructors AbstractConnectionPool and AbstractPoolableResource to
+    #! the deletion-time budget, so from the soft limit on those builtin pool destructors are skipped, the pools are
+    #! no longer destroyed, and the destroyed count comes out too small.
+    private poolGuardTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string label = sprintf("%s: trusted_pool", mode);
+            hash<ModeRunResult> r = ExecModeHarness::run_command(command(sprintf("%s --exec-mode=%s %s", qore_bin,
+                mode, scriptPath()), "thread", "trusted_pool"));
+            assertEq(0, r.rc, label + ": exit status: " + r.stderr.substr(-2000));
+            assertEq(sprintf("destroyed: %d, in the gate: 0\nafter\n", HardMax - 1), r.stdout, label + ": output");
+            assertEq(1, occurrences(r.stderr, "EXCEPTION-RELEASE-ERROR: "), label + ": one report");
+            assertRegex("raised at least " + HardMax + " exceptions.*ended at its hard limit", r.stderr,
+                label + ": the report is the hard-limit form");
+        }
     }
 
     #! returns the command that runs a program with the environment of the script

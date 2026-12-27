@@ -36,4 +36,20 @@ public class THolder {
         throw "THOLDER", "trusted holder", new THolder(g);
     }
 }
+
+#! a trusted-module class whose re-raising destructor holds a connection pool (made by the given factory) together
+#! with the next link: a chain of these reaches the hard cap, and the pool held when the cap is reached is destroyed
+#! there, where the hard-cap guard in QoreConnectionPool::destroyResourceImpl() skips its destroyResource() (so the
+#! release is not driven one past the cap).  The factory keeps the pool class in the test script
+public class TPoolChain {
+    private {
+        code<auto ()> make;
+    }
+    constructor(code<auto ()> n_make) {
+        make = n_make;
+    }
+    destructor() {
+        throw "TPOOLCHAIN", "trusted pool chain", (make(), new TPoolChain(make));
+    }
+}
 }

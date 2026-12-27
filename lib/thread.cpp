@@ -2213,8 +2213,9 @@ public:
     // clearing another sink) cannot restart the budget.  The exceptions counted against the cap are:
     // exception_release_nested (the starting chains of the nested releases that are still running; the outermost's
     // starting chain is not counted, and a nested release's is removed again when it ends, so a destructor that
-    // raises and clears errors of its own is not charged) + exception_release_finished (the finished turns of the
-    // innermost release) + the live count of exception_release_sink (the innermost release's working sink).  At
+    // raises and clears errors of its own is not charged) + exception_release_finished (all finished turns
+    // since the outermost release began) + the live count of exception_release_sink (the innermost
+    // release's working sink).  At
     // QORE_EXCEPTION_RELEASE_MAX the destructors of Qore classes that are not part of a library module are left out; at
     // QORE_EXCEPTION_RELEASE_HARD_MAX every Qore destructor is left out and the builtin destructors that call a
     // Qore method skip that call.  Only the owning thread reads or writes these.
@@ -2228,8 +2229,9 @@ public:
     unsigned exception_release_depth = 0;
     // latched when a release reaches QORE_EXCEPTION_RELEASE_HARD_MAX: from then until the outermost release ends,
     // the destructor of any Qore (user or trusted-module) class is left out and the few builtin destructors that
-    // call a Qore method skip that call (qore_exception_release_at_hard_cap()), so the release ends however the
-    // destructors nest.  Reset when the outermost release ends.  Only the owning thread reads or writes it.
+    // call a Qore method skip that call (qore_exception_release_at_hard_cap()), so a release that keeps raising ends
+    // at the cap; a chain of nested releases whose count returns is bounded instead by the stack-depth check.  Reset
+    // when the outermost release ends.  Only the owning thread reads or writes it.
     bool exception_release_hard_cap = false;
 
     // the cancellation scopes linked to the thread, outermost first (see qore_cancel_scope and "Cancellation scopes"
@@ -6371,6 +6373,7 @@ bool qore_class_private::isGovernedCode() const {
 
 bool qore_class_private::deletionTimeOver() const {
     ThreadData* td = thread_data.get();
+    // sys (a builtin class) is never over its deletion time: a trusted destructor runs past the budget (qore#9751)
     if (!td || !td->deletion_budget || sys) {
         return false;
     }
