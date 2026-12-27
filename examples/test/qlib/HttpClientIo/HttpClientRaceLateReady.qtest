@@ -30,6 +30,9 @@
     - HTTP/2 that was refused via ALPN between these questions, after HTTP/3 had failed, was neither refused nor
       connecting, so the race ended without starting HTTP/1.1
 
+    An HTTP/2 connection without a race (HTTP/3 is disabled) that falls back to HTTP/1.1 is waited for with the same
+    questions, and missed the same two changes.
+
     The order is forced without a delay: the manager of the test holds one candidate back until the race has asked the
     earlier question with the other candidate failed, and lets the race go on when the candidate has its outcome.
 */
@@ -379,6 +382,89 @@ class LateRefusalManager inherits RaceOrderManager {
     }
 }
 
+#! An HTTP/2 connection that has its outcome just after it was asked if it is ready, or if it was refused
+class LateHttp2Connection inherits Http2ClientConnection {
+    public {
+        #! the question that the outcome follows: "ready" or "state"
+        string question;
+        #! submits the connection
+        *code submit;
+        #! the number of times that the order was forced
+        int forced = 0;
+    }
+
+    constructor(hash<auto> url_info, string question)
+            : Http2ClientConnection(url_info, HangGuard, NOTHING, 100, SSL_VERIFY_NONE, True, NOTHING, NOTHING,
+                NOTHING, NOTHING, NOTHING, NOTHING, True) {
+        self.question = question;
+    }
+
+    bool isReady() {
+        bool rv = Http2ClientConnection::isReady();
+        answered("ready");
+        return rv;
+    }
+
+    int getConnectionState() {
+        int rv = Http2ClientConnection::getConnectionState();
+        answered("state");
+        return rv;
+    }
+
+    #! Submits the connection after the answer to the question, and waits for its outcome
+    private answered(string asked) {
+        if (asked != question || !submit) {
+            return;
+        }
+        code c = remove submit;
+        c();
+        try {
+            waitForReady(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.arg.err != "HTTP2-ALPN-ERROR") {
+                rethrow;
+            }
+        }
+        ++forced;
+    }
+}
+
+#! Makes the first HTTP/2 connection one that has its outcome late
+class LateHttp2Manager inherits HttpClientConnectionManager {
+    public {
+        *LateHttp2Connection late;
+    }
+
+    private {
+        string question;
+        #! if the first submission of the connection was held back
+        bool held = False;
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts, string question) : HttpClientConnectionManager(opts) {
+        self.question = question;
+    }
+
+    private HttpClientConnection createConnection(hash<auto> url_info, string key, string protocol) {
+        if (protocol == "h2" && !late) {
+            late = new LateHttp2Connection(url_info, question);
+            return late;
+        }
+        return HttpClientConnectionManager::createConnection(url_info, key, protocol);
+    }
+
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        if (late && conn === late && !held) {
+            held = True;
+            late.submit = sub () {
+                HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+            };
+            return;
+        }
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+}
+
 class HttpClientRaceLateReadyTest inherits QUnit::Test {
     private {
         #! the number of tries to find a port number that is free for TCP and UDP
@@ -390,6 +476,8 @@ class HttpClientRaceLateReadyTest inherits QUnit::Test {
         addTestCase("a race in the background pools HTTP/3 that becomes ready late", \backgroundTest());
         addTestCase("a request is made on HTTP/1.1 if HTTP/2 is refused late in the race", \refusalTest());
         addTestCase("a race in the background pools HTTP/1.1 if HTTP/2 is refused late", \backgroundRefusalTest());
+        addTestCase("a request is made on HTTP/2 without a race that becomes ready late", \http2Test());
+        addTestCase("a request is made on HTTP/1.1 if HTTP/2 without a race is refused late", \http2RefusalTest());
         set_return_value(main());
     }
 
@@ -476,6 +564,39 @@ class HttpClientRaceLateReadyTest inherits QUnit::Test {
         return pooled[0];
     }
 
+    http2Test() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        }).port;
+        server.waitForAsyncIo();
+        LateHttp2Manager mgr(getOptions(False), "ready");
+        on_exit mgr.closeAll();
+
+        hash<auto> resp = mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq("h2", resp.protocol);
+        assertEq(1, mgr.late.forced, "the order was forced once");
+        assertEq(HttpClientConnectionState::Ready, mgr.late.getConnectionState(), "the connection is used");
+    }
+
+    http2RefusalTest() {
+        Http1OnlyServer server();
+        on_exit server.stop();
+        LateHttp2Manager mgr(getOptions(False), "state");
+        on_exit mgr.closeAll();
+
+        hash<auto> resp = mgr.request(sprintf("https://127.0.0.1:%d", server.port), "GET", "/");
+        assertEq(200, resp.status_code);
+        assertEq("h1", resp.protocol);
+        assertEq(1, mgr.late.forced, "the order was forced once");
+    }
+
     #! starts an HTTP/3 server on a port number where TCP connections are refused
     private hash<auto> startServer() {
         HttpServer server(<HttpServerOptionInfo>{});
@@ -508,9 +629,10 @@ class HttpClientRaceLateReadyTest inherits QUnit::Test {
         return checkHttp3(new LateReadyManager(getOptions()));
     }
 
-    private hash<HttpClientConnectionManagerOptions> getOptions() {
+    private hash<HttpClientConnectionManagerOptions> getOptions(bool enable_http3 = True) {
         return <HttpClientConnectionManagerOptions>{
             "protocol": "auto",
+            "enable_http3": enable_http3,
             "accept_all_certs": True,
             "connect_timeout": HangGuard,
             "request_timeout": HangGuard,

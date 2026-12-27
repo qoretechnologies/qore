@@ -36,7 +36,7 @@
 %requires Util >= 3.10
 
 module HttpClientIo {
-    version = "1.35";
+    version = "1.36";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -336,6 +336,10 @@ if (state == HttpClientConnectionState::Draining) {
     attempt of its own.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_36 Version 1.36
+    - a request with an automatic protocol and without HTTP/3 (through a proxy or with \c enable_http3 disabled) no
+      longer fails with "closed without an error" if its HTTP/2 connection becomes ready while its state is read
 
     @subsection httpclientio_v1_35 Version 1.35
     - CA certificates given with \c ssl_ca_file or \c ssl_ca_path imply the verification of the server unless a
