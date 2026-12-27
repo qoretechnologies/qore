@@ -830,6 +830,12 @@ uint64_t qore_rt_strip_plain_container_param(uint64_t value, int32_t is_list, Ex
 //! (qore#8015)
 uint64_t qore_rt_strip_plain_borrowed_param(uint64_t value, int32_t is_list, ExceptionSink* xsink);
 
+#ifdef DEBUG
+//! Asserts that a list or a hash given to a parameter with a declared element type by a call that does not check its
+//! arguments has this type
+void qore_rt_dbg_check_fast_entry_param(const QoreTypeInfo* ti, uint64_t value);
+#endif
+
 //! As qore_rt_load_local(), except that a reference held by the variable is returned itself
 uint64_t qore_rt_load_local_raw(LocalVar* var, ExceptionSink* xsink);
 

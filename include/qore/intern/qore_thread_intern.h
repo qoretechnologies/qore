@@ -7463,23 +7463,36 @@ private:
 class ParseImplicitArgTypeHelper {
 public:
    //! \a sets_implicit_args is false for a block whose code runs with the implicit arguments of the enclosing code
+   /** The types come from the operands that the operator has parse-initialized before: they depend on a narrowed type
+       if the type of one of these operands does (see ParseNode::hasNarrowedType())
+   */
    DLLLOCAL ParseImplicitArgTypeHelper(const QoreTypeInfo* ti, const QoreTypeInfo* ti2 = nullptr,
          bool sets_implicit_args = true)
          : ati(parse_set_implicit_arg_type_info(ti)), ati2(parse_set_implicit_arg2_type_info(ti2)),
-           depth(parse_set_implicit_arg_ctx_depth(0)) {
+           depth(parse_set_implicit_arg_ctx_depth(0)), old_narrowed(narrowed) {
+      narrowed = ParseNarrowedTypeScope::isNarrowed();
       parse_set_implicit_arg_ctx_depth(depth + (sets_implicit_args ? 1 : 0));
    }
 
+   //! Returns true if the types of the implicit arguments of the code being parsed depend on a narrowed type
+   DLLLOCAL static bool isNarrowed() {
+      return narrowed;
+   }
+
    DLLLOCAL ~ParseImplicitArgTypeHelper() {
+      narrowed = old_narrowed;
       parse_set_implicit_arg2_type_info(ati2);
       parse_set_implicit_arg_type_info(ati);
       parse_set_implicit_arg_ctx_depth(depth);
    }
 
 private:
+   static thread_local constinit bool narrowed;
+
    const QoreTypeInfo* ati;
    const QoreTypeInfo* ati2;
    unsigned depth;
+   bool old_narrowed;
 };
 
 // parse of the body of a function or a closure: the implicit arguments are those of its own call, so neither $1 nor

@@ -630,6 +630,9 @@ private:
         const QoreProgramLocation* loc = nullptr;
         //! Map and MapSelect: the element type of the list that the AST interpreter creates for the operator
         const QoreTypeInfo* ast_element_type = nullptr;
+        //! Map and MapSelect: the type of the map expression depends on a narrowed type, so its values can have another
+        //! type (see ParseNode::hasNarrowedType())
+        bool narrowed_type = false;
     };
 
     //! Root consumer descriptor for fused lazy pipelines.

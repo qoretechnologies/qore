@@ -888,7 +888,7 @@ static bool write_expr_static_method_call(AOTExprWriteCtx& ctx) {
         }
         const AbstractQoreFunctionVariant* variant = call->getVariant();
         std::string method_ref = qore_aot_encode_static_method_ref(call->getName(), variant,
-            variant ? nullptr : &call->getParsedArgTypeInfo(), call->getExplicitTypeParamInstantiation());
+            variant ? nullptr : &call->parseGetArgTypeInfo(), call->getExplicitTypeParamInstantiation());
         // the binding of the arguments of a named call is written first (see read_expr_method_call_named())
         method_ref.insert(0, qore_aot_named_call_arg_prefix(call));
         ctx.writer.writeStringRef(method_ref.c_str());

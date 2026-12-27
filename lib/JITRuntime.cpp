@@ -351,6 +351,9 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_strip_any_param", reinterpret_cast<void*>(&qore_rt_strip_any_param) },
     { "qore_rt_strip_plain_container_param", reinterpret_cast<void*>(&qore_rt_strip_plain_container_param) },
     { "qore_rt_strip_plain_borrowed_param", reinterpret_cast<void*>(&qore_rt_strip_plain_borrowed_param) },
+#ifdef DEBUG
+    { "qore_rt_dbg_check_fast_entry_param", reinterpret_cast<void*>(&qore_rt_dbg_check_fast_entry_param) },
+#endif
     { "qore_rt_read_access_base", reinterpret_cast<void*>(&qore_rt_read_access_base) },
     { "qore_rt_read_reference_local", reinterpret_cast<void*>(&qore_rt_read_reference_local) },
     { "qore_rt_read_element_local_held", reinterpret_cast<void*>(&qore_rt_read_element_local_held) },
@@ -4071,6 +4074,18 @@ extern "C" DLLEXPORT uint64_t qore_rt_strip_plain_borrowed_param(uint64_t value,
     }
     return qore_rt_strip_borrowed_param_slow(is_list ? listTypeInfo : hashTypeInfo, value, xsink);
 }
+
+#ifdef DEBUG
+extern "C" DLLEXPORT void qore_rt_dbg_check_fast_entry_param(const QoreTypeInfo* ti, uint64_t value) {
+    QoreValue v = fromBits(value);
+    // no value and a value that a type takes as no value have checks of their own
+    if (v.isNothing() || v.needsEval() || v.getType() == NT_REFERENCE || QoreTypeInfo::isDeadValue(v)) {
+        return;
+    }
+    assert(QoreTypeInfo::acceptsInputUnchecked(ti, v.getTypeInfo())
+        && "a call without a check of its arguments gave a parameter a value of another type");
+}
+#endif
 
 extern "C" DLLEXPORT void qore_rt_assign_local_no_coerce(LocalVar* var, uint64_t value, ExceptionSink* xsink) {
     qore_rt_assign_local_impl(var, value, xsink, false, false);

@@ -340,6 +340,23 @@ int VarRefNode::parseInitIntern(QoreParseContext& parse_context, bool is_new) {
     return err;
 }
 
+void VarRefNode::parseNoteNarrowedType() const {
+    if (new_decl) {
+        return;
+    }
+    if (type == VT_LOCAL || type == VT_CLOSURE || type == VT_LOCAL_TS) {
+        // a variable declared as auto is read with its declared type
+        if (ref.id && ref.id->isAutoType() && ref.id->parseGetNarrowedType()
+                && ref.id->parseGetTypeInfo() != ref.id->getTypeInfo()) {
+            ParseNarrowedTypeScope::note();
+        }
+    } else if ((type == VT_GLOBAL || type == VT_THREAD_LOCAL) && ref.var && ref.var->isAutoType()
+            && ref.var->parseGetNarrowedType()) {
+        // the analysis of a global variable has the narrowed type in any case
+        ParseNarrowedTypeScope::note();
+    }
+}
+
 int VarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     parse_context.typeInfo = nullptr;
     parse_context.analysis.clear();
@@ -391,6 +408,7 @@ int VarRefNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
     if (parse_context.analysis.narrowed_type) {
         parse_context.analysis.setFlag(QoreParseAnalysis::KnownTypeInfo);
     }
+    parseNoteNarrowedType();
 
     // the assignment state of the variable at this read (qore#5937); the parse is one forward pass, so a read is
     // proven unassigned only when no assignment parsed before it can have run, and no assignment parsed after it can
@@ -611,6 +629,7 @@ int VarRefDeclNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_contex
             parse_context.pflag |= PF_NARROWED_TYPE;
         }
     }
+    parseNoteNarrowedType();
 
     return 0;
 }

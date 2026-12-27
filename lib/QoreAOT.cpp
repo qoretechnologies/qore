@@ -7889,22 +7889,22 @@ static const type_vec_t* qore_aot_get_call_parsed_arg_types(const QoreValue& exp
     if (const auto* call = qore_get_function_call_node(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = qore_get_static_method_call_node(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = qore_get_self_function_call_node(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = dynamic_cast<const MethodCallNode*>(node)) {
         parse_args = call->getParseArgs();
         args = call->getArgs();
-        return &call->getParsedArgTypeInfo();
+        return &call->parseGetArgTypeInfo();
     }
     if (const auto* call = dynamic_cast<const CallReferenceCallNode*>(node)) {
         parse_args = call->getParseArgs();
@@ -7920,6 +7920,9 @@ static const QoreTypeInfo* qore_aot_get_call_receiver_type_info(const QoreValue&
     }
     const AbstractQoreNode* node = expr.getInternalNode();
     if (const auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(node)) {
+        if (qore_call_receiver_has_narrowed_type(expr)) {
+            return nullptr;
+        }
         node = dot->getMethodCall();
     }
     if (const auto* call = qore_get_static_method_call_node(node)) {
@@ -7941,6 +7944,9 @@ static const QoreTypeParamInstantiation* qore_aot_get_call_type_instantiation(
     }
     const AbstractQoreNode* node = expr.getInternalNode();
     if (const auto* dot = dynamic_cast<const QoreDotEvalOperatorNode*>(node)) {
+        if (qore_call_receiver_has_narrowed_type(expr)) {
+            return nullptr;
+        }
         node = dot->getMethodCall();
     }
     if (const auto* call = qore_get_function_call_node(node)) {
@@ -8207,7 +8213,7 @@ static bool qore_aot_fast_entry_args_need_no_binding(
             if (!QoreTypeInfo::hasType(param_ti) || param_ti == autoTypeInfo) {
                 continue;
             }
-            const QoreTypeInfo* arg_ti = (*arg_types)[arg_start + i];
+            const QoreTypeInfo* arg_ti = qore_get_call_arg_value_type(*arg_types, parse_args, args, arg_start + i);
             if (QORE_ENV_IS_SET("QORE_AOT_DEBUG")
                     && sig->needsTypeParameterSubstitution()) {
                 fprintf(stderr,
@@ -40790,7 +40796,7 @@ static AOTExprSlotId classifyExpression(uint64_t bits, const AOTSlotMap& slots,
         }
         const AbstractQoreFunctionVariant* call_variant = call->getVariant();
         id.ref2 = qore_aot_encode_static_method_ref(call->getName(), call_variant,
-            call_variant ? nullptr : &call->getParsedArgTypeInfo(),
+            call_variant ? nullptr : &call->parseGetArgTypeInfo(),
             call->getExplicitTypeParamInstantiation());
         // a named call resolved at run time by parameter name: the names of its arguments in source order, first (read
         // by resolveExprSlot())

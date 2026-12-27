@@ -2141,12 +2141,39 @@ bool qore_ir_variant_has_reference_params(
     return false;
 }
 
+//! Returns true if the instruction is a call that can run another variant than the parser found, so that nothing
+//! follows from the variant (see FunctionCallBase::variantMayChange())
+static bool qore_ir_call_variant_may_change(const QoreIRInstruction* inst) {
+    switch (inst->opcode) {
+        case QoreIROpcode::CallDirect:
+            return qore_call_variant_may_change(static_cast<const QoreIRCallDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::CallStaticDirect:
+            return qore_call_variant_may_change(static_cast<const QoreIRCallStaticDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::CallMethodDirect:
+            return qore_call_variant_may_change(static_cast<const QoreIRCallMethodDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::InvokeMethodDirect:
+            return qore_call_variant_may_change(static_cast<const QoreIRInvokeMethodDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::DotEvalMethodDirect:
+            return qore_call_variant_may_change(static_cast<const QoreIRDotEvalMethodDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::InvokeDotEvalMethodDirect:
+            return qore_call_variant_may_change(
+                static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst)->expr);
+        case QoreIROpcode::Invoke:
+            return qore_call_variant_may_change(static_cast<const QoreIRInvokeInstruction*>(inst)->expr);
+        default:
+            return false;
+    }
+}
+
 static const AbstractQoreFunctionVariant* qore_ir_get_resolved_effect_callee(
         const QoreIRInstruction* inst, bool& has_ref_args,
         const std::unordered_map<uint32_t,
             const AbstractQoreFunctionVariant*>* closure_values = nullptr) {
     has_ref_args = true;
     if (!inst) {
+        return nullptr;
+    }
+    if (qore_ir_call_variant_may_change(inst)) {
         return nullptr;
     }
     switch (inst->opcode) {
@@ -14820,6 +14847,9 @@ private:
                 variant = static_cast<const QoreIRDotEvalMethodDirectInstruction*>(inst)->variant;
             } else if (inst->opcode == QoreIROpcode::InvokeDotEvalMethodDirect) {
                 variant = static_cast<const QoreIRInvokeDotEvalMethodDirectInstruction*>(inst)->variant;
+            }
+            if (variant && qore_ir_call_variant_may_change(inst)) {
+                variant = nullptr;
             }
             AbstractFunctionSignature* sig = variant ? variant->getSignature() : nullptr;
             const QoreTypeInfo* rti = sig ? sig->getReturnTypeInfo() : nullptr;

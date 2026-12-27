@@ -724,6 +724,45 @@ int AbstractMethodCallNode::evalArgsCheckObject(QoreObject* o, const char* c_str
     return 0;
 }
 
+const QoreTypeInfo* qore_get_call_arg_value_type(const type_vec_t& arg_types, const QoreParseListNode* parse_args,
+        const QoreListNode* args, size_t i) {
+    assert(i < arg_types.size());
+    if ((parse_args && i < parse_args->size() && ParseNode::valueHasNarrowedType(parse_args->get(i)))
+            || (args && i < args->size() && ParseNode::valueHasNarrowedType(args->retrieveEntry(i)))) {
+        return autoTypeInfo;
+    }
+    return arg_types[i];
+}
+
+// documented in FunctionCallNode.h
+bool qore_call_args_may_change_variant(const QoreFunction* func, const QoreParseListNode* parse_args,
+        const QoreListNode* args) {
+    // inherited variants count too
+    if (func && func->hasSingleCallVariant()) {
+        return false;
+    }
+    if (parse_args) {
+        for (size_t i = 0, e = parse_args->size(); i < e; ++i) {
+            if (ParseNode::valueHasNarrowedType(parse_args->get(i))) {
+                return true;
+            }
+        }
+    }
+    if (args) {
+        for (size_t i = 0, e = args->size(); i < e; ++i) {
+            if (ParseNode::valueHasNarrowedType(args->retrieveEntry(i))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool FunctionCallBase::parseTypeIsDeclaredReturnType(const QoreTypeInfo* ti) const {
+    return variant && !variant_may_change && QoreTypeInfo::hasType(ti) && ti == variant->parseGetReturnTypeInfo()
+        && !qore_type_contains_type_parameter(ti);
+}
+
 const QoreTypeInfo* FunctionCallBase::getCallReturnTypeInfo(QoreFunction* func) const {
     const QoreTypeInfo* rv = variant
         ? variant->parseGetReturnTypeInfo()
@@ -1360,6 +1399,12 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                     class_ctx, receiver_type_info)) {
             variant = candidate;
         }
+        variant_may_change = variant && qore_call_args_may_change_variant(func, parse_args, args);
+#ifdef DEBUG
+        if (variant_may_change) {
+            func->dbg_variant_may_change = true;
+        }
+#endif
         if (out_call_flags) {
             *out_call_flags = call_flags;
         }

@@ -43,6 +43,11 @@ struct QoreParseAnalysis {
         NeverNothing = 1 << 1,
         KnownTypeInfo = 1 << 2,
         NeverThrows = 1 << 3,
+        //! the type of the expression depends on the type of the last value assigned to a variable of an auto type
+        /** The parser takes that type for the checks of the code that follows, but the variable can hold a value of
+            another type when the expression is evaluated.  See ParseNode::hasNarrowedType()
+        */
+        NarrowedType = 1 << 4,
     };
 
     uint32_t flags = None;
