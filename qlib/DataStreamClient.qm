@@ -26,8 +26,8 @@
 %requires qore >= 2.3
 
 %requires Util >= 3.0
-%requires(reexport) DataStreamUtil >= 1.11
-%requires RestClient >= 2.40
+%requires(reexport) DataStreamUtil >= 1.12
+%requires RestClient >= 2.44
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClient {
-    version = "1.19";
+    version = "1.20";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -202,6 +202,10 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
     it answers the request with the error instead, which is raised as any other error response, without parts.
 
     @section datastreamclientrelnotes Release Notes
+
+    @subsection datastreamclient_v1_20 DataStreamClient v1.20
+    - a streamed request replaces default headers regardless of letter case, including on a protocol retry
+      (<a href="https://github.com/qoretechnologies/qore/issues/10217">issue 10217</a>)
 
     @subsection datastreamclient_v1_19 DataStreamClient v1.19
     - Connect responses with a success status that end without a \c CONNECT_FLAG_END_STREAM end-of-stream record
@@ -1250,7 +1254,7 @@ hash<auto> h = rest.sendRawStream(sender, "POST", uri_path, 20s);
             set_masked_chain(safe.next);
             rethrow safe.err, safe.desc, safe.arg;
         }
-        if (!req_hdr.Accept) {
+        if (!(select keys req_hdr, $1.lwr() == "accept")) {
             req_hdr.Accept = DataStreamMimeTypeYaml;
         }
         hash<auto> h = sendWithSendCallback(scb, method, path, req_hdr, timeout_ms, False, \info);
@@ -1332,7 +1336,7 @@ hash<auto> h = rest.getRawStream(recv, "GET", uri_path, 20s);
         };
         if (exists body) {
             body = make_yaml(body);
-            req_hdr."Content-Type" = DataStreamMimeTypeYaml;
+            req_hdr = AbstractRestClient::mergeRequestHeaders(req_hdr ?? {}, {"Content-Type": DataStreamMimeTypeYaml});
         }
         sendWithRecvCallback(mrecv_callback, body, method, path, req_hdr, timeout_ms, False, \info);
         return rvhdr;
@@ -1489,6 +1493,7 @@ rest.setContentEncoding("gzip");
             string ct = "Content-Type") {
         RestClient::prepareMsg(method, path, \body, \hdr, ct);
         # a YAML message body is sent with the YAML media type of the DataStream protocol, which every release accepts
+        ct = RestClient::resolveHeaderKey(hdr, ct);
         if (ds_is_yaml_type(hdr{ct})) {
             hdr{ct} = DataStreamMimeTypeYaml;
         }
