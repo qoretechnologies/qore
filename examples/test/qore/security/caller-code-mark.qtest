@@ -49,6 +49,11 @@ hash<auto> sub own_state() {
     return call_function(\"dbg_caller_code_mark_state\");
 }
 
+#! the default value reads the answers itself: it is evaluated before the function has a frame
+hash<auto> sub default_state(hash<auto> h = call_function(\"dbg_caller_code_mark_state\")) {
+    return h;
+}
+
 #! a closure of this code that reads the answers itself
 code sub make_own_closure() {
     return hash<auto> sub () { return call_function(\"dbg_caller_code_mark_state\"); };
@@ -143,6 +148,8 @@ class CallerCodeMarkTest inherits QUnit::Test {
                 # the restricted code reads them itself: no host's code answers for itself
                 "own": p.callFunction("own_state"),
                 "own closure": p.callFunction("make_own_closure")(),
+                # code of the restricted Program with no frame of its own: the Program that it runs in tells it
+                "default value": p.callFunction("default_state"),
             };
             int refused = 0;
             foreach hash<auto> i in (routes.pairIterator()) {
@@ -160,6 +167,9 @@ class CallerCodeMarkTest inherits QUnit::Test {
                     if (i.key != "top-level") {
                         assertTrue(i.value.'caller-sandboxed', label + ": premise: the caller is sandboxed");
                     }
+                    if (i.key == "default value") {
+                        assertEq(stack_may, i.value.'caller-may-read', label + ": the caller predicate");
+                    }
                     # in step on these routes: what the caller predicate refuses for sandboxed code, the whole stack
                     # refuses (a regression check of fixed routes: a new source of restricted code needs a route here)
                     if (!i.value.'caller-may-read') {
@@ -173,6 +183,8 @@ class CallerCodeMarkTest inherits QUnit::Test {
             if (!stack_may) {
                 assertGt(0, refused, cfg.label + ": premise: the caller predicate refuses");
             }
+            # a default value that is not evaluated: the host's answers are given back unchanged
+            assertEq(host, p.callFunction("default_state", host), cfg.label + ": an argument given for the default");
             # the host's code after the restricted code returned
             assertTrue(state().'stack-may-read', cfg.label + ": the host's code afterwards");
         }

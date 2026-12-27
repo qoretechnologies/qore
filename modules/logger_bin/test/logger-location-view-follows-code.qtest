@@ -228,6 +228,20 @@ hash<auto> sub make_format_param(LoggerLayoutPattern pattern, LoggerEvent ev) {
     return {\"param\": param, \"seen\": \\seen};
 }
 
+our LoggerLayoutPattern stored_pattern;
+our LoggerEvent stored_event;
+
+#! keeps \\a pattern and \\a ev for the default value of format_default()
+sub store_for_default(LoggerLayoutPattern pattern, LoggerEvent ev) {
+    stored_pattern = pattern;
+    stored_event = ev;
+}
+
+#! the default value formats the stored event: it is evaluated before the function has a frame
+string sub format_default(string str = stored_pattern.format(stored_event)) {
+    return str;
+}
+
 #! a message parameter that formats \\a ev with \\a pattern through \\a fmt (module code) when it is formatted
 hash<auto> sub make_format_param_via(LoggerLayoutPattern pattern, LoggerEvent ev, code fmt) {
     list<string> seen = ();
@@ -1205,11 +1219,22 @@ public class LoggerLocationViewFollowsCodeTest inherits QUnit::Test {
             logger.addAppender(a);
             hash<auto> rp = p.callFunction("make_format_param", host_pattern, captured);
             hash<auto> mp = p.callFunction("make_format_param_via", host_pattern, captured, \format_with());
-            logger.info("%s %s", rp.param, mp.param);
+            # the host's parameter calls a function of the code whose default value formats the event: that code has no
+            # frame of its own; and the same call with an argument, which the host formats
+            p.callFunction("store_for_default", host_pattern, captured);
+            list<string> by_default = ();
+            LoggerEventParameter dp(string sub () {
+                by_default += p.callFunction("format_default");
+                by_default += p.callFunction("format_default", host_pattern.format(captured));
+                return "param";
+            });
+            logger.info("%s %s %s", rp.param, mp.param, dp);
             assertEq((in_formatting,), rp.seen, cfg.label + ": in the formatting of a host's appender");
             assertEq((in_formatting,), mp.seen, cfg.label + ": through module code in the formatting of a host's "
                 "appender");
-            assertEq((host_values + " param param",), a.seen, cfg.label + ": the host's appender");
+            assertEq((in_formatting, host_values), by_default, cfg.label + ": a default value of the code in the "
+                "formatting of a host's appender, and an argument given in its place");
+            assertEq((host_values + " param param param",), a.seen, cfg.label + ": the host's appender");
             # an object of a host's class (inherited by the Program) that the restricted code created: its sandbox
             # provenance records the restrictions of its class's code (the host's), as for every caller check
             # (qore_caller_may_read_external_info()), so the host that calls its method in the formatting of a host's
