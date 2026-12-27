@@ -589,6 +589,13 @@ Besides the locks:
   environment and creates descriptors). A reference to the parent's controller raises `ASYNC-IO-ERROR` in
   the child.
 
+- **Sockets**: the open sockets of the parent are shared with the child (`qore_socket_private::isInheritedLocked()`
+  compares the fork generation of the process that opened the descriptor).  A close in the child closes its
+  descriptor only: no `shutdown()`, no TLS `close_notify` alert, no HTTP/2 GOAWAY or QUIC CONNECTION_CLOSE, and the
+  file of a UNIX socket stays, as all of these would end the connection or listener of the parent.  The uses of the
+  descriptor by the parent's threads (`QoreSharedDescriptor`) are never released in the child: a descriptor with
+  such uses is replaced by an inert one, which closes the inherited one and keeps its number, and the first use in
+  the child counts its uses anew.  `Socket::shutdown()` keeps its effect on every process.
 - **Database connections**: the locks of every `Datasource`, `DatasourcePool` and `SQLStatement` are initialized
   again by the child handler of the DBI object registry, and the connections and statements of the parent are given
   up without calling the drivers, so that the child neither uses nor ends the parent's sessions; see

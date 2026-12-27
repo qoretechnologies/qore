@@ -993,6 +993,11 @@
     name as an error of the entry, and transfers a file that the server gives a size of 0 for instead of making an
     empty local file; see @ref ftppollerv2_10 "FtpPoller 2.10".
 
+    @par Child Processes Do Not End the Connections of Their Parent
+    In a child process created with @ref Qore::fork() "fork()", closing or deleting an inherited socket closes the
+    child's descriptor only; use @ref Qore::Socket::shutdown() "Socket::shutdown()" to end a connection for every
+    process (<a href="https://github.com/qoretechnologies/qore/issues/10143">issue 10143</a>).
+
     @section porting_3_0_threads Threads, Programs and Runtime
 
     @par Deprecated Closures Are No Longer Implicitly Synchronized

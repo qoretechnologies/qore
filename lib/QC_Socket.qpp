@@ -6861,6 +6861,10 @@ Socket::readHTTPChunkedBodyBinaryWithCallback(code receive_callback, timeout tim
     block, and the peer's alert is not waited for.  A connection that another thread is reading or writing when it is
     closed is closed without the alert.
 
+    In a child process created with @ref Qore::fork() "fork()", a socket inherited from the parent process is closed in
+    the child only: the connection or listener goes on in the parent, no alert is sent, and the UNIX domain socket file
+    is not deleted; see @ref shutdown() to end a connection for every process that has it.
+
     @par Example:
     @code{.py}
 if (sock.close())

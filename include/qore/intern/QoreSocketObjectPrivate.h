@@ -297,7 +297,7 @@ public:
     DLLLOCAL QoreHashNode* continuePollOnIoThread(SocketPollOperationBase* polled_op,
             bool (*closed)(const SocketPollOperationBase* polled_op), const char* cname, ExceptionSink* xsink);
     //! Writes pending HTTP/2 session output once without blocking on any thread (qore#9816)
-    DLLLOCAL int flushHttp2PendingDataNonBlocking(ExceptionSink* xsink);
+    DLLLOCAL int flushHttp2PendingDataOnClose(ExceptionSink* xsink);
 
     //! Internal async-poll helper for HTTP/2 stream DATA enqueue.
     /** Public synchronous callers must use @ref sendHttp2StreamData(), which

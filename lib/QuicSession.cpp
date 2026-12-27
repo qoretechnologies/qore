@@ -7171,7 +7171,10 @@ void qore_quic_test_silent_server_close(bool silent) {
 void QuicSession::writeQueuedFrames(QuicPacketBatch& packets) {
     assert(packets.empty());
     std::lock_guard<QuicSessionMutex> lock(mtx_);
-    if (!conn_ || ngtcp2_conn_in_draining_period(conn_) || ngtcp2_conn_in_closing_period(conn_)) {
+    // what an inherited session has still to send is sent by the parent process: two packets with the same number must
+    // not be sent (qore#10143)
+    if (!conn_ || isInherited() || ngtcp2_conn_in_draining_period(conn_)
+        || ngtcp2_conn_in_closing_period(conn_)) {
         return;
     }
 #ifdef DEBUG
@@ -7210,7 +7213,10 @@ void QuicSession::writeQueuedFrames(QuicPacketBatch& packets) {
 
 ssize_t QuicSession::writeConnectionClose(uint8_t* buf, size_t buflen) {
     std::lock_guard<QuicSessionMutex> lock(mtx_);
-    if (!conn_ || ngtcp2_conn_in_draining_period(conn_) || ngtcp2_conn_in_closing_period(conn_)) {
+    // a session inherited from the parent process, which called fork(), is the parent's too: the peer is not told
+    // that it ends (qore#10143)
+    if (!conn_ || isInherited() || ngtcp2_conn_in_draining_period(conn_)
+        || ngtcp2_conn_in_closing_period(conn_)) {
         return 0;
     }
 #ifdef DEBUG
