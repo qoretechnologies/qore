@@ -343,6 +343,9 @@ QoreValue Http3ClientPollOperationPriv::getOutput() const {
 // --- continuePoll state machine (I/O thread) ---
 
 QoreHashNode* Http3ClientPollOperationPriv::continuePoll(ExceptionSink* xsink) {
+    // a call of continuePoll() on the object does not come from the shared entry of the steps, which has a scope: what
+    // the step ends is released once the locks of the operation and of its socket are free (qore#9742)
+    QuicReleaseScope release_scope;
     {
         AutoLocker al(stream_lock);
         response_dispatched = false;
@@ -1028,6 +1031,8 @@ QoreHashNode* Http3ClientPollOperationPriv::handleReading(ExceptionSink* xsink,
 }
 
 void Http3ClientPollOperationPriv::abort(ExceptionSink* xsink) {
+    // what the abort ends is released once the locks of the operation and of its socket are free (qore#9742)
+    QuicReleaseScope release_scope;
     // an operation that is closed has an error, as the HTTP/2 operation does: a connection that leaves the connecting
     // state without one (closed before it connected, for example) gave a reader of the error nothing to report
     // (issue #6970)
@@ -1066,6 +1071,8 @@ void Http3ClientPollOperationPriv::abort(ExceptionSink* xsink) {
 
 bool Http3ClientPollOperationPriv::handleCompletion(bool canceled, const QoreHashNode* ex_hash,
         ExceptionSink* xsink) {
+    // the last read pass below is a step, too (qore#9742)
+    QuicReleaseScope release_scope;
     // the controller can end the operation with an error of its own, without a step or an abort(), as when the socket
     // was deleted while the operation waited for it: nothing else tells the requests in progress then (qore#9096)
     if (!canceled && ex_hash && !isClosed()) {

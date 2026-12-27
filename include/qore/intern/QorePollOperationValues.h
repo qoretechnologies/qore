@@ -123,7 +123,8 @@ DLLLOCAL bool qore_input_stream_holds_no_values(const InputStream* is);
 
 //! Counts a stream that a session sends for as long as the session has it, if its values are not known (qore#9742)
 /** It is made before the stream is stored and is a member declared before the reference to the stream, so that the
-    count is raised before a check can miss the stream, and lowered only once the reference has been released
+    count is raised before a check can miss the stream, and lowered only once the reference has been released, or taken
+    by a session that releases it after its lock: the socket does not lead to the stream any more then
 */
 class UnknownStreamValues {
 public:

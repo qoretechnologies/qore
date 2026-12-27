@@ -2793,6 +2793,8 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     The publication never waits for a lock that other code can hold: it takes the lock of each object that it reads
     only if it is free, and a lock that another thread holds refuses it with \c SANDBOX-REGISTRATION-BUSY, which the
     registry can retry; it calls no method, gate or iterator of the value, and holds no lock while %Qore code runs.
+    A value that is in use can be refused in this way at any time, for example one that leads to the socket of a busy
+    HTTP/3 server.
     Every publication walk — host, governed, sandboxed-reader trusted builds, and the
     @ref Qore::Thread::LazySharedValue "LazySharedValue" builder pre-check — bounds the number of unique graph nodes
     visited (lists, hashes, objects, and closures/call references) to 1,000,000 (scalars do not count toward the node

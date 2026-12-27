@@ -41,6 +41,44 @@ code sub capture(auto v) {
     return auto sub () { return v; };
 }
 
+#! Reports when it is destroyed if another thread can use the session then
+class SessionUsingValue {
+    private {
+        Socket sock;
+        int session_id;
+        int stream_id;
+        Queue results;
+    }
+
+    constructor(Socket sock, int session_id, int stream_id, Queue results) {
+        self.sock = sock;
+        self.session_id = session_id;
+        self.stream_id = stream_id;
+        self.results = results;
+    }
+
+    destructor() {
+        Queue used();
+        # not a closure: it would capture the object, which is being destroyed
+        background use_session(sock, session_id, stream_id, used);
+        try {
+            results.push(used.get(10s));
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.err);
+        }
+    }
+}
+
+#! Uses a session, which takes its lock in this thread, and reports it
+nothing sub use_session(Socket s, int session_id, int stream_id, Queue used) {
+    try {
+        s.isQuicStreamComplete(session_id, stream_id);
+        used.push("used");
+    } catch (hash<ExceptionInfo> ex) {
+        used.push(sprintf("%s: %s", ex.err, ex.desc));
+    }
+}
+
 #! The input streams that the HTTP/2 or HTTP/3 session of a socket sends, in the registration check (qore#9742)
 /** The library sends a stream on its I/O thread.  Its own streams of this kind hold no %Qore values; what a stream
     class of a binary module holds is not known, so the socket is refused while its session has such a stream.
@@ -60,6 +98,7 @@ class StreamRegistrationTest inherits QUnit::Test {
         addTestCase("HTTP/3: a stream of a module", \h3Test(), \getModuleStreams());
         addTestCase("HTTP/2: a stream of a module ends while another stream is sent", \h2EndTest());
         addTestCase("HTTP/3: a stream of a module ends while another stream is sent", \h3EndTest());
+        addTestCase("HTTP/3: a stream of a module is released without the lock of the session", \h3ReleaseTest());
         set_return_value(main());
     }
 
@@ -218,6 +257,22 @@ class StreamRegistrationTest inherits QUnit::Test {
         req.run(bool sub () { return req.requestCount() < 2; });
         assertEq("accepted", check(s), "the stream of the module has ended");
         assertEq(1, req.requestCount(), "the other stream is still sent");
+    }
+
+    #! the value of a stream that was sent is released once the session can be used by other threads
+    h3ReleaseTest() {
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        PendingRequest req();
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        Queue released();
+        s.submitQuicStreamingResponseWithStream(req.session_id, req.stream_id, 200, NOTHING,
+            new CppApiTest::StreamProbe(new SessionUsingValue(s, req.session_id, req.stream_id, released), Body));
+        assertEq(0, released.size(), "the session has the stream");
+        req.run(bool sub () { return req.requestsDone(); });
+        assertEq("used", released.get(HangGuard));
     }
 
     private static exec(Socket s, AbstractPollOperation op) {

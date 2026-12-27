@@ -252,6 +252,9 @@ code sub tenant_closure() {
                     \tunnelEndTest(), (kind, how, True));
             }
         }
+        addTestCase("a value is released without the lock of a client's session", \clientCleanupTest());
+        addTestCase("a value is released without the lock of a session that gives data to its frame state",
+            \frameDataTest());
         addTestCase("a value that is released with the lock of a session registers the socket while it is closed",
             \closeTest());
         addTestCase("a store into a registered object does not mark the contents of a Queue", \notMarkedTest());
@@ -451,6 +454,93 @@ code sub tenant_closure() {
         assertEq(0, released.size(), "the session has the Queue");
         s.cleanupQuicStream(req.session_id, StreamId);
         assertEq("used", released.get(HangGuard));
+    }
+
+    #! the session of a client releases the Queue for the datagrams of a stream that the application cleans up
+    clientCleanupTest() {
+        PendingRequest req = pendingRequest();
+        on_exit req.end();
+        HttpClientIo::Http3ClientConnection conn = req.getClientConnection();
+        Socket s = conn.getSocket();
+        int session_id = conn.getSessionId();
+        Queue released();
+        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+            new FailingQueue(sub (Queue q) {
+                # the stream of the request that has no response yet
+                s.registerQuicDatagramQueue(session_id, req.stream_id, q);
+            }, new SessionUsingValue(s, session_id, req.stream_id, released));
+        });
+        assertEq(0, released.size(), "the session has the Queue");
+        s.cleanupQuicStream(session_id, req.stream_id);
+        assertEq("used", released.get(HangGuard));
+    }
+
+    #! another thread ends the registration of a frame state while the session gives it data
+    /** The thread that runs the steps of the server has the last reference then
+    */
+    frameDataTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library (dbg_http_hold_at())");
+        }
+        if (!Option::HAVE_HTTP3) {
+            testSkip("no HTTP/3 support");
+        }
+        PendingRequest req(True);
+        on_exit req.end();
+        Socket s = req.op.getSocket();
+        hash<auto> tunnel = req.openTunnel();
+        on_exit delete tunnel.stream;
+        int id = tunnel.id;
+        Queue released();
+        assertThrows("TEST-FAILED-CONSTRUCTION", sub () {
+            new FailingQueue(sub (Queue q) {
+                s.registerQuicConnectStreamFrameState(req.session_id, id, q);
+            }, new SessionUsingValue(s, req.session_id, id, released));
+        });
+        # the call that ends the registration has found the session, but not ended the registration, when the data
+        # arrives: it needs the lock of the socket for the session, which the step holds
+        Counter ending(1);
+        Counter end(1);
+        Counter reached(1);
+        Counter release(1);
+        Counter done(2);
+        on_exit {
+            map $1.dec(), (end, release), $1.getCount();
+            done.waitForZero(HangGuard);
+        }
+        # the only packet that the server has to read is then the one with the data
+        req.settle();
+        # the start of a frame, which gives no message
+        tunnel.stream.sendData(<82>, False);
+        assertEq(1, Socket::poll((<SocketPollInfo>{"events": SOCK_POLLIN, "socket": s},), HangGuard).size(),
+            "the data has been sent");
+        # debug-builtin-guard: HAVE_LIBRARY_DEBUGGING at the start of the method
+        call_function("dbg_http_hold_at", "quic-connect-frame-state-end", ending, end);
+        # debug-builtin-guard: HAVE_LIBRARY_DEBUGGING at the start of the method
+        call_function("dbg_http_hold_at", "quic-connect-frame-data", reached, release);
+        Queue ended();
+        background sub () {
+            on_exit done.dec();
+            try {
+                s.deregisterQuicConnectStreamFrameState(req.session_id, id);
+                ended.push("ended");
+            } catch (hash<ExceptionInfo> ex) {
+                ended.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        assertEq(0, ending.waitForZero(HangGuard), "the call has found the session");
+        background sub () {
+            on_exit done.dec();
+            req.run(bool sub () { return !reached.getCount(); });
+        }();
+        assertEq(0, reached.waitForZero(HangGuard), "the session gives the data to the frame state");
+        assertEq(0, released.size(), "the session has the registration");
+        # the call ends the registration, but returns only after the step; the held thread goes on when it has the last
+        # reference
+        end.dec();
+        release.dec();
+        assertEq("used", released.get(HangGuard));
+        assertEq("ended", ended.get(HangGuard));
     }
 
     #! the end of a socket and its sessions releases the Queues once the socket can be used by other threads

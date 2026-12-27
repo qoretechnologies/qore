@@ -3263,7 +3263,7 @@ public:
     //! Protects @ref quic_sessions; taken after QoreSocketObject::priv->m, never before it
     /** No thread waits for the lock of a session (QuicSession::mtx_) while it holds this lock: code can run with the
         lock of a session held that waits for this lock, such as a registration check of the socket
-        (getQuicValuesForCheck(); qore#9742), as the session releases the input stream of a module with its lock held.
+        (getQuicValuesForCheck(); qore#9742): the session reads the input stream of a module with its lock held.
         Take the sessions out of the map, or references to them, with the lock held, and use them after it.  Only the
         locks of a session's queues are taken with this lock held, under which no code runs.
     */

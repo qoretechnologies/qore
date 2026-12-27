@@ -1065,6 +1065,12 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! the registration check is about to read the QUIC sessions of a socket (the checking thread, with the lock of
     //! the socket's sessions held; qore#9742)
     QuicSessionsCheckLock,
+    //! a QUIC session gave data of a CONNECT stream to the frame state registered for it, and still has its reference
+    //! (the thread that runs the step, with the lock of the session held; qore#9742)
+    QuicConnectFrameData,
+    //! the registration of a frame state for a CONNECT stream of a QUIC session is about to end (the thread that runs
+    //! the enqueue operation, which has found the session, with no lock held; qore#9742)
+    QuicConnectFrameStateEnd,
     //! the number of hold points
     Count,
 };

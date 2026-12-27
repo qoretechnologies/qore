@@ -365,10 +365,12 @@ struct QuicReceivedPacket {
 
 class WebSocketStreamFrameState;
 
-//! What a registration of a stream or a tunnel held that has ended; either can be null
+//! What a registration of a stream or a tunnel held that has ended, or a body that was sent; each can be null
 struct EndedQuicReferences {
     Queue* queue = nullptr;
     std::shared_ptr<WebSocketStreamFrameState> frame_state;
+    //! a stream class of a binary module can hold any value
+    InputStream* input_stream = nullptr;
 
     //! releases the references now, which can run code
     DLLLOCAL void release() {
@@ -378,6 +380,10 @@ struct EndedQuicReferences {
         if (queue) {
             queue->deref(&xsink);
             queue = nullptr;
+        }
+        if (input_stream) {
+            input_stream->deref(&xsink);
+            input_stream = nullptr;
         }
         xsink.clear();
     }
@@ -462,10 +468,9 @@ public:
     }
 
     //! Releases the references: once the calling thread has left the lock, or at once if it does not hold it
-    /** Without memory to keep them, they are released at once too.  Either can be null
+    /** Without memory to keep them, they are released at once too
     */
-    DLLLOCAL void releaseUnlocked(Queue* queue, std::shared_ptr<WebSocketStreamFrameState>&& frame_state) {
-        EndedQuicReferences e{queue, std::move(frame_state)};
+    DLLLOCAL void releaseUnlocked(EndedQuicReferences&& e) {
         // only this thread can have stored its own ID
         if (owner.load(std::memory_order_relaxed) == std::this_thread::get_id()) {
             try {
@@ -508,7 +513,7 @@ public:
 
     DLLLOCAL ~EndedQuicConsumer() {
         if (queue || frame_state) {
-            m.releaseUnlocked(queue, std::move(frame_state));
+            m.releaseUnlocked({queue, std::move(frame_state)});
         }
     }
 
@@ -2711,12 +2716,6 @@ private:
 
     //! Drops the datagrams kept for a stream (@ref datagram_queues_)
     DLLLOCAL void dropDatagrams(int64_t stream_id);
-
-    //! See @ref releaseStream()
-    /** @param stream_id the HTTP/3 stream ID
-        @param queue takes the Queue that was registered for the datagrams, to be released without the locks
-    */
-    DLLLOCAL void releaseStreamIntern(int64_t stream_id, ReferenceHolder<Queue>& queue);
 
     //! Returns true if a WebSocket connection can still use the stream of this record (hasHandlerStreams())
     /** The session holds one reference, and the stream context of the connection another; called with mtx_ held
