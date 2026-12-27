@@ -3281,7 +3281,15 @@ SandboxManager::checkPublishedObjects({"entry": h});
     (@ref Qore::SQL::Datasource::setMutationObserver() "Datasource::setMutationObserver()",
     @ref Qore::SQL::DatasourcePool::setMutationObserver() "DatasourcePool::setMutationObserver()"), and the \c error
     and \c cleanup_error keys of the thread events of a subscription
-    (@ref Qore::Program::subscribeThreadEvents() "Program::subscribeThreadEvents()").
+    (@ref Qore::Program::subscribeThreadEvents() "Program::subscribeThreadEvents()"), and the \c ex key of the result
+    of an operation that it submits to the @ref Qore::AsyncIoController "AsyncIoController" as its result queue gives
+    it (also when the operation's object is the host's or a module's, whose step runs in that code's %Program).  The
+    \c onComplete() method of the operation's object gets it as the code of that object sees it, in the %Program of
+    that code with the sandbox of the code that submitted the operation applied, as the operation's steps run: the
+    \c onComplete() of an operation of the host that sandboxed code submitted gets no location of the host's code,
+    while that of an operation of the host that code restricted from external information (without a sandbox)
+    submitted gets the exception with its full text and every location, as the host's own catch blocks do; the host
+    that submits an operation of restricted code gets every location in its result queue.
 
     A tenant is identified by the isolation domain of its sandboxes, or by the sandbox itself if it has none, so the
     Programs of a domain, and the Programs that share a sandbox without a domain, see each other's threads; a request

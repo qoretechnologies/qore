@@ -23296,10 +23296,29 @@ static bool qore_program_code_is_trusted(const QoreProgram* pgm) {
         || !qore_program_private::getParseOptions(*pgm).hasAny(QoreParseOptions(PO_NO_EXTERNAL_INFO));
 }
 
+//! true while the C++ code of the library runs on an async I/O thread for the operations of other code (see
+//! QoreAsyncIoLibraryTextScope)
+static constinit thread_local bool qore_async_io_library_text = false;
+
+QoreAsyncIoLibraryTextScope::QoreAsyncIoLibraryTextScope() : previous(qore_async_io_library_text) {
+    qore_async_io_library_text = true;
+}
+
+QoreAsyncIoLibraryTextScope::~QoreAsyncIoLibraryTextScope() {
+    qore_async_io_library_text = previous;
+}
+
 bool qore_running_code_is_trusted() {
     // decided also before a Program has had the restriction: an error that a Future, a Queue or another store keeps can
     // reach restricted code that is created later
     ThreadData* td = thread_data.get();
+    // the C++ code of the library on an async I/O thread, outside of any Program, gives the text of the operation of
+    // the code that submitted it, as the errors that it gives to a Promise are (QorePromise::setError()): not the
+    // host's (qore#9181); an error that it raises again from a store keeps the origin that the store recorded
+    // (qore_set_last_exception_host_origin())
+    if (qore_async_io_library_text && (!td || !td->current_pgm)) {
+        return false;
+    }
     // no thread data: library code outside of any Program (fails closed)
     if (!td) {
         return true;
@@ -29813,9 +29832,42 @@ QoreCallStackLocationView::QoreCallStackLocationView(const QoreReceiverLocationV
         tenant(rv.tenant), scope_pgm_id(rv.scope_pgm_id) {
 }
 
+QoreReceiverPolicyRef::QoreReceiverPolicyRef(const QoreReceiverPolicyRef& o) : sm(o.sm) {
+    if (sm) {
+        sm->ref();
+    }
+}
+
+QoreReceiverPolicyRef::~QoreReceiverPolicyRef() {
+    if (sm) {
+        sm->deref(nullptr);
+    }
+}
+
+void QoreReceiverPolicyRef::reset(QoreSandboxManager* p) {
+    QoreSandboxManager* old = sm;
+    sm = p;
+    if (old) {
+        old->deref(nullptr);
+    }
+}
+
 void QoreReceiverLocationView::capture() {
     // the rule of QoreException::makeExceptionObject() for the code running on the thread
     no_external_info = runtime_no_external_info();
+    // and whether the text of trusted code is scrubbed for it: decided for the receiver, not for the thread that
+    // converts the exception later (qore#9181)
+    library = qore_running_code_is_library();
+    if (no_external_info) {
+        // the paths that are the receiver's own in the text of trusted code: in its temporary directory or under the
+        // file-system policy that governs it (QoreHostPathScrub), as the code running on the thread finds them now;
+        // the thread that converts the exception later runs other code (qore#9181)
+        policy.reset(qore_find_thread_sandbox_policy_manager_ref());
+        SimpleRefHolder<QoreStringNode> dir(qore_get_caller_temp_dir());
+        if (dir && !dir->empty() && dir->c_str()[0] == '/') {
+            own_tmp = qore_fold_path_lexically(dir->c_str(), dir->size());
+        }
+    }
     ThreadData* td = thread_data.get();
     // before the library is initialized, only the embedding application runs
     if (!td) {
