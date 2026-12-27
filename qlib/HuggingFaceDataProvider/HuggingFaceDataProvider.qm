@@ -35,7 +35,7 @@
 module HuggingFaceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.3";
+    version = "1.4";
     desc = "user module providing a data provider API for Hugging Face services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -462,6 +462,10 @@ module HuggingFaceDataProvider {
     its pinned certificate and without a verification opt-out, which apply only to the Hub's origin.
 
     @section HuggingFaceDataProviderRelnotes Release Notes
+
+    @subsection HuggingFaceDataProviderv1_4 HuggingFaceDataProvider v1.4
+    - looking up reference data for chat completions does not affect other requests of the data provider, also not
+      those of other threads: each request is made with the client that belongs to it
 
     @subsection HuggingFaceDataProviderv1_3 HuggingFaceDataProvider v1.3
     - redirect URLs in debug logs are masked with @ref Util::mask_diagnostic_url() "mask_diagnostic_url()"

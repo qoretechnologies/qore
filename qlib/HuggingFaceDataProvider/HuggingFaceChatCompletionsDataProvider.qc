@@ -56,17 +56,13 @@ public class HuggingFaceChatCompletionsDataProvider inherits HuggingFaceDataProv
 
     #! Returns reference data; uses the inference router for models, Hub client for other types
     private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
-        if (type == "models") {
+        switch (type) {
             # query the inference router directly for actually-deployed models
-            return getChatCompatibleModels();
+            case "models": return getChatCompatibleModels();
+            # the client is given with the call: "rest" stays the client of all other requests, also of other threads
+            case "datasets": return getReferenceDatasets(hub_rest);
+            case "spaces": return getReferenceSpaces(hub_rest);
         }
-        if (hub_rest) {
-            RestClientIo::RestClientIo saved_rest = rest;
-            rest = hub_rest;
-            on_exit rest = saved_rest;
-            return HuggingFaceDataProviderCommon::getReferenceDataImpl(type, action_opts);
-        }
-        return HuggingFaceDataProviderCommon::getReferenceDataImpl(type, action_opts);
     }
 
     #! Returns only models available on the Inference API router

@@ -1,0 +1,257 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClientIo
+%requires HuggingFaceDataProvider
+
+%exec-class HuggingFaceReferenceDataClientsTest
+
+#! made-up login of the client for chat requests
+const InferenceLogin = "Bearer made-up-inference";
+
+#! made-up login of the client for reference data
+const HubLogin = "Bearer made-up-hub";
+
+#! limit for each wait
+const WaitLimit = 30s;
+
+#! a request that the server holds until the test lets it go
+class HeldRequest {
+    public {
+        Counter arrived(1);
+        Counter release(1);
+    }
+
+    #! lets the request go; can be called more than once
+    let_go() {
+        if (release.getCount()) {
+            release.dec();
+        }
+    }
+}
+
+#! records each request and can hold requests
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    private {
+        Mutex m();
+        list<hash<auto>> requests = ();
+        list<HeldRequest> to_hold = ();
+        int status = 200;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        *HeldRequest held;
+        int code;
+        {
+            AutoLock al(m);
+            requests += {
+                "method": hdr.method,
+                "path": hdr.path,
+                "login": hdr.authorization,
+                "body": body ? body.toString() : "",
+            };
+            held = shift to_hold;
+            code = status;
+        }
+        if (held) {
+            held.arrived.dec();
+            held.release.waitForZero(WaitLimit);
+        }
+        if (code != 200) {
+            return makeResponse(code, "{\"error\":\"refused\"}", {"Content-Type": MimeTypeJson});
+        }
+        string reply = hdr.path =~ /datasets|spaces|models/
+            ? "[{\"id\":\"made-up/one\"}]"
+            : "{\"choices\":[{\"message\":{\"content\":\"hello\"}}]}";
+        return makeResponse(200, reply, {"Content-Type": MimeTypeJson});
+    }
+
+    #! holds the next request that no other call of this method has taken
+    HeldRequest holdNext() {
+        HeldRequest rv();
+        AutoLock al(m);
+        to_hold += rv;
+        return rv;
+    }
+
+    setStatus(int code) {
+        AutoLock al(m);
+        status = code;
+    }
+
+    #! returns the requests since the last call
+    list<hash<auto>> take() {
+        AutoLock al(m);
+        list<hash<auto>> rv = requests;
+        requests = ();
+        return rv;
+    }
+}
+
+class HuggingFaceReferenceDataClientsTest inherits QUnit::Test {
+    private {
+        RecordingHandler inference;
+        RecordingHandler hub;
+        HttpServer inference_server;
+        HttpServer hub_server;
+        RestClientIo::RestClientIo inference_client;
+        RestClientIo::RestClientIo hub_client;
+        HuggingFaceChatCompletionsDataProvider provider;
+    }
+
+    constructor() : Test("HuggingFaceReferenceDataClients", "1.0", \ARGV) {
+        addTestCase("a chat request during a lookup", \chatDuringLookupTest());
+        addTestCase("a chat request after overlapping lookups", \chatAfterOverlappingLookupsTest());
+        addTestCase("a chat request after a failed lookup", \chatAfterFailedLookupTest());
+        addTestCase("the client of each lookup", \lookupClientTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        inference_server = startServer("inference");
+        hub_server = startServer("hub");
+    }
+
+    globalTearDown() {
+        delete inference_server;
+        delete hub_server;
+    }
+
+    setUp() {
+        inference = new RecordingHandler();
+        hub = new RecordingHandler();
+        inference_client = makeClient(inference_server, "inference", inference, InferenceLogin);
+        hub_client = makeClient(hub_server, "hub", hub, HubLogin);
+        provider = new HuggingFaceChatCompletionsDataProvider(inference_client, hub_client);
+    }
+
+    private HttpServer startServer(string name) {
+        return new HttpServer(<HttpServerOptionInfo>{"logger": new Logger(name, LoggerLevel::getLevelOff())});
+    }
+
+    private RestClientIo::RestClientIo makeClient(HttpServer server, string name, RecordingHandler handler,
+            string login) {
+        server.setDefaultHandler(name, handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        return new RestClientIo::RestClientIo({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "data": "json",
+            "headers": {"Authorization": login},
+        });
+    }
+
+    private auto chat(string text) {
+        return provider.doRequest({
+            "model": "made-up",
+            "messages": ({"role": "user", "content": text},),
+        });
+    }
+
+    #! starts a lookup in a thread of its own and returns when the server holds its request
+    private hash<auto> startHeldLookup(string type) {
+        HeldRequest held = hub.holdNext();
+        Queue result();
+        background sub () {
+            try {
+                result.push({"values": provider.getReferenceData(type)});
+            } catch (hash<ExceptionInfo> ex) {
+                result.push({"error": sprintf("%s: %s", ex.err, ex.desc)});
+            }
+        }();
+        on_error held.let_go();
+        assertEq(0, held.arrived.waitForZero(WaitLimit), type + ": the lookup is running");
+        return {"held": held, "result": result, "type": type};
+    }
+
+    #! lets a lookup go and checks its result
+    private finishLookup(hash<auto> lookup) {
+        lookup.held.let_go();
+        hash<auto> h = lookup.result.get(WaitLimit);
+        assertNothing(h.error, lookup.type + ": no error");
+        assertEq(("made-up/one",), (map $1.value, h.values), lookup.type + ": the values");
+    }
+
+    #! checks that a server got one chat request with the given text and the login of its client
+    private checkChat(string text, string label) {
+        list<hash<auto>> l = inference.take();
+        assertEq(1, l.size(), label + ": one request to the inference server");
+        assertEq("POST", l[0].method, label + ": method");
+        assertRegex("chat/completions", l[0].path, label + ": path");
+        assertEq(InferenceLogin, l[0].login, label + ": login");
+        assertRegex(text, l[0].body, label + ": text");
+    }
+
+    #! checks that the Hub server got only lookups, with the login of its client
+    private checkHub(list<string> types, string label) {
+        list<hash<auto>> l = hub.take();
+        assertEq(types, (map $1.path.regexExtract("(datasets|spaces|models)")[0] ?? $1.path, l),
+            label + ": the requests to the Hub");
+        assertEq((map HubLogin, types), (map $1.login, l), label + ": the logins at the Hub");
+        assertEq((map "", types), (map $1.body, l), label + ": no bodies at the Hub");
+    }
+
+    chatDuringLookupTest() {
+        foreach string type in ("datasets", "spaces") {
+            hash<auto> lookup = startHeldLookup(type);
+            on_error lookup.held.let_go();
+            assertEq("hello", chat("text-during").output_text, type + ": the answer");
+            finishLookup(lookup);
+            checkChat("text-during", type);
+            checkHub((type,), type);
+        }
+    }
+
+    chatAfterOverlappingLookupsTest() {
+        hash<auto> first = startHeldLookup("datasets");
+        on_error first.held.let_go();
+        hash<auto> second = startHeldLookup("spaces");
+        on_error second.held.let_go();
+        # the first lookup ends while the second one is running
+        finishLookup(first);
+        assertEq("hello", chat("text-between").output_text, "the answer between");
+        finishLookup(second);
+        assertEq("hello", chat("text-after").output_text, "the answer after");
+
+        list<hash<auto>> l = inference.take();
+        assertEq(2, l.size(), "both chat requests to the inference server");
+        assertRegex("text-between", l[0].body, "the first text");
+        assertRegex("text-after", l[1].body, "the second text");
+        assertEq((InferenceLogin, InferenceLogin), (map $1.login, l), "the logins");
+        checkHub(("datasets", "spaces"), "both lookups");
+        assertTrue(provider.getRestClient() === inference_client, "the client of the provider");
+    }
+
+    chatAfterFailedLookupTest() {
+        hub.setStatus(403);
+        assertNothing(provider.getReferenceData("datasets"), "a refused lookup has no values");
+        assertEq("hello", chat("text-after-error").output_text, "the answer");
+        checkChat("text-after-error", "after the error");
+        checkHub(("datasets",), "the refused lookup");
+    }
+
+    lookupClientTest() {
+        # the models for a chat are those of the inference server
+        assertEq(("made-up/one",), (map $1.value, provider.getReferenceData("models")), "models");
+        list<hash<auto>> l = inference.take();
+        assertEq((InferenceLogin,), (map $1.login, l), "models: the login");
+        assertRegex("models", l[0].path, "models: the path");
+        checkHub((), "models");
+
+        # without a client for the Hub, the provider's client is used
+        provider = new HuggingFaceChatCompletionsDataProvider(inference_client);
+        assertEq(("made-up/one",), (map $1.value, provider.getReferenceData("datasets")), "one client: datasets");
+        l = inference.take();
+        assertEq((InferenceLogin,), (map $1.login, l), "one client: the login");
+        checkHub((), "one client");
+    }
+}
