@@ -5123,8 +5123,14 @@ void QuicSession::wakeStreamDataWaiters() {
 void QuicSession::shutdownStreamReads() {
     {
         std::lock_guard<QuicSessionMutex> lock(mtx_);
+        // the first end of a body counts: one that the client or the connection has ended before is not marked, so that
+        // getStreamBodyIncompleteReason() gives that end (qore#9817)
+        const bool closed = is_server_ && (isMarkedClosed() || isClosed());
         for (auto& [id, info] : streams_) {
             (void)id;
+            if (closed || (is_server_ && info->peer_reset_received)) {
+                continue;
+            }
             info->stream_data_shutdown = true;
             info->stream_data_aborted = true;
         }

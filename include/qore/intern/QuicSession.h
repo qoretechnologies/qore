@@ -272,7 +272,8 @@ struct QuicStreamInfo {
     /** Set by @ref QuicSession::shutdownStreamReads() (the owning listener operation is aborted, e.g. for a server
         stop), but not by @ref QuicSession::shutdownStreamRead(), whose caller cancels a single read and tells a
         cancel from the end of the body by its own state; a body whose reads were aborted before FIN ends with an
-        \c HTTP-BODY-INCOMPLETE error instead of a clean EOF.
+        \c HTTP-BODY-INCOMPLETE error instead of a clean EOF.  Not set for a body of a request that the client's reset
+        or the close of the connection has ended before; a reset after it does not change who ended the body.
     */
     bool stream_data_aborted = false;
 };
@@ -1451,6 +1452,9 @@ public:
         @return nullptr if the body ended with FIN, if the stream is an extended CONNECT tunnel, or if its read was
         canceled with @ref shutdownStreamRead(); otherwise a description of why the body ended before FIN: the peer
         reset the stream, the stream or the connection was closed, or the reads of all streams were aborted
+
+        @note a client that asked the server to stop sending (STOP_SENDING) has not ended the body with it, as it can still
+        send it: if the server stops then, "server" is given
     */
     DLLLOCAL const char* getStreamBodyIncompleteReason(int64_t stream_id, const char*& ended_by) const;
 

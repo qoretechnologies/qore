@@ -49460,6 +49460,43 @@ public:
             }
         }
 
+        // The first end of a request body counts, whoever ends it: the client, the connection or the server (qore#9817)
+        {
+            sockaddr_in local = {}, peer = {};
+            auto s = makeSession(c, local, peer, true);
+            if (s) {
+                // returns who ended the body of the stream
+                auto ended_by = [&s](int64_t id) -> std::string {
+                    const char* rv;
+                    const char* reason = s->getStreamBodyIncompleteReason(id, rv);
+                    return reason ? (rv ? rv : "unknown") : "none";
+                };
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    for (int64_t id : {0, 4, 8}) {
+                        s->streams_[id] = std::make_unique<QuicStreamInfo>();
+                    }
+                    s->streams_[0]->peer_reset_received = true;
+                }
+                s->shutdownStreamReads();
+                UT_ASSERT(c, ended_by(0) == "client", "QUIC body end: reset, then the server stops");
+                UT_ASSERT(c, ended_by(4) == "server", "QUIC body end: the server stops");
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->streams_[4]->peer_reset_received = true;
+                    s->closeIdleLocked();
+                }
+                UT_ASSERT(c, ended_by(4) == "server", "QUIC body end: the server stops, then a reset and the close");
+                UT_ASSERT(c, ended_by(8) == "server", "QUIC body end: the server stops, then the close");
+                {
+                    std::lock_guard<QuicSessionMutex> lock(s->mtx_);
+                    s->streams_[12] = std::make_unique<QuicStreamInfo>();
+                }
+                s->shutdownStreamReads();
+                UT_ASSERT(c, ended_by(12) == "connection", "QUIC body end: the close, then the server stops");
+            }
+        }
+
         // 9. Wire-level end-to-end verification through handleDispatchReadError() over a loopback UDP socketpair:
         // proves that the peer decodes the actual CONNECTION_CLOSE error code (NGTCP2_CRYPTO_ERROR | alert for
         // CRYPTO, NGTCP2_FRAME_ENCODING_ERROR for protocol error), both for batch (batch_count > 0) and non-Linux

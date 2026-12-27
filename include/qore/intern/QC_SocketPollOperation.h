@@ -200,12 +200,17 @@ public:
         return done;
     }
 
+    //! Ends the operation; data that a step has read stays its result, as the stream does not have it any more
     DLLLOCAL virtual void abort(ExceptionSink*) override {
-        if (!done) {
+        // without data, takeOutput() tests the stream (again): the end that a step has reached is found again, also
+        // the one whose exception was not delivered.  That includes a read whose last step found the regular end of the
+        // body: if its stream was cleaned up between this step and the abort, a complete body would be reported as
+        // incomplete.  The controller aborts no operation between its last step and the delivery of its result; a change
+        // of this must keep the end that the step has found
+        if (!data) {
             aborted = true;
         }
         done = true;
-        data.discard();
         cleanup();
     }
 
@@ -220,9 +225,9 @@ public:
     }
 
     //! Returns the data that was read, or nullptr if the stream is complete; for the thread that waited for the result
-    /** An operation that was aborted, as its socket was closed under it, has seen neither: the stream is tested here
-        then, and an exception is raised if it is not complete, so that a body that was cut off is not taken for a
-        complete one
+    /** An operation that was aborted without data, as its socket was closed under it, has delivered no end: the stream
+        is tested here then, and an exception is raised if it is not complete, so that a body that was cut off is not
+        taken for a complete one
     */
     DLLLOCAL BinaryNode* takeOutput(ExceptionSink* xsink);
 
@@ -263,7 +268,7 @@ private:
     int64_t session_id;
     int64_t stream_id;
     bool done = false;
-    //! the operation was aborted before it was done
+    //! the operation was aborted before it had data
     bool aborted = false;
     bool registered = false;
     bool wake_requested = false;

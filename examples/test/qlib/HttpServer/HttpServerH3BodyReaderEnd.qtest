@@ -153,6 +153,16 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! An argument that a handler of its own can give, with the key of the one that the library gives
+hashdecl BodyEndInfo {
+    string ended_by;
+}
+
+#! Another argument, whose type has no such key
+hashdecl OtherInfo {
+    string info;
+}
+
 #! Returns the argument of the error that a read of an incomplete body raises, for the header of a request
 auto sub get_incomplete_arg(hash<auto> hdr) {
     switch (hdr."ended-by") {
@@ -160,6 +170,8 @@ auto sub get_incomplete_arg(hash<auto> hdr) {
         # arguments that only a handler of its own gives
         case "a list": return {"ended_by": ("client", "server")};
         case "no hash": return "client";
+        case "a typed hash": return <BodyEndInfo>{"ended_by": "client"};
+        case "a typed hash without the key": return <OtherInfo>{"info": "client"};
         default: return {"ended_by": hdr."ended-by"};
     }
 }
@@ -236,13 +248,22 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
                     who), \lateStepTest(), (who, with_data));
             }
         }
+        foreach string how in (("reset", "cancel", "close", "error")) {
+            foreach bool with_data in ((False, True)) {
+                addTestCase(sprintf("the client ends the body, then the server stops%s: %s", with_data
+                    ? ", with data to read" : "", how), \stopAfterEndTest(), (how, with_data));
+            }
+        }
+        addTestCase("a read that has its data keeps it when it is aborted", \abortedReadTest());
         foreach string method in (("POST", "CONNECT")) {
             addTestCase("the listener's socket is closed: " + method, \socketCloseTest(), method);
         }
         foreach string how in (("reset", "close", "idle")) {
             addTestCase("the end of a body wakes its readers once: " + how, \run(), (\wakeTest(), how));
         }
-        addTestCase("the answer for a body that the client ends early", \answerTest());
+        foreach string path in (("/incomplete", "/rest/incomplete")) {
+            addTestCase("the answer for a body that ends early: " + path, \answerTest(), path);
+        }
         set_return_value(main());
     }
 
@@ -675,6 +696,104 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
             sprintf("the error of a new read: %y", result));
     }
 
+    #! The first end of a body counts: a server that stops afterwards has not ended it
+    /** The reads have started, and run only after the server's stop
+
+        @param how as in @ref Ends, or \c "error" for an error of the connection
+        @param with_data if @ref True "True", data arrives before the end, which the read returns first
+    */
+    private stopAfterEndTest(string how, bool with_data) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to order the events");
+        }
+        Socket udp = getListenerSocket();
+        string target = sprintf("https://127.0.0.1:%d", udp.getSocketInfo(False).port);
+        Http3ServerPollOperation op(udp, HangGuard, True);
+        on_exit op.abort();
+
+        HttpClientConnectionManager reading = getManager();
+        on_exit delete reading;
+        HttpClientConnectionManager other = getManager();
+        on_exit delete other;
+        HttpClientStreamHandle upload = accept(op, reading, target);
+        hash<auto> req = op.getOutput();
+        # a body on another connection that nobody has ended before the server stops
+        HttpClientStreamHandle second = accept(op, other, target);
+        hash<auto> second_req = op.getOutput();
+        assertNeq(req.session_id, second_req.session_id, "two connections");
+
+        list<AbstractPollOperation<auto>> reads = map udp.startPollReadQuicStreamData(req.session_id, req.stream_id),
+            xrange(with_data ? 2 : 1);
+        AbstractPollOperation<auto> second_read = udp.startPollReadQuicStreamData(second_req.session_id,
+            second_req.stream_id);
+        map assertTrue(exists $1.continuePoll(), "the read waits"), reads + second_read;
+        if (with_data) {
+            upload.sendData(binary("part"));
+            # the client sends the next request after the data
+            HttpClientStreamHandle next = accept(op, reading, target);
+            assertEq(req.session_id, op.getOutput().session_id, "a request on the same connection");
+        }
+
+        if (how == "error") {
+            # as in lateStepTest()
+            call_function("dbg_quic_fail_server", req.peer_port, 0, 0, 0);
+            on_exit call_function("dbg_quic_fail_server", 0, 0, 0, 0);
+            upload.sendData(binary("more"));
+            waitForSession(op, req.session_id, "closed");
+        } else {
+            HttpClientConnection conn = upload.getConnection();
+            if (how == "close") {
+                conn.close();
+            } else {
+                call_function("dbg_quic_next_cancel_resets_send_only", how == "reset");
+                on_exit call_function("dbg_quic_next_cancel_resets_send_only", False);
+                upload.cancel();
+            }
+            waitForSession(op, req.session_id, how == "close" ? "closed" : "reset");
+        }
+        # the server stops
+        op.abort();
+
+        if (with_data) {
+            assertEq({"data": "part"}, step(shift reads), "the data that arrived before the end");
+        }
+        # the same as after the idle timeout
+        checkIncomplete(step(shift reads), how == "error" ? "idle" : how);
+        hash<auto> result = step(second_read);
+        assertEq("HTTP-BODY-INCOMPLETE", result.err, sprintf("the error of the other read: %y", result));
+        assertEq("server", result.arg.ended_by, "who ended the other body");
+    }
+
+    #! Runs the server's operation until the session is in the state
+    # debug-builtin-guard: the callers skip without library debugging
+    private waitForSession(Http3ServerPollOperation op, int session_id, string state) {
+        runUntil(op, bool sub () { return call_function("dbg_quic_wait_session", session_id, state, 0); });
+    }
+
+    #! The stream does not have the data any more once a read has it
+    private abortedReadTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build of the library to order the events");
+        }
+        Socket udp = getListenerSocket();
+        string target = sprintf("https://127.0.0.1:%d", udp.getSocketInfo(False).port);
+        Http3ServerPollOperation op(udp, HangGuard, True);
+        on_exit op.abort();
+        HttpClientConnectionManager reading = getManager();
+        on_exit delete reading;
+        HttpClientStreamHandle upload = accept(op, reading, target);
+        hash<auto> req = op.getOutput();
+        upload.sendData(binary("part"));
+        # the client sends the next request after the data
+        HttpClientStreamHandle next = accept(op, reading, target);
+        assertEq(req.session_id, op.getOutput().session_id, "a request on the same connection");
+
+        SocketPollOperationBase read = udp.startPollReadQuicStreamData(req.session_id, req.stream_id);
+        assertNothing(read.continuePoll(), "the read has ended");
+        read.abort();
+        assertEq(binary("part"), read.getOutput(), "the data of the read");
+    }
+
     #! Runs the last step of a read
     private static hash<auto> step(AbstractPollOperation<auto> op) {
         try {
@@ -841,7 +960,7 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
     }
 
     #! The answer tells an error of the client from one of the server, by the argument of the read's error
-    private answerTest() {
+    private answerTest(string path) {
         Logger logger("body-end-answer", LoggerLevel::getLevelFatal());
         HttpServer h1_server(<HttpServerOptionInfo>{"logger": logger});
         on_exit h1_server.stop();
@@ -854,15 +973,21 @@ class HttpServerH3BodyReaderEndTest inherits QUnit::Test {
         # the error that a handler gets when it reads the body
         hash<string, int> codes = {
             "client": 400, "connection": 400, "server": 503, "other": 500, "a list": 500, "no hash": 500, "": 500,
+            "a typed hash": 400, "a typed hash without the key": 500,
         };
-        foreach string path in (("/incomplete", "/rest/incomplete")) {
-            foreach hash<auto> i in (codes.pairIterator()) {
-                Socket c();
-                c.connect("127.0.0.1:" + port, HangGuard);
-                c.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n%s\r\n", path,
-                    i.key ? sprintf("Ended-By: %s\r\n", i.key) : ""));
-                assertEq(i.value, c.readHTTPHeader(HangGuard).status_code, sprintf("%s: %y", path, i.key));
+        foreach hash<auto> i in (codes.pairIterator()) {
+            Socket c();
+            c.connect("127.0.0.1:" + port, HangGuard);
+            c.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n%s\r\n", path,
+                i.key ? sprintf("Ended-By: %s\r\n", i.key) : ""));
+            # an error in the code that makes the answer closes the connection
+            auto code;
+            try {
+                code = c.readHTTPHeader(HangGuard).status_code;
+            } catch (hash<ExceptionInfo> ex) {
+                code = ex.err;
             }
+            assertEq(i.value, code, sprintf("%s: %y", path, i.key));
         }
     }
 }

@@ -2488,7 +2488,8 @@ public namespace RestHandler {
                     # this error itself, with any argument)
                     case "HTTP-BODY-INCOMPLETE":
                         *int code;
-                        if (ex.arg.typeCode() == NT_HASH && ex.arg.ended_by.typeCode() == NT_STRING) {
+                        if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("ended_by")
+                                && ex.arg.ended_by.typeCode() == NT_STRING) {
                             code = {"client": 400, "connection": 400, "server": 503}{ex.arg.ended_by};
                         }
                         if (code) {
