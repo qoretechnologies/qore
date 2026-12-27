@@ -25,7 +25,7 @@
 # minimum Qore version
 %requires qore >= 2.3
 
-%requires DataStreamUtil >= 1.9
+%requires DataStreamUtil >= 1.11
 %requires RestHandler
 %requires HttpServerUtil
 %requires yaml
@@ -34,7 +34,7 @@
 %modern
 
 module DataStreamRequestHandler {
-    version = "1.5";
+    version = "1.6";
     desc = "user module implementing server support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -160,6 +160,17 @@ private nothing recvDataImpl(auto data) {
 
     @section datastreamrequesthandlerrelnotes Release Notes
 
+    @subsection datastreamrequesthandler_v1_6 DataStreamRequestHandler v1.6
+    - interactive Connect streams now emit an error \c EndStreamResponse frame when receiving a client message fails
+      (preserving the first error if sending also fails after rollback), and non-streaming Connect responses from
+      @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getResponseHeaderMessage()
+      "getResponseHeaderMessage()" emit an empty \c EndStreamResponse frame after the data frame
+      (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
+    - a request whose data cannot be read, for example as a record cannot be decompressed or deserialized or has too many
+      nesting levels, is answered with HTTP 400 instead of 500 (Connect protocol) or 409 (DataStream v1); errors of the
+      handler's own methods still give 500 or 409, whatever the exception (see
+      @ref DataStreamRequestHandler::AbstractDataStreamRequestHandler::getErrorResponse() "getErrorResponse()")
+
     @subsection datastreamrequesthandler_v1_5 DataStreamRequestHandler v1.5
     - a record of a request has a maximum size, whether it is compressed or not: that of a decompressed request body,
       which is 128 MiB unless it is set for the listener or the handler; a request with a larger record is refused with
@@ -267,6 +278,12 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
 
         #! the maximum size of a record in bytes; 0 or a negative value means no limit
         int max_record_size = 0;
+
+        #! set while received data are read: not while a method that a subclass can reimplement is running
+        bool reading = False;
+
+        #! set if the first error is that the received data cannot be read; it is an error of the client then
+        bool data_error = False;
     }
 
     #! creates the chunked request handler according to the arguments
@@ -321,11 +338,11 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         }
         max_record_size = getMaxRecordSize();
         if (connect_mode) {
-            recv_callback = connect_get_recv(\recvData(), \recvDataDone(), \checkRecord(), NOTHING,
+            recv_callback = connect_get_recv(\recvReadData(), \recvReadDone(), \checkReadRecord(), NOTHING,
                 CONNECT_DEFAULT_MAX_MESSAGE_SIZE, max_record_size, max_record_size);
             scb = connect_get_send(\sendData(), ds_get_content_encode(cx.encoding));
         } else {
-            recv_callback = ds_get_recv(\recvData(), \recvDataDone(), \checkRecord(), NOTHING, NOTHING,
+            recv_callback = ds_get_recv(\recvReadData(), \recvReadDone(), \checkReadRecord(), NOTHING, NOTHING,
                 max_record_size, max_record_size);
             scb = ds_get_send(\sendData(), ds_get_content_encode(effective_encoding));
         }
@@ -400,7 +417,58 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     #! Deserializes a YAML record of a body that was received whole
     private:internal nothing recvYaml(string text) {
         checkReceivedRecord(text, "yaml");
-        recvDataImpl(parse_yaml(text, yaml_peer_parse_options(text.size())));
+        auto data;
+        {
+            startReading();
+            on_error readingFailed();
+            data = parse_yaml(text, yaml_peer_parse_options(text.size()));
+            reading = False;
+        }
+        recvDataImpl(data);
+    }
+
+    #! Reads received data with the callback of the protocol
+    private:internal nothing readData(hash<auto> v) {
+        startReading();
+        on_error readingFailed();
+        recv_callback(v);
+        reading = False;
+    }
+
+    #! Called before received data are read
+    private:internal nothing startReading() {
+        reading = True;
+    }
+
+    #! Called with an exception while received data were read; only the first error of a request is answered
+    /** The code of the exception does not say where it comes from: the methods of a subclass can raise the same one
+    */
+    private:internal nothing readingFailed() {
+        if (reading && !hasError()) {
+            data_error = True;
+        }
+        reading = False;
+    }
+
+    #! Called by the callback of the protocol with each record before it is deserialized
+    private:internal nothing checkReadRecord(data record, string format) {
+        reading = False;
+        checkRecord(record, format);
+        reading = True;
+    }
+
+    #! Called by the callback of the protocol with each deserialized record
+    private:internal nothing recvReadData(auto data) {
+        reading = False;
+        recvData(data);
+        reading = True;
+    }
+
+    #! Called by the callback of the protocol at the end of the data
+    private:internal nothing recvReadDone(*string err) {
+        reading = False;
+        recvDataDone(err);
+        reading = True;
     }
 
     #! Returns @ref True if the request arrived over a multiplexed HTTP transport (H2 or H3)
@@ -444,10 +512,12 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
             } else {
                 payload = binary(h.body);
             }
-            # Use flags=0 (regular data frame); the HTTP response completion signals end-of-stream
-            # naturally. CONNECT_FLAG_END_STREAM must not be used here because connect_get_recv()
-            # treats END_STREAM frames as end-of-data signals without delivering the payload.
-            h.body = connect_frame_message(payload, 0);
+            # Emit the data frame (flags=0) followed by an empty EndStreamResponse frame so clients
+            # that require an explicit end-of-stream record (qore#10139) recognize the response as complete.
+            # The payload itself must stay in the flags=0 frame because connect_get_recv() treats
+            # CONNECT_FLAG_END_STREAM frames as end-of-data signals without delivering payload data.
+            h.body = connect_frame_message(payload, 0)
+                + connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM);
             if (!h.hdr) {
                 h.hdr = {};
             }
@@ -464,7 +534,7 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     */
     private:internal nothing recvEnd(hash<auto> v) {
         try {
-            recv_callback(v);
+            readData(v);
         } catch (hash<ExceptionInfo> n_ex) {
             if (!recv_end_reported) {
                 # the first error is the one that is answered
@@ -481,6 +551,16 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
 
     #! if an error occurred, then return a hash giving an error response, otherwise return @ref nothing
     /** this method is meant to be called by getResponseHeaderMessageImpl()
+
+        The status is:
+        - \c 413: a record is too large
+        - \c 406: the client does not accept a DataStream response (DataStream v1 only)
+        - \c 400: the sender reported an error, or the received data cannot be read, for example as a record cannot be
+          decompressed or deserialized
+        - \c 500 with the Connect protocol, \c 409 with DataStream v1: any other error, such as an exception of
+          @ref recvDataImpl() or @ref checkRecord()
+
+        @since DataStreamRequestHandler 1.6 the status \c 400 for data that cannot be read
     */
     *hash<auto> getErrorResponse() {
         if (ex && (ex.err == "DATASTREAM-RECORD-SIZE-ERROR" || ex.err == "CONNECT-MESSAGE-SIZE-ERROR")) {
@@ -504,7 +584,7 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
             }
             if (ex) {
                 return {
-                    "code": (err = 500),
+                    "code": (err = data_error ? 400 : 500),
                     "body": {"err": ex.err, "desc": ex.desc},
                     "close": True,
                 };
@@ -536,7 +616,7 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
 
             if (ex) {
                 return {
-                    "code": (err = 409),
+                    "code": (err = data_error ? 400 : 409),
                     # the location of the exception in the server's code and its call stack only with debugging
                     # enabled (qore#6780)
                     "body": make_yaml(cx.debug ? ex : http_get_client_exception_info(ex)),
@@ -601,7 +681,7 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
             # (DataStream-Content-Encoding; its content type is binary, so the REST framework does not deserialize
             # it): the receive callback finds and decodes the compressed records (qore#7323); a body with only a
             # Content-Encoding was decoded by the server, and is parsed below
-            recv_callback({"data": v.data, "chunked": False});
+            readData({"data": v.data, "chunked": False});
         } else if (v.deserialized && exists v.data) {
             # Pre-deserialized body from the REST framework (non-chunked request).
             # The data may be truly deserialized (hash/list from REST validator), raw YAML
@@ -612,7 +692,7 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
                 # Connect-framed binary: each record is handled as in a streamed body: it can be compressed, and the
                 # last one can be an error (qore#9738); the receive callback reports a message whose rest is missing
                 # with the end of the body
-                recv_callback({"data": data});
+                readData({"data": data});
             } else if (data.typeCode() == NT_BINARY || data.typeCode() == NT_STRING) {
                 string yaml_str = data.typeCode() == NT_BINARY
                     ? binary_to_string(data, "utf-8") : data;
@@ -639,7 +719,7 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         } else if (v.hasKey("hdr")) {
             recvEnd(v);
         } else {
-            recv_callback(v);
+            readData(v);
         }
     }
 
@@ -660,7 +740,8 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
         if (wantsInteractiveStreaming()) {
             if (!interactive_scb) {
                 interactive_scb = connect_get_send_interactive(\sendData(),
-                    ds_get_content_encode(cx.encoding), \isInteractiveStreamEnded());
+                    ds_get_content_encode(cx.encoding), \isInteractiveStreamEnded(),
+                    \getInteractiveStreamError());
             }
             return interactive_scb();
         }
@@ -700,6 +781,14 @@ public class AbstractDataStreamRequestHandler inherits RestHandler::AbstractRest
     private bool isInteractiveStreamEnded() {
         # the stream also ends after an error reported by the sender
         return recv_done || send_error.val();
+    }
+
+    #! Returns the first receive-side error recorded on an interactive stream, or @ref nothing if none
+    private auto getInteractiveStreamError() {
+        if (ex) {
+            return ex;
+        }
+        return send_error.val() ? send_error : NOTHING;
     }
 
     #! Returns True if the request uses the Connect protocol (DataStream 2.0)

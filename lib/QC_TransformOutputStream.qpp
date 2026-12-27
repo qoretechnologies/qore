@@ -37,7 +37,16 @@ extern qore_classid_t CID_TRANSFORM;
 extern QoreClass* QC_TRANSFORM;
 
 //! This class implements the @ref OutputStream interface for writing bytes to another OutputStream while applying a transformation
-/**
+/** Closing this stream does not close the underlying stream, which must be closed by the caller after this one:
+    @code{.py}
+    FileOutputStream file("data.gz");
+    TransformOutputStream gz(file, get_compressor(COMPRESSION_ALG_GZIP));
+    gz.write(data);
+    # writes the end of the compressed data to "file"
+    gz.close();
+    file.close();
+    @endcode
+
     @note stream classes are not designed to be accessed from multiple threads; they have been implemented without
     locking for fast and efficient use when used from a single thread.  For methods that would be unsafe to use in
     another thread, any use of such methods in threads other than the thread where the constructor was called will
@@ -69,8 +78,9 @@ TransformOutputStream::constructor(Qore::OutputStream[OutputStream] output_strea
     o->setValueIntern(cls, "t", static_cast<QoreObject *>(obj_transform->refSelf()), xsink);
 }
 
-//! Flushes any buffered (unwritten) bytes, closes the output stream and releases all resources.
-/** Any methods called on a closed output stream will throw an exception.
+//! Writes any remaining data to the underlying stream and closes this stream
+/** The underlying stream given to the constructor stays open and must be closed by the caller.  Any methods called on
+    a closed output stream will throw an exception.
 
     @throw OUTPUT-STREAM-CLOSED-ERROR the output stream has already been closed
     @throw STREAM-THREAD-ERROR this exception is thrown if this method is called from any thread other than the thread

@@ -6869,6 +6869,11 @@ QoreValue qore_get_app_registry(std::string key) {
 }
 
 const QoreTypeInfo* qore_get_type_from_string(const char* str, QoreProgram* pgm, ExceptionSink& xsink) {
+    // an empty name, also after the "*" of a type that takes no value, names no type; the lookup needs a name
+    if (!str[0] || (str[0] == '*' && !str[1])) {
+        xsink.raiseException("UNKNOWN-TYPE", "cannot resolve '%s' to any known type", str);
+        return nullptr;
+    }
     ProgramRuntimeParseAccessHelper pah(&xsink, pgm ? pgm : getProgram());
     if (xsink) {
         return nullptr;

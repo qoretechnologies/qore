@@ -1,0 +1,239 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  The HTTP, REST and FTP client data providers give their children to a Program that cannot use reflection (qore#9939),
+    and the network policy of the sandbox decides about the requests of the children
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/../.."
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires TestConnectionCount
+%requires HttpServer
+%requires ConnectionProvider
+%requires DataProvider
+%requires HttpClientDataProvider
+%requires RestClientDataProvider
+%requires FtpClientDataProvider
+
+%include ../../qore/classes/FtpServer.qc
+
+%exec-class ClientChildrenWithoutReflectionTest
+
+class EchoHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the paths of the requests received
+        Queue paths();
+        #! where a request for /redir goes
+        string target = "";
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        paths.push(hdr.path);
+        if (hdr.path =~ /redir/) {
+            return cast<hash<HttpHandlerResponseInfo>>(makeResponse(302, "", {"Location": target}));
+        }
+        return cast<hash<HttpHandlerResponseInfo>>(makeResponse(200, "ok", {"Content-Type": "text/plain"}));
+    }
+
+    #! Returns the paths received since the last call
+    list<string> take() {
+        list<string> rv = ();
+        while (!paths.empty()) {
+            push rv, paths.get();
+        }
+        return rv;
+    }
+}
+
+const Code = "
+AbstractConnection sub own(string kind, string url) {
+    switch (kind) {
+        case 'http': return new HttpConnection('own', 'own', url);
+        case 'rest': return new RestConnection('own', 'own', url);
+    }
+    return new FtpConnection('own', 'own', url);
+}
+*hash<string, string> sub children(AbstractConnection conn) {
+    AbstractDataProvider dp = conn.getDataProvider();
+    return map {$1: dp.getChildProviderEx($1).className()}, dp.getChildProviderNames();
+}
+auto sub request(AbstractConnection conn, string child, hash<auto> req) {
+    return conn.getDataProvider().getChildProviderEx(child).doRequest(req);
+}
+auto sub unknown(AbstractConnection conn) {
+    return conn.getDataProvider().getChildProviderEx('Reflection::Class');
+}
+";
+
+class ClientChildrenWithoutReflectionTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        EchoHandler handler();
+        FtpServer ftp;
+        #! the URLs of the servers by the kind of the connection
+        hash<string, string> urls;
+
+        #! the restrictions of a Program that runs a tenant's code
+        const Restricted = (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_NETWORK | PO_NO_DATABASE))
+            | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL
+            | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
+            | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_INHERIT_PROGRAM_DATA;
+
+        #! the methods of the HTTP and REST children
+        const Methods = ("delete", "get", "head", "options", "patch", "post", "put");
+    }
+
+    constructor() : QUnit::Test("client children without reflection", "1.0", \ARGV) {
+        addTestCase("the children", \childrenTest());
+        addTestCase("requests to an allowed address", \allowedTest());
+        addTestCase("requests to a refused address", \refusedTest());
+        addTestCase("a redirect to a refused address", \redirectTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setHandler("echo", "", "text/plain", handler);
+        server.setDefaultHandler("echo", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        # an address that the sandbox does not allow; nothing listens there
+        handler.target = sprintf("http://127.0.0.2:%d/after", port);
+        ftp = new FtpServer(0, m_options.verbose - 1, "127.0.0.1");
+        ftp.setFs();
+        ftp.setDirect();
+        urls = {
+            "http": sprintf("http://user:pass@127.0.0.1:%d", port),
+            "rest": sprintf("rest://user:pass@127.0.0.1:%d", port),
+            "ftp": sprintf("ftp://user:pass@127.0.0.1:%d", ftp.getPort()),
+        };
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+        if (ftp) {
+            ftp.shutdown();
+        }
+    }
+
+    #! Returns a restricted Program with a sandbox that allows only the given address
+    private Program makeProgram(string allowed = "127.0.0.1/32") {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange(allowed);
+        p.setSandboxManager(sm);
+        map p.loadModule($1), ("ConnectionProvider", "DataProvider", "RestClient");
+        p.setParseOptions(PO_NO_MODULES);
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(Code, "tenant");
+        return p;
+    }
+
+    #! Calls the code with a connection that the Program makes and with one that is lent to it
+    private forEachConnection(Program p, string kind, code call) {
+        call(p.callFunction("own", kind, urls{kind}), kind + ": own");
+        AbstractConnection lent = kind == "http"
+            ? new HttpConnection("lent", "lent", urls{kind})
+            : (kind == "rest"
+                ? new RestConnection("lent", "lent", urls{kind})
+                : new FtpConnection("lent", "lent", urls{kind}));
+        call(lent, kind + ": lent");
+    }
+
+    childrenTest() {
+        Program p = makeProgram();
+        foreach string kind in (keys urls) {
+            forEachConnection(p, kind, sub (AbstractConnection conn, string what) {
+                # the same classes as without restrictions
+                AbstractDataProvider dp = conn.getDataProvider();
+                hash<string, string> expected = map {$1: dp.getChildProviderEx($1).className()},
+                    dp.getChildProviderNames();
+                assertGt(6, expected.size(), what);
+                assertEq(expected, p.callFunction("children", conn), what);
+                # only the names of the provider's own children give an object
+                assertThrows("INVALID-CHILD-PROVIDER", \p.callFunction(), ("unknown", conn), what);
+            });
+        }
+    }
+
+    allowedTest() {
+        Program p = makeProgram();
+        foreach string kind in ("http", "rest") {
+            forEachConnection(p, kind, sub (AbstractConnection conn, string what) {
+                foreach string meth in (Methods) {
+                    handler.take();
+                    hash<auto> resp = p.callFunction("request", conn, meth, {"path": "/" + meth});
+                    assertEq(200, resp."status-code", what + ": " + meth);
+                    assertEq((meth,), handler.take(), what + ": " + meth);
+                }
+                hash<auto> resp = p.callFunction("request", conn, "call", {"method": "GET", "path": "/call"});
+                assertEq(200, resp."status-code", what + ": call");
+                assertEq(("call",), handler.take(), what);
+            });
+        }
+        forEachConnection(p, "ftp", sub (AbstractConnection conn, string what) {
+            assertEq("/test.txt", p.callFunction("request", conn, "create-file",
+                {"path": "/test.txt", "data": what}).path, what);
+            assertEq(what, p.callFunction("request", conn, "get-file", {"path": "/test.txt", "text": True}).data,
+                what);
+            p.callFunction("request", conn, "delete", {"path": "/test.txt"});
+        });
+    }
+
+    refusedTest() {
+        # the servers' address is not the one that is allowed
+        Program p = makeProgram("203.0.113.1/32");
+        foreach string kind in ("http", "rest") {
+            forEachConnection(p, kind, sub (AbstractConnection conn, string what) {
+                handler.take();
+                foreach string meth in (Methods) {
+                    assertThrows("NETWORK-ACCESS-DENIED", \p.callFunction(), ("request", conn, meth, {"path": "/x"}),
+                        what + ": " + meth);
+                }
+                assertThrows("NETWORK-ACCESS-DENIED", \p.callFunction(), ("request", conn, "call",
+                    {"method": "GET", "path": "/x"}), what + ": call");
+                assertEq((), handler.take(), what);
+            });
+        }
+        hash<string, hash<auto>> ftp_requests = {
+            "create-file": {"path": "/test.txt", "data": "x"},
+            "delete": {"path": "/test.txt"},
+            "get-file": {"path": "/test.txt"},
+            "list": {"path": "/"},
+            "mkdir": {"path": "/dir"},
+            "move": {"source": "/test.txt", "target": "/new.txt"},
+            "stat": {"path": "/test.txt"},
+        };
+        assertEq(sort(keys ftp_requests), sort((new FtpClientDataProvider({"url": urls.ftp})).getChildProviderNames()));
+        forEachConnection(p, "ftp", sub (AbstractConnection conn, string what) {
+            foreach hash<auto> i in (ftp_requests.pairIterator()) {
+                assertThrows("NETWORK-ACCESS-DENIED", \p.callFunction(), ("request", conn, i.key, i.value),
+                    what + ": " + i.key);
+            }
+        });
+    }
+
+    redirectTest() {
+        Program p = makeProgram();
+        foreach string kind in ("http", "rest") {
+            forEachConnection(p, kind, sub (AbstractConnection conn, string what) {
+                handler.take();
+                assertThrows("NETWORK-ACCESS-DENIED", \p.callFunction(), ("request", conn, "get",
+                    {"path": "/redir"}), what);
+                # the first request was allowed
+                assertEq(("redir",), handler.take(), what);
+            });
+        }
+    }
+}

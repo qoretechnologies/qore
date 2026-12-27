@@ -6,15 +6,6 @@
 
 # #9124 fu1: the sites that take TLS options of their caller today and drop them, in the order of their fixes
 
-# the Connect connection and data providers, which verify the server by default (qore#9131) but take no TLS options
-# to pass on as the ssl option of their client (new options of each)
-qlib/ConnectDataProvider/ConnectConnection.qc:getImpl
-qlib/ConnectDataProvider/ConnectConnection.qc:pingImpl
-qlib/ConnectDataProvider/ConnectDataProviderBase.qc:createClient
-qlib/ConnectDataProvider/ConnectDatagramEventDataProvider.qc:datagramLoop
-qlib/ConnectDataProvider/ConnectMethodDataProvider.qc:getClient
-qlib/ConnectDataProvider/ConnectStreamEventDataProvider.qc:streamLoop
-
 # AssemblyAI streaming: the WebSocket client takes a deliberate slice of the TLS options of the target service
 # (trust, verification and pin, without accept_all_certs or the client certificate); found by the check of helper
 # results and of wrapped function headers (qore#9124 fu1)

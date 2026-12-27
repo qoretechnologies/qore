@@ -1,0 +1,106 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  AssemblyAiTypesFirstUse.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires AssemblyAiDataProvider
+
+%exec-class AssemblyAiTypesFirstUseTest
+
+#! The transcription types do not depend on the code that created one of them first (issue #10220)
+/** The first use in the process is made by the code of a sandbox, so this is a test of its own.
+*/
+class AssemblyAiTypesFirstUseTest inherits QUnit::Test {
+    private {
+        #! The code of a sandbox and of the host
+        const Source = "
+%modern
+%requires DataProvider
+%requires AssemblyAiDataProvider
+list<string> sub new_request() {
+    return keys (new AssemblyAiTranscribeRequestDataType()).getFields();
+}
+list<string> sub new_response() {
+    return keys (new AssemblyAiTranscribeResponseDataType()).getFields();
+}
+list<string> sub request_type() {
+    return keys AssemblyAiTranscribeDataProvider::requestType().getFields();
+}
+list<string> sub response_type() {
+    return keys AssemblyAiTranscribeDataProvider::responseType().getFields();
+}
+auto sub run(code c) {
+    return c();
+}
+";
+    }
+
+    constructor() : Test("AssemblyAiTypesFirstUseTest", "1.0", \ARGV) {
+        addTestCase("the code of a sandbox creates the types first", \firstUseTest());
+        set_return_value(main());
+    }
+
+    #! The code of a sandbox creates each type first; the host, a trusted build and other sandboxes use them after it
+    firstUseTest() {
+        Program host(PO_NEW_STYLE);
+        host.parse(Source, "host");
+        Program a = makeTenant("a");
+        Program b = makeTenant("b");
+
+        hash<string, string> types = {"new_request": "request_type", "new_response": "response_type"};
+        foreach hash<auto> i in (types.pairIterator()) {
+            list<string> fields = a.callFunction(i.key);
+            assertGt(5, fields.size(), i.key);
+            foreach string func in ((i.key, i.value)) {
+                code build = SandboxManager::createTrustedBuildCall(list<string> sub () {
+                    return host.callFunction(func);
+                });
+                assertEq(fields, b.callFunction("run", build), func + ": a trusted build that another sandbox calls");
+                assertEq(fields, host.callFunction(func), func + ": the host");
+                assertEq(fields, b.callFunction(func), func + ": the code of the other sandbox");
+                assertEq(fields, a.callFunction(func), func + ": the code of the first sandbox");
+            }
+        }
+        # the fields are those of the API with the module's own controls
+        list<string> request = host.callFunction("request_type");
+        foreach string name in ("audio_url", "poll_interval", "transcription_timeout") {
+            assertTrue(inlist(name, request), name);
+        }
+        assertTrue(inlist("status", host.callFunction("response_type")), "status");
+    }
+
+    #! Returns a Program with a sandbox of an isolation domain of its own
+    private Program makeTenant(string name) {
+        Program p(PO_NEW_STYLE);
+        p.parse(Source, name);
+        SandboxManager sm();
+        sm.setIsolationDomain(name);
+        p.setSandboxManager(sm);
+        return p;
+    }
+}

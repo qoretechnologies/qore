@@ -149,7 +149,7 @@ public class MemcachedDataProvider inherits MemcachedDataProviderBase {
         if (!options.url) {
             throw "MEMCACHED-CONSTRUCTOR-ERROR", "either 'memcached' or 'url' option is required";
         }
-        hash<auto> client_opts = {
+        hash<auto!> client_opts = {
             "url": options.url,
         };
         if (options.connect_timeout) {

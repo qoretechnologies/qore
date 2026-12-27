@@ -3214,7 +3214,8 @@ static int registered_object_mark_store(const QoreObject* parent, const QoreValu
     if (!decision || decision == 2) {
         // code that no sandbox governs, or the object's own class code in an update scope for it: the whole graph of
         // the value is marked before the caller stores it, each object before what it holds is read (qore#7882)
-        return qore_registered_mark_before_store(&value, 1, false, "store a value in", parent->getClassName(), xsink);
+        return qore_registered_mark_before_store(&value, 1, false, "store a value in", parent->getClassName(), xsink,
+            false, submit && decision == 2);
     }
     if (decision < 0) {
         ppriv->raiseRegisteredChangeError("store a value in", nullptr, xsink);
@@ -4094,8 +4095,12 @@ int qore_registered_object_hand_out(const QoreObject* parent, const QoreValue ch
     // graph cannot be marked in full; for code that a sandbox governs, the walk stops at the limits of its sandbox
     // (qore#7882)
     int decision = qore_object_private::get(*parent)->registeredCallerDecision();
+    const bool governed = decision != 0 && decision != 2;
     QoreRegisteredMarkFailure fail;
-    if (qore_sandbox_mark_registered_values(&child, 1, decision != 0 && decision != 2, fail, xsink)) {
+    // a value that a store of code that no sandbox governs in the object would refuse is not handed out, whatever code
+    // asks first: the object keeps the value and hands it out to other code later (qore#9346)
+    if (qore_sandbox_mark_registered_values(&child, 1, governed, fail, xsink, false, false, nullptr, nullptr, nullptr,
+            true)) {
         try {
             std::string desc = qore_registered_mark_failure_desc(fail);
             if (qore_registered_mark_failure_is_bound(fail.reason)) {
@@ -7681,7 +7686,8 @@ QoreValue QoreObject::evalMethod(const char* name, const QoreClass* class_ctx, c
 
 QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink) {
     // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
-    if (qore_check_method_deleted_owner(method, xsink)) {
+    if (qore_check_method_deleted_owner(method, xsink)
+            || qore_class_private::checkExplicitMethodCall(method, nullptr, xsink)) {
         return QoreValue();
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -7691,7 +7697,8 @@ QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreListNode* a
 QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreClass* class_ctx, const QoreListNode* args,
         ExceptionSink* xsink) {
     // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
-    if (qore_check_method_deleted_owner(method, xsink)) {
+    if (qore_check_method_deleted_owner(method, xsink)
+            || qore_class_private::checkExplicitMethodCall(method, nullptr, xsink)) {
         return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
@@ -7706,6 +7713,9 @@ QoreValue QoreObject::evalMethod(const QoreMethod& method, const QoreClass* clas
 */
 static int qore_check_caller_method_variant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
         ExceptionSink* xsink) {
+    if (qore_class_private::checkExplicitMethodCall(method, variant, xsink)) {
+        return -1;
+    }
     if (!variant) {
         return qore_check_method_deleted_owner(method, xsink);
     }
@@ -7745,7 +7755,13 @@ QoreValue QoreObject::evalMethodVariant(const QoreMethod& method, const QoreClas
 
 QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink) {
     // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
-    if (qore_check_method_deleted_owner(method, xsink)) {
+    if (qore_check_method_deleted_owner(method, xsink)
+            || qore_class_private::checkExplicitMethodCall(method, nullptr, xsink)) {
+        return QoreValue();
+    }
+    if (method.getMethodType() != MT_Static) {
+        xsink->raiseException("METHOD-ERROR", "method '%s::%s()' is not a static method",
+            method.getClassName(), method.getName());
         return QoreValue();
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -7755,7 +7771,13 @@ QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreListN
 QoreValue QoreObject::evalStaticMethod(const QoreMethod& method, const QoreClass* class_ctx, const QoreListNode* args,
         ExceptionSink* xsink) {
     // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
-    if (qore_check_method_deleted_owner(method, xsink)) {
+    if (qore_check_method_deleted_owner(method, xsink)
+            || qore_class_private::checkExplicitMethodCall(method, nullptr, xsink)) {
+        return QoreValue();
+    }
+    if (method.getMethodType() != MT_Static) {
+        xsink->raiseException("METHOD-ERROR", "method '%s::%s()' is not a static method",
+            method.getClassName(), method.getName());
         return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));
@@ -7767,6 +7789,11 @@ QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const Qo
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
     if (qore_check_caller_method_variant(method, variant, xsink)) {
+        return QoreValue();
+    }
+    if (method.getMethodType() != MT_Static) {
+        xsink->raiseException("METHOD-ERROR", "method '%s::%s()' is not a static method",
+            method.getClassName(), method.getName());
         return QoreValue();
     }
     // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
@@ -7782,6 +7809,11 @@ QoreValue QoreObject::evalStaticMethodVariant(const QoreMethod& method, const Qo
         const QoreExternalMethodVariant* variant, const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
     if (qore_check_caller_method_variant(method, variant, xsink)) {
+        return QoreValue();
+    }
+    if (method.getMethodType() != MT_Static) {
+        xsink->raiseException("METHOD-ERROR", "method '%s::%s()' is not a static method",
+            method.getClassName(), method.getName());
         return QoreValue();
     }
     ObjectSubstitutionHelper osh(nullptr, qore_class_private::get(*class_ctx));

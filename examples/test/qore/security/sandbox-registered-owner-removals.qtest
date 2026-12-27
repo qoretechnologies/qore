@@ -1,0 +1,313 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredOwnerRemovalsTest
+
+#! The operations that take a container out of a container of a registered graph, with weak references (qore#9052)
+/** A variable that a closure captured, and a member of an object, hold nested containers, with objects in them and
+    without: a container without objects is counted by the container that holds it only from the first weak reference or
+    object on.  Weak references are taken to them in every order and every selection; then one operation removes or
+    replaces an inner container, and the owner and the weak references are written afterwards.  The registration of the
+    closure or of the object for the process changes nothing about the values that the owner and each weak reference
+    have after each step, nor about which objects are destroyed: the run without the registration gives the expected
+    result.
+*/
+
+#! the code of a run: \c OWNER is the variable or the member
+const RunCode = '
+class Node {
+    public {
+        string name;
+        auto v;
+        static hash<string, bool> gone;
+    }
+    constructor(string name) { self.name = name; }
+    destructor() { gone{name} = True; }
+}
+
+class Holder {
+    public { auto v; }
+}
+
+string sub dump(auto v) {
+    switch (v.typeCode()) {
+        case NT_HASH:
+            return "{" + (foldl $1 + ", " + $2, (map $1 + ": " + dump(v{$1}), keys v)) + "}";
+        case NT_LIST:
+            return "(" + (foldl $1 + ", " + $2, (map dump($1), v)) + ")";
+        case NT_OBJECT:
+            return v instanceof Node ? "<" + cast<Node>(v).name + ">" : "<object>";
+    }
+    return sprintf("%y", v);
+}
+
+#! the value of the owner, with or without objects in the inner containers
+hash<auto!> sub get_value(bool objects) {
+    hash<auto!> sub_hash = {"s": "s"};
+    if (objects) {
+        sub_hash.o = new Node("sub");
+    }
+    hash<auto!> h = {"k": 1};
+    h.sub = sub_hash;
+    list<auto!> l = ();
+    foreach string n in ("e0", "e1", "e2") {
+        hash<auto!> e = {"z": n};
+        if (objects) {
+            e.o = new Node(n);
+        }
+        push l, e;
+    }
+    hash<auto!> rv = {"i": 1};
+    rv.h = h;
+    rv.l = l;
+    return rv;
+}
+
+list<string> sub run(int id, bool reg, bool objects, string op, list<string> order, *code wait) {
+    list<string> rv = ();
+    Node::gone = {};
+    int i = op == "shift" ? 0 : op == "pop" ? 2 : 1;
+    on_success push rv, "destroyed: " + dump(sort(keys Node::gone));
+    {
+        Node added("added");
+        Holder holder();
+        DECLARE
+        if (reg) {
+            SandboxManager::checkProcessWideRegistrationOf("q9052-" + id, holder);
+        }
+        auto wo; auto wh; auto wsub; auto wl; auto we;
+        foreach string x in (order) {
+            switch (x) {
+                case "owner": wo := OWNER; break;
+                case "h": wh := OWNER.h; break;
+                case "sub": wsub := OWNER.h.sub; break;
+                case "l": wl := OWNER.l; break;
+                case "e": we := OWNER.l[i]; break;
+                # a write between the weak references
+                case "touch": OWNER.h.k = 7; break;
+            }
+        }
+        code note = sub (string when) {
+            push rv, when + ": " + dump(OWNER);
+            foreach hash<auto> w in ({"n": "owner", "v": wo}, {"n": "h", "v": wh}, {"n": "sub", "v": wsub},
+                    {"n": "l", "v": wl}, {"n": "e", "v": we}) {
+                if (inlist(w.n, order)) {
+                    push rv, when + " " + w.n + ": " + dump(w.v);
+                }
+            }
+        };
+        if (wait) {
+            wait();
+        }
+        switch (op) {
+            case "delete": delete OWNER.h.sub; break;
+            case "remove": remove OWNER.h.sub; break;
+            case "minus": OWNER.h -= "sub"; break;
+            case "assign": OWNER.h.sub = 1; break;
+            case "assign hash": OWNER.h.sub = {"n": 1}; break;
+            case "assign object": OWNER.h.sub = added; break;
+            case "plus": OWNER.h += {"sub": 1}; break;
+            case "plus object": OWNER.h += {"sub": added}; break;
+            case "delete outer": delete OWNER.h; break;
+            case "assign outer": OWNER.h = {"new": added, "n": 1}; break;
+            case "remove value": { auto taken = remove OWNER.h.sub; push rv, dump(taken); break; }
+            case "delete object": remove OWNER.h.sub.o; break;
+            case "add object": OWNER.h.sub.o2 = added; break;
+            case "splice": splice OWNER.l, 1, 1; break;
+            case "splice object": splice OWNER.l, 1, 1, (added,); break;
+            case "extract": push rv, dump(extract OWNER.l, 1, 1); break;
+            case "pop": push rv, dump(pop OWNER.l); break;
+            case "shift": push rv, dump(shift OWNER.l); break;
+            case "delete element": delete OWNER.l[1]; break;
+            case "remove element": remove OWNER.l[1]; break;
+            case "assign element": OWNER.l[1] = 5; break;
+            case "assign element hash": OWNER.l[1] = {"n": 1}; break;
+            case "assign element object": OWNER.l[1] = added; break;
+            case "push": push OWNER.l, added; break;
+            case "unshift": unshift OWNER.l, added; break;
+            case "delete list": delete OWNER.l; break;
+            default: throw "OP", op;
+        }
+        note("operation");
+        # writes of the owner
+        OWNER.top = 1;
+        if (OWNER.h.typeCode() == NT_HASH) {
+            OWNER.h.k2 = 2;
+            if (OWNER.h.sub.typeCode() == NT_HASH) {
+                OWNER.h.sub.s2 = 3;
+            }
+        }
+        if (OWNER.l.typeCode() == NT_LIST) {
+            push OWNER.l, 4;
+        }
+        note("owner");
+        # writes through the weak references; a container that nothing holds any more refuses them
+        foreach string x in (order) {
+            try {
+                switch (x) {
+                    case "owner": wo.x = 1; break;
+                    case "h": wh.x = 2; break;
+                    case "sub": wsub.x = 3; break;
+                    case "l": push wl, 5; break;
+                    case "e": we.x = 6; break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                push rv, x + ": " + ex.err;
+            }
+        }
+        note("weak");
+        # a cycle through the containers: destroyed only if they count the objects in them
+        if (OWNER.h.typeCode() == NT_HASH) {
+            OWNER.h.cycle = holder;
+        }
+        if (OWNER.l.typeCode() == NT_LIST) {
+            push OWNER.l, holder;
+        }
+    }
+    return rv;
+}
+';
+
+#! the operations on the nested hash, and whether each stores an object
+const HashOperations = {
+    "delete": False,
+    "remove": False,
+    "remove value": False,
+    "minus": False,
+    "assign": False,
+    "assign hash": False,
+    "assign object": True,
+    "plus": False,
+    "plus object": True,
+    "delete outer": False,
+    "assign outer": True,
+    "delete object": False,
+    "add object": True,
+};
+
+#! the operations on the list, and whether each stores an object
+const ListOperations = {
+    "splice": False,
+    "splice object": True,
+    "extract": False,
+    "pop": False,
+    "shift": False,
+    "delete element": False,
+    "remove element": False,
+    "assign element": False,
+    "assign element hash": False,
+    "assign element object": True,
+    "push": True,
+    "unshift": True,
+    "delete list": False,
+};
+
+class SandboxRegisteredOwnerRemovalsTest inherits QUnit::Test {
+    private {
+        #! the number of the last registration
+        static int reg_id = 0;
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredOwnerRemovalsTest", "1.0", \ARGV) {
+        hash<string, hash<string, string>> owners = {
+            "a captured variable": {
+                "OWNER": "cap",
+                "DECLARE": "auto cap = get_value(objects); holder.v = auto sub () { return cap; };",
+            },
+            "a member": {
+                "OWNER": "holder.v",
+                "DECLARE": "holder.v = get_value(objects);",
+            },
+        };
+        foreach hash<auto> i in (owners.pairIterator()) {
+            string src = RunCode;
+            map src = replace(src, $1.key, $1.value), i.value.pairIterator();
+            Program p(PO_NEW_STYLE | PO_ALLOW_WEAK_REFERENCES);
+            p.parse(src, i.key);
+            foreach bool objects in (False, True) {
+                foreach bool wait in (False, True) {
+                    string s = i.key + (objects ? ", with objects" : ", without objects")
+                        + (wait ? ", with a write that waits" : "");
+                    addTestCase(s + ": the nested hash", \operationsTest(),
+                        (p, HashOperations, ("owner", "h", "sub"), objects, wait));
+                    addTestCase(s + ": the list", \operationsTest(),
+                        (p, ListOperations, ("owner", "l", "e"), objects, wait));
+                }
+            }
+        }
+        set_return_value(main());
+    }
+
+    #! returns every selection of \a names in every order
+    private static list<list<string>> getOrders(list<string> names) {
+        list<list<string>> rv = ();
+        foreach string n in (names) {
+            list<string> others = map $1, names, $1 != n;
+            push rv, (n,);
+            foreach list<string> l in (getOrders(others)) {
+                push rv, (n,) + l;
+            }
+        }
+        return rv;
+    }
+
+    #! makes the marking walk of the next write wait once with the owner unlocked
+    private static nothing makeWait() {
+        # debug-builtin-guard: operationsTest() skips the cases that wait in a release build
+        call_function("dbg_registration_walk_busy");
+    }
+
+    operationsTest(Program p, hash<auto> operations, list<string> names, bool objects, bool wait) {
+        if (wait && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        list<list<string>> orders = getOrders(names);
+        assertEq(15, orders.size());
+        # with a write of the owner after the first weak reference
+        list<list<string>> touched = ((),);
+        foreach list<string> l in (orders) {
+            if (l.size() > 1) {
+                splice l, 1, 0, ("touch",);
+                push touched, l;
+            }
+        }
+        orders += touched;
+        int waits = 0;
+        code hook = sub () { ++waits; };
+        on_exit {
+            if (wait) {
+                # debug-builtin-guard: the test case skips above in a release build when "wait" is set
+                call_function("dbg_registered_write_wait_hook");
+            }
+        }
+        foreach hash<auto> i in (operations.pairIterator()) {
+            # only the marking of an object can wait
+            if (wait && !i.value) {
+                continue;
+            }
+            foreach list<string> order in (orders) {
+                string label = sprintf("%s, weak references: %y", i.key, order);
+                list<string> expected = p.callFunction("run", 0, False, objects, i.key, order);
+                if (wait) {
+                    waits = 0;
+                    # debug-builtin-guard: the test case skips above in a release build when "wait" is set
+                    call_function("dbg_registered_write_wait_hook", hook);
+                }
+                list<string> got = p.callFunction("run", ++reg_id, True, objects, i.key, order,
+                    wait ? \SandboxRegisteredOwnerRemovalsTest::makeWait() : NOTHING);
+                assertEq(expected, got, label);
+                if (wait) {
+                    assertEq(1, waits, label + ": the write waited");
+                }
+            }
+        }
+    }
+}

@@ -28,13 +28,13 @@
 %requires qore >= 3.0
 
 # try importing JSON and YAML modules
-%requires json
+%requires json >= 3.0
 
 %requires yaml
 
 %requires(reexport) Mime >= 1.4
 %requires(reexport) Util >= 3.13
-%requires(reexport) RestSchemaValidator >= 2.15
+%requires(reexport) RestSchemaValidator >= 2.18
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.49
 %requires(reexport) Logger
@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module AsyncApi {
-    version = "1.5";
+    version = "1.7";
     desc = "AsyncApi module providing functionality for AsyncAPI 3.0 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -93,6 +93,13 @@ module AsyncApi {
 */
 /** @page asyncapi_relnotes AsyncApi Module Release Notes
 
+
+    @section asyncapi_1_7 AsyncApi v1.7
+    - JSON messages are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
+      returns; a deeper one is refused
+
+    @section asyncapi_1_6 AsyncApi v1.6
+    - an error of the check of an alternative itself is passed on, instead of being taken as a value that does not match
 
     @section asyncapi_1_5 AsyncApi v1.5
     - the checks of a message in the alternatives of compositions have a limit; a validation that reaches it ends with
@@ -404,7 +411,13 @@ const YamlSerialization = {
 const JsonSerialization = {
     "serialize": \make_json(),
     "serialize_verbose": string sub (auto val) {return make_json(val, JGF_ADD_FORMATTING);},
-    "deserialize": \parse_json(),
+    "deserialize": auto sub (auto s) {
+        if (s.typeCode() != NT_STRING) {
+            # raises the exception of parse_json()
+            return parse_json(s);
+        }
+        return parse_json(s, json_peer_parse_options());
+    },
     "module": "json",
 };
 
@@ -1169,7 +1182,7 @@ hash<auto> headers = {};
                 }
             } catch (hash<ExceptionInfo> ex) {
                 # the end of the check says nothing about the message
-                if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     rethrow;
                 }
                 lastEx = ex;
@@ -1468,7 +1481,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     schema.check(serialize, request, channel, operation, pname, \testVal);
                     ++matches;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isEnded(ex.err)) {
+                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                        # it is not known if this schema accepts the value
                         rethrow;
                     }
                     # the value does not match this schema
@@ -1498,7 +1512,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     matched = True;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isEnded(ex.err)) {
+                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                        # it is not known if this schema accepts the value
                         rethrow;
                     }
                     # the value does not match this schema
@@ -1519,7 +1534,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                 notSchema.check(serialize, request, channel, operation, pname, \testVal);
                 throw "SCHEMA-VALIDATION-ERROR", sprintf("Parameter %y must not match the 'not' schema", pname);
             } catch (hash<ExceptionInfo> ex) {
-                if (budget.isEnded(ex.err)) {
+                if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                    # it is not known if this schema accepts the value
                     rethrow;
                 }
                 # Expected to fail
@@ -1905,7 +1921,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     return;  # Success - message validated
                 } catch (hash<ExceptionInfo> ex) {
                     # the end of the check says nothing about the message
-                    if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                    if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                         rethrow;
                     }
                     lastEx = ex;  # Store the error and try next operation
@@ -1934,7 +1950,7 @@ public class AsyncApi3Schema inherits ObjectBase, Logger::LoggerWrapper, Qore::S
                     return;  # Success - message validated
                 } catch (hash<ExceptionInfo> ex) {
                     # the end of the check says nothing about the message
-                    if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                    if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                         rethrow;
                     }
                     lastEx = ex;  # Store the error and try next operation

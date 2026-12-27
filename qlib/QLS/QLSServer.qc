@@ -429,9 +429,13 @@ public class QLSServer {
         *BuiltinResolver builtinResolver;
 
         #! Process-local cache for immutable standard module URI lists and lazily built symbol indexes
+        /** Filled only by code for which keepsIndexes() is True
+        */
         static hash<auto> stdModuleIndexCache = {};
 
         #! Process-local cache for immutable builtin metadata and lookup indexes
+        /** Filled only by code for which keepsIndexes() is True
+        */
         static hash<auto> builtinMetadataCache = {};
 
         #! Whether files are indexed between requests instead of before responding to requests; set by main()
@@ -1011,9 +1015,19 @@ public class QLSServer {
         pendingStdFiles = select stdModuleUris, !stdIndexPartial{$1};
     }
 
+    #! Returns True if what the calling code builds is kept for every server in the process
+    /** What sandboxed or restricted code builds belongs to its sandbox and has only what this code can see, so it is
+        used by the server of this code alone (qore#10220)
+    */
+    private:internal static bool keepsIndexes() {
+        return SandboxManager::isProcessWideRegistrationAllowed() && !SandboxManager::recordsCreationProvenance();
+    }
+
     #! Publishes the standard module index built in stdIndexPartial to the process-wide cache
     private:internal publishStdModuleIndex() {
-        {
+        if (!QLSServer::keepsIndexes()) {
+            setStdModuleIndex(stdIndexPartial);
+        } else {
             AutoLock al(stdModuleIndexCacheMutex);
             if (!exists stdModuleIndexCache.index) {
                 stdModuleIndexCache.index = stdIndexPartial;
@@ -1369,10 +1383,13 @@ public class QLSServer {
         stdModuleUris = map Document::getFileUri($1), moduleFiles;
         log(0, "standard module discovery found %d files", stdModuleUris.size());
 
+        bool keep = QLSServer::keepsIndexes();
         {
             AutoLock al(stdModuleIndexCacheMutex);
             if (!exists stdModuleIndexCache.files) {
-                stdModuleIndexCache.files = stdModuleUris;
+                if (keep) {
+                    stdModuleIndexCache.files = stdModuleUris;
+                }
             } else {
                 stdModuleUris = stdModuleIndexCache.files;
             }
@@ -1572,7 +1589,9 @@ public class QLSServer {
             }
         }
 
-        if (asyncMetadataLoading) {
+        bool keep = QLSServer::keepsIndexes();
+        # a background load gives its result to this server through the process-wide cache
+        if (asyncMetadataLoading && keep) {
             pendingMetadataCacheKey = cacheKey;
             metadataLoadingCounter.inc();
             background loadBuiltinMetadataBackground(metadir, cacheKey);
@@ -1593,7 +1612,7 @@ public class QLSServer {
             metaByName.size(), metaByQualifiedName.size(), metaClassByName.size());
         log(0, "builtin resolver created: %d pseudo-classes", entry.pseudoClassCount);
 
-        {
+        if (keep) {
             AutoLock al(builtinMetadataCacheMutex);
             if (!builtinMetadataCache.builtinMetadata || builtinMetadataCache.dir != cacheKey) {
                 builtinMetadataCache = entry;

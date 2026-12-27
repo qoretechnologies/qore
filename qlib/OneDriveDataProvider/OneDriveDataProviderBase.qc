@@ -318,7 +318,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceFolders: error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "getReferenceFolders: error: %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -339,7 +339,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceItems: error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "getReferenceItems: error: %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -359,7 +359,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceDrives: error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "getReferenceDrives: error: %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -518,7 +518,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
                 LoggerWrapper::error("Maximum retries exceeded (%d)", retries);
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
+            warn("Technical error making REST call: %s; retrying", log_get_masked_exception_summary(ex));
             return True;
         }
         # retry on rate limit (429)

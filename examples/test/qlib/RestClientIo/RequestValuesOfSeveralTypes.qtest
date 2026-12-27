@@ -1,0 +1,352 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires RestClientIo
+%requires QoreRagTypes
+%requires A2aClient
+%requires AnthropicDataProvider
+%requires BaseLinkerRestClient
+%requires BaseLinkerDataProvider
+%requires CustomerIoRestClient
+%requires CustomerIoDataProvider
+%requires EasyPostRestClient
+%requires EasyPostDataProvider
+%requires GrokDataProvider
+%requires LlamaParseRestClient
+%requires SegmentRestClient
+%requires SegmentDataProvider
+%requires ShipStationRestClient
+%requires ShipStationDataProvider
+%requires VoyageRestClient
+%requires QUnit
+
+%requires json
+
+%exec-class RequestValuesOfSeveralTypesTest
+
+#! Records the requests and answers each path with the body set for it
+class JsonHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        list<hash<auto>> requests = ();
+        #! the response bodies by path; other paths are answered with an empty object
+        hash<auto!> replies = {};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
+        string path = hdr.path ?? "";
+        path =~ s/^\/+//;
+        path =~ s/\?.*$//;
+        requests += {
+            "method": hdr.method,
+            "path": path,
+            "body": body ? body.toString() : "",
+        };
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": MimeTypeJson},
+            "body": make_json(replies{path} ?? {}),
+        };
+    }
+}
+
+class MemoryAnthropicStore inherits AnthropicConversationContextStore {
+    public {
+        hash<auto!> stored = {};
+    }
+
+    *hash<auto> loadContext(string key) {
+        return stored{key};
+    }
+
+    nothing saveContext(string key, hash<auto> ctxt) {
+        stored{key} = ctxt;
+    }
+}
+
+class MemoryGrokStore inherits GrokConversationContextStore {
+    public {
+        hash<auto!> stored = {};
+    }
+
+    *hash<auto> loadContext(string key) {
+        return stored{key};
+    }
+
+    nothing saveContext(string key, hash<auto> ctxt) {
+        stored{key} = ctxt;
+    }
+}
+
+#! Gives access to the method that saves the conversation when a stream ends
+class TestAnthropicStream inherits AnthropicMessageStreamDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : AnthropicMessageStreamDataProvider(rest) {
+    }
+
+    save(hash<auto> message, hash<auto> ctx_info, AnthropicConversationContextStore store, hash<auto> req) {
+        handleContextSave(message, ctx_info, store, req);
+    }
+}
+
+#! Gives access to the method that saves the conversation when a stream ends
+class TestGrokStream inherits GrokResponseStreamDataProvider {
+    constructor(RestClientIo::RestClientIo rest) : GrokResponseStreamDataProvider(rest) {
+    }
+
+    save(hash<auto> payload, hash<auto> ctx_info, GrokConversationContextStore store, *hash<auto> metadata) {
+        handleContextSave(payload, ctx_info, store, metadata);
+    }
+}
+
+#! Gives access to the method that the webhook calls
+class TestShipNotify inherits ShipStationShipNotifyEventDataProvider {
+    constructor(ShipStationRestClient::ShipStationRestClientIo rest) : ShipStationShipNotifyEventDataProvider(rest) {
+    }
+
+    webhook(hash<auto> payload) {
+        handleWebhookEvent(payload);
+    }
+}
+
+#! Sends the requests for the Track API, whose address is fixed, to the test server
+class TestAddDevice inherits CustomerIoAddDeviceDataProvider {
+    private {
+        RestClientIo::RestClientIo track;
+    }
+
+    constructor(string url) : CustomerIoAddDeviceDataProvider(new CustomerIoRestClient::CustomerIoRestClientIo(
+            {"app_api_key": "x", "url": url})) {
+        track = new RestClientIo::RestClientIo({"url": url, "data": "json"});
+    }
+
+    RestClientIo::RestClientIo getTrackRestClient() {
+        return track;
+    }
+}
+
+class EventRecorder inherits Observer {
+    public {
+        list<hash<auto>> events = ();
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events += data_;
+    }
+}
+
+#! Requests and records whose first values all have one type and that get values of other types afterwards
+public class RequestValuesOfSeveralTypesTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        JsonHandler handler();
+        string url;
+    }
+
+    constructor() : Test("RequestValuesOfSeveralTypes", "1.0") {
+        addTestCase("A2A task with a history length", \a2aTaskTest());
+        addTestCase("Anthropic conversation with a system prompt", \anthropicContextTest());
+        addTestCase("BaseLinker inventory records", \baseLinkerTest());
+        addTestCase("Customer.io device", \customerIoTest());
+        addTestCase("EasyPost address verification", \easyPostTest());
+        addTestCase("Grok conversation with metadata", \grokContextTest());
+        addTestCase("LlamaParse options", \llamaParseTest());
+        addTestCase("Segment destinations and warehouses", \segmentTest());
+        addTestCase("ShipStation event", \shipStationTest());
+        addTestCase("Voyage embedding dimension", \voyageTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("json", "", NOTHING, handler);
+        server.setDefaultHandler("json", handler);
+        url = "http://127.0.0.1:" + port;
+    }
+
+    globalTearDown() {
+        server.stop();
+        delete server;
+    }
+
+    setUp() {
+        handler.requests = ();
+        handler.replies = {};
+    }
+
+    #! Returns the parsed body of the only request received
+    private hash<auto> getBody() {
+        assertEq(1, handler.requests.size());
+        return parse_json(handler.requests[0].body);
+    }
+
+    private a2aTaskTest() {
+        A2aClient::A2aClient client(url);
+        on_exit client.close();
+        # the reply is not a JSON-RPC response; only the request matters here
+        try {
+            client.getTask("t1", {"historyLength": 5});
+        } catch (hash<ExceptionInfo> ex) {
+            assertNeq("RUNTIME-TYPE-ERROR", ex.err);
+        }
+        list<hash<auto>> calls = map parse_json($1.body), handler.requests, $1.body =~ /tasks\/get/;
+        assertEq(1, calls.size());
+        assertEq("t1", calls[0].params.id);
+        assertEq(5, calls[0].params.historyLength);
+    }
+
+    private anthropicContextTest() {
+        TestAnthropicStream stream(new RestClientIo::RestClientIo({"url": url}));
+        MemoryAnthropicStore store();
+        list<hash<auto>> messages = ({"role": "user", "content": "hello"},);
+        stream.save({"content": ({"type": "text", "text": "hi"},)}, {"ctx_key": "k"}, store,
+            {"messages": messages, "system": "be brief"});
+        assertEq("be brief", store.stored.k.system);
+        assertEq(messages + ({"role": "assistant", "content": ({"type": "text", "text": "hi"},)},),
+            store.stored.k.messages);
+
+        # without a system prompt there are only the messages
+        stream.save({}, {"ctx_key": "k2"}, store, {"messages": messages});
+        assertEq(("messages",), keys store.stored.k2);
+    }
+
+    private baseLinkerTest() {
+        BaseLinkerRestClientIo rest({"url": url, "apikey": "x"});
+        hash<auto> search = {"inventory_id": "307"};
+
+        handler.replies{"connector.php"} = {"status": "SUCCESS", "products": {"11": {"105": 20.5, "106": 7}}};
+        list<auto> l = map $1, new BaseLinkerInventoryPricesDataProvider(rest).searchRecords(NOTHING, search);
+        assertEq(1, l.size());
+        assertEq("11", l[0].product_id);
+        assertEq({"105": 20.5, "106": 7}, l[0].prices);
+
+        handler.replies{"connector.php"} = {"status": "SUCCESS", "products": {"11": {"bl_206": 5}}};
+        l = map $1, new BaseLinkerInventoryStockDataProvider(rest).searchRecords(NOTHING, search);
+        assertEq(1, l.size());
+        assertEq("11", l[0].product_id);
+        assertEq({"bl_206": 5}, l[0].stock);
+
+        handler.replies{"connector.php"} = {"status": "SUCCESS", "products": {
+            "11": {"id": 11, "ean": "123", "sku": "a", "name": "Lamp", "prices": {"105": 20.5}},
+        }};
+        l = map $1, new BaseLinkerInventoryProductsDataProvider(rest).searchRecords(NOTHING, search);
+        assertEq(1, l.size());
+        assertEq("11", l[0].product_id);
+        assertEq("Lamp", l[0].name);
+        assertEq({"105": 20.5}, l[0].prices);
+    }
+
+    private customerIoTest() {
+        TestAddDevice provider(url);
+        provider.doRequest({
+            "customer_id": "c1",
+            "device_id": "d1",
+            "platform": "ios",
+            "last_used": 1700000000,
+            "attributes": {"beta": True},
+        });
+        assertEq({"id": "d1", "platform": "ios", "last_used": 1700000000, "beta": True}, getBody().device);
+    }
+
+    private easyPostTest() {
+        EasyPostCreateAddressDataProvider provider(new EasyPostRestClient::EasyPostRestClientIo(
+            {"url": url, "apikey": "x"}));
+        hash<auto> address = {"street1": "417 Main St", "city": "Oakland", "state": "CA", "zip": "94601", "country": "US"};
+        provider.doRequest(address + {"verify": ("delivery",)});
+        assertEq({
+            "address": address,
+            "verify": ("delivery",),
+        }, getBody());
+    }
+
+    private grokContextTest() {
+        TestGrokStream stream(new RestClientIo::RestClientIo({"url": url}));
+        MemoryGrokStore store();
+        hash<auto> payload = {"type": "response.completed", "response": {"id": "r1", "conversation_id": "c1"}};
+        stream.save(payload, {"ctx_key": "k"}, store, {"topic": "test", "turn": 2});
+        assertEq({"previous_response_id": "r1", "conversation_id": "c1", "metadata": {"topic": "test", "turn": 2}},
+            store.stored.k);
+    }
+
+    private llamaParseTest() {
+        handler.replies{"api/v2/parse"} = {"id": "job1", "status": "PENDING"};
+        handler.replies{"api/v2/parse/job1"} = {
+            "id": "job1",
+            "status": "COMPLETED",
+            "markdown": {"pages": ({"page_number": 1, "markdown": "text"},)},
+        };
+        LlamaParseRestClientIo rest({"url": url, "apikey": "x"});
+        hash<auto> result = rest.parseDocument("https://example.com/a.pdf", {
+            "parsing_instruction": "tables only",
+            "language": "en",
+            "extra": {"max_pages": 3},
+            "poll_interval_ms": 1ms,
+        });
+        assertEq("text", result.content);
+        hash<auto> body = parse_json(handler.requests[0].body);
+        assertEq("https://example.com/a.pdf", body.source_url);
+        assertEq({"parsing_instruction": "tables only"}, body.agentic_options);
+        assertEq({"languages": ("en",)}, body.processing_options);
+        assertEq(3, body.max_pages);
+    }
+
+    private segmentTest() {
+        SegmentRestClientIo rest({"url": url, "token": "x"});
+        new SegmentCreateDestinationDataProvider(rest).doRequest({
+            "sourceId": "s1",
+            "metadataId": "m1",
+            "name": "dest",
+            "settings": {"a": 1},
+            "enabled": True,
+        });
+        assertEq({"sourceId": "s1", "metadataId": "m1", "name": "dest", "settings": {"a": 1}, "enabled": True},
+            getBody());
+
+        handler.requests = ();
+        new SegmentUpdateWarehouseDataProvider(rest).doRequest({
+            "warehouseId": "w1",
+            "settings": {"a": 1},
+            "enabled": False,
+            "name": "wh",
+        });
+        assertEq({"settings": {"a": 1}, "enabled": False, "name": "wh"}, getBody());
+    }
+
+    private shipStationTest() {
+        TestShipNotify provider(new ShipStationRestClient::ShipStationRestClientIo(
+            {"url": url, "api_key": "x", "api_secret": "y"}));
+        EventRecorder recorder();
+        provider.registerObserver(recorder);
+        handler.replies.shipments = {"shipments": (
+            {"shipmentId": 33974374, "orderId": 43945660, "orderNumber": "100", "trackingNumber": "12345"},
+        )};
+        provider.webhook({"resource_url": url + "/shipments?batchId=1", "resource_type": "SHIP_NOTIFY"});
+        assertEq(1, recorder.events.size());
+        assertEq("SHIP_NOTIFY", recorder.events[0].resource_type);
+        assertEq(33974374, recorder.events[0].shipmentId);
+        assertEq(43945660, recorder.events[0].orderId);
+        assertEq("100", recorder.events[0].orderNumber);
+    }
+
+    private voyageTest() {
+        handler.replies{"v1/embeddings"} = {"data": ({"index": 0, "embedding": (1.0, 2.0)},)};
+        VoyageEmbedder embedder(<EmbedderConfig>{"url": url, "api_key": "x", "dimension": 256});
+        assertEq((1.0, 2.0), embedder.encode("text", {"input_type": "query"}));
+        hash<auto> body = getBody();
+        assertEq(256, body.output_dimension);
+        assertEq("query", body.input_type);
+        assertEq(("text",), body.input);
+    }
+}

@@ -1008,6 +1008,9 @@ DLLLOCAL const QoreProgramLocation* take_runtime_call_location();
 //! as take_runtime_call_location(), with the current thread's data (get_thread_data_for_native_calls()), for code
 //! that makes several of these calls (qore#7336); the same applies to the other functions with \a thread_data_ptr
 DLLLOCAL const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr);
+//! as take_runtime_call_location(), and sets QCEF_WRITTEN_CALL in \a call_flags if the location is that of a call
+//! expression
+DLLLOCAL const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr, unsigned& call_flags);
 //! Returns the runtime location for the frame of code that no call expression calls, and hides the call site
 /** For a destructor, for example (see CodeEvaluationHelper): the call site, if any, is cleared, and the caller
     restores it through \a slot with \a prev when the code has run
@@ -1420,8 +1423,39 @@ struct QoreCallerCode {
     //! declares functional domains but is not that module's own code (runtime_runs_library_own_code())
     const QoreProgram* pgm;
     //! the functional domains that the module of \a pgm declared when the decision was taken; the only domains that the
-    //! relief lifts for the code; read only with a Program (qore_relieve_module_declared_domains())
+    //! relief lifts for the code; read only with a Program (qore_relieve_module_declared_domains()); in a call, a check
+    //! can have set WRITTEN in it, so read it with getDomains()
     int64 dom;
+
+    //! the bit of \a dom that means that the code calls with a call expression of its own (see setWritten())
+    /** The bit of a parse option that is no functional domain, so that no module declares it.  A member of its own
+        would make the stack frame of every call larger (qore/stack/recursion-frame-budget.qtest)
+    */
+    static constexpr int64 WRITTEN = PO_BROKEN_LIST_RANGE;
+    static_assert(!(WRITTEN & QDOM_ALL));
+
+    //! records that the code calls with a call expression of its own
+    /** The frame of the called code took the location of the expression (QoreRcCallSiteHelper), which a call that
+        builtin code makes, for a name given as a value for example (call_function(), call_object_method(),
+        create_object()), does not have.  Only a call sets it, when it gives its code to a check
+        (CodeEvaluationHelper::getCallerCode()), after the capture has set \a dom; without it, and in any other
+        decision, the call is not a written one (fails closed; see qore_relieve_written_call())
+    */
+    DLLLOCAL void setWritten() {
+        dom |= WRITTEN;
+    }
+
+    //! returns true if the code calls with a call expression of its own (see setWritten()); only with a Program
+    DLLLOCAL bool isWritten() const {
+        assert(pgm);
+        return dom & WRITTEN;
+    }
+
+    //! returns the functional domains in \a dom; only with a Program
+    DLLLOCAL int64 getDomains() const {
+        assert(pgm);
+        return dom & ~WRITTEN;
+    }
 
     //! no code: no Program and no domains
     DLLLOCAL QoreCallerCode() : pgm(nullptr), dom(0) {
@@ -7228,6 +7262,12 @@ DLLLOCAL int get_thread_entry(bool reuse_last = false, QoreThreadCreator creator
 //! closed the admission gate: the thread cannot register, and must not touch state that exit() ends
 //! (qore#8294)
 DLLLOCAL bool q_thread_refused_at_exit();
+
+//! Starts a native thread of the library that runs no Qore code, with every signal blocked but those of its own faults
+/** @return 0 or the error of pthread_create()
+*/
+DLLLOCAL int q_create_native_worker(pthread_t* id, void* (*entry)(void*), void* arg,
+        const pthread_attr_t* attr = nullptr);
 // acquires TID 0 and sets up the signal thread entry, always returns 0
 DLLLOCAL int get_signal_thread_entry();
 DLLLOCAL void deregister_signal_thread();

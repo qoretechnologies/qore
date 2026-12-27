@@ -319,7 +319,10 @@ class CleartextHttp2Server {
 
     private respond(RawHttp2Connection conn, int stream_id) {
         conn.respondHeaders(stream_id, content_type);
-        conn.sendFrame(FrameData, FlagEndStream, stream_id);
+        # an answer of the Connect protocol ends with an end-of-stream record
+        conn.sendFrame(FrameData, FlagEndStream, stream_id, content_type == ConnectStreamMimeTypeYaml
+            ? connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM)
+            : binary());
     }
 }
 

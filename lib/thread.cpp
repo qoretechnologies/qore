@@ -8139,6 +8139,18 @@ const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr) {
     return td->runtime_loc;
 }
 
+const QoreProgramLocation* take_runtime_call_location(void* thread_data_ptr, unsigned& call_flags) {
+    ThreadData* td = static_cast<ThreadData*>(thread_data_ptr);
+    assert(td == thread_data.get());
+    const QoreProgramLocation* loc = td->call_site_loc;
+    if (loc) {
+        td->call_site_loc = nullptr;
+        call_flags |= QCEF_WRITTEN_CALL;
+        return loc;
+    }
+    return td->runtime_loc;
+}
+
 const QoreProgramLocation* hide_runtime_call_site(const QoreProgramLocation**& slot,
         const QoreProgramLocation*& prev) {
     return hide_runtime_call_site(thread_data.get(), slot, prev);
@@ -26498,7 +26510,7 @@ struct ThreadArg {
 
     @return 0 or the error of pthread_create()
 */
-static int q_create_native_worker(pthread_t* id, void* (*entry)(void*), void* arg) {
+int q_create_native_worker(pthread_t* id, void* (*entry)(void*), void* arg, const pthread_attr_t* attr) {
 #ifndef _Q_WINDOWS
     sigset_t all, old;
     sigfillset(&all);
@@ -26508,13 +26520,13 @@ static int q_create_native_worker(pthread_t* id, void* (*entry)(void*), void* ar
         sigdelset(&all, sig);
     }
     if (pthread_sigmask(SIG_SETMASK, &all, &old)) {
-        return pthread_create(id, nullptr, entry, arg);
+        return pthread_create(id, attr, entry, arg);
     }
-    int rc = pthread_create(id, nullptr, entry, arg);
+    int rc = pthread_create(id, attr, entry, arg);
     pthread_sigmask(SIG_SETMASK, &old, nullptr);
     return rc;
 #else
-    return pthread_create(id, nullptr, entry, arg);
+    return pthread_create(id, attr, entry, arg);
 #endif
 }
 
@@ -27450,6 +27462,27 @@ namespace {
     }
 }
 
+//! creates the native thread of a Qore thread and returns the pthread_create() error, if any
+/** The thread inherits the signal mask of the calling thread, except when that is the signal thread, which runs signal
+    handlers and has the signals without a handler unblocked: a thread that a handler starts has the mask of the other
+    threads.  With the mask of the signal thread, it would get a signal whose handler is set later, whose default action
+    can end the process.
+*/
+static int q_create_qore_thread(pthread_t* id, const pthread_attr_t* attr, void* (*f)(void*), void* arg) {
+#ifdef HAVE_SIGNAL_HANDLING
+    ThreadData* td = thread_data.get();
+    // the signal thread has TID 0
+    if (td && !td->tid) {
+        sigset_t old;
+        QSM.setThreadMask(&old);
+        int rc = pthread_create(id, attr, f, arg);
+        pthread_sigmask(SIG_SETMASK, &old, nullptr);
+        return rc;
+    }
+#endif
+    return pthread_create(id, attr, f, arg);
+}
+
 //! creates a native thread with the default attributes and returns the pthread_create() error, if any
 /** The stack lock is only held while the thread is created: it guards the default attributes, and its holder takes
     no other lock; the failure paths of the callers take the thread list lock and run cleanup code, which must not
@@ -27460,7 +27493,7 @@ static int q_create_native_thread(void* (*f)(void*), void* arg) {
 #ifdef QORE_MANAGE_STACK
     AutoLocker al(stack_lck);
 #endif
-    return pthread_create(&ptid, ta_default.get_ptr(), f, arg);
+    return q_create_qore_thread(&ptid, ta_default.get_ptr(), f, arg);
 }
 
 QoreValue do_op_background(const QoreValue left, ExceptionSink* xsink) {
@@ -27836,7 +27869,7 @@ int q_start_thread(ExceptionSink* xsink, q_thread_t f, void* arg, size_t stack_s
         external_thread_reaper.ensureStartedQuiet();
         thread_counter.inc();
     }
-    if ((rc = pthread_create(&ptid, local_attr.get_ptr(), q_run_thread, ta))) {
+    if ((rc = q_create_qore_thread(&ptid, local_attr.get_ptr(), q_run_thread, ta))) {
         delete ta;
         if (flags & QTF_EXTERNAL_LIFECYCLE) {
             qore_counter_ops(tp_thread_counter).dec();

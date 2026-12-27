@@ -81,8 +81,7 @@ public class SendCloudWatchDataProviderBase inherits SendCloudDataProviderBase,
 
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
-        LoggerWrapper::error("Error polling for %s events: %s: %s", getEventName(), ex.err,
-            log_get_masked_exception_desc(ex));
+        LoggerWrapper::error("Error polling for %s events: %s", getEventName(), log_get_masked_exception_summary(ex));
     }
 
     #! Logs an informational message about a polling cycle

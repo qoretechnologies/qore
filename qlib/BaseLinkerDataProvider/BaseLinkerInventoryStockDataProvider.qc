@@ -111,7 +111,7 @@ public class BaseLinkerInventoryStockDataProvider inherits BaseLinkerDataProvide
             list<hash<auto>> page_records = ();
             foreach string pid in (keys products) {
                 auto stock_map = products{pid};
-                hash<auto> rec = {"product_id": pid};
+                hash<auto!> rec = {"product_id": pid};
                 if (stock_map.typeCode() == NT_HASH) {
                     rec += {"stock": stock_map};
                 }

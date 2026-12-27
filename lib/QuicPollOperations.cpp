@@ -1860,6 +1860,16 @@ QoreHashNode* SocketQuicClientPollOperation::deliverCompletedStream(ExceptionSin
     return nullptr;
 }
 
+QoreHashNode* SocketQuicClientPollOperation::endReadingLocked(ExceptionSink* xsink) {
+    assert(quic_session->isClosed());
+    if (takeCompletedStream()) {
+        return deliverCompletedStream(xsink);
+    }
+    qcs_state = QCS::CLOSED;
+    qore_socket_poll_claim::releaseLocked(this);
+    return nullptr;
+}
+
 void SocketQuicClientPollOperation::endWithoutIo() {
     std::lock_guard<std::mutex> poll_lock(poll_mtx_);
     no_io_ = true;
@@ -2187,9 +2197,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
 
                 // Check if connection closed
                 if (quic_session->isClosed()) {
-                    qcs_state = QCS::CLOSED;
-                    qore_socket_poll_claim::releaseLocked(this);
-                    return nullptr;
+                    return endReadingLocked(xsink);
                 }
 
                 // Send any pending data (ACKs, HTTP/3 request frames, etc.)
@@ -2207,9 +2215,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                     // immediately so the UDP fd is released in the same
                     // continuePoll cycle instead of waiting another round.
                     if (quic_session->isClosed()) {
-                        qcs_state = QCS::CLOSED;
-                        qore_socket_poll_claim::releaseLocked(this);
-                        return nullptr;
+                        return endReadingLocked(xsink);
                     }
 
                     // Check again for completed streams
@@ -2257,9 +2263,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                     // consumed, so no event follows it, and the operation waiting for POLLIN would see the close only
                     // when its next timer expires (qore#9267)
                     if (quic_session->isClosed()) {
-                        qcs_state = QCS::CLOSED;
-                        qore_socket_poll_claim::releaseLocked(this);
-                        return nullptr;
+                        return endReadingLocked(xsink);
                     }
 
 #ifdef DEBUG
@@ -2294,9 +2298,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                     // the timers run by the send above can close the session (an idle close), as after the first
                     // send
                     if (quic_session->isClosed()) {
-                        qcs_state = QCS::CLOSED;
-                        qore_socket_poll_claim::releaseLocked(this);
-                        return nullptr;
+                        return endReadingLocked(xsink);
                     }
 
                     // Register for POLLIN always; add POLLOUT ONLY for a genuine
@@ -2340,9 +2342,7 @@ QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* x
                     return deliverCompletedStream(xsink);  // goal reached
                 }
                 if (quic_session->isClosed()) {
-                    qcs_state = QCS::CLOSED;
-                    qore_socket_poll_claim::releaseLocked(this);
-                    return nullptr;
+                    return endReadingLocked(xsink);
                 }
                 cached_stream.reset();
                 qcs_state = QCS::READING;

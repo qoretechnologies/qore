@@ -1427,6 +1427,10 @@ public:
     DLLLOCAL virtual ~NormalMethodFunction() {
     }
 
+    DLLLOCAL method_type_e getMethodType() const override {
+        return MT_Normal;
+    }
+
     // if the variant was identified at parse time, then variant will not be NULL, otherwise if NULL then it is identified at run time
     DLLLOCAL QoreValue evalMethod(ExceptionSink* xsink, RuntimeConfig& rc,
             const AbstractQoreFunctionVariant* variant, QoreObject* self, const QoreListNode* args,
@@ -1546,6 +1550,10 @@ public:
     DLLLOCAL virtual ~StaticMethodFunction() {
     }
 
+    DLLLOCAL method_type_e getMethodType() const override {
+        return MT_Static;
+    }
+
     // if the variant was identified at parse time, then variant will not be NULL, otherwise if NULL then it is identified at run time
     /** @param check_self the object that the method is called through (o.s()), which is checked after the arguments:
         arguments that deleted it raise the error of a method call on a deleted object (issue #6056); nullptr for a
@@ -1629,6 +1637,10 @@ public:
             : MethodFunctionBase(old, n_qc) {
     }
 
+    DLLLOCAL method_type_e getMethodType() const override {
+        return MT_Constructor;
+    }
+
     // if the variant was identified at parse time, then variant will not be NULL, otherwise if NULL then it is identified at run time
     //! @param tmp_args true if \a args is a temporary list with one reference, whose values the call takes over
     //! (see CodeEvaluationHelper), instead of copying the list to convert an argument
@@ -1645,7 +1657,7 @@ public:
             QoreObject* self, const QoreListNode* args, BCList* bcl, BCEAList* bceal, RuntimeConfig& rc,
             ExceptionSink* xsink, bool tmp_args = false) const;
 
-    DLLLOCAL virtual MethodFunctionBase* copy(const QoreClass* n_qc) const {
+    DLLLOCAL MethodFunctionBase* copy(const QoreClass* n_qc) const override {
         return new ConstructorMethodFunction(*this, n_qc);
     }
 };
@@ -1660,10 +1672,14 @@ public:
     DLLLOCAL DestructorMethodFunction(const DestructorMethodFunction &old, const QoreClass* n_qc)
             : MethodFunctionBase(old, n_qc) {
     }
+
+    DLLLOCAL method_type_e getMethodType() const override {
+        return MT_Destructor;
+    }
     DLLLOCAL void evalDestructor(const QoreClass &thisclass, QoreObject* self, RuntimeConfig& rc,
             ExceptionSink* xsink) const;
 
-    DLLLOCAL virtual MethodFunctionBase* copy(const QoreClass* n_qc) const {
+    DLLLOCAL MethodFunctionBase* copy(const QoreClass* n_qc) const override {
         return new DestructorMethodFunction(*this, n_qc);
     }
 };
@@ -1678,6 +1694,10 @@ public:
     DLLLOCAL CopyMethodFunction(const CopyMethodFunction &old, const QoreClass* n_qc)
             : MethodFunctionBase(old, n_qc) {
     }
+
+    DLLLOCAL method_type_e getMethodType() const override {
+        return MT_Copy;
+    }
     DLLLOCAL void evalCopy(const QoreClass &thisclass, QoreObject* self, QoreObject* old, BCList* scl,
             RuntimeConfig& rc, ExceptionSink* xsink) const;
     DLLLOCAL void evalCopy(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
@@ -1686,7 +1706,7 @@ public:
     DLLLOCAL void evalCopyImpl(LexicalSemanticPolicy policy, const QoreClass& thisclass, QoreObject* self,
         QoreObject* old, BCList* scl, RuntimeConfig& rc, ExceptionSink* xsink) const;
 
-    DLLLOCAL virtual MethodFunctionBase* copy(const QoreClass* n_qc) const {
+    DLLLOCAL MethodFunctionBase* copy(const QoreClass* n_qc) const override {
         return new CopyMethodFunction(*this, n_qc);
     }
 };
@@ -1699,9 +1719,13 @@ public:
     }
     DLLLOCAL BuiltinSystemConstructorBase(const BuiltinSystemConstructorBase &old, const QoreClass* n_qc) : MethodFunctionBase(old, n_qc) {
     }
+
+    DLLLOCAL method_type_e getMethodType() const override {
+        return MT_Constructor;
+    }
     DLLLOCAL virtual void eval(const QoreClass &thisclass, QoreObject* self, int code, va_list args) const = 0;
 
-    DLLLOCAL virtual MethodFunctionBase* copy(const QoreClass* n_qc) const = 0;
+    DLLLOCAL MethodFunctionBase* copy(const QoreClass* n_qc) const override = 0;
 };
 
 #define BSYSCONB(f) (reinterpret_cast<BuiltinSystemConstructorBase* >(f))
@@ -8246,6 +8270,56 @@ public:
         return isConstructorOrDestructor(m) || &m == get(*m.getClass())->copyMethod;
     }
 
+    //! returns true if the method is a special lifecycle method (constructor, system constructor, destructor, or copy)
+    /** These methods use specialized MethodFunctionBase / MethodVariantBase subclasses rather than
+        NormalMethodFunction / MethodVariant and cannot be invoked through normal method-pointer dispatch.
+    */
+    DLLLOCAL static bool isSpecialLifecycleMethod(const QoreMethod& m) {
+        const qore_class_private* qc = get(*m.getClass());
+        if (&m == qc->constructor || &m == qc->destructor || &m == qc->copyMethod || &m == qc->system_constructor) {
+            return true;
+        }
+        method_type_e mt = m.getMethodType();
+        return mt == MT_Constructor || mt == MT_Destructor || mt == MT_Copy;
+    }
+
+    //! refuses an explicit normal/static method-pointer call on a constructor, destructor, copy, pseudo-method, or foreign variant
+    /** @return 0 if the method (and optional variant) may be invoked, -1 with ILLEGAL-EXPLICIT-METHOD-CALL or METHOD-ERROR raised
+    */
+    DLLLOCAL static int checkExplicitMethodCall(const QoreMethod& m, const QoreExternalMethodVariant* variant,
+            ExceptionSink* xsink) {
+        if (isSpecialLifecycleMethod(m)) {
+            xsink->raiseException("ILLEGAL-EXPLICIT-METHOD-CALL",
+                "explicit calls to ::%s() methods are not allowed", m.getName());
+            return -1;
+        }
+        if (m.getClass()->isPseudoClass()) {
+            xsink->raiseException("METHOD-ERROR",
+                "pseudo-method '%s::%s()' cannot be called as a class method",
+                m.getClassName(), m.getName());
+            return -1;
+        }
+        if (variant) {
+            const AbstractQoreFunctionVariant* av = reinterpret_cast<const AbstractQoreFunctionVariant*>(variant);
+            // Check membership in m's variant list first, before dereferencing variant as a MethodVariantBase:
+            // this ensures variant is a real variant of m (even for a class imported via Program::importClass(),
+            // which creates new QoreMethod objects sharing the source class's variant pointers).
+            if (!reinterpret_cast<const QoreFunction*>(m.getFunction())->hasVariant(av)) {
+                xsink->raiseException("METHOD-ERROR",
+                    "variant does not belong to method '%s::%s()'",
+                    m.getClassName(), m.getName());
+                return -1;
+            }
+            const QoreMethod* vm = reinterpret_cast<const MethodVariantBase*>(variant)->method();
+            if (vm && isSpecialLifecycleMethod(*vm)) {
+                xsink->raiseException("ILLEGAL-EXPLICIT-METHOD-CALL",
+                    "explicit calls to ::%s() methods are not allowed", vm->getName());
+                return -1;
+            }
+        }
+        return 0;
+    }
+
     //! raises an exception for a call reference to a method that cannot be referenced, and returns -1, or returns 0
     DLLLOCAL static int checkReferenceable(const QoreMethod& m, ExceptionSink* xsink) {
         if (!isNotReferenceable(m)) {
@@ -10823,6 +10897,7 @@ public:
             const QoreExternalMethodVariant* ev, const QoreListNode* args,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
             const QoreTypeInfo* receiver_type_info = nullptr) {
+        assert(!qore_class_private::isSpecialLifecycleMethod(m));
         return m.priv->evalNormalVariant(self, rc, ev, args, xsink, explicit_type_param_instantiation,
             receiver_type_info);
     }
@@ -10832,6 +10907,7 @@ public:
             const QoreExternalMethodVariant* ev, const QoreListNode* args,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
             const QoreTypeInfo* receiver_type_info = nullptr) {
+        assert(!qore_class_private::isSpecialLifecycleMethod(m));
         return m.priv->evalNormalVariant(policy, self, rc, ev, args, xsink, explicit_type_param_instantiation,
             receiver_type_info);
     }
@@ -10850,6 +10926,7 @@ public:
             const QoreListNode* args, const qore_class_private* cctx = nullptr, QoreProgram* pgm_ctx = nullptr,
             const QoreTypeInfo* receiver_type_info = nullptr,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr) {
+        assert(!qore_class_private::isSpecialLifecycleMethod(m));
         return m.priv->eval(xsink, rc, self, args, cctx, pgm_ctx, receiver_type_info,
             explicit_type_param_instantiation);
     }
@@ -10858,6 +10935,7 @@ public:
             const QoreListNode* args, const qore_class_private* cctx = nullptr, QoreProgram* pgm_ctx = nullptr,
             const QoreTypeInfo* receiver_type_info = nullptr,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr) {
+        assert(!qore_class_private::isSpecialLifecycleMethod(m));
         return m.priv->eval(policy, xsink, rc, self, args, cctx, pgm_ctx, receiver_type_info,
             explicit_type_param_instantiation);
     }
@@ -10867,6 +10945,7 @@ public:
     DLLLOCAL static QoreValue evalGivenArgs(const QoreMethod& m, ExceptionSink* xsink, RuntimeConfig& rc,
             QoreObject* self, QoreListNode* args, const qore_class_private* cctx = nullptr,
             QoreProgram* pgm_ctx = nullptr) {
+        assert(!qore_class_private::isSpecialLifecycleMethod(m));
         qore_method_private* priv = m.priv;
         if (!priv->static_flag) {
             assert(self);
@@ -10881,6 +10960,7 @@ public:
     DLLLOCAL static QoreValue evalStaticGivenArgs(const QoreMethod& m, ExceptionSink* xsink, RuntimeConfig& rc,
             QoreListNode* args, const qore_class_private* cctx, QoreProgram* pgm_ctx,
             const QoreTypeInfo* receiver_type_info) {
+        assert(!qore_class_private::isSpecialLifecycleMethod(m));
         qore_method_private* priv = m.priv;
         assert(priv->static_flag);
         return SMETHF(priv->func)->evalMethodGivenArgs(xsink, rc, nullptr, args, cctx, pgm_ctx, receiver_type_info);
@@ -10892,6 +10972,7 @@ public:
             const AbstractQoreFunctionVariant* variant = nullptr, const QoreTypeInfo* receiver_type_info = nullptr,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
             const AbstractQoreFunctionVariant** resolved_variant = nullptr) {
+        assert(!qore_class_private::isSpecialLifecycleMethod(m));
         return m.priv->evalTmpArgs(xsink, rc, self, args, cctx, variant, receiver_type_info,
             explicit_type_param_instantiation, resolved_variant);
     }
@@ -10902,6 +10983,7 @@ public:
             const AbstractQoreFunctionVariant* variant = nullptr, const QoreTypeInfo* receiver_type_info = nullptr,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation = nullptr,
             const AbstractQoreFunctionVariant** resolved_variant = nullptr) {
+        assert(!qore_class_private::isSpecialLifecycleMethod(m));
         return m.priv->evalTmpArgs(policy, xsink, rc, self, args, cctx, variant, receiver_type_info,
             explicit_type_param_instantiation, resolved_variant);
     }
@@ -10926,6 +11008,7 @@ public:
             ExceptionSink* xsink, RuntimeConfig& rc, QoreObject* self, const QoreListNode* args,
             const qore_class_private* cctx, QoreProgram* pgm_ctx,
             const QoreTypeParamInstantiation* explicit_type_param_instantiation) {
+        assert(!qore_class_private::isSpecialLifecycleMethod(m));
         assert(m.priv->static_flag);
         if constexpr (Lexical) {
             return SMETHF(m.priv->func)->evalMethod(policy, xsink, rc, nullptr, args, cctx, pgm_ctx,
@@ -10974,6 +11057,7 @@ public:
             const QoreTypeInfo* receiver_type_info, const QoreTypeParamInstantiation* explicit_type_param_instantiation,
             const name_vec_t& arg_names, LexicalSemanticPolicy policy = {}, QoreProgram* pgm_ctx = nullptr,
             bool check_receiver = false) {
+        assert(!qore_class_private::isSpecialLifecycleMethod(m));
         const qore_method_private* p = m.priv;
         if (!p->static_flag) {
             assert(self);

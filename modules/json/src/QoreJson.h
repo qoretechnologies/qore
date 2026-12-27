@@ -48,6 +48,9 @@
 */
 #define JSON_MAX_NESTING_DEPTH 256
 
+//! maximum nesting depth of a document received from a peer; the yaml module has the same limit
+#define JSON_PEER_MAX_NESTING_DEPTH 224
+
 //! iterations between cancellation checks when serializing or parsing containers
 #define JSON_INTERRUPT_CHECK_INTERVAL 100
 

@@ -1,0 +1,155 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! module for module-written-calls.qtest: calls of builtin code whose variant is found when the call is made
+
+%modern
+%disable-warning return-value-ignored
+%requires reflection
+
+module WrittenCalls {
+    version = "1.0";
+    desc = "test module: written calls and calls by name";
+    author = "David Nichols <david@qore.org>";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public namespace WrittenCalls {
+#! the calls that this code writes with the name of the function or method
+public const Written = (
+    "typed", "optional receiver", "untyped receiver", "untyped argument", "receiver from a hash", "function",
+    "function, untyped argument", "named argument", "static method, untyped argument", "constructor, untyped argument",
+    "no arguments", "in an argument", "default argument", "in a closure", "in a background thread",
+);
+
+#! the written calls of a method of an object that the caller gives and that the module declares no type for
+public const GivenReceiver = ("receiver from the caller", "receiver from the caller, untyped argument");
+
+#! the calls that name the function or method with a value, or that call a reference
+public const ByName = (
+    "call_function", "call_function_args", "call_builtin_function", "call_builtin_function_args",
+    "call_object_method", "call_object_method_args", "call_static_method", "call_static_method_args",
+    "create_object", "create_object_args", "reflection method", "reflection constructor", "given reference",
+    "given reference, call_function", "given closure's reference", "map with a given reference",
+    "stored reference",
+);
+
+#! the calls of a function with a domain that is always checked against the caller
+public const External = ("external, untyped argument", "external, by name");
+
+#! returns an object of the module, for a reference that the caller makes
+public auto sub getQueue() {
+    return new Queue();
+}
+
+#! a class that inherits the methods of a builtin class
+public class ModuleQueue inherits Queue {
+}
+
+#! returns an object of a class of the module
+public auto sub getModuleQueue() {
+    return new ModuleQueue();
+}
+
+#! holds a reference that was made without a restricted caller
+class Stored {
+    public {
+        static code reference = \set_thread_name();
+    }
+}
+
+#! calls code of the caller
+public class Runner {
+    auto run(auto given) {
+        return given(1);
+    }
+
+    auto runInMap(auto given) {
+        return (map given($1), (1,))[0];
+    }
+
+    auto runInArgument(auto given) {
+        auto q = new Queue();
+        q.push(given(1));
+        return q.get();
+    }
+
+    auto runMethod(auto obj) {
+        return obj.go(1);
+    }
+}
+
+sub withDefault(Queue q, auto a = 1, *int size = getQueue().size()) {
+    q.push(a);
+}
+
+#! makes the call \a form; \a given is a reference from the caller
+public auto sub call(string form, auto given) {
+    Queue q();
+    *Queue oq = q;
+    auto aq = q;
+    auto a = 1;
+    hash<auto> h = {"q": q};
+    switch (form) {
+        case "typed": q.push(1); break;
+        case "optional receiver": oq.push(1); break;
+        case "untyped receiver": aq.push(1); break;
+        case "untyped argument": q.push(a); break;
+        case "receiver from a hash": h.q.push(1); break;
+        case "function": set_thread_name("x"); break;
+        case "function, untyped argument": { auto n = "x"; set_thread_name(n); break; }
+        case "named argument": { auto n = "x"; set_thread_name(name: n); break; }
+        case "static method, untyped argument": { auto n; AsyncIoController::setTimerCallback(n); break; }
+        case "constructor, untyped argument": { auto n = 5; new Queue(n); break; }
+        case "no arguments": aq.push(1); aq.size(); break;
+        case "in an argument": { list<auto> l = (aq.push(1), aq.size()); break; }
+        case "default argument": withDefault(aq); break;
+        case "in a closure": { code c = sub () { aq.push(a); }; c(); break; }
+        case "in a background thread": {
+            Queue r();
+            background sub () {
+                try {
+                    aq.push(a);
+                    r.push("ok");
+                } catch (hash<ExceptionInfo> ex) {
+                    string err = ex.err;
+                    r.push(err);
+                }
+            }();
+            string s = r.get(30s);
+            if (s != "ok") {
+                throw s, "in the background thread";
+            }
+            break;
+        }
+
+        case "call_function": call_function("set_thread_name", "x"); break;
+        case "call_function_args": call_function_args("set_thread_name", ("x",)); break;
+        case "call_builtin_function": call_builtin_function("set_thread_name", "x"); break;
+        case "call_builtin_function_args": call_builtin_function_args("set_thread_name", ("x",)); break;
+        case "call_object_method": call_object_method(q, "push", 1); break;
+        case "call_object_method_args": call_object_method_args(q, "push", (1,)); break;
+        case "call_static_method": call_static_method("AsyncIoController", "setTimerCallback", NOTHING); break;
+        case "call_static_method_args":
+            call_static_method_args("AsyncIoController", "setTimerCallback", (NOTHING,));
+            break;
+        case "create_object": create_object("Queue", 5); break;
+        case "create_object_args": create_object_args("Queue", (5,)); break;
+        case "reflection method": Class::forName("Queue").getNormalMethod("push").call(q, 1); break;
+        case "reflection constructor": Class::forName("Queue").newObject(5); break;
+        case "given reference": given("x"); break;
+        case "given reference, call_function": call_function(given, "x"); break;
+        case "given closure's reference": { code c = sub () { given("x"); }; c(); break; }
+        case "map with a given reference": map given($1), ("x",); break;
+        case "stored reference": { auto c = Stored::reference; c("x"); break; }
+
+        case "external, untyped argument": { auto n = 0; getpwuid(n); break; }
+        case "external, by name": call_function("getpwuid", 0); break;
+        # the caller chooses the object, and so the class of the method that is called
+        case "receiver from the caller": given.push(1); break;
+        case "receiver from the caller, untyped argument": given.push(a); break;
+
+        default: throw "UNKNOWN-FORM", form;
+    }
+    return "ok";
+}
+}

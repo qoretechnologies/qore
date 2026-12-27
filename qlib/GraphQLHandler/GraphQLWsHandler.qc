@@ -189,7 +189,7 @@ public class GraphQLWsConnection inherits WebSocketHandler::WebSocketConnection 
     gotMessage(string msg) {
         hash<auto> m;
         try {
-            m = parse_json(msg);
+            m = parse_json(msg, json_peer_parse_options());
         } catch (hash<ExceptionInfo> ex) {
             sendMsg({"type": "error", "payload": ({"message": "invalid JSON message"},)});
             return;

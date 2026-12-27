@@ -50,7 +50,7 @@
 module RestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.13";
+    version = "2.13.1";
     desc = "user module providing a data provider API for REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -318,6 +318,11 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 
     @section restclientdataprovider_relnotes Release Notes
 
+    @subsection restclientdataprovider_v2_13_1 RestClientDataProvider v2.13.1
+    - the child providers can be used in a sandboxed Program that cannot use reflection
+      (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+
     @subsection restclientdataprovider_v2_13 RestClientDataProvider v2.13
     - request paths in status error messages are masked with @ref Util::mask_diagnostic_url()
       "mask_diagnostic_url()"
@@ -387,7 +392,7 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
       accept an option hash whose values all have the same type, such as a literal with \c ssl_cert_location and
       \c ssl_cert_der strings; adding the binary certificate or key data raised \c RUNTIME-TYPE-ERROR
     - implements the framework-level generic API call auto-injection introduced in
-      @ref dataprovider_v3_5 "DataProvider v3.5":
+      @ref dataprovider_v3_11 "DataProvider v3.11":
       - registers the
         @ref DataProvider::AbstractDataProvider::setGenericApiCallChildBuilder() "child builder"
         and the

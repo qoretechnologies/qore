@@ -33,12 +33,12 @@
 %define NoXml
 %endtry
 
-%requires json
+%requires json >= 3.0
 
 %modern
 
 module DataStreamUtil {
-    version = "1.9";
+    version = "1.11";
     desc = "user module supporting YAML-encoded HTTP chunked transfers where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -329,6 +329,23 @@ message: "Hello, Hello, World!!"
 */
 /** @page datastreamutilrelnotes Release Notes
 
+    @section datastreamutil_v1_11 DataStreamUtil v1.11
+    - added @ref DataStreamUtil::ConnectMissingEndRecordError "ConnectMissingEndRecordError" and the optional
+      \a require_end_record parameter to @ref DataStreamUtil::connect_get_recv() "connect_get_recv()" so Connect
+      responses with a success status that end without a \c CONNECT_FLAG_END_STREAM frame (except HTTP 204) report an
+      error
+      (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
+    - added the optional \a err_check parameter to
+      @ref DataStreamUtil::connect_get_send_interactive() "connect_get_send_interactive()" to emit an error
+      \c EndStreamResponse frame when the receive side fails (keeping the first error if sending also fails), and
+      fixed the \c NoJson error frame format to wrap the object under the \c "error" key
+      (<a href="https://github.com/qoretechnologies/qore/issues/10139">issue 10139</a>)
+    - JSON documents of a data stream are read with at most 224 nesting levels, as \c json_peer_parse_options() of the
+      json module returns; a deeper one is refused
+
+    @section datastreamutil_v1_10 DataStreamUtil v1.10
+    - several compressed streams in one body and several YAML documents in one text are each split in one pass
+
     @section datastreamutil_v1_9 DataStreamUtil v1.9
     - added the \a max_record_size argument to @ref ds_get_recv() and
       @ref DataStreamUtil::connect_get_recv() "connect_get_recv()": the maximum size of each message, compressed or not
@@ -538,7 +555,13 @@ public namespace DataStreamUtil {
 %ifndef NoJson
         MimeTypeJson: {
             "code": "json",
-            "in": \parse_json(),
+            "in": auto sub (auto s) {
+                if (s.typeCode() != NT_STRING) {
+                    # raises the exception of parse_json()
+                    return parse_json(s);
+                }
+                return parse_json(s, json_peer_parse_options());
+            },
         },
 %endif
 %ifndef NoXml
@@ -673,18 +696,25 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
 
         @return complete YAML document strings removed from \a data
 
+        @throw INVALID-ENCODING a document that is followed by another one is not valid in the encoding of \a data;
+        \a data is unchanged
+
         @since DataStreamUtil 1.4
     */
     public list<string> sub ds_extract_yaml_documents(reference<string> data,
             bool is_final = False) {
         list<string> out = ();
-        while (True) {
-            int pos = data.find("\n%YAML ");
-            if (pos < 0) {
-                break;
+        # the text is split in one pass; each part but the first one has lost the start of its directive
+        list<string> parts = data.split("\n%YAML ", False, True);
+        if (parts.size() > 1) {
+            # the documents keep the encoding of the text
+            string directive = convert_encoding("%YAML ", data.encoding());
+            for (int i = 0; i < parts.size() - 1; ++i) {
+                # raises an exception if the text is not valid
+                @discard(parts[i].length());
+                out += (i ? directive + parts[i] : parts[i]) + "\n";
             }
-            out += data.substr(0, pos + 1);
-            data = data.substr(pos + 1);
+            data = directive + parts.last();
         }
         if (is_final && data.val()) {
             out += data;
@@ -714,13 +744,17 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
 
         For gzip and deflate the scanner locates stream-start magic in the
         input (@c 0x1f @c 0x8b for gzip; @c 0x78 followed by @c 0x01,
-        @c 0x9c, or @c 0xda for zlib/deflate) and tries decompression at
-        each candidate split; the first split that decompresses cleanly
-        is accepted and decompression continues on the remainder. Other
+        @c 0x9c, or @c 0xda for zlib/deflate) and gives the data up to each
+        of these places to one decompressor; a stream ends where it takes no
+        more data. Then the stream is decompressed with @a dce, and the search
+        continues on the remainder. Other
         codecs (bzip2, brotli, zstd) rethrow unchanged — per-record
         concatenation is a gzip/deflate-only pattern in DataStream v1.
+        Only gzip or zlib data is split into several streams, also with a
+        decompressor of the caller.
 
-        @param dce a decompressor call reference (from @ref ds_get_content_decode())
+        @param dce a decompressor call reference (from @ref ds_get_content_decode()); it gets the data in several
+        parts only for gzip and zlib data
         @param data the possibly-concatenated compressed bytes
         @param enc the output string encoding (UTF-8 for DataStream)
         @param max_decoded_size the maximum size in bytes of all decompressed streams together, as they are all
@@ -746,15 +780,19 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
                     "of %d bytes", max_decoded_size);
             }
             out += str;
-        });
+        }, max_decoded_size);
         return out;
     }
 
     #! Calls code with each concatenated compressed stream in the data as soon as it is decompressed
     /** a helper of ds_decode_content_streams() and ds_get_recv(), not exported from the module; only one decompressed
         stream is held at a time
+
+        @param max_decoded_size the largest size in bytes of one decompressed stream; the search for the end of a stream
+        does not go on beyond it; 0 or a negative value means no limit
     */
-    nothing sub ds_scan_content_streams(code dce, binary data, string enc, code<nothing(string)> recv) {
+    nothing sub ds_scan_content_streams(code dce, binary data, string enc, code<nothing(string)> recv,
+            int max_decoded_size = 0) {
         *string str;
         # Fast path: buffer is a single compressed stream — succeeds on
         # HTTP/1.x chunked transfer and whenever the sender did not pack
@@ -775,33 +813,40 @@ bool yaml = ds_is_yaml_type(http_get_field(hdr, "content-type"));
             recv(str);
             return;
         }
-        # Boundary-scan slow path: the candidate splits after each stream are found one at a time, nearest first, and
-        # the scan for the next one continues after the last one tried, so that the buffer is scanned once in all;
-        # collecting every candidate up to the end of the buffer for each stream made a body of many streams take
-        # time quadratic in its size (qore#7323)
+        # Slow path: the buffer has several compressed streams. The end of each one is found first (see
+        # DataStreamUtilPrivate::ds_get_compressed_stream_end()); then the stream is decompressed
         int size = data.size();
         int pos = 0;
         while (pos < size) {
-            # the offset that the scan for the next candidate split starts at
-            int p = pos + 2;
-            while (True) {
-                int c = ds_next_compressed_stream_start(data, p);
+            hash<DataStreamUtilPrivate::StreamEndInfo> info =
+                DataStreamUtilPrivate::ds_get_compressed_stream_end(data, pos, max_decoded_size);
+            remove str;
+            # the search ends early if the data is not valid or too large: then the decompression of the data that was
+            # searched raises the error
+            foreach int end in (info.end, info.searched) {
+                if (end == pos) {
+                    continue;
+                }
                 try {
-                    str = dce(data.substr(pos, c - pos), enc);
-                    pos = c;
+                    str = dce(data.substr(pos, end - pos), enc);
+                    pos = end;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
                     if (ex.err != "ZLIB-ERROR") {
                         rethrow;
                     }
-                    if (c == size) {
-                        throw "ZLIB-ERROR",
-                            sprintf("could not decompose %d-byte buffer into "
-                                "concatenated compressed streams", size - pos);
-                    }
-                    # candidate split is inside a deflate block — try next
-                    p = c + 1;
                 }
+                if (info.end == info.searched) {
+                    break;
+                }
+            }
+            if (!exists str) {
+                if (info.too_large) {
+                    throw "DECOMPRESSION-LIMIT-EXCEEDED", sprintf("the size of all decompressed data exceeds the limit "
+                        "of %d bytes", max_decoded_size);
+                }
+                throw "ZLIB-ERROR", sprintf("could not decompose %d-byte buffer into concatenated compressed streams",
+                    size - pos);
             }
             recv(str);
         }
@@ -995,7 +1040,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
         # content type received
         *string ct;
         # partial YAML document buffered for DataStream v1 over multiplexed transports
-        string yaml_doc_buf;
+        DataStreamUtilPrivate::YamlDocumentBuffer yaml_doc_buf();
 
         code deliver_items = sub (list<auto> items, hash<auto> ddc) {
             foreach auto item in (items) {
@@ -1045,9 +1090,12 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
         bool record_limit = max_record_size > 0
             && (max_decoded_size <= 0 || max_record_size <= max_decoded_size);
 
+        # the lower one of both limits, which dce applies to each compressed stream; 0 for none
+        int max_stream_size = record_limit ? max_record_size : max(max_decoded_size, 0);
+
         # checks the size of a message or of the start of one that was decompressed
-        code check_size = sub (string str) {
-            if (dce && !record_limit && max_decoded_size > 0 && str.size() > max_decoded_size) {
+        code check_size = sub (int size) {
+            if (dce && !record_limit && max_decoded_size > 0 && size > max_decoded_size) {
                 throw "DECOMPRESSION-LIMIT-EXCEEDED", sprintf("the size of a decompressed message exceeds the limit "
                     "of %d bytes", max_decoded_size);
             }
@@ -1078,16 +1126,14 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
             # the trailing partial document and only parse complete records.
             if (ddc."code" == "yaml" && datastream && !chunked) {
                 foreach auto item in (items) {
-                    yaml_doc_buf += item.typeCode() == NT_BINARY ? item.toString("utf-8")
-                        : item;
                     # a message can be decompressed from several buffers, so its size is checked here as well
-                    foreach string doc in (ds_extract_yaml_documents(\yaml_doc_buf, is_final)) {
-                        check_size(doc);
+                    foreach string doc in (yaml_doc_buf.add(item, is_final)) {
+                        check_size(doc.size());
                         deliver_items((doc,), ddc);
                     }
                     # the start of the next message; its data can end with up to 5 bytes of the "%YAML " directive of
                     # the message after it; deliver_items() checks the size of a complete message
-                    check_size(yaml_doc_buf);
+                    check_size(yaml_doc_buf.size());
                     DataStreamUtilPrivate::ds_check_record_size(yaml_doc_buf.size() - 5, max_record_size);
                 }
                 return;
@@ -1123,7 +1169,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
             if (DataStreamDeserializationSupport{ct}) {
                 ds_scan_content_streams(dce, data, "utf8", sub (string str) {
                     process_items((str,), is_final);
-                });
+                }, max_stream_size);
             } else {
                 process_items(ds_decode_content_streams(dce, data, "utf8", max_decoded_size), is_final);
             }
@@ -1136,10 +1182,10 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
             if (h.hasKey("hdr")) {
                 #printf("hp: %y hdr: %y\n", hp, h.hdr);
                 if (hp) {
-                    if (yaml_doc_buf.val()) {
+                    if (yaml_doc_buf.size()) {
                         *hash<auto> ddc = DataStreamDeserializationSupport{ct};
                         if (ddc && ddc."code" == "yaml") {
-                            deliver_items(ds_extract_yaml_documents(\yaml_doc_buf, True), ddc);
+                            deliver_items(yaml_doc_buf.add(binary(), True), ddc);
                         }
                     }
                     # call "end of data" callback with any error message reported by the sender
@@ -1193,7 +1239,7 @@ httpclient.sendWithRecvCallback(ds_get_recv(recv_callback, eod_callback, NOTHING
             }
             if (exists h."data") {
                 # nothing of a message that is refused is delivered at the end of the data
-                on_error yaml_doc_buf = "";
+                on_error yaml_doc_buf.clear();
                 if (h.deserialized) {
                     # Caller already deserialized; just hand through.
                     recv_callback(h."data");
@@ -1563,8 +1609,21 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
         @since DataStreamUtil 1.4
     */
     public code<auto()> sub connect_get_send_interactive(code<auto()> scb, *code enc_func,
-            code<bool()> eos_check) {
+            code<bool()> eos_check, *code<auto()> err_check) {
         bool eos_sent = False;
+        code<*string()> get_err_msg = *string sub () {
+            if (!err_check) {
+                return NOTHING;
+            }
+            auto err = err_check();
+            if (err.typeCode() == NT_HASH && err.err) {
+                return DataStreamUtilPrivate::ds_error_line(err);
+            }
+            if (err.typeCode() == NT_STRING && err.val()) {
+                return err;
+            }
+            return NOTHING;
+        };
         return auto sub () {
             if (eos_sent) {
                 return NOTHING;
@@ -1573,6 +1632,12 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             try {
                 data = scb();
                 if (!exists data) {
+                    # Emit an error end record if the receive side recorded an error
+                    *string err_msg = get_err_msg();
+                    if (err_msg.val()) {
+                        eos_sent = True;
+                        return DataStreamUtilPrivate::connect_make_end_error_frame(err_msg);
+                    }
                     # no more replies for the current operation; only close the stream once the
                     # inbound side has been fully received (the client half-closed the stream)
                     if (eos_check()) {
@@ -1594,16 +1659,10 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
                     rethrow;
                 }
-                # Emit EndStreamResponse with error
+                # Emit EndStreamResponse with error; the first error (e.g. from recv) wins over a later rollback error
                 eos_sent = True;
-                string err_msg = DataStreamUtilPrivate::ds_error_line(ex);
-%ifdef NoJson
-                string json = "{\"code\":\"internal\",\"message\":"
-                    + connect_json_escape(err_msg) + "}";
-%else
-                string json = make_json({"error": {"code": "internal", "message": err_msg}});
-%endif
-                return connect_frame_message(binary(json), CONNECT_FLAG_END_STREAM);
+                string err_msg = get_err_msg() ?? DataStreamUtilPrivate::ds_error_line(ex);
+                return DataStreamUtilPrivate::connect_make_end_error_frame(err_msg);
             }
         };
     }
@@ -1647,14 +1706,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 }
                 # Emit EndStreamResponse with error
                 eos_sent = True;
-                string err_msg = DataStreamUtilPrivate::ds_error_line(ex);
-%ifdef NoJson
-                string json = "{\"code\":\"internal\",\"message\":"
-                    + connect_json_escape(err_msg) + "}";
-%else
-                string json = make_json({"error": {"code": "internal", "message": err_msg}});
-%endif
-                return connect_frame_message(binary(json), CONNECT_FLAG_END_STREAM);
+                return DataStreamUtilPrivate::connect_make_end_error_frame(DataStreamUtilPrivate::ds_error_line(ex));
             }
         };
     }
@@ -1663,6 +1715,11 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
     /** @since DataStreamUtil 1.6
     */
     public const ConnectTruncatedError = "the stream ended within a message";
+
+    #! The error of a Connect response stream that ends without an end-of-stream record
+    /** @since DataStreamUtil 1.11
+    */
+    public const ConnectMissingEndRecordError = "the stream ended without an end-of-stream record";
 
     #! The error of a Connect stream that ends after an exception with a message or an end record that was not read
     const ConnectUnreadError = "not all data received were read";
@@ -1689,7 +1746,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 %ifdef NoJson
             hash<auto> obj = connect_simple_json_decode(json_str);
 %else
-            hash<auto> obj = parse_json(json_str);
+            hash<auto> obj = parse_json(json_str, json_peer_parse_options());
 %endif
             # an error without a code or a message is still an error (qore#10016)
             if (!exists obj.error) {
@@ -1735,12 +1792,15 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
     */
     public code<nothing(hash<auto>)> sub connect_get_recv(code<nothing(auto)> recv_cb, code<nothing(*string)> eod_cb, *code<nothing(string, string)> body_cb,
             *bool extern_decode, int max_message_size = CONNECT_DEFAULT_MAX_MESSAGE_SIZE,
-            int max_decoded_size = DataStreamDefaultMaxDecodedSize, int max_record_size = 0) {
+            int max_decoded_size = DataStreamDefaultMaxDecodedSize, int max_record_size = 0,
+            bool require_end_record = False) {
         # binary buffer for accumulating frame data, and the position of the next frame in it
         binary buf = binary();
         int pos = 0;
         # header parsed flag
         bool hp;
+        # response status code (from first header delivery)
+        int resp_status = 200;
         # the end of the stream has been reported
         bool done;
         # decode content encoding
@@ -1755,9 +1815,17 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
             if (h.hasKey("hdr")) {
                 if (hp) {
                     # Second header delivery = trailer (end of data); a stream that ends within a message is not
-                    # complete (qore#10016); a complete message is left only if an exception ended the reading
-                    eod_cb(!buf ? NOTHING : (connect_next_frame_size(buf.substr(pos)) < 0
-                        ? ConnectTruncatedError : ConnectUnreadError));
+                    # complete (qore#10016); a complete message is left only if an exception ended the reading;
+                    # a Connect response without an end-of-stream record (except HTTP 204) is also an error
+                    # (qore#10139); with an HTTP error status, the server's own error is reported instead
+                    *string end_err;
+                    if (buf) {
+                        end_err = connect_next_frame_size(buf.substr(pos)) < 0
+                            ? ConnectTruncatedError : ConnectUnreadError;
+                    } else if (require_end_record && resp_status < 300 && resp_status != 204) {
+                        end_err = ConnectMissingEndRecordError;
+                    }
+                    eod_cb(end_err);
                     done = True;
                     return;
                 }
@@ -1768,7 +1836,7 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
                 # body as Connect frames — plain text would be misinterpreted as frame
                 # headers, causing spurious CONNECT-MESSAGE-SIZE-ERROR
                 hash<auto> fields = h.hdr.headers ?? h.hdr;
-                int resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
+                resp_status = h.hdr.status_code ?? fields.":status" ?? 200;
                 *string ct = fields."content-type";
                 if (resp_status >= 400 && ct.val() && ct !~ /^application\/connect\+/i) {
                     throw "CONNECT-HTTP-ERROR",
@@ -1923,6 +1991,128 @@ string dae = ds_get_ds_accept_enc_header(hdr."Accept-Encoding");
 
 # private namespace for non-exported definitions
 namespace DataStreamUtilPrivate {
+    # private class
+    # the start of a YAML document that arrives in several parts. It is kept as binary data: the parts can cut a
+    # character, and a search from the place where the last one ended needs no count of characters
+    class YamlDocumentBuffer {
+        private:internal {
+            # what a document ends with: the newline before the directive of the next one
+            const Separator = "\n%YAML ";
+
+            binary buf = binary();
+        }
+
+        # adds a part and returns the documents that are complete with it
+        list<string> add(data part, bool is_final) {
+            # a separator that ends in this part can start in the last bytes before it; what is before these has been
+            # searched
+            int from = max(buf.size() - Separator.size() + 1, 0);
+            # a part in UTF-8 can end within a character, so it is taken as it is
+            if (part.typeCode() == NT_STRING && part.encoding() != "UTF-8") {
+                part = convert_encoding(part, "UTF-8");
+            }
+            buf += binary(part);
+            list<string> rv = ();
+            # the start of the current document
+            int start = 0;
+            while ((int pos = findSeparator(from)) >= 0) {
+                from = pos + 1;
+                string doc = buf.substr(start, from - start).toString("utf-8");
+                # raises an exception if the text is not valid
+                @discard(doc.length());
+                rv += doc;
+                start = from;
+            }
+            if (start) {
+                buf = buf.substr(start);
+            }
+            if (is_final && buf) {
+                rv += buf.toString("utf-8");
+                clear();
+            }
+            return rv;
+        }
+
+        # the size of the data kept in bytes
+        int size() {
+            return buf.size();
+        }
+
+        clear() {
+            buf = binary();
+        }
+
+        private:internal int findSeparator(int from) {
+            return buf.find(Separator, from);
+        }
+    }
+
+    # private hashdecl
+    # the result of ds_get_compressed_stream_end()
+    hashdecl StreamEndInfo {
+        # the offset of the end of the stream, if it is complete
+        int end;
+        # the offset of the end of the data given to the decompressor; it is larger than "end" if this data raised an
+        # error
+        int searched;
+        # if the search ended as the decompressed data exceeds the limit
+        bool too_large = False;
+    }
+
+    # private class
+    # counts the data written and drops it
+    class CountingOutputStream inherits OutputStream {
+        private:internal {
+            int size = 0;
+            int max_size;
+        }
+
+        # max_size: 0 for no limit
+        constructor(int max_size) {
+            self.max_size = max_size;
+        }
+
+        nothing close() {
+        }
+
+        nothing write(binary data) {
+            size += data.size();
+            if (max_size > 0 && size > max_size) {
+                throw "DATASTREAM-SEARCH-LIMIT";
+            }
+        }
+    }
+
+    # private function
+    # finds the end of the gzip or zlib stream at the given offset. The data is given to one decompressor in parts that
+    # end where another stream can start; the stream ends where the decompressor takes nothing more
+    hash<StreamEndInfo> sub ds_get_compressed_stream_end(binary data, int pos, int max_decoded_size) {
+        int size = data.size();
+        TransformOutputStream ts(new CountingOutputStream(max_decoded_size), get_decompressor(data[pos] == 0x1f
+            ? COMPRESSION_ALG_GZIP : COMPRESSION_ALG_ZLIB));
+        int end = pos;
+        while (end < size) {
+            int next = ds_next_compressed_stream_start(data, end == pos ? pos + 2 : end + 1);
+            try {
+                ts.write(data.substr(end, next - end));
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "ZLIB-ERROR" && ex.err != "DATASTREAM-SEARCH-LIMIT") {
+                    rethrow;
+                }
+                return <StreamEndInfo>{
+                    "end": end,
+                    "searched": next,
+                    "too_large": ex.err == "DATASTREAM-SEARCH-LIMIT",
+                };
+            }
+            end = next;
+        }
+        return <StreamEndInfo>{
+            "end": size,
+            "searched": size,
+        };
+    }
+
     # private function
     # raises an exception if the size of a message, or of the part of it that has arrived, exceeds the maximum
     nothing sub ds_check_record_size(int size, int max_record_size) {
@@ -1976,6 +2166,16 @@ namespace DataStreamUtilPrivate {
         string str = sprintf("%s: %s", err, desc);
         str =~ s/[\r\n]/ /g;
         return str;
+    }
+
+    binary sub connect_make_end_error_frame(string err_msg) {
+%ifdef NoJson
+        string json = "{\"error\":{\"code\":\"internal\",\"message\":"
+            + DataStreamUtil::connect_json_escape(err_msg) + "}}";
+%else
+        string json = make_json({"error": {"code": "internal", "message": err_msg}});
+%endif
+        return DataStreamUtil::connect_frame_message(binary(json), DataStreamUtil::CONNECT_FLAG_END_STREAM);
     }
 
     # private function

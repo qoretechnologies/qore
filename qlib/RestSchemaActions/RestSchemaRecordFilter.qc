@@ -69,6 +69,38 @@ public hashdecl RestSchemaRecordFilterSplit {
     Two conjuncts on the same field and operator would map to one option and one of them would silently win,
     so the first is sent and the second is left for the client side.  A search for records created after two
     different dates is unusual but it is not an error, and answering it wrongly would be.
+
+    @section restschemarecordfilter_types Values Sent as Text
+
+    A service sends a date as text, and some services send numbers and boolean values as text too.  When the
+    part of a condition left for the client side compares a field that the table declares as a date, a number
+    or a boolean value, text in the record and text in the condition are read as the declared type, by the
+    same rules as in @ref DataProvider::DataProviderCondition "DataProviderCondition".  This applies to
+    \c ==, \c !=, \c <, \c <=, \c >, \c >=, \c between, \c in and "not in", also inside \c and, \c or and
+    \c not, and to comparisons of a field with a field or with another expression.  The records returned are not
+    changed.
+
+    |!Value|!How It Is Compared
+    |a date as text without a time zone|in the time zone of the process
+    |a number in a field for a date|a search takes it as a count of seconds since the epoch; see below
+    |text that cannot be read as the declared type|unknown: see below
+    |no value|as in the DataProvider module: it is not an error
+    |no value in the list of \c in or "not in"|in a search as in SQL, if a value was sent as text: without a match the \
+        result is unknown, so that "not in" finds no record; an update or a delete with such a list is refused
+
+    A search does not find a record if text that cannot be read decides about it, also when the comparison is
+    negated.  In this case an update raises \c UPDATE-RECORDS-ERROR and a delete \c DELETE-RECORDS-ERROR before
+    it changes anything; the description has \c WHERE-ERROR and the name of the field.  The same error is raised if
+    the condition compares a field for a date in which the record has a number, whichever operand of the comparison
+    the field is, or a date with a number or a boolean value, as the unit of the number is not known.  Only the
+    question if the field has a value (\c == or \c != with @ref nothing or @ref null) is answered.
+
+    A comparison or a boolean field that is an argument of another operator or function, and \c between, \c in
+    and "not in" with a value as their first argument, use the values as the service sent them; in the latter an
+    update or a delete is still refused for a number in a field for a date, but text is compared as it is.  A field
+    for a date inside a calculation or a function is not checked if the comparison has no field for a date, a number
+    or a boolean value as an operand, and neither is a field that is declared as a date or another type, such as text.
+    A filter that the API evaluates exactly follows the rules of the service.
 */
 public class RestSchemaRecordFilter {
     public {

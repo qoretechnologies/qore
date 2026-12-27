@@ -109,6 +109,7 @@ QoreSignalManager::QoreSignalManager() : is_enabled(false), tid(-1), block(false
     //printd(5, "QoreSignalManager::QoreSignalManager() QORE_SIGNAL_MAX: %d\n", QORE_SIGNAL_MAX);
     sigemptyset(&mask);
     sigemptyset(&default_wait_mask);
+    sigemptyset(&thread_mask);
     sigemptyset(&ignored_with_handler);
     // initilize handlers
     for (int i = 0; i < QORE_SIGNAL_MAX; ++i) {
@@ -182,6 +183,7 @@ void QoreSignalManager::init(bool disable_signal_mask) {
 
     if (!disable_signal_mask) {
         setMask(mask);
+        thread_mask = mask;
         is_enabled = true;
 
         qore_sigmask(SIG_SETMASK, &mask, 0);
@@ -215,6 +217,10 @@ void QoreSignalManager::init(bool disable_signal_mask) {
             _Exit(1);
         }
     }
+}
+
+void QoreSignalManager::setThreadMask(sigset_t* old) const {
+    qore_sigmask(SIG_SETMASK, &thread_mask, old);
 }
 
 void QoreSignalManager::del() {

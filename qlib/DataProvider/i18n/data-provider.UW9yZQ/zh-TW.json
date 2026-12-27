@@ -255,6 +255,18 @@
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "讓行首 `^` 或行尾 `$` 符合目標字串中任何換行符號之後或之前的位置"
         },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "僅限文字結尾？"
+        },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "行尾 '$' 只符合文字的最末端，不符合結尾換行符號之前的位置"
+        },
+        "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "行尾 `$` 只符合文字的最末端，不符合結尾換行符號之前的位置；與 `RE_MultiLine` 一起使用時沒有作用。在 SQL 中，這只適用於樣式最後一個字元的 `$`"
+        },
         "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
           "message": "全域？"
@@ -2287,6 +2299,18 @@
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "讓行首 `^` 或行尾 `$` 符合目標字串中任何換行符號之後或之前的位置"
         },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "僅限文字結尾？"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "行尾 '$' 只符合文字的最末端，不符合結尾換行符號之前的位置"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "行尾 `$` 只符合文字的最末端，不符合結尾換行符號之前的位置；與 `RE_MultiLine` 一起使用時沒有作用。在 SQL 中，這只適用於樣式最後一個字元的 `$`"
+        },
         "app.UW9yZQ.expression.cmVnZXgtbWF0Y2g.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
           "message": "全域？"
@@ -2414,6 +2438,18 @@
         "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX011bHRpTGluZQ.desc": {
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "讓行首 `^` 或行尾 `$` 符合目標字串中任何換行符號之後或之前的位置"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "僅限文字結尾？"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "行尾 '$' 只符合文字的最末端，不符合結尾換行符號之前的位置"
+        },
+        "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "行尾 `$` 只符合文字的最末端，不符合結尾換行符號之前的位置；與 `RE_MultiLine` 一起使用時沒有作用。在 SQL 中，這只適用於樣式最後一個字元的 `$`"
         },
         "app.UW9yZQ.expression.cmVnZXgtbm1hdGNo.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",
@@ -5890,6 +5926,18 @@
         "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX011bHRpTGluZQ.desc": {
           "source": "Makes start-of-line `^` or end-of-line `$` match after or before any newline in the subject string",
           "message": "讓行首 `^` 或行尾 `$` 符合目標字串中任何換行符號之後或之前的位置"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.display_name": {
+          "source": "End of text only?",
+          "message": "僅限文字結尾？"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.short_desc": {
+          "source": "An end-of-line '$' matches only at the very end of the text, not before a newline at its end",
+          "message": "行尾 '$' 只符合文字的最末端，不符合結尾換行符號之前的位置"
+        },
+        "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0RvbGxhckVuZE9ubHk.desc": {
+          "source": "An end-of-line `$` matches only at the very end of the text, not before a newline at its end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the last character of the pattern",
+          "message": "行尾 `$` 只符合文字的最末端，不符合結尾換行符號之前的位置；與 `RE_MultiLine` 一起使用時沒有作用。在 SQL 中，這只適用於樣式最後一個字元的 `$`"
         },
         "app.UW9yZQ.expression.cmVnZXg.arg.2.allowed-value.c3RyaW5nOlJFX0dsb2JhbA.display_name": {
           "source": "Global?",

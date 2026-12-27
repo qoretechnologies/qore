@@ -36,7 +36,7 @@
 module FtpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.2";
+    version = "2.2.1";
     desc = "user module providing a data provider API for FTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -147,6 +147,11 @@ module FtpClientDataProvider {
     - @ref FtpClientDataProvider::FtpClientStatResponseDataType "FtpClientStatResponseDataType"
 
     @section ftpclientdataprovider_relnotes Release Notes
+
+    @subsection ftpclientdataprovider_v2_2_1 FtpClientDataProvider v2.2.1
+    - the child providers can be used in a sandboxed Program that cannot use reflection
+      (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
 
     @subsection ftpclientdataprovider_v2_2 FtpClientDataProvider v2.2
     - the \c get-file-location action gives up the write to its target if the FTP transfer fails, so that the target

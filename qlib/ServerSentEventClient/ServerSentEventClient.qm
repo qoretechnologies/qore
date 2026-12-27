@@ -39,7 +39,7 @@
 %requires Util >= 3.13
 %requires(reexport) ConnectionProvider >= 3.26
 %requires(reexport) DataProvider >= 3.3
-%requires(reexport) Logger >= 1.8
+%requires(reexport) Logger >= 1.12
 %requires Mime
 %requires HttpUtil
 %requires HttpClientIo >= 1.14

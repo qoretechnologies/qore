@@ -77,6 +77,7 @@ class FileLocationHandlerBoundClientCaTest inherits QUnit::Test {
 
     constructor() : QUnit::Test("FileLocationHandler: CA certificates of a bound client", "1.0", \ARGV) {
         addTestCase("CA certificates of the client", \caCertificates());
+        addTestCase("a server that the system trusts", \systemRoots());
         addTestCase("the client's verification setting", \verification());
         addTestCase("a client that sandboxed code borrowed", \borrowedClient());
         addTestCase("the files of the sandboxed code's own client", \ownClient());
@@ -146,17 +147,38 @@ class FileLocationHandlerBoundClientCaTest inherits QUnit::Test {
             accepted(pfx + "ssl_ca_path", verify + {"ssl_ca_path": pki.ca_path});
             accepted(pfx + "ssl_trust_store", verify
                 + {"ssl_trust_store": new SSLTrustStore(new SSLCertificate(pki.ca_pem))});
-            # a trust store implies the verification
-            # without ssl_verify_cert, CA locations do not turn the verification on in the tolerant mode
+            # CA certificates imply the verification, also in the tolerant mode
             accepted(pfx + "ssl_ca_file without ssl_verify_cert", {"ssl_ca_file": pki.ca_file});
-            if (mode == TlsVerifyMode::Strict) {
-                refused(pfx + "ssl_ca_file without ssl_verify_cert, another CA", {"ssl_ca_file": other_file});
-            } else {
-                accepted(pfx + "ssl_ca_file without ssl_verify_cert, another CA", {"ssl_ca_file": other_file});
-            }
+            refused(pfx + "ssl_ca_file without ssl_verify_cert, another CA", {"ssl_ca_file": other_file});
             refused(pfx + "ssl_trust_store, another CA",
                 {"ssl_trust_store": new SSLTrustStore(new SSLCertificate(pki.other_cert))});
         }
+    }
+
+    #! The CA certificates of the client replace the trusted roots of the system
+    systemRoots() {
+        # a listener of its own: a TLS session that a client can resume is remembered for the port, and a resumed
+        # session needs no verification
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+        }).port;
+        # OpenSSL reads the variable each time that the trusted roots of the system are loaded
+        *string saved = getenv("SSL_CERT_FILE");
+        on_exit {
+            if (exists saved) {
+                setenv("SSL_CERT_FILE", saved);
+            } else {
+                unsetenv("SSL_CERT_FILE");
+            }
+        }
+        setenv("SSL_CERT_FILE", pki.ca_file);
+        hash<auto> verify = {"url": sprintf("https://127.0.0.1:%d", port), "ssl_verify_cert": True};
+        accepted("the system trusts the server", verify);
+        refused("the system trusts the server, another CA in the client", verify + {"ssl_ca_file": other_file});
+        accepted("the system trusts the server, the CA in the client", verify + {"ssl_ca_file": pki.ca_file});
     }
 
     #! Returns a sandboxed Program that may connect to the server only and read no file

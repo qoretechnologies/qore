@@ -108,7 +108,7 @@ public class SmartSheetSheetsDataProvider inherits SmartSheetDataProviderBase {
                 rv += string(sheet.id);
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch sheet list: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch sheet list: %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -158,7 +158,7 @@ public class SmartSheetSheetsDataProvider inherits SmartSheetDataProviderBase {
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch sheet summary: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch sheet summary: %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }

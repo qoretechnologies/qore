@@ -1,0 +1,164 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# closure-bound locals in code that is removed as unreachable because of a constant condition, beside locals of the
+# same function that are used: see AOTUnreachableClosureLocals.qtest
+
+const Never = False;
+
+our int calls = 0;
+
+int sub add(int x) {
+    calls += x;
+    return calls;
+}
+
+# the whole function after a return that is always made
+sub after_return(int x) {
+    int live = x;
+    code get = int sub () { return ++live; };
+    printf("after_return: %d\n", get());
+    if (!Never) {
+        return;
+    }
+    foreach int i in (1, 2) {
+        int dead = i;
+        code c = int sub () { return ++dead; };
+        printf("not reached: %d\n", c());
+    }
+}
+
+# a block between two used closure-bound locals; every scope releases its own variables
+int sub in_the_middle(int x) {
+    int first = x;
+    code inc = sub () { ++first; };
+    inc();
+    if (Never) {
+        list<int> dead = (1, 2);
+        code c = int sub () { dead += 3; return dead.size(); };
+        printf("not reached: %d\n", c());
+        {
+            string inner = "x";
+            code d = string sub () { inner += "y"; return inner; };
+            printf("not reached: %s\n", d());
+        }
+    }
+    int second = first;
+    code dec = sub () { second -= 10; };
+    dec();
+    # each call has its own variables
+    return x ? in_the_middle(x - 1) * 100 + first * 10 - second : first;
+}
+
+# a catch variable, a loop variable and a reference in code that is not reached; a handler that runs
+hash<auto> sub with_handlers(bool fail) {
+    hash<auto> rv = {"n": 0};
+    code set = sub (int n) { rv.n = n; };
+    on_exit add(1);
+    on_exit set(rv.n + 1);
+    while (Never) {
+        try {
+            throw "DEAD", "x";
+        } catch (hash<ExceptionInfo> ex) {
+            code c = string sub () { return ex.err; };
+            printf("not reached: %s\n", c());
+        }
+        int by_ref = 1;
+        reference<int> r = \by_ref;
+        ++r;
+        on_exit {
+            int in_handler = 5;
+            code h = int sub () { return ++in_handler; };
+            add(h());
+        }
+    }
+    set(5);
+    if (fail) {
+        throw "FAIL", "with_handlers", rv;
+    }
+    return rv;
+}
+
+# unreachable code in a handler that runs
+int sub in_handler(int x) {
+    int rv = x;
+    {
+        on_exit {
+            int live = rv;
+            code get = int sub () { return live + 1; };
+            if (Never) {
+                foreach int i in (1, 2) {
+                    int dead = i;
+                    code c = int sub () { return ++dead; };
+                    printf("not reached: %d\n", c());
+                }
+            }
+            rv = get();
+            if (!Never) {
+                add(1);
+            } else {
+                string s = "x";
+                code c = string sub () { return s; };
+                printf("not reached: %s\n", c());
+            }
+        }
+        rv *= 2;
+    }
+    return rv;
+}
+
+class Base {
+    private { int m = 3; }
+
+    int method(int x) {
+        code get = int sub () { return m + x; };
+        if (Never) {
+            int dead = x;
+            code c = int sub () { return dead + m; };
+            return c();
+        }
+        return get();
+    }
+}
+
+for (int i = 0; i < 3; ++i) {
+    after_return(i);
+}
+printf("in_the_middle: %d\n", in_the_middle(4));
+printf("with_handlers: %y\n", with_handlers(False));
+try {
+    with_handlers(True);
+} catch (hash<ExceptionInfo> ex) {
+    printf("with_handlers: %s %y\n", ex.err, ex.arg);
+}
+printf("in_handler: %d\n", in_handler(4));
+printf("method: %d\n", (new Base()).method(4));
+# the code in a closure
+code outer = int sub (int x) {
+    int live = x;
+    code get = int sub () { return ++live; };
+    if (Never) {
+        foreach int i in (1, 2) {
+            int dead = i;
+            code c = int sub () { return ++dead; };
+            printf("not reached: %d\n", c());
+        }
+    }
+    return get() + get();
+};
+printf("closure: %d %d\n", outer(1), outer(2));
+# a block of the top-level code
+if (Never) {
+    foreach int i in (1, 2) {
+        int dead = i;
+        code c = int sub () { return ++dead; };
+        printf("not reached: %d\n", c());
+    }
+}
+{
+    int live = 7;
+    code c = int sub () { return ++live; };
+    printf("top level: %d %d\n", c(), c());
+}
+printf("calls: %d\n", calls);

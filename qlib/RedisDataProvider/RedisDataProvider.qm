@@ -38,7 +38,7 @@
 module RedisDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.5";
     desc = "user module providing a data provider API for Redis servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -216,6 +216,17 @@ module RedisDataProvider {
     - @ref RedisDataProvider::RedisDataProviderFactory "RedisDataProviderFactory" - Factory class
 
     @section redisdataprovider_relnotes Release Notes
+
+    @subsection redisdataprovider_v1_5 RedisDataProvider v1.5
+    - @ref RedisDataProvider::RedisClient::connect() now applies \c setSendTimeout() and \c setRecvTimeout() after
+      connecting the socket, checks their return values, closes the socket on failure, and raises
+      \c REDIS-CONNECT-ERROR with the \c timeout option, value, and system error text
+      (<a href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
+    - @ref RedisDataProvider::RedisClient now passes the configured \c timeout to socket send and receive operations
+      (extending the read timeout for blocking commands such as \c BLPOP, \c BRPOP, \c BLMOVE, \c BRPOPLPUSH,
+      \c BZPOPMIN, \c BZPOPMAX, \c BLMPOP, \c BZMPOP, \c XREAD/\c XREADGROUP \c BLOCK, \c WAIT, and \c WAITAOF) and
+      disconnects on timeouts or I/O errors so subsequent commands cannot read stale replies
+      (<a href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
 
     @subsection redisdataprovider_v1_4 RedisDataProvider v1.4
     - the connection errors of the Redis client mask a host with a character that a host in a URL cannot have

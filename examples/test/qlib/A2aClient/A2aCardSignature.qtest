@@ -73,11 +73,24 @@ class A2aCardSignatureTest inherits QUnit::Test {
         addTestCase("canonical number test", \canonicalNumberTest());
         addTestCase("signing payload test", \signingPayloadTest());
         addTestCase("sign and verify test", \signAndVerifyTest());
+        addTestCase("protected header test", \protectedHeaderTest());
         addTestCase("tamper detection test", \tamperDetectionTest());
         addTestCase("multiple signature test", \multipleSignatureTest());
         addTestCase("verification negative test", \verificationNegativeTest());
 
         set_return_value(main());
+    }
+
+    #! Extra parameters of the protected header can have any type
+    protectedHeaderTest() {
+        hash<auto> signed = a2aSignAgentCard(TestCard, TestPrivateKey, "key-1", {
+            "protected": {"iat": 1700000000, "crit": ("iat",)},
+        });
+        hash<auto> header = parse_json(parse_base64_url_string_to_string(signed.signatures[0].protected));
+        assertEq("key-1", header.kid);
+        assertEq(1700000000, header.iat);
+        assertEq(("iat",), header.crit);
+        assertTrue(a2aVerifyAgentCard(signed, TestPublicKey).verified);
     }
 
     canonicalizationTest() {

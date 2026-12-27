@@ -215,13 +215,9 @@ bool QoreIRToLLVM::callCanTakeOverToFastEntry(const QoreIRInstruction* inst, int
     const UserVariantBase* uvb = variant->getUserVariantBase();
     const UserSignature* sig = uvb ? uvb->getUserSignature() : nullptr;
     bool takes_over = false;
-    // the test of buildArgCleanupArray() for an argument whose cleanup slot is given to the callee
     for (size_t i = static_cast<size_t>(arg_start); i < inst->operands.size(); ++i) {
         uint32_t value_id = inst->operands[i].id;
-        auto uses_it = operand_remaining_uses.find(value_id);
-        if (invoke_alloca_map.count(value_id)
-                && (uses_it == operand_remaining_uses.end() || uses_it->second <= 1)
-                && !(value_id < reused_call_args.size() && reused_call_args[value_id])) {
+        if (givesCleanupSlot(value_id)) {
             if (qore_aot_fast_entry_param_takes_ref(info, sig, static_cast<unsigned>(i - arg_start))) {
                 takes_over = true;
             }

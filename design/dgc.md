@@ -36,9 +36,16 @@ components algorithm with an explicit stack, so a chain of objects or containers
 recursion. Each node is visited once, and each of its edges is followed once, so a scan takes time linear in the size
 of the reachable graph.
 
-A strongly connected component with a cycle — more than one node, or a node that references itself — is a recursive
-set. A reference is internal if the node holding it is in the same component as its target: an object's `rcount` is
-the number of internal references to it, and the set records the number of internal references to each of its lists,
+A strongly connected component with a cycle — more than one node, or a node that references itself — is a recursive set
+if at least one of its nodes is an object or a closure-bound variable. A component that has only lists, hashes,
+closures and references is not: an `RSet` is made of objects and closure-bound variables, and their dereferences start
+the scans and the decision below. Such containers are not collected: they, and the values that they hold, stay until
+the references between them are removed or the process ends. If an object joins the component later, the next scan that
+reaches it makes it a recursive set. Its collection deletes the objects and closure-bound variables; lists and hashes
+that also reference each other in a cycle without any of these stay even then, with the values that they hold.
+
+A reference is internal if the node holding it is in the same component as its target: an object's `rcount` is the
+number of internal references to it, and the set records the number of internal references to each of its lists,
 hashes, closures and references.
 
 ## The decision rule (`RSet::canDelete`)

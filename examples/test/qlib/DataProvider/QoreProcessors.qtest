@@ -887,8 +887,9 @@ class QoreProcessorsTest inherits QUnit::Test {
             }
         }
         assertEq(True, found, "RE_Global should be in RegularExpressionArgInfo allowed_values");
-        # verify total count is 6 (5 original + RE_Global)
-        assertEq(6, allowed.size());
+        # the option that dp_op_like() uses; the total count is 7
+        assertTrue(inlist("RE_DollarEndOnly", map $1.value, allowed));
+        assertEq(7, allowed.size());
     }
 
     # --- prepareExpression Tests ---

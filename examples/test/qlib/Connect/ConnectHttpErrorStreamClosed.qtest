@@ -1,0 +1,95 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpClientIo
+%requires Connect
+
+%exec-class ConnectHttpErrorStreamClosedTest
+
+class ClosingErrorStream inherits HttpClientIo::Http1ClientStreamHandle {
+    private {
+        list<auto> events;
+        *hash<auto> close_ex;
+    }
+
+    constructor(list<auto> events, *hash<auto> close_ex)
+            : HttpClientIo::Http1ClientStreamHandle(
+                new HttpClientIo::Http1ClientConnection({"host": "127.0.0.1", "port": 1, "is_https": False},
+                    1s, NOTHING, 1)) {
+        self.events = events;
+        self.close_ex = close_ex;
+    }
+
+    auto readData(*timeout timeout_ms) {
+        if (events) {
+            return shift events;
+        }
+        if (close_ex) {
+            throw close_ex.err, close_ex.desc;
+        }
+        return {"end_stream": True};
+    }
+
+    *hash<auto> getResponse() {
+        return {"status_code": 503, "headers": {"content-type": "application/json"}};
+    }
+}
+
+class ConnectHttpErrorStreamClosedTest inherits QUnit::Test {
+    constructor() : Test("ConnectHttpErrorStreamClosedTest", "1.0", \ARGV) {
+        addTestCase("HTTPCLIENT-STREAM-CLOSED during error body drain preserves HTTP error", \streamClosedTest());
+        addTestCase("other exceptions during error body drain propagate unchanged", \otherExceptionTest());
+        set_return_value(main());
+    }
+
+    streamClosedTest() {
+        # Status 503 delivered, partial JSON error body, then readData throws HTTPCLIENT-STREAM-CLOSED
+        ClosingErrorStream stream(
+            ({"status_code": 503, "headers": {"content-type": "application/json"}},
+             binary("{\"code\":\"unavailable\",\"message\":\"service down\"}")),
+            {"err": "HTTPCLIENT-STREAM-CLOSED", "desc": "stream closed"},
+        );
+        Connect::ConnectClientStream cs(stream, new Connect::JsonConnectCodec());
+        *hash<ExceptionInfo> caught;
+        try {
+            cs.read(1s);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertEq("CONNECT-ERROR", caught.err, "CONNECT-ERROR raised instead of HTTPCLIENT-STREAM-CLOSED");
+        assertEq(Connect::CONNECT_ERROR_UNAVAILABLE, caught.arg.code, "Connect error code preserved");
+        assertEq("service down", caught.arg.message, "Connect error message preserved");
+
+        # Status 302 with empty body and immediate HTTPCLIENT-STREAM-CLOSED
+        ClosingErrorStream stream302(
+            ({"status_code": 302, "headers": {"content-type": "text/plain"}},),
+            {"err": "HTTPCLIENT-STREAM-CLOSED", "desc": "stream closed"},
+        );
+        Connect::ConnectClientStream cs302(stream302, new Connect::JsonConnectCodec());
+        caught = NOTHING;
+        try {
+            cs302.read(1s);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertEq("CONNECT-ERROR", caught.err, "HTTP 302 preserves CONNECT-ERROR");
+        assertRegex("302", caught.desc ?? "", "HTTP 302 status preserved");
+    }
+
+    otherExceptionTest() {
+        ClosingErrorStream stream(
+            ({"status_code": 500, "headers": {"content-type": "text/plain"}},),
+            {"err": "CUSTOM-ABORT", "desc": "must propagate"},
+        );
+        Connect::ConnectClientStream cs(stream, new Connect::JsonConnectCodec());
+        assertThrows("CUSTOM-ABORT", "must propagate", sub () {
+            cs.read(1s);
+        }, NOTHING, "non-HTTPCLIENT-STREAM-CLOSED exception propagates unchanged");
+    }
+}

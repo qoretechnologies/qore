@@ -230,9 +230,9 @@ cd "${QORE_SRC_DIR}"
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 
 # ld64 linker flags, BSD archives, canonical /var paths, prefix discovery, the relocated-install resolver (dylib
-# aliases, Mach-O main-image rejection), libqore's install name and qcc modules' dependency on it (#9453) and the
-# filesystem races seen on macOS. On Linux, test-cmake.sh discovers the entire suite (examples/test/runner in its two
-# halves, runner-1 and runner-2).
+# aliases, Mach-O main-image rejection), libqore's install name and qcc modules' dependency on it (#9453),
+# dataframe's direct binding to the same LLVM dylib as libqore (#10223) and the filesystem races seen on macOS.
+# On Linux, test-cmake.sh discovers the entire suite (examples/test/runner in its two halves, runner-1 and runner-2).
 qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE="${BUILD_DIR}/qpp" \
     QORE_QCC_EXECUTABLE="${BUILD_DIR}/qcc" QORE_BINARY="${BUILD_DIR}/qore" QORE_TEST_BUILD_DIR="${BUILD_DIR}" \
     PYTHONPATH="${QORE_SRC_DIR}/examples/test/cmake${PYTHONPATH:+:${PYTHONPATH}}" \
@@ -241,6 +241,7 @@ qore_ci_suite "build-system tests (examples/test/cmake)" env QORE_QPP_EXECUTABLE
         test_aot_prefix_maps.AotPrefixMapsTest.test_archive_is_independent_of_member_times_owners_and_modes \
         test_aot_prefix_maps.AotPrefixMapsTest.test_prefixes_match_canonical_source_paths \
         test_aot_runtime_identity_rebuild.AotRuntimeIdentityRebuildTest.test_identity_change_rebuilds_every_module \
+        test_dataframe_llvm \
         test_qore_build_flags.QoreBuildFlagsTest.test_deployment_target_only_on_macos_and_when_set \
         test_qore_build_flags.QoreBuildFlagsTest.test_build_cache \
         test_package_configs.PackageConfigsTest.test_installed_config_with_empty_prefix \

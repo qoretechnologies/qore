@@ -1,0 +1,271 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Module code calls code of another language that a restricted caller gives it.  The call reference is implemented by a
+# binary module, so no Qore frame takes the location of the module's call, and the first call of a builtin that the
+# foreign code makes could take it.  Such a call is checked against the restrictions of the Program that the code
+# belongs to, and never as one that the module's code writes; also when the foreign code first releases an object, whose
+# destructor is then the first Qore frame.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+
+%requires FsUtil
+%requires QUnit
+%requires Util
+%requires WrittenCalls
+%requires WrittenCallsLexical
+
+%try-module python
+%define NoPython
+%endtry
+%try-module v8
+%define NoV8
+%endtry
+%try-module jni
+%define NoJni
+%endtry
+
+%exec-class ModuleWrittenCallsNativeTest
+
+class ModuleWrittenCallsNativeTest inherits QUnit::Test {
+    private {
+        #! the restrictions of the caller; the module has none of its own
+        const Restrictions = PO_NO_THREAD_CLASSES | PO_NO_THREAD_CONTROL | PO_NO_EXTERNAL_INFO;
+
+        const PythonCode = "
+code sub get_reference(string call) {
+    PythonProgram::evalStatementKeep('
+from qore.__root__ import Qore
+def set_name(a):
+    Qore.set_thread_name(\"x\")
+    return \"ok\"
+def new_queue(a):
+    Qore.Thread.Queue()
+    return \"ok\"
+held = [Qore.TreeMap()]
+def release_name(a):
+    held.pop()
+    Qore.set_thread_name(\"x\")
+    return \"ok\"
+def release_queue(a):
+    held.pop()
+    Qore.Thread.Queue()
+    return \"ok\"
+def nothing(a):
+    return \"ok\"
+def nested_name(a):
+    from qore.__root__ import nested
+    return nested(\"set_name\")
+def nested_queue(a):
+    from qore.__root__ import nested
+    return nested(\"new_queue\")
+');
+    return PythonProgram::evalExpression(call);
+}
+";
+
+        const V8Code = "
+# the object that a JavaScript function releases with an assignment
+class Holder {
+    public { auto tree = new TreeMap(); }
+}
+our JavaScriptProgram jsp('
+globalThis.set_name = function(a) { qore.Qore.set_thread_name(\"x\"); return \"ok\"; };
+globalThis.new_queue = function(a) { new qore.Qore.Thread.Queue(); return \"ok\"; };
+globalThis.hold = function() { globalThis.held = new qore.Holder(); };
+globalThis.release_name = function(a) { held.tree = null; qore.Qore.set_thread_name(\"x\"); return \"ok\"; };
+globalThis.release_queue = function(a) { held.tree = null; new qore.Qore.Thread.Queue(); return \"ok\"; };
+globalThis.nothing = function(a) { return \"ok\"; };
+globalThis.nested_name = function(a) { return qore.nested(\"set_name\"); };
+globalThis.nested_queue = function(a) { return qore.nested(\"new_queue\"); };
+', 'module-written-calls.js');
+code sub get_reference(string call) {
+    jsp.getGlobal().hold();
+    return jsp.getGlobal().getProperty(call).toData();
+}
+";
+
+%ifndef NoJni
+        const JavaClass = "org.qore.test.CallerCode";
+
+        const JavaSource = "
+package org.qore.test;
+import org.qore.jni.QoreClosureMarker;
+import org.qore.jni.QoreJavaApi;
+import org.qore.jni.QoreObject;
+public class CallerCode implements QoreClosureMarker {
+    private final String what;
+    private QoreObject held;
+    public CallerCode(String what) throws Throwable {
+        this.what = what;
+        if (what.startsWith(\"release_\")) {
+            held = QoreJavaApi.newObjectSave(\"TreeMap\");
+        }
+    }
+    public Object call(Object a) throws Throwable {
+        if (held != null) {
+            held.release();
+            held = null;
+        }
+        switch (what) {
+            case \"release_name\":
+            case \"set_name\": QoreJavaApi.callFunction(\"set_thread_name\", \"x\"); break;
+            case \"release_queue\":
+            case \"new_queue\": QoreJavaApi.newObjectSave(\"Queue\").release(); break;
+            case \"nested_name\": return QoreJavaApi.callFunction(\"nested\", \"set_name\");
+            case \"nested_queue\": return QoreJavaApi.callFunction(\"nested\", \"new_queue\");
+        }
+        return \"ok\";
+    }
+    public static QoreClosureMarker get(String what) throws Throwable {
+        return new CallerCode(what);
+    }
+}
+";
+
+        const JniCode = "
+code sub get_reference(string call) {
+    return CallerCode::get(call);
+}
+";
+%endif
+
+        #! code that calls the module with a reference
+        const Code = "
+%allow-weak-references
+# called by a reference that the module calls: calls the module again with another one, which calls out of it again
+auto sub nested(string call) {
+    Runner r();
+    return r.run(get_reference(call));
+}
+auto sub run_reference(string how, string call) {
+    code c = get_reference(call);
+    Runner r();
+    switch (how) {
+        case 'untyped': return r.run(c);
+        case 'in map': return r.runInMap(c);
+        case 'in an argument': return r.runInArgument(c);
+        case 'call_function': return WrittenCalls::call('given reference, call_function', c);
+        case 'in a closure': return WrittenCalls::call(\"given closure's reference\", c);
+        case 'code member of a hash': return r.runMethod({'go': c});
+        case 'reference to a code member': { hash<auto> h = {'go': c}; code m = \\h.go(); return r.run(m); }
+        case 'own call': return c(1);
+        # a module whose code has other language rules, which are applied to the call
+        case 'other rules: untyped': return (new LexicalRunner()).run(c);
+        case 'other rules: in map': return (new LexicalRunner()).runInMap(c);
+        case 'other rules: in an argument': return (new LexicalRunner()).runInArgument(c);
+        case 'other rules: code member of a hash': return (new LexicalRunner()).runMethod({'go': c});
+        case 'other rules: reference to a code member': {
+            hash<auto> h = {'go': c};
+            code m = \\h.go();
+            return (new LexicalRunner()).run(m);
+        }
+    }
+    return 'unknown form';
+}
+";
+
+        #! what the references do: "nested_*" call the module again, which calls the reference "set_name" or "new_queue"
+        #! "release_*" release an object with a destructor first
+        const Calls = ("set_name", "new_queue", "nested_name", "nested_queue", "release_name", "release_queue");
+
+        const Ways = ("untyped", "in map", "in an argument", "call_function", "in a closure",
+            "code member of a hash", "reference to a code member", "own call",
+            "other rules: untyped", "other rules: in map", "other rules: in an argument",
+            "other rules: code member of a hash", "other rules: reference to a code member");
+    }
+
+    constructor() : Test("module-written-calls-native", "1.0", \ARGV) {
+        addTestCase("a Python function of the caller", \pythonTest());
+        addTestCase("a JavaScript function of the caller", \v8Test());
+        addTestCase("a Java closure of the caller", \jniTest());
+        set_return_value(main());
+    }
+
+    #! a Program with a sandbox that may use the module, which is an uncontrolled API
+    private Program getProgram(string mod, string source, int restrictions, *softlist<string> cmds) {
+        Program p(PO_MODERN | PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        map p.loadModule($1), ("WrittenCalls", "WrittenCallsLexical", mod);
+        map p.issueModuleCmd(mod, $1), cmds;
+        p.setParseOptions(restrictions);
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(source + Code, "restricted code");
+        p.run();
+        return p;
+    }
+
+    private string result(Program p, string how, string call) {
+        try {
+            return p.callFunction("run_reference", how, call);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    private check(string mod, string source, *softlist<string> cmds) {
+        Program p = getProgram(mod, source, Restrictions, cmds);
+        Program open = getProgram(mod, source, 0, cmds);
+        foreach string how in (Ways) {
+            foreach string call in (Calls) {
+                foreach int i in (xrange(2)) {
+                    assertRegex("INVALID-FUNCTION-ACCESS|CREATE-OBJECT-ERROR: Program sandboxing restrictions",
+                        result(p, how, call), sprintf("%s %s %d", how, call, i));
+                }
+                # the same works without the restrictions
+                assertEq("ok", result(open, how, call), sprintf("%s %s, no restrictions", how, call));
+            }
+            # the function itself can be called with them
+            assertEq("ok", result(p, how, "nothing"), how);
+        }
+    }
+
+    pythonTest() {
+%ifdef NoPython
+        testSkip("no python module");
+%else
+        check("python", PythonCode);
+%endif
+    }
+
+    v8Test() {
+%ifdef NoV8
+        testSkip("no v8 module");
+%else
+        check("v8", V8Code);
+%endif
+    }
+
+    jniTest() {
+%ifdef NoJni
+        testSkip("no jni module");
+%else
+        TmpDir tmp();
+        Program p(PO_MODERN);
+        p.issueModuleCmd("jni", "import org.qore.jni.compiler.QoreJavaCompiler");
+        p.parse("
+binary sub compile(string name, string source) {
+    CompilerOutput out = (new QoreJavaCompiler()).compile(name, source);
+    return out.file.openInputStream().readAllBytes();
+}
+", "compiler");
+        binary b = p.callFunction("compile", JavaClass, JavaSource);
+        string dir = join_paths(tmp.path, "org", "qore", "test");
+        mkdir_ex(dir, 0700, True);
+        File f();
+        f.open2(join_paths(dir, "CallerCode.class"), O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(b);
+        f.close();
+        check("jni", JniCode, ("add-classpath " + tmp.path, "import " + JavaClass));
+%endif
+    }
+}

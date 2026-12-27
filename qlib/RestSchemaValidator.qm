@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.33
+%requires(reexport) DataProvider >= 3.49
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler >= 3.13
@@ -58,7 +58,7 @@
 %define NoXml
 %endtry
 
-%requires json
+%requires json >= 3.0
 
 module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
@@ -66,7 +66,7 @@ module RestSchemaValidator {
     # the module's own code defers thread cancellation while it undoes the writes of a type build
     # (defer_thread_cancel())
     domains = "LOCALE_CONTROL,THREAD_CONTROL";
-    version = "2.17";
+    version = "2.19";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -113,6 +113,14 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_19 RestSchemaValidator v2.19
+    - JSON message bodies are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
+      returns; a deeper one is refused
+
+    @subsection restschemavalidator_2_18 RestSchemaValidator v2.18
+    - the compositions \c oneOf and \c anyOf pass on an error that ended the check of a value or an error of the check
+      itself, instead of taking it as a value that does not match
 
     @subsection restschemavalidator_2_17 RestSchemaValidator v2.17
     - the error for an external reference that needs the \c def_path option says that the schema is built with it and
@@ -2081,7 +2089,12 @@ public namespace RestSchemaValidator {
         }
 
         #! Validates composition constraints (allOf/oneOf/anyOf/not)
-        /** @param serialize if serializing the value
+        /** An error that means that the check of a schema failed or was ended before it is known if the schema accepts
+            the value is raised again and is never taken as a value that does not match, for example
+            \c SCHEMA-CHECK-LIMIT-ERROR (see @ref dataprovider_check_limit) or \c SCHEMA-DOCUMENT-DESTROYED; see
+            @ref DataProvider::AbstractDataProviderType::isAlternativeCheckFailure() "AbstractDataProviderType::isAlternativeCheckFailure()".
+
+            @param serialize if serializing the value
             @param request if processing a request (vs response)
             @param path the URI path or channel name
             @param method the HTTP method or operation name
@@ -2108,6 +2121,10 @@ public namespace RestSchemaValidator {
                         ++matches;
                         matched_schemas += schema.name;
                     } catch (hash<ExceptionInfo> ex) {
+                        if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                            # it is not known if this schema accepts the value
+                            rethrow;
+                        }
                         # schema didn't match, continue
                     }
                 }
@@ -2131,6 +2148,10 @@ public namespace RestSchemaValidator {
                         matched = True;
                         break;
                     } catch (hash<ExceptionInfo> ex) {
+                        if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                            # it is not known if this schema accepts the value
+                            rethrow;
+                        }
                         # schema didn't match, continue
                     }
                 }
@@ -6125,6 +6146,16 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             const DataSerializationSupportList = keys DataSerializationSupport;
 
+            const DeserializeJson = (
+                "code": "json",
+                "in": auto sub (auto s) {
+                    if (s.typeCode() != NT_STRING) {
+                        # raises the exception of parse_json()
+                        return parse_json(s);
+                    }
+                    return parse_json(s, json_peer_parse_options());
+                },
+            );
             const DeserializeYaml = (
                 "code": "yaml",
                 "in": auto sub (auto s) {
@@ -6163,7 +6194,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                 ),
             } +
                 # JSON-compatible MIME types from centralized list - use foldl to merge into single hash
-                (foldl $1 + $2, (map {$1: {"code": "json", "in": \parse_json()}}, keys MimeTypesJson)) +
+                (foldl $1 + $2, (map {$1: DeserializeJson}, keys MimeTypesJson)) +
                 (SupportsCbor ? {MimeTypeCbor: {"code": "cbor", "in": get_call_reference("parse_cbor")}} : {}) +
             {
                 MimeTypeYamlRpc: DeserializeYaml,
@@ -6838,12 +6869,14 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
         /** @param str the text of the document
 
             @return the limits that \c yaml_peer_parse_options() of the yaml module returns for the size of the text, with
-            at least @ref MinYamlDocumentAliasNodes as \c max_alias_nodes
+            at least @ref MinYamlDocumentAliasNodes as \c max_alias_nodes and the general limit for the nesting depth
 
             @since RestSchemaValidator 2.15
         */
         static hash<YamlParseOptions> getYamlDocumentLimits(string str) {
-            hash<YamlParseOptions> rv = yaml_peer_parse_options(str.size());
+            # a schema is chosen by the user of the library: the general limit for the nesting depth applies
+            hash<YamlParseOptions> rv = yaml_peer_parse_options(str.size(),
+                <YamlParseOptions>{"max_depth": YAML::DefaultMaxDepth});
             if (rv.max_alias_nodes < MinYamlDocumentAliasNodes) {
                 rv.max_alias_nodes = MinYamlDocumentAliasNodes;
             }

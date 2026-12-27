@@ -210,7 +210,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
         }
 
         # Transform to standard format
-        hash<auto> transformed = {
+        hash<auto!> transformed = {
             "event": event_type,
             "resource_url": payload.resource_url,
             "resource_type": payload.resource_type,
@@ -276,8 +276,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 return response.orders[0];
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "tryFetchRealOrder: error fetching order: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "tryFetchRealOrder: error fetching order: %s",
+                log_get_masked_exception_summary(ex));
         }
         return NOTHING;
     }
@@ -307,8 +307,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 return response.shipments[0];
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "tryFetchRealShipment: error fetching shipment: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "tryFetchRealShipment: error fetching shipment: %s",
+                log_get_masked_exception_summary(ex));
         }
         return NOTHING;
     }

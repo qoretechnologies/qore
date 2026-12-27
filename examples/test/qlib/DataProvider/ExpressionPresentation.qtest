@@ -87,7 +87,7 @@ class ExpressionPresentationTest inherits QUnit::Test {
         auto original = dp_get_all_expression_info();
         foreach string locale in (DataProviderPresentation::StandardTranslationLocales) {
             auto info = dp_get_all_expression_info(locale, opts);
-            # The search-replace action and all three regex operators expose the same six options.
+            # The search-replace action and all three regex operators expose the same seven options.
             string path = join_paths(root, DataProviderPresentation::defaultCatalogDomain("Qore"), locale + ".json");
             hash<auto> messages = parse_json(File::readTextFile(path)).locales{locale}.messages;
             string prefix = "app.UW9yZQ.action.c2VhcmNoLXJlcGxhY2U.option.cmVnZXhfb3B0aW9ucw.allowed-value.";
@@ -95,7 +95,7 @@ class ExpressionPresentationTest inherits QUnit::Test {
                 info.like.arg_info[2].display_name, locale + " LIKE case option");
             foreach string op in (("regex", "regex-match", "regex-nmatch")) {
                 auto options = info{op}.arg_info[2].allowed_values;
-                assertEq(6, options.size(), locale + " " + op);
+                assertEq(7, options.size(), locale + " " + op);
                 foreach auto opt in (options) {
                     string id = prefix + convert_encoding("string:" + opt.value, "UTF-8").toBase64Url();
                     foreach string field in (("display_name", "short_desc", "desc")) {

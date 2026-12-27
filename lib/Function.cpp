@@ -1536,7 +1536,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         ThreadData* n_td)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
         // the thread's data is looked up here if the caller does not have it, and kept in n_td for init()
-        loc(take_runtime_call_location(n_td ? n_td : (n_td = qore_get_thread_data()))),
+        loc(take_runtime_call_location(n_td ? n_td : (n_td = qore_get_thread_data()), call_flags)),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
@@ -1551,7 +1551,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
 
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1567,7 +1567,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
         const QoreClosureBase* n_closure)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location()),
+        loc(take_runtime_call_location(qore_get_thread_data(), call_flags)),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
@@ -1582,7 +1582,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
 
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1598,7 +1598,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
         const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
         const QoreClosureBase* n_closure)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location()),
+        loc(take_runtime_call_location(qore_get_thread_data(), call_flags)),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
@@ -1613,7 +1613,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
 
     setCallName(func);
     // Consume the reference marker before evaluating arguments, as in the canonical entry.
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1633,7 +1633,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
         loc(n_hide_call_site
             ? hide_runtime_call_site(n_td ? n_td : (n_td = qore_get_thread_data()), hidden_call_site_slot,
                 hidden_call_site)
-            : take_runtime_call_location(n_td ? n_td : (n_td = qore_get_thread_data()))),
+            : take_runtime_call_location(n_td ? n_td : (n_td = qore_get_thread_data()), call_flags)),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
@@ -1646,7 +1646,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(Exception
 
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1661,7 +1661,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(DeletedByArgs, ExceptionSink* n_xsink
         QoreProgram* pgm_ctx, const QoreTypeParamInstantiation* n_explicit_type_param_instantiation,
         const name_vec_t* n_arg_names)
     : ct(CT_UNUSED), call_flags(0), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location()), arg_names(n_arg_names),
+        loc(take_runtime_call_location(qore_get_thread_data(), call_flags)), arg_names(n_arg_names),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(nullptr),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
@@ -1669,7 +1669,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(DeletedByArgs, ExceptionSink* n_xsink
     // arguments deleted: the error of the method's code is raised by the caller once the variant is known
     assert(self && !self->isValid());
     setCallName(func);
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1691,7 +1691,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
         const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
         const name_vec_t& n_arg_names, LexicalSemanticPolicy invocation_policy, const QoreClosureBase* n_closure)
     : ct(CT_UNUSED), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location()), arg_names(&n_arg_names),
+        loc(take_runtime_call_location(qore_get_thread_data(), call_flags)), arg_names(&n_arg_names),
         tmp(n_xsink), call_flags(n_call_flags), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation), closure(n_closure) {
@@ -1706,7 +1706,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     }
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1727,7 +1727,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
         const QoreTypeParamInstantiation* n_explicit_type_param_instantiation, unsigned n_call_flags,
         const name_vec_t& n_arg_names, LexicalSemanticPolicy invocation_policy)
     : ct(CT_UNUSED), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
-        loc(take_runtime_call_location()), arg_names(&n_arg_names),
+        loc(take_runtime_call_location(qore_get_thread_data(), call_flags)), arg_names(&n_arg_names),
         tmp(n_xsink), call_flags(n_call_flags), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
@@ -1740,7 +1740,7 @@ CodeEvaluationHelper::CodeEvaluationHelper(ExceptionSink* n_xsink, RuntimeConfig
     }
     setCallName(func);
     // taken before the arguments are evaluated, so that a call in an argument expression does not take it
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -1762,7 +1762,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
         bool n_hide_call_site)
     : ct(n_ct), call_flags(n_call_flags), name(n_name), xsink(n_xsink), rc(n_rc), qc(n_qc),
         loc(n_hide_call_site ? hide_runtime_call_site(hidden_call_site_slot, hidden_call_site)
-            : take_runtime_call_location()),
+            : take_runtime_call_location(qore_get_thread_data(), call_flags)),
         tmp(n_xsink), returnTypeInfo((const QoreTypeInfo*)-1),
         receiver_type_info(n_explicit_receiver_type_info),
         explicit_type_param_instantiation(n_explicit_type_param_instantiation) {
@@ -1775,7 +1775,7 @@ QORE_CEH_CONSTRUCTOR_INLINE CodeEvaluationHelper::CodeEvaluationHelper(LexicalSe
 
     setCallName(func);
     // Consume the reference marker before evaluating arguments, as in the canonical entry.
-    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign);
+    call_ref_po = rc_take_call_reference_call(n_rc, args, &call_ref_foreign, &call_flags);
     qore_eval_call_args(tmp, args);
     if (*xsink) {
         return;
@@ -2560,6 +2560,13 @@ int CodeEvaluationHelper::substituteCallerReceiverTypeParams(const QoreFunction*
     return 0;
 }
 
+QORE_INTERN_ALWAYS_INLINE const QoreCallerCode* CodeEvaluationHelper::getCallerCode() {
+    if (call_flags & QCEF_WRITTEN_CALL) {
+        caller_code.setWritten();
+    }
+    return &caller_code;
+}
+
 template <bool LexicalInvocation, bool NAMED>
 QORE_INTERN_ALWAYS_INLINE void CodeEvaluationHelper::initImplTd(const QoreFunction* func,
         const AbstractQoreFunctionVariant*& variant, bool is_copy, const qore_class_private* cctx,
@@ -3004,7 +3011,7 @@ CodeEvaluationHelper::PreparedCall CodeEvaluationHelper::prepareCallArgumentsImp
         // argument is evaluated (qore#5741), and the restrictions of the code making the call are checked as for a
         // variant found at run time
         auto fixed = [this] () -> QoreFixedCallCaller {
-            return {&caller_runtime_po, call_ref_po, &caller_code, &caller_code};
+            return {&caller_runtime_po, call_ref_po, getCallerCode(), getCallerCode()};
         };
         if (check_sandbox_uncontrolled_api(func, variant, fixed, xsink)) {
             return {};
@@ -3195,8 +3202,8 @@ __attribute__((noinline, cold)) int CodeEvaluationHelper::takeConvertedArguments
     // policy that the code runs with
     QoreProgram* current_pgm = ::getProgram();
     if (runtime_resolved && current_pgm && qore_check_found_variant_domains(func, variant, 0,
-            runtime_get_parse_options(), &caller_runtime_po, &caller_code, &caller_code, call_ref_po, current_pgm,
-            xsink)) {
+            runtime_get_parse_options(), &caller_runtime_po, getCallerCode(), getCallerCode(), call_ref_po,
+            current_pgm, xsink)) {
         assert(*xsink);
         return -1;
     }
@@ -3215,7 +3222,7 @@ __attribute__((noinline, cold)) CodeEvaluationHelper::PreparedCall CodeEvaluatio
         }
     } else {
         auto fixed = [this] () -> QoreFixedCallCaller {
-            return {&caller_runtime_po, call_ref_po, &caller_code, &caller_code};
+            return {&caller_runtime_po, call_ref_po, getCallerCode(), getCallerCode()};
         };
         if (check_sandbox_uncontrolled_api(func, variant, fixed, xsink)) {
             return {};
@@ -3233,6 +3240,20 @@ __attribute__((noinline, cold)) CodeEvaluationHelper::PreparedCall CodeEvaluatio
     return {sig->getReturnTypeInfo(), true};
 }
 
+//! the class context that a call selects the variants of a method of \a qc with, or nullptr for none
+/** @param qc the class of the method, or nullptr for a function
+    @param cctx the class context given for the call: qore_no_class_ctx() for none (a call reference created with no
+    class context), or nullptr for the class context of the code that makes the call
+*/
+static QORE_INTERN_ALWAYS_INLINE const qore_class_private* qore_call_variant_class_ctx(const qore_class_private* qc,
+        const qore_class_private* cctx) {
+    const qore_class_private* class_ctx = qc ? (cctx ? qore_given_class_ctx(cctx) : runtime_get_class()) : nullptr;
+    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*qc->cls, class_ctx)) {
+        class_ctx = nullptr;
+    }
+    return class_ctx;
+}
+
 // a named call resolved by parameter name: the call is made with the arguments bound to the parameters of the
 // selected variant; outside of findVariantImpl(), whose calls with positional arguments are hot
 __attribute__((noinline, cold)) int CodeEvaluationHelper::findVariantNamed(const QoreFunction* func,
@@ -3242,7 +3263,7 @@ __attribute__((noinline, cold)) int CodeEvaluationHelper::findVariantNamed(const
     // the variant filter and the domain check as for a call with positional arguments (see findVariantImpl())
     variant = func->runtimeFindVariantNamed(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx,
         receiver_type_info, &type_param_instantiation, explicit_type_param_instantiation,
-        &variant_content_dependent, invocation_policy, &caller_runtime_po, &caller_code, &caller_code,
+        &variant_content_dependent, invocation_policy, &caller_runtime_po, getCallerCode(), getCallerCode(),
         *arg_names, &bound_args, call_ref_po, self);
     if (!variant) {
         assert(*xsink);
@@ -3265,10 +3286,7 @@ QORE_INTERN_ALWAYS_INLINE int CodeEvaluationHelper::findVariantImpl(const QoreFu
         LexicalSemanticPolicy invocation_policy, const QoreObject* self) {
     // the class context given for the call, which is none for qore_no_class_ctx() (a call reference created with no
     // class context), otherwise the class context of the code that makes the call
-    const qore_class_private* class_ctx = qc ? (cctx ? qore_given_class_ctx(cctx) : runtime_get_class()) : nullptr;
-    if (class_ctx && !qore_class_private::runtimeCheckPrivateClassAccess(*qc->cls, class_ctx)) {
-        class_ctx = nullptr;
-    }
+    const qore_class_private* class_ctx = qore_call_variant_class_ctx(qc, cctx);
 
     if constexpr (NAMED) {
         // a named call resolved by parameter name; out of line, as it is not on a call's common path
@@ -3278,7 +3296,7 @@ QORE_INTERN_ALWAYS_INLINE int CodeEvaluationHelper::findVariantImpl(const QoreFu
     } else if constexpr (LexicalInvocation) {
         variant = func->runtimeFindVariant(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx, receiver_type_info,
             &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent,
-            invocation_policy, &caller_runtime_po, &caller_code, &caller_code, call_ref_po, self);
+            invocation_policy, &caller_runtime_po, getCallerCode(), getCallerCode(), call_ref_po, self);
     } else {
         // Keep the ordinary unfiltered search separate from the cold filtered search; the search without named
         // arguments is called directly so that the compiler can specialize it for this hot call
@@ -3286,7 +3304,7 @@ QORE_INTERN_ALWAYS_INLINE int CodeEvaluationHelper::findVariantImpl(const QoreFu
             ? findFilteredVariant(func, class_ctx, self)
             : func->runtimeFindVariantImpl<false, false>(xsink, getArgs(), 0, class_ctx, receiver_type_info,
                 &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent, {},
-                &caller_runtime_po, &caller_code, &caller_code, nullptr, nullptr, call_ref_po, self);
+                &caller_runtime_po, getCallerCode(), getCallerCode(), nullptr, nullptr, call_ref_po, self);
     }
     if (!variant) {
         assert(*xsink);
@@ -3320,7 +3338,7 @@ const AbstractQoreFunctionVariant* CodeEvaluationHelper::findFilteredVariant(con
         const qore_class_private* class_ctx, const QoreObject* self) {
     return func->runtimeFindVariant(xsink, getArgs(), call_flags & QRFV_MASK, class_ctx, receiver_type_info,
         &type_param_instantiation, explicit_type_param_instantiation, &variant_content_dependent,
-        &caller_runtime_po, &caller_code, &caller_code, nullptr, nullptr, call_ref_po, self);
+        &caller_runtime_po, getCallerCode(), getCallerCode(), nullptr, nullptr, call_ref_po, self);
 }
 
 int CodeEvaluationHelper::findVariant(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant,
@@ -4526,6 +4544,53 @@ static bool skip_method_variant(const QoreFunction* f, const AbstractQoreFunctio
         || (va == Private && class_ctx
             && qore_class_private::sandboxDeniesPrivateAccess(mvb->getClassPriv(), class_ctx)
             && !qore_class_private::isSandboxSuperCallVariant(v)));
+}
+
+namespace {
+//! the functions whose variants a call resolved at run time can select, the nearest class first
+/** Used by the search of a call (QoreFunction::runtimeFindVariantImpl()) and by the check of a call reference against
+    a typed callable type (QoreFunction::callAcceptsCodeType()), so that a reference is accepted for the variants that
+    a call of it can select, and for no others (qore#10210)
+*/
+class QoreCallCandidates {
+public:
+    QORE_INTERN_ALWAYS_INLINE QoreCallCandidates(const IList& ilist, const qore_class_private* class_ctx)
+            : ilist(ilist), class_ctx(class_ctx), i(ilist.begin()), e(ilist.end()) {
+    }
+
+    //! returns the next function that the class context can access and that is not abstract, or nullptr if none is left
+    QORE_INTERN_ALWAYS_INLINE const QoreFunction* next() {
+        for (; i != e; ++i) {
+            const QoreFunction* f = ilist.getFunction(class_ctx, last_class, i, e, internal_access);
+            if (!f) {
+                break;
+            }
+            // issue #3070: skip abstract methods
+            if (last_class && static_cast<const MethodFunctionBase*>(f)->isAbstract()) {
+                continue;
+            }
+            ++i;
+            return f;
+        }
+        return nullptr;
+    }
+
+    //! returns true if the variant \a v of \a f, the function returned last, is accessible and not abstract
+    QORE_INTERN_ALWAYS_INLINE bool canSelect(const QoreFunction* f, const AbstractQoreFunctionVariant* v)
+            const {
+        return !last_class || (!skip_method_variant(f, v, class_ctx, internal_access)
+            && !static_cast<const MethodVariantBase*>(v)->isAbstract());
+    }
+
+private:
+    const IList& ilist;
+    const qore_class_private* class_ctx;
+    ilist_t::const_iterator i;
+    const ilist_t::const_iterator e;
+    //! the class of the function returned last
+    const qore_class_private* last_class = nullptr;
+    bool internal_access = false;
+};
 }
 
 static const QoreParameterizedClassTypeInfo* get_receiver_owner_type_info(const QoreTypeInfo* receiver_type_info,
@@ -5863,6 +5928,32 @@ static bool is_user_static_method_variant(const AbstractQoreFunctionVariant* var
     return mvb && mvb->method()->isStatic();
 }
 
+//! returns \a po, the runtime parse options of a call of a builtin variant found at run time, without the restrictions
+//! that module code has only from its caller, if the call is written in the module's own code
+/** Which variant a call uses is fixed when the code is parsed if the types of the receiver and of the arguments are
+    known, and found when the call is made otherwise.  A fixed variant is checked against the options of the module's
+    own Program when the module is parsed, and against the restrictions of the caller only for the domains of
+    QORE_CALL_DECIDED_DOMAINS (the other domains are enforced where their use is: by the sandbox that governs the code
+    or by a check of the caller in the builtin code).  The same call in the same code must not be refused because a
+    declared type is missing, so a variant found at run time is checked in the same way.
+
+    Only for:
+    - a builtin variant: the domains declared on Qore code are checked against the caller
+    - module code that runs in its own Program (\a caller_code, as decided before the call changed the thread's state)
+    - a call that this code writes (QoreCallerCode::setWritten()): the name of a function or method that is given as a
+      value can be the caller's choice, and keeps the caller's restrictions, as does a call through a call reference
+      (rc_take_call_reference_call()), as the reference can be the caller's
+*/
+static QoreParseOptions qore_relieve_written_call(const QoreParseOptions& po, const QoreCallerCode* caller_code,
+        const QoreProgram* run_pgm) {
+    if (!caller_code || !caller_code->pgm || caller_code->pgm != run_pgm || !caller_code->isWritten()) {
+        return po;
+    }
+    // the options without the restrictions of the caller, if this is module code with such restrictions
+    return runtime_get_own_program_state_parse_options(po)
+        | (po & QoreParseOptions(QORE_CALL_DECIDED_DOMAINS & ~PO_POSITIVE_OPTIONS));
+}
+
 int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* variant, int64 vflags,
         const QoreParseOptions& ppo, const QoreParseOptions* user_dom_po, const QoreCallerCode* user_dom_code,
         const QoreCallerCode* caller_code, const QoreProgram* run_pgm,
@@ -5924,7 +6015,12 @@ int64 qore_get_variant_denied_domains_intern(const AbstractQoreFunctionVariant* 
             variant->isUser() ? nullptr : call_ref_creator, run_pgm)) {
         po = qore_relieve_module_declared_domains(po, code);
     }
-    rv |= qore_denied_domains(vflags, po);
+    int64 denied = qore_denied_domains(vflags, po);
+    // only for a call that would be refused: a call that is allowed is not delayed by the decision
+    if (denied && !variant->isUser()) {
+        denied = qore_denied_domains(vflags, qore_relieve_written_call(po, caller_code, run_pgm));
+    }
+    rv |= denied;
     // an uncontrolled API is refused for the restriction classes that its runtime does not enforce, as for
     // PO_NO_UNCONTROLLED_APIS; the code of a library module trusted with uncontrolled APIs is trusted with what they
     // reach (qore#7832): the Program of the code as decided (user_dom_code, or for a call through a call reference,
@@ -6235,28 +6331,11 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
 
     const QoreFunction* aqf = nullptr;
 
-    // parent class while iterating
-    const qore_class_private* last_class = nullptr;
-    bool internal_access = false;
-
     int cnt = 0;
 
-    // iterate through inheritance list
-    for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
-        aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
-        if (!aqf) {
-            break;
-        }
-
-        // issue #3070: skip abstract methods
-        if (last_class && static_cast<const MethodFunctionBase*>(aqf)->isAbstract()) {
-            continue;
-        }
-
-        //printd(5, "QoreFunction::runtimeFindVariant() this: %p %s%s%s(...) size: %d last_class: %p ctx: %p: %s\n",
-        //  this, aqf->className() ? aqf->className() : "", className() ? "::" : "", getName(), ilist.size(),
-        //  last_class, class_ctx, class_ctx ? class_ctx->name.c_str() : "n/a");
-
+    // iterate through the functions that the call can select a variant of
+    QoreCallCandidates candidates(ilist, class_ctx);
+    while ((aqf = candidates.next())) {
         for (vlist_t::const_iterator i = aqf->vlist.begin(), e = aqf->vlist.end(); i != e; ++i) {
             // skip a variant that the filter excludes (a builtin one when only user variants are wanted)
             if (variant_filter && skipFilteredVariant(variant_filter, *i)) {
@@ -6264,10 +6343,8 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
             }
 
             // skip if the variant is not accessible or abstract
-            if (last_class
-                && (skip_method_variant(aqf, *i, class_ctx, internal_access)
-                    || static_cast<const MethodVariantBase*>(*i)->isAbstract())) {
-                    continue;
+            if (!candidates.canSelect(aqf, *i)) {
+                continue;
             }
 
             // get runtime parse options
@@ -6534,22 +6611,13 @@ QORE_INTERN_ALWAYS_INLINE const AbstractQoreFunctionVariant* QoreFunction::runti
         } else {
             desc->concat("the following variants were tested:");
 
-            last_class = 0;
-            internal_access = false;
-
             // add variants tested
-            // iterate through inheritance list
-            for (ilist_t::const_iterator aqfi = ilist.begin(), aqfe = ilist.end(); aqfi != aqfe; ++aqfi) {
-                aqf = ilist.getFunction(class_ctx, last_class, aqfi, aqfe, internal_access);
-                if (!aqf)
-                    break;
-
+            QoreCallCandidates tested(ilist, class_ctx);
+            while ((aqf = tested.next())) {
                 for (vlist_t::const_iterator i = aqf->vlist.begin(), e = aqf->vlist.end(); i != e; ++i) {
                     // skip if the variant is not accessible or abstract
-                    if (last_class
-                        && (skip_method_variant(aqf, *i, class_ctx, internal_access)
-                            || static_cast<const MethodVariantBase*>(*i)->isAbstract())) {
-                            continue;
+                    if (!tested.canSelect(aqf, *i)) {
+                        continue;
                     }
                     // a variant that the filter excludes was not tested, and is not shown to the caller
                     if (variant_filter && skipFilteredVariant(variant_filter, *i)) {
@@ -6650,6 +6718,236 @@ bool QoreFunction::hasInheritedVariants() const {
         return true;
     }
     return false;
+}
+
+//! returns true if \a variant matches every call with arguments of the parameter types of \a target
+/** Decided as the parse-time search decides it for the types of the arguments of a call.  Which of two such variants a
+    call selects depends on the values: an enum value given for an integer, or an integer given for a float, can match
+    another variant better than a value of the declared type.
+*/
+static bool qore_variant_takes_code_type_calls(const AbstractQoreFunctionVariant* variant,
+        const QoreComplexCodeTypeInfo* target, const QoreTypeInfo* receiver, const type_vec_t* explicit_type_args) {
+    // whether such a variant can be called is known only when the call is made (qore#8285), or depends on the parse
+    // options of the caller (qore_runtime_skip_noop_variant())
+    if (variant->getFlags() & (QCF_CONDITIONAL_ACCESS | QCF_NOOP | QCF_RUNTIME_NOOP)) {
+        return false;
+    }
+    // each call infers the type arguments that are not given explicitly from its values, which can contradict each
+    // other, or not meet a bound, where the declared types do not: m<U>(U a, U b) called with objects of two child
+    // classes
+    const UserSignature* gsig = qore_get_variant_generic_signature(variant);
+    if (gsig && gsig->declaresTypeParameters()
+            && (!explicit_type_args || explicit_type_args->size() < gsig->getTypeParameterCount())) {
+        return false;
+    }
+    const type_vec_t& arg_types = target->getParamTypes();
+    const AbstractFunctionSignature* sig = variant->getSignature();
+    if (!variant->hasVarargs() && (target->hasVarArgs() || sig->numParams() < arg_types.size())) {
+        return false;
+    }
+    // the calls of a type with variable arguments can have arguments of any type after the declared ones
+    if (target->hasVarArgs()) {
+        for (unsigned pi = arg_types.size(), pe = sig->numParams(); pi < pe; ++pi) {
+            if (QoreTypeInfo::hasType(sig->getParamTypeInfo(pi))) {
+                return false;
+            }
+        }
+    }
+    int score;
+    int max_score;
+    int nperfect;
+    int quality;
+    int num_params;
+    return qore_score_class_receiver_inference_candidate(variant, arg_types, nullptr, receiver, explicit_type_args,
+        true, score, max_score, nperfect, quality, num_params);
+}
+
+//! marks the type parameters of \a sig that the type \a type contains
+/** The types searched are those in which qore_substitute_type_params() substitutes type parameters
+
+    @param sig the signature
+    @param type the type of a parameter, or the return type
+    @param found the type parameters found are marked here
+    @param class_args_only true to mark only those in the type arguments of a class or hashdecl
+*/
+static void qore_find_signature_type_params(const UserSignature* sig, const QoreTypeInfo* type,
+        std::vector<bool>& found, bool class_args_only = false) {
+    // each type with whether it is in the type arguments of a class or hashdecl
+    std::vector<std::pair<const QoreTypeInfo*, bool>> pending(1, {type, false});
+    while (!pending.empty()) {
+        const auto [ti, in_class_args] = pending.back();
+        pending.pop_back();
+        if (!ti) {
+            continue;
+        }
+        if (const QoreTypeParameterTypeInfo* tpi = qore_get_type_parameter_type_info(ti)) {
+            if (tpi->getOwnerSignature() == sig && tpi->getIndex() < found.size()
+                    && (in_class_args || !class_args_only)) {
+                found[tpi->getIndex()] = true;
+            }
+            continue;
+        }
+        if (!qore_type_contains_type_parameter(ti)) {
+            continue;
+        }
+        if (const QoreUnionTypeInfo* uti = QoreTypeInfo::getUnionType(ti)) {
+            for (const QoreTypeInfo* member : uti->getMemberTypes()) {
+                pending.emplace_back(member, in_class_args);
+            }
+        } else if (const QoreWildcardTypeInfo* wildcard = QoreTypeInfo::getWildcardType(ti)) {
+            pending.emplace_back(wildcard->getBound(), in_class_args);
+        } else if (const QoreParameterizedClassTypeInfo* pc = QoreTypeInfo::getParameterizedClassType(ti)) {
+            for (const QoreTypeInfo* arg : pc->getTypeArgs()) {
+                pending.emplace_back(arg, true);
+            }
+        } else if (const TypedHashDecl* hd = QoreTypeInfo::getTypedHash(ti)) {
+            const typed_hash_decl_private* hp = typed_hash_decl_private::get(*hd);
+            if (hp->isParameterizedHashDecl()) {
+                for (const QoreTypeInfo* arg : hp->getTypeArgs()) {
+                    pending.emplace_back(arg, true);
+                }
+            }
+        } else if (const QoreComplexCodeTypeInfo* cti = QoreTypeInfo::getComplexCodeType(ti)) {
+            pending.emplace_back(cti->getReturnType(), in_class_args);
+            for (const QoreTypeInfo* param : cti->getParamTypes()) {
+                pending.emplace_back(param, in_class_args);
+            }
+        } else {
+            pending.emplace_back(QoreTypeInfo::getReturnComplexHashOrNothing(ti), in_class_args);
+            pending.emplace_back(QoreTypeInfo::getReturnComplexListOrNothing(ti), in_class_args);
+            pending.emplace_back(QoreTypeInfo::getReturnComplexReferenceOrNothing(ti), in_class_args);
+        }
+    }
+}
+
+//! leaves the type parameters open that the calls through \a target bind to types that are not known here
+/** A call binds a type parameter to the type of the value that it gives.  The type that the inference found is that
+    type only if it is an explicit type argument, or if no parameter of the signature contains the type parameter (its
+    default type, its bound or auto), unless that names a type parameter of a class whose type arguments are not known.
+
+    Otherwise a default type or a bound says nothing about the call, and a declared type accepts values of other types:
+    an object of the class Child given as a Parent, an integer given as a float, or an enum value given as an integer.
+    That is enough to compare a return type U or list<U>, but not a type argument of a class or hashdecl, which must be
+    the same type: Box<Child> is no Box<Parent>.  A type parameter that is left open is bound to itself, as without an
+    inference.
+
+    @param sig the signature of the variant
+    @param target the typed callable type
+    @param receiver the type of the object, or of the class of a static method, or nullptr
+    @param num_explicit the number of explicit type arguments
+    @param from_target true if the parameter types of \a target were used for the inference
+    @param inst the type arguments of the inference
+*/
+static void qore_open_call_type_args(const UserSignature* sig, const QoreComplexCodeTypeInfo* target,
+        const QoreTypeInfo* receiver, size_t num_explicit, bool from_target, QoreTypeParamInstantiation& inst) {
+    const type_vec_t& arg_types = target->getParamTypes();
+    const size_t count = inst.type_args.size();
+    std::vector<bool> in_params(count, false);
+    std::vector<bool> in_class_args(count, false);
+    type_vec_t declared(count, nullptr);
+    for (size_t i = 0, e = sig->numParams(); i < e; ++i) {
+        qore_find_signature_type_params(sig, sig->getParamTypeInfo(i), in_params);
+        if (from_target && i < arg_types.size()) {
+            qore_infer_signature_type_args_from_type(sig,
+                qore_substitute_type_params_if_needed(sig->getParamTypeInfo(i), receiver), arg_types[i], declared);
+        }
+    }
+    qore_find_signature_type_params(sig, sig->getReturnTypeInfo(), in_class_args, true);
+    for (size_t i = num_explicit; i < count; ++i) {
+        // without a receiver, nothing says which type a type parameter of the class in the default type or bound is
+        const bool unknown_class_arg = !receiver
+            && (qore_type_contains_type_parameter(sig->getTypeParameterDefaultTypeInfo(i))
+                || qore_type_contains_type_parameter(sig->getTypeParameterBoundTypeInfo(i)));
+        if (unknown_class_arg || (in_params[i] && (!declared[i] || in_class_args[i]))) {
+            inst.type_args[i] = sig->getTypeParameterType(i);
+        }
+    }
+}
+
+//! returns true if \a target accepts the signature of \a variant with the type arguments of a call made through it
+static bool qore_code_type_accepts_variant(const QoreComplexCodeTypeInfo* target,
+        const AbstractQoreFunctionVariant* variant, const QoreTypeInfo* receiver,
+        const type_vec_t* explicit_type_args) {
+    const AbstractFunctionSignature* sig = variant->getSignature();
+    const QoreTypeInfo* ti = sig->getRuntimeCodeTypeInfo();
+    // the common case: the callable has this type
+    if (ti == target) {
+        return true;
+    }
+    const QoreComplexCodeTypeInfo* bound = nullptr;
+    if (qore_type_contains_type_parameter(ti)) {
+        // the type arguments of the object, and those of a generic method, which a call infers from its arguments: here
+        // from the types that the calls through the target type give, as far as these say which type it is; the other
+        // type parameters of the method stay as they are, and the call decides
+        QoreTypeParamInstantiation inst;
+        bool inferred = sig->declaresTypeParameters()
+            && qore_infer_signature_type_args(variant, target->getParamTypes(), nullptr, receiver, &inst,
+                explicit_type_args);
+        const bool from_target = inferred;
+        // explicit type arguments that the types of those calls contradict are the type arguments nevertheless
+        if (!inferred && explicit_type_args && sig->declaresTypeParameters()) {
+            inferred = qore_infer_signature_type_args(variant, type_vec_t(), nullptr, receiver, &inst,
+                explicit_type_args);
+        }
+        if (inferred) {
+            qore_open_call_type_args(qore_get_variant_generic_signature(variant), target, receiver,
+                explicit_type_args ? explicit_type_args->size() : 0, from_target, inst);
+        }
+        bound = QoreTypeInfo::getComplexCodeType(qore_substitute_type_params_if_needed(ti, receiver,
+            inferred ? &inst : nullptr));
+        if (bound == target) {
+            return true;
+        }
+    }
+    return target->isSignatureCompatible(sig, bound, variant->hasVarargs());
+}
+
+bool QoreFunction::callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, const qore_class_private* cctx,
+        const QoreTypeInfo* receiver, const QoreTypeParamInstantiation* explicit_inst) const {
+    const QoreClass* cls = getClass();
+    const type_vec_t* explicit_type_args = explicit_inst ? &explicit_inst->type_args : nullptr;
+    const QoreParseOptions ppo = runtime_get_parse_options();
+    const bool single = hasSingleCallVariant();
+    // without a class context in the reference, the code that makes the call decides which variants it can select
+    const bool same_variants = !cls || cctx || !hasNonPublicMethodVariants();
+    bool has_candidate = false;
+    QoreCallCandidates candidates(ilist, qore_call_variant_class_ctx(cls ? qore_class_private::get(*cls) : nullptr,
+        cctx));
+    while (const QoreFunction* f = candidates.next()) {
+        // true if a variant of the class matches every call through the target type
+        bool every_call = false;
+        for (const AbstractQoreFunctionVariant* v : f->vlist) {
+            if (!candidates.canSelect(f, v)) {
+                continue;
+            }
+            // also for a noop variant: code with other parse options, which selects it, can call the reference
+            has_candidate = true;
+            const int64 vflags = v->getFlags();
+            if (qore_runtime_skip_noop_variant(v->getParseOptions(ppo), vflags)) {
+                continue;
+            }
+            if ((vflags & QCF_NO_PARTIAL_ARGS) && !target->hasVarArgs()
+                    && qore_partial_call_args(v->getSignature(), target->getParamTypes().size())) {
+                continue;
+            }
+            if (qore_code_type_accepts_variant(target, v, receiver, explicit_type_args)) {
+                return true;
+            }
+            // the only variant that a call can select
+            if (single) {
+                return false;
+            }
+            every_call = every_call || (same_variants
+                && qore_variant_takes_code_type_calls(v, target, receiver, explicit_type_args));
+        }
+        // the search of a call ends with the first class that has a variant that matches: a call through the target
+        // type cannot select a variant of a class after this one
+        if (every_call) {
+            return false;
+        }
+    }
+    // without a variant that a call can select, the call raises the exception that says why
+    return !has_candidate;
 }
 
 bool QoreFunction::hasNonPublicMethodVariants() const {
@@ -9793,7 +10091,7 @@ QoreParseOptions qore_relieve_module_declared_domains(const QoreParseOptions& po
     // the uncontrolled-API domain that a capability declared for its own Program's code while it runs in the
     // capability (qore#8624); the restriction classes it declared are applied by qore_uncontrolled_api_library_relief(),
     // and no capability grants a real domain
-    const int64 dom = code->dom | (qore_capability_relief(code->pgm) & QDOM_UNCONTROLLED_API);
+    const int64 dom = code->getDomains() | (qore_capability_relief(code->pgm) & QDOM_UNCONTROLLED_API);
     return dom ? po & ~QoreParseOptions(dom) : po;
 }
 

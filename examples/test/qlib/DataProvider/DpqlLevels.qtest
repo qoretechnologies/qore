@@ -1,0 +1,701 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+
+# Tests the limit for the levels of an expression, and chains of the same operator, which are one level
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class DpqlLevelsTest
+
+#! The documented limit; a literal, so that a change of the constant is noticed
+const Limit = 128;
+
+#! The part of each error that names the limit
+const LimitText = "at most 128 expressions";
+
+#! The number of operands in the long chains
+const ChainSize = 1000;
+
+#! A thread stack that is too small for the deepest text that is accepted
+const SmallStack = 1024 * 1024;
+
+public class DpqlLevelsTest inherits QUnit::Test {
+    private {
+        #! A text for each form of an expression and each place of an operand
+        const Forms = (
+            "X == abs(1)", "abs(1) != X", "X < 1", "abs(1) >= X", "X === abs(1)", "abs(1) !== X",
+            "X in (1, abs(2))", "abs(1) in (X, abs(2))", "abs(1) not in (abs(2), X)",
+            "X between abs(1) and abs(2)", "abs(1) between X and abs(2)", "abs(1) between abs(0) and X",
+            "X not between abs(1) and abs(2)", "X like concat('a', 'b')", "concat('a', 'b') like X",
+            "X =~ /a/", "X =~ /a/i", "X !~ /a/",
+            "!(X == abs(1))", "X && abs(1)", "abs(1) && X && abs(2)", "abs(1) || X", "X || abs(1)",
+            "X + abs(1)", "abs(1) + X + abs(2)", "abs(1) - X", "X - abs(1)", "abs(1) - X + abs(2)",
+            "abs(1) * X * abs(2)", "X / abs(1)", "abs(1) % X", "abs(1) * X / abs(2)", "abs(1) + abs(2) * X",
+            "concat(X, abs(1))", "concat(abs(1), X, abs(2))",
+            # the other operand has an operator of its own
+            "X || @t && @u", "X || !@t", "X && !@t", "X + @a * @b", "X == @a + @b", "X == @a * @b",
+            "concat(X, @t || @u)", "concat(X, @t && @u)", "concat(X, !@t)", "concat(X, @a + @b)",
+            "map X, @t || @u", "map X, @t && @u", "map X, !@t", "X && @t == 1",
+            # the other operand is read directly after the deep one
+            "X * @t", "X * @l[0]", "X * exists @a", "X * first @l",
+            # a group is the operand of a prefix operator, or the start of it
+            "first (X)", "first (X) + abs(1)", "first (abs(1)) + X", "first (X) * abs(1)", "first (X) == abs(1)",
+            "first (X) && @t", "first (X) || @t && @u", "map (X), (abs(1))", "map (abs(1)), (X)",
+            "map (X) + 1, (abs(1)) * 2", "map (abs(1)) + 1, (X) * 2", "abs(1) + first (X)",
+            "map X, (first @l)", "map abs(1), X", "map abs(@a) + X, @l", "@l[*].x + X", "X + @l[*].x",
+        );
+
+        #! Each accessor, after each kind of start
+        const Accessors = (
+            {"start": "@l", "accessor": "[0]"},
+            {"start": "@l", "accessor": "[1..2]"},
+            {"start": "@l", "accessor": "{a, b}"},
+            {"start": "@l[0]", "accessor": ".n"},
+            {"start": "exists @l", "accessor": "[0]"},
+            {"start": "@l", "accessor": "[*]"},
+            {"start": "@l", "accessor": "{*}"},
+            {"start": "@l[*]", "accessor": "[0]"},
+            {"start": "@l[*]", "accessor": "{a, b}"},
+            {"start": "@l[*].x", "accessor": "[0]"},
+            {"start": "@l[*]{a, b}", "accessor": "[0]"},
+            {"start": "@l[*]{*}", "accessor": "[0]"},
+            {"start": "@l[*].x.@\"a b\"", "accessor": "[0]"},
+            {"start": "@l[0][1][2][*]", "accessor": "[0]"},
+            {"start": "abs(@a) + @l", "accessor": "[0]"},
+        );
+
+        #! Each short form with levels of its own; they count inside other expressions
+        const ShortForms = (
+            "@l[0]", "@l{a, b}", "@l[*]", "@l{*}", "@l[*][*]", "@l[*]{*}", "@l{*}{*}", "@l[*][0]", "@l[*]{a, b}",
+            "@l[*].x", "@l[*].@\"a b\"", "@l{*}.x", "@l[0][1][2][*]", "@l[0][1][2]{*}", "exists @a", "first @l",
+            "map @a, @l", "@a + 1", "@a * 2",
+        );
+    }
+
+    constructor() : Test("DpqlLevelsTest", "1.0", \ARGV) {
+        addTestCase("levels of a text", \textTest());
+        addTestCase("the error for a text", \textErrorTest());
+        addTestCase("levels beside each other", \siblingTest());
+        addTestCase("a parser reads another text after a refusal", \reuseTest());
+        addTestCase("brackets of literals", \literalTest());
+        addTestCase("long chains", \chainTest());
+        addTestCase("the form of a chain", \chainFormTest());
+        addTestCase("values of chains", \chainValueTest());
+        addTestCase("levels of an expression given as a hash", \hashTest());
+        addTestCase("levels of an expression that is prepared", \prepareTest());
+        addTestCase("an expression that is an argument in many places", \sharedTest());
+        addTestCase("expressions in list arguments", \listTest());
+        addTestCase("each form counts the levels of its expression", \formTest());
+        addTestCase("each accessor counts the levels of its expression", \accessorTest());
+        addTestCase("the levels of short forms count inside other expressions", \shortFormTest());
+        addTestCase("the deepest expressions survive the way to text and back", \roundTripTest());
+        addTestCase("a thread with a small stack", \smallStackTest());
+
+        set_return_value(main());
+    }
+
+    #! Returns the texts with the given number of levels
+    private static hash<string, string> getTexts(int n) {
+        return {
+            "parentheses": strmul("(", n) + "@a == 1" + strmul(")", n),
+            "negations": strmul("!", n) + "@t",
+            "calls": strmul("abs(", n) + "@a" + strmul(")", n),
+            "calls and parentheses": strmul("abs((", n / 2) + (n % 2 ? "abs(@a)" : "@a") + strmul("))", n / 2),
+            "negations and parentheses": strmul("!(", n) + "@t" + strmul(")", n),
+            "negated conditions": strmul("!(@t && ", n / 2) + (n % 2 ? "!@t" : "@t") + strmul(")", n / 2),
+            "last operand": strmul("1 - (", n - 1) + "1 - @a" + strmul(")", n - 1),
+            "subtractions": "@a" + strmul(" - 1", n),
+            "divisions": "@a" + strmul(" / 1", n),
+            "changes between operators": "@a" + strmul(" + 1 - 1", n / 2) + (n % 2 ? " + 1" : ""),
+            "indexes": "@l" + strmul("[0]", n),
+            "operand of a prefix operator": strmul("first ", n) + "@l",
+            "operand of a prefix operator in parentheses": strmul("first (", n) + "@l" + strmul(")", n),
+        };
+    }
+
+    #! Returns a chain with two arguments on each level, with the given number of levels
+    private static hash<DataProviderExpression> getNested(int n) {
+        hash<DataProviderExpression> exp = <DataProviderExpression>{
+            "exp": "-", "args": (<DataProviderFieldReference>{"field": "a"}, 1),
+        };
+        for (int i = 1; i < n; ++i) {
+            exp = <DataProviderExpression>{"exp": "-", "args": (exp, 1)};
+        }
+        return exp;
+    }
+
+    #! prepareExpression() counts the levels before it calls itself for each of them
+    prepareTest() {
+        hash<DataProviderExpression> exp = DpqlLevelsTest::getNested(Limit);
+        hash<DataProviderExpression> prepared = AbstractDataProvider::prepareExpression(exp);
+        assertEq(1000 - Limit, AbstractDataProvider::evalGenericExpression({"a": 1000}, prepared));
+        assertEq(prepared, AbstractDataProvider::prepareExpressionArg(exp));
+
+        exp = DpqlLevelsTest::getNested(Limit + 1);
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", LimitText, \AbstractDataProvider::prepareExpression(), (exp,));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", LimitText, \AbstractDataProvider::prepareExpressionArg(),
+            (exp,));
+    }
+
+    #! The same expression can be both arguments on each level, as with aliases in YAML
+    /** The number of places doubles with each level; the check must not make a list of them. With too many levels, it
+        ends at the first place that is too deep.
+    */
+    sharedTest() {
+        hash<auto> exp = {"exp": "==", "args": ({"field": "a"}, 1)};
+        for (int i = 1; i <= Limit; ++i) {
+            if (i == 8) {
+                assertFalse(DpqlParser::hasTooManyLevels(exp));
+            }
+            list<auto> args = (exp, exp);
+            exp = {"exp": "&&", "args": args};
+        }
+        assertTrue(DpqlParser::hasTooManyLevels(exp));
+        # the limit is also found if only the last or only the first argument is too deep
+        hash<auto> deep = {"exp": "!", "args": ({"field": "a"},)};
+        for (int i = 1; i < Limit; ++i) {
+            deep = {"exp": "!", "args": (deep,)};
+        }
+        assertFalse(DpqlParser::hasTooManyLevels(deep));
+        hash<auto> flat = {"exp": "!", "args": ({"field": "a"},)};
+        foreach list<auto> args in (((deep, flat), (flat, deep), (flat, deep, flat))) {
+            assertTrue(DpqlParser::hasTooManyLevels({"exp": "&&", "args": args}));
+        }
+    }
+
+    #! Expressions in a list argument count; the list has no level of its own
+    listTest() {
+        # each: the arguments that give a value a place in a list
+        hash<string, code<list<auto>(auto)>> places = {
+            "list": list<auto> sub (auto v) { return ({"field": "a"}, (v,)); },
+            "end of a list": list<auto> sub (auto v) { return ({"field": "a"}, (1, "x", NOTHING, v)); },
+            "lists beside each other": list<auto> sub (auto v) { return ((1, 2), (v,), (3,)); },
+        };
+        foreach hash<auto> i in (places.pairIterator()) {
+            code<list<auto>(auto)> c = i.value;
+            hash<auto> exp = {"exp": DP_SEARCH_OP_IN, "args": c(1)};
+            for (int n = 1; n < Limit; ++n) {
+                exp = {"exp": DP_SEARCH_OP_IN, "args": c(exp)};
+            }
+            assertFalse(DpqlParser::hasTooManyLevels(exp), i.key + ": as many as allowed");
+            assertTrue(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": c(exp)}), i.key + ": one more");
+        }
+
+        # typed expressions, with each way that calls itself for the lists or the expressions in them
+        hash<DataProviderExpression> exp = DpqlLevelsTest::getExpression(1);
+        for (int n = 1; n <= Limit; ++n) {
+            exp = <DataProviderExpression>{"exp": DP_SEARCH_OP_IN, "args": (<DataProviderFieldReference>{"field": "a"},
+                (exp,))};
+        }
+        assertThrows("DPQL-SERIALIZE-ERROR", LimitText, \DataProvider::serializeDpqlExpression(), (exp,));
+        assertThrows("EXPRESSION-SERIALIZE-ERROR", LimitText, \DataProvider::serializeExpressionToJson(), (exp,));
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", LimitText, \AbstractDataProvider::prepareExpression(), (exp,));
+
+        # a list that is given as an argument itself
+        assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", LimitText, \AbstractDataProvider::prepareExpressionArg(),
+            ((1, exp),));
+        assertEq((1, 2), AbstractDataProvider::prepareExpressionArg((1, 2)));
+
+        # a list argument has no level, but each list in a list has one: the expression has the first level
+        list<auto> values = (1,);
+        for (int n = 1; n < Limit; ++n) {
+            list<auto> outer = (values,);
+            values = outer;
+        }
+        assertFalse(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, values)}));
+        assertTrue(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, (values,))}));
+        hash<DataProviderExpression> brackets = <DataProviderExpression>{"exp": DP_SEARCH_OP_IN,
+            "args": (<DataProviderFieldReference>{"field": "a"}, (values,))};
+        assertThrows("DPQL-SERIALIZE-ERROR", LimitText, \DataProvider::serializeDpqlExpression(), (brackets,));
+
+        # an expression in a list in a list is one level below that list
+        hash<auto> inner = {"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, 1)};
+        for (int n = 1; n < Limit - 2; ++n) {
+            inner = {"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, inner)};
+        }
+        assertFalse(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, ((inner,),))}));
+        inner = {"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, inner)};
+        assertFalse(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, (inner,))}));
+        assertTrue(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"}, ((inner,),))}));
+        assertFalse(DpqlParser::hasTooManyLevels({"exp": DP_SEARCH_OP_IN, "args": ({"field": "a"},
+            (map $1, xrange(0, ChainSize)))}));
+    }
+
+    #! Returns the error of a call
+    private static *hash<ExceptionInfo> getError(code<nothing()> c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    textTest() {
+        assertEq(Limit, DpqlMaxExpressionLevels);
+        hash<string, string> good = DpqlLevelsTest::getTexts(Limit);
+        hash<string, string> bad = DpqlLevelsTest::getTexts(Limit + 1);
+        foreach string key in (keys good) {
+            *hash<ExceptionInfo> ex = DpqlLevelsTest::getError(sub () {
+                DataProvider::parseDpqlExpression(good{key});
+            });
+            assertNothing(ex.desc, key + ": as many as allowed");
+            ex = DpqlLevelsTest::getError(sub () { DataProvider::parseDpqlExpression(bad{key}); });
+            assertEq("DPQL-PARSE-ERROR", ex.err, key + ": one more");
+            assertRegex(LimitText, ex.desc ?? "", key + ": the error names the limit");
+        }
+    }
+
+    textErrorTest() {
+        # the limit is met before the end of the text is
+        foreach string start in (("!", "(", "abs(", "first ", "first (")) {
+            assertThrows("DPQL-PARSE-ERROR", LimitText, \DataProvider::parseDpqlExpression(),
+                strmul(start, Limit + 1));
+        }
+
+        # a negation after a complete value is no operator between two values
+        foreach string text in (("@a !@t", "(@a) !@t", "first (@l) !@t", "abs(@a) !@t")) {
+            assertThrows("DPQL-PARSE-ERROR", \DataProvider::parseDpqlExpression(), text);
+        }
+
+        # the text is not repeated, and the diagnostic has its place
+        string text = strmul("(", Limit + 1) + "@secret_name == 1" + strmul(")", Limit + 1);
+        *hash<ExceptionInfo> ex = DpqlLevelsTest::getError(sub () { DataProvider::parseDpqlExpression(text); });
+        assertEq(-1, (ex.desc ?? "secret_name").find("secret_name"));
+
+        list<hash<DpqlDiagnostic>> diags = DataProvider::validateDpqlExpression(text, {});
+        assertEq(("DPQL-E015",), map $1.code, diags);
+        assertEq(1, diags[0].line);
+        assertEq(Limit + 1, diags[0].column);
+        assertEq("error", diags[0].severity);
+
+        # the text is refused at the first operator inside too many others, and the rest of it isn't read
+        foreach hash<auto> i in ((
+            {"start": "", "op": "!", "end": "@a"},
+            {"start": "", "op": "first ", "end": "@l"},
+            {"start": "@l", "op": "[*]", "end": ""},
+            {"start": "@l", "op": "{*}", "end": ""},
+        )) {
+            diags = DataProvider::validateDpqlExpression(i.start + strmul(i.op, Limit + 20) + i.end, {});
+            assertEq(("DPQL-E015",), map $1.code, diags, i.op);
+            assertTrue(diags[0].column <= i.start.size() + i.op.size() * (Limit + 1) + 1, i.op + ": place");
+        }
+    }
+
+    siblingTest() {
+        # the deepest operand counts, not the sum, whatever its place is
+        string deep = strmul("abs(", Limit - 2) + "@a" + strmul(")", Limit - 2);
+        string shallow = "abs(@a)";
+        foreach string text in ((
+            deep + " + " + deep + " == " + deep,
+            shallow + " + " + deep + " == " + shallow,
+            deep + " + " + shallow + " == " + shallow,
+        )) {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(text);
+            assertEq(DP_SEARCH_OP_EQ, exp.exp);
+            # each of them is one level more
+            foreach string t in (("!(" + text + ")", text + " && @t", "@t || " + text)) {
+                *hash<ExceptionInfo> ex = DpqlLevelsTest::getError(sub () { DataProvider::parseDpqlExpression(t); });
+                assertEq("DPQL-PARSE-ERROR", ex.err);
+            }
+        }
+        # many deep operands of a chain
+        string chain = foldl $1 + " && " + $2, (map "(" + deep + " > 0)", xrange(0, 10));
+        assertEq(10, DataProvider::parseDpqlExpression(chain).args.size());
+        # more operators beside each other than can be inside each other
+        foreach string text in (("!@a", "(first @l) > 0", "@l[*] == 1", "@l{*} == 1", "(@a)", "abs(@a) > 0")) {
+            chain = foldl $1 + " && " + $2, (map text, xrange(0, Limit + 2));
+            assertEq(Limit + 2, DataProvider::parseDpqlExpression(chain).args.size(), text);
+        }
+    }
+
+    #! Returns the number of levels of an expression, read from the expression itself
+    private static int getLevels(auto exp) {
+        if (!(exp instanceof hash<DataProviderExpression>)) {
+            return 0;
+        }
+        int rv = 0;
+        foreach auto arg in (exp.args) {
+            rv = max(rv, DpqlLevelsTest::getLevels(arg));
+        }
+        return rv + 1;
+    }
+
+    #! Checks that the text for a size has as many levels as allowed, and that the text for the next one is refused
+    private checkBoundary(string label, int size, code<string(int)> get) {
+        auto exp;
+        *hash<ExceptionInfo> ex = DpqlLevelsTest::getError(sub () {
+            exp = DataProvider::parseDpqlExpression(get(size));
+        });
+        assertNothing(ex.desc, label + ": as many as allowed");
+        assertEq(Limit, DpqlLevelsTest::getLevels(exp), label + ": levels");
+        ex = DpqlLevelsTest::getError(sub () { DataProvider::parseDpqlExpression(get(size + 1)); });
+        assertEq("DPQL-PARSE-ERROR", ex.err, label + ": one more");
+        assertRegex(LimitText, ex.desc ?? "", label + ": the error names the limit");
+    }
+
+    formTest() {
+        # X is the deep operand; the other operands are calls, so that the levels of each operand are compared
+        foreach string form in (Forms) {
+            code<string(int)> get = string sub (int n) {
+                return replace(form, "X", strmul("abs(", n) + "@a" + strmul(")", n));
+            };
+            # the levels that the form adds, from an expression with a few levels
+            int own = DpqlLevelsTest::getLevels(DataProvider::parseDpqlExpression(get(10))) - 10;
+            assertTrue(own > 0, form);
+            checkBoundary(form, Limit - own, get);
+        }
+    }
+
+    shortFormTest() {
+        foreach string form in (ShortForms) {
+            code<string(int)> get = string sub (int n) { return strmul("!(", n) + form + strmul(")", n); };
+            int own = DpqlLevelsTest::getLevels(DataProvider::parseDpqlExpression(form));
+            assertTrue(own > 0, form);
+            checkBoundary(form, Limit - own, get);
+            # the same with the form at the end of the text
+            get = string sub (int n) { return strmul("!", n) + form; };
+            own = DpqlLevelsTest::getLevels(DataProvider::parseDpqlExpression(get(10))) - 10;
+            checkBoundary(form + " at the end", Limit - own, get);
+        }
+        # accessors before a wildcard
+        foreach string end in (("[*]", "{*}")) {
+            code<string(int)> get = string sub (int n) { return "@l" + strmul("[0]", n) + end; };
+            int own = DpqlLevelsTest::getLevels(DataProvider::parseDpqlExpression(get(10))) - 10;
+            checkBoundary("accessors before " + end, Limit - own, get);
+        }
+    }
+
+    accessorTest() {
+        foreach hash<auto> i in (Accessors) {
+            code<string(int)> get = string sub (int n) { return i.start + strmul(i.accessor, n); };
+            int three = DpqlLevelsTest::getLevels(DataProvider::parseDpqlExpression(get(3)));
+            int four = DpqlLevelsTest::getLevels(DataProvider::parseDpqlExpression(get(4)));
+            assertEq(1, four - three, i.start + i.accessor + ": levels of an accessor");
+            checkBoundary(i.start + i.accessor, Limit - three + 3, get);
+        }
+    }
+
+    reuseTest() {
+        DpqlParser parser();
+        hash<string, string> bad = DpqlLevelsTest::getTexts(Limit + 1);
+        hash<string, string> good = DpqlLevelsTest::getTexts(Limit);
+        foreach string key in (keys good) {
+            assertThrows("DPQL-PARSE-ERROR", LimitText, \parser.parse(), bad{key});
+            assertEq(Type::Hash, parser.parse(good{key}).type(), key);
+        }
+
+        # an operator that stands before a value doesn't belong to the value that was read before it
+        foreach string text in ("@a ! == 1", "(@a ! == 1)", "@a ! && @a") {
+            assertThrows("DPQL-PARSE-ERROR", \parser.parse(), text);
+        }
+    }
+
+    literalTest() {
+        # a value has its own, smaller limit; the brackets do not count as levels of the expression
+        foreach hash<string, string> i in (({"open": "(", "close": ",)"}, {"open": "{a=", "close": "}"})) {
+            foreach int n in ((Limit, Limit + 1, 2 * Limit)) {
+                *hash<ExceptionInfo> ex = DpqlLevelsTest::getError(sub () {
+                    DataProvider::parseDpqlExpression("@l == " + strmul(i.open, n) + "1" + strmul(i.close, n));
+                });
+                assertEq("DPQL-PARSE-ERROR", ex.err);
+            }
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression("@l == " + strmul(i.open, 20) + "1"
+                + strmul(i.close, 20));
+            assertEq(2, exp.args.size());
+        }
+    }
+
+    #! Returns the value of an expression for the test record
+    private static auto getValue(hash<DataProviderExpression> exp) {
+        return AbstractDataProvider::evalGenericExpression({"a": 3, "f": 0.1, "t": True, "l": (1, 2), "s": "x"}, exp);
+    }
+
+    chainTest() {
+        # each: the operator, the operands and the value
+        hash<string, hash<auto>> chains = {
+            "||": {"exp": DP_OP_OR, "op": string sub (int i) { return "@a == " + (i + 3 - ChainSize + 1); },
+                "value": True},
+            "&&": {"exp": DP_OP_AND, "op": string sub (int i) { return "@a != " + (i + 4); }, "value": True},
+            "+": {"exp": DP_OP_PLUS, "op": string sub (int i) { return i.toString(); },
+                "value": ChainSize * (ChainSize - 1) / 2},
+            "*": {"exp": DP_OP_MULT, "op": string sub (int i) { return i == ChainSize - 1 ? "@a" : "1"; }, "value": 3},
+        };
+        foreach hash<auto> i in (chains.pairIterator()) {
+            code<string(int)> op = i.value.op;
+            string text = foldl $1 + " " + i.key + " " + $2, (map op($1), xrange(0, ChainSize));
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(text);
+            assertEq(i.value.exp, exp.exp, i.key);
+            assertEq(ChainSize, exp.args.size(), i.key);
+            assertEq(i.value.value, DpqlLevelsTest::getValue(exp), i.key + ": value");
+            # the text, the transport format and the description need no more levels
+            assertEq(exp, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(exp)),
+                i.key + ": text");
+            assertEq(exp, DataProvider::deserializeExpressionFromJson(DataProvider::serializeExpressionToJson(exp)),
+                i.key + ": transport");
+            assertGt(ChainSize, DataProvider::renderExpression(exp).size(), i.key + ": description");
+        }
+    }
+
+    chainFormTest() {
+        hash<DataProviderFieldReference> a = <DataProviderFieldReference>{"field": "a"};
+        code<hash<DataProviderExpression>(string)> e = hash<DataProviderExpression> sub (string op) {
+            return <DataProviderExpression>{"exp": op, "args": argv};
+        };
+        hash<string, auto> forms = {
+            "@a + 1 + 2": e(DP_OP_PLUS, a, 1, 2),
+            "@a * 1 * 2 * 3": e(DP_OP_MULT, a, 1, 2, 3),
+            "@a - 1 - 2": e(DP_OP_MINUS, e(DP_OP_MINUS, a, 1), 2),
+            "@a / 1 / 2": e(DP_OP_DIV, e(DP_OP_DIV, a, 1), 2),
+            "@a + 1 - 2 + 3 + 4": e(DP_OP_PLUS, e(DP_OP_MINUS, e(DP_OP_PLUS, a, 1), 2), 3, 4),
+            "@a + 1 * 2 * 3 + 4": e(DP_OP_PLUS, a, e(DP_OP_MULT, 1, 2, 3), 4),
+            # the author's parentheses are kept
+            "@a + (1 + 2)": e(DP_OP_PLUS, a, e(DP_OP_PLUS, 1, 2)),
+            "(@a + 1) + 2": e(DP_OP_PLUS, e(DP_OP_PLUS, a, 1), 2),
+            # a list is one operand, wherever it is
+            "@l + (1, 2) + (3, 4)": e(DP_OP_PLUS, <DataProviderFieldReference>{"field": "l"}, (1, 2), (3, 4)),
+            "(1, 2) + @a + 3": e(DP_OP_PLUS, (1, 2), a, 3),
+        };
+        foreach hash<auto> i in (forms.pairIterator()) {
+            assertEq(i.value, DataProvider::parseDpqlExpression(i.key), i.key);
+        }
+    }
+
+    chainValueTest() {
+        # a chain has the value of the same operands grouped from the left, also where the order matters
+        foreach string op in (("+", "*")) {
+            foreach list<string> ops in ((
+                ("@f", "0.2", "0.3"),
+                ("1e16", "1.0", "-1e16"),
+                ("1", "2", "@s"),
+                ("@s", "1", "2"),
+                ("@s", "@missing", "1"),
+                ("@missing", "@a", "1"),
+                ("@l", "3", "(4, 5)"),
+                ("9223372036854775807", "1", "1.0"),
+            )) {
+                string chain = foldl $1 + " " + op + " " + $2, ops;
+                string grouped = sprintf("(%s %s %s) %s %s", ops[0], op, ops[1], op, ops[2]);
+                assertEq(DpqlLevelsTest::getValueText(grouped), DpqlLevelsTest::getValueText(chain), chain);
+            }
+        }
+    }
+
+    #! Returns the value of a text with its type, or its error
+    private static string getValueText(string text) {
+        try {
+            auto v = DpqlLevelsTest::getValue(DataProvider::parseDpqlExpression(text));
+            return sprintf("%s %y", v.fullType(), v);
+        } catch (hash<ExceptionInfo> ex) {
+            return "error: " + ex.err;
+        }
+    }
+
+    #! Returns an expression with the given number of levels
+    private static hash<DataProviderExpression> getExpression(int n) {
+        auto rv = <DataProviderFieldReference>{"field": "a"};
+        for (int i = 0; i < n; ++i) {
+            rv = <DataProviderExpression>{"exp": DP_FUNC_ABS, "args": (rv,)};
+        }
+        return cast<hash<DataProviderExpression>>(rv);
+    }
+
+    #! Returns the transport format of an expression with the given number of levels
+    private static hash<auto> getTransport(int n) {
+        hash<auto> rv = {"field": "a"};
+        for (int i = 0; i < n; ++i) {
+            rv = {"exp": DP_FUNC_ABS, "args": (rv,)};
+        }
+        return rv;
+    }
+
+    hashTest() {
+        hash<string, AbstractDataField> fields = {
+            "a": new QoreDataField({"name": "a", "type": AbstractDataProviderType::get(IntType)}),
+        };
+        hash<auto> pushable = map {$1: {"code": True}}, keys DataProviderGenericExpressions;
+        code<*hash<DataProviderFieldReference>(hash<DataProviderFieldReference>)> ref =
+            *hash<DataProviderFieldReference> sub (hash<DataProviderFieldReference> r) { return r; };
+        # each: the error and the call
+        hash<string, hash<auto>> calls = {
+            "text": {"err": "DPQL-SERIALIZE-ERROR", "call": sub (int n) {
+                DataProvider::serializeDpqlExpression(DpqlLevelsTest::getExpression(n));
+            }},
+            "transport": {"err": "EXPRESSION-SERIALIZE-ERROR", "call": sub (int n) {
+                DataProvider::serializeExpressionToJson(DpqlLevelsTest::getExpression(n));
+            }},
+            "transport of an argument": {"err": "EXPRESSION-SERIALIZE-ERROR", "call": sub (int n) {
+                DataProvider::serializeExpressionArgToJson(DpqlLevelsTest::getExpression(n));
+            }},
+            "from transport": {"err": "EXPRESSION-DESERIALIZE-ERROR", "call": sub (int n) {
+                DataProvider::deserializeExpressionFromJson(DpqlLevelsTest::getTransport(n));
+            }},
+            "argument from transport": {"err": "EXPRESSION-DESERIALIZE-ERROR", "call": sub (int n) {
+                DataProvider::deserializeExpressionArgFromJson(DpqlLevelsTest::getTransport(n));
+            }},
+            "description": {"err": "INVALID-EXPRESSION", "call": sub (int n) {
+                DataProvider::renderExpression(DpqlLevelsTest::getExpression(n));
+            }},
+            "verification": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                AbstractDataProvider::verifyGenericExpression(DpqlLevelsTest::getExpression(n));
+            }},
+            "verification for a role": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                AbstractDataProvider::verifyExpression(ER_All, DataProviderGenericExpressions, -1,
+                    AbstractDataProviderTypeMap."any", DpqlLevelsTest::getExpression(n));
+            }},
+            "split": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                AbstractDataProvider::splitPushdownableExpression(DpqlLevelsTest::getExpression(n), pushable);
+            }},
+            "split with field names": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                AbstractDataProvider::splitPushdownableExpression(DpqlLevelsTest::getExpression(n), pushable, ref);
+            }},
+            "split of a conjunction": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                hash<DataProviderExpression> exp = DpqlLevelsTest::getExpression(1);
+                while (--n) {
+                    exp = <DataProviderExpression>{"exp": DP_OP_AND, "args": (exp, True)};
+                }
+                AbstractDataProvider::splitPushdownableExpression(exp, pushable);
+            }},
+            "what can be pushed down": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                AbstractDataProvider::expressionPushdownable(DpqlLevelsTest::getExpression(n), pushable);
+            }},
+            "translation": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                AbstractDataProvider::translateFieldReferences(DpqlLevelsTest::getExpression(n), ref);
+            }},
+            "type": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                ExpressionTypes::getType(DpqlLevelsTest::getExpression(n));
+            }},
+            "type given by a parser": {"err": "DATA-PROVIDER-EXPRESSION-ERROR", "call": sub (int n) {
+                (new DpqlParser()).inferExpressionReturnType(DpqlLevelsTest::getExpression(n));
+            }},
+        };
+        foreach hash<auto> i in (calls.pairIterator()) {
+            code c = i.value.call;
+            *hash<ExceptionInfo> ex = DpqlLevelsTest::getError(sub () { c(Limit); });
+            assertNothing(ex.desc, i.key + ": as many as allowed");
+            ex = DpqlLevelsTest::getError(sub () { c(Limit + 1); });
+            assertEq(i.value.err, ex.err, i.key + ": one more");
+            assertRegex(LimitText, ex.desc ?? "", i.key + ": the error names the limit");
+        }
+
+        DpqlParser parser();
+        assertEq((), parser.validate(DpqlLevelsTest::getExpression(Limit), fields));
+        assertEq(("DPQL-E015",), map $1.code, parser.validate(DpqlLevelsTest::getExpression(Limit + 1), fields));
+        assertEq(0, (select parser.validateSearchExpression(DpqlLevelsTest::getExpression(Limit), {}),
+            $1.code == "DPQL-E015").size());
+        assertEq(("DPQL-E015",), map $1.code, parser.validateSearchExpression(
+            DpqlLevelsTest::getExpression(Limit + 1), {}));
+
+        # the deepest argument counts, whatever its place is, and wide expressions are no deeper
+        foreach int pos in (xrange(0, 3)) {
+            list<auto!> args = (1, 2, 3);
+            args[pos] = DpqlLevelsTest::getTransport(Limit);
+            assertThrows("EXPRESSION-DESERIALIZE-ERROR", LimitText, \DataProvider::deserializeExpressionFromJson(),
+                {"exp": DP_OP_PLUS, "args": args});
+        }
+        # an argument that is not in a list
+        assertThrows("EXPRESSION-DESERIALIZE-ERROR", LimitText, \DataProvider::deserializeExpressionFromJson(),
+            {"exp": DP_FUNC_ABS, "args": DpqlLevelsTest::getTransport(Limit)});
+        assertEq(ChainSize, DataProvider::deserializeExpressionFromJson({"exp": DP_OP_PLUS,
+            "args": map DpqlLevelsTest::getTransport(1), xrange(0, ChainSize)}).args.size());
+    }
+
+    roundTripTest() {
+        foreach hash<auto> i in (DpqlLevelsTest::getTexts(Limit).pairIterator()) {
+            hash<DataProviderExpression> exp = DataProvider::parseDpqlExpression(i.value);
+            assertEq(exp, DataProvider::parseDpqlExpression(DataProvider::serializeDpqlExpression(exp)), i.key);
+            assertEq(exp, DataProvider::deserializeExpressionFromJson(DataProvider::serializeExpressionToJson(exp)),
+                i.key + ": transport");
+        }
+
+        # an expression that did not come from a text can be written as text, whatever its operators are
+        hash<string, code<hash<DataProviderExpression>(auto)>> outer = {
+            "negated sum": hash<DataProviderExpression> sub (auto e) {
+                return <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT,
+                    "args": (<DataProviderExpression>{"exp": DP_OP_PLUS, "args": (1, e)},)};
+            },
+            "list operator": hash<DataProviderExpression> sub (auto e) {
+                return <DataProviderExpression>{"exp": DP_OP_MAP,
+                    "args": (<DataProviderExpression>{"exp": DP_OP_PLUS, "args": (1, e)}, (1, 2))};
+            },
+            "comparison": hash<DataProviderExpression> sub (auto e) {
+                return <DataProviderExpression>{"exp": DP_SEARCH_OP_EQ,
+                    "args": (<DataProviderExpression>{"exp": DP_OP_AND, "args": (True, e)}, 2)};
+            },
+            # written as a call, as the text of its second operand starts with a parenthesis
+            "comparison with an operator word": hash<DataProviderExpression> sub (auto e) {
+                return <DataProviderExpression>{"exp": "like",
+                    "args": (1, <DataProviderExpression>{"exp": DP_OP_OR, "args": (e, True)})};
+            },
+            "alternative": hash<DataProviderExpression> sub (auto e) {
+                return <DataProviderExpression>{"exp": DP_OP_AND,
+                    "args": (<DataProviderExpression>{"exp": DP_OP_OR, "args": (e, True)}, True)};
+            },
+        };
+        foreach hash<auto> i in (outer.pairIterator()) {
+            code<hash<DataProviderExpression>(auto)> c = i.value;
+            auto exp = <DataProviderFieldReference>{"field": "a"};
+            for (int n = 0; n < Limit / 2; ++n) {
+                exp = c(exp);
+            }
+            string text = DataProvider::serializeDpqlExpression(cast<hash<DataProviderExpression>>(exp));
+            assertEq(exp, DataProvider::parseDpqlExpression(text), i.key);
+        }
+    }
+
+    #! Runs code in a thread with the given stack size and returns its error
+    private static *hash<auto> runInThread(int size, code<nothing()> c) {
+        int old = get_default_thread_stack_size();
+        set_default_thread_stack_size(size);
+        on_exit set_default_thread_stack_size(old);
+        Queue q();
+        background sub () {
+            *hash<ExceptionInfo> ex = DpqlLevelsTest::getError(c);
+            q.push(ex ? {"err": ex.err, "desc": ex.desc} : {});
+        }();
+        *hash<auto> rv = q.get();
+        return rv ? rv : NOTHING;
+    }
+
+    smallStackTest() {
+        # the text is refused with an ordinary error before the stack ends, and the thread goes on
+        string text = DpqlLevelsTest::getTexts(Limit).calls;
+        *hash<auto> ex = DpqlLevelsTest::runInThread(SmallStack, sub () { DataProvider::parseDpqlExpression(text); });
+        assertEq("DPQL-PARSE-ERROR", ex.err);
+        # with the default size, a thread reads it
+        assertNothing(DpqlLevelsTest::runInThread(get_default_thread_stack_size(), sub () {
+            DataProvider::parseDpqlExpression(text);
+        }));
+        # a text beyond the limit is refused with the error for the limit
+        string bad = strmul("(", Limit + 1);
+        ex = DpqlLevelsTest::runInThread(get_default_thread_stack_size(), sub () {
+            DataProvider::parseDpqlExpression(bad);
+        });
+        assertRegex(LimitText, ex.desc ?? "");
+    }
+}

@@ -398,8 +398,8 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
             return doGetList(resource, params);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN,
-                "Failed to fetch %s?updated_at_min=%s: %s: %s",
-                resource, KatanaDataProviderBase::formatUtcIso8601(since), ex.err, log_get_masked_exception_desc(ex));
+                "Failed to fetch %s?updated_at_min=%s: %s",
+                resource, KatanaDataProviderBase::formatUtcIso8601(since), log_get_masked_exception_summary(ex));
             return ();
         }
     }
@@ -472,8 +472,8 @@ public class KatanaDataProviderBase inherits DataProvider::AbstractDataProvider 
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "Failed to fetch %s reference data: %s: %s",
-                endpoint, ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "Failed to fetch %s reference data: %s",
+                endpoint, log_get_masked_exception_summary(ex));
         }
         return rv;
     }

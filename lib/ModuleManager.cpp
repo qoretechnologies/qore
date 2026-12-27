@@ -3091,9 +3091,6 @@ struct QoreModuleLoadFrame {
     //! restricted loads by a path; a file in such a directory that restricted code names by its path keeps the rule
     //! of a module that is not library code for its options (it can be any file beneath such a directory)
     bool own_options = false;
-    //! true if the load, or one that encloses it, is made for sandboxed code (qore#9004): decided before the
-    //! initialization barrier of the module is set, which hides that code from the loads that the module makes
-    bool for_sandboxed = false;
 };
 
 //! the innermost module load in progress in this thread
@@ -3131,7 +3128,6 @@ public:
     QoreModuleLoadFrameHelper(const char* feature, bool trusted, bool tenant_chosen = false,
             QoreSandboxManager* owner = nullptr, qore_program_id_t owner_pgm_id = QORE_NO_PROGRAM_ID)
             : frame{feature, trusted, tenant_chosen, owner, owner_pgm_id, module_load_frame} {
-        frame.for_sandboxed = (frame.prev && frame.prev->for_sandboxed) || qore_caller_is_sandboxed();
         module_load_frame = &frame;
     }
 
@@ -4076,12 +4072,11 @@ static thread_local const QoreModuleParseOptionMask* thread_load_po_mask = nullp
 //! Returns true if a message about a load of a module into \a pgm must not say what other code loaded (qore#9004)
 /** What the code of other Programs loaded, from where, and whether a sandbox governs it, is not told to the code of a
     sandboxed Program, nor to the sandboxed code that a load serves, also where a library module that it loads requires
-    the module (see QoreModuleLoadFrame::for_sandboxed), or where library module code makes the load for it: the
+    the module (see qore_module_init_for_sandboxed_code()), or where library module code makes the load for it: the
     exception can reach the sandboxed code.  Code that has only restrictive parse options gets the whole message
 */
 static bool module_msg_hides_other_loads(const QoreProgram* pgm) {
-    return qore_program_is_sandboxed(pgm) || (module_load_frame && module_load_frame->for_sandboxed)
-        || qore_module_init_for_sandboxed_code() || qore_caller_is_sandboxed();
+    return qore_program_is_sandboxed(pgm) || qore_module_init_for_sandboxed_code() || qore_caller_is_sandboxed();
 }
 
 //! Raises the exception for a module that code that is not trusted loaded, which \a pgm must not use (issue #5986)
@@ -11062,7 +11057,9 @@ static QoreHashNode* module_listing_entry(const QoreAbstractModule& mi, bool wit
 }
 
 //! Returns the sandboxed Program whose code runs in \a pgm, or nullptr if the code is not that of one (qore#9004)
-/** Code compiled in another Program than the one that it runs in is that Program's code (qore#7202)
+/** Code compiled in another Program than the one that it runs in is that Program's code (qore#7202).  Qore code enters
+    the Program that compiled it, so only the library's own calls run code that way: tested with
+    dbg_foreign_code_module_listed()
 */
 static const QoreProgram* module_listing_program(const QoreProgram* pgm) {
     const QoreProgram* code_pgm = qore_foreign_calling_code_program();

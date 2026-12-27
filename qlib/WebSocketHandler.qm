@@ -31,14 +31,14 @@
 %requires AsyncSocketIo >= 3.5
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
-%requires(reexport) Logger >= 1.3
+%requires(reexport) Logger >= 1.12
 
 %modern
 
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.18";
+    version = "2.19";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -138,6 +138,14 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
     See @subpage websockethandler_relnotes "WebSocketHandler Release History" for the changes in each version.
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
+
+    @section websockethandler_v2_19 Version 2.19
+    - the end of a connection is complete also if the thread that runs it is cancelled, or if the handler's
+      \c saveThreadLocalData() or \c handlerStopped() raises an exception; the server counted the connection for good
+      and the process did not end, or the connection stayed in the handler and its stream stayed open
+    - deleting the object of an open connection closes the connection; a broadcast and a stop go on with the other
+      connections, and a stop no longer waits for a deleted one
+      (<a href="https://github.com/qoretechnologies/qore/issues/10149">issue 10149</a>)
 
     @section websockethandler_v2_18 Version 2.18
     - a connection that ends while it is set up is also ended if the thread that sets it up is cancelled
@@ -711,6 +719,11 @@ public class WebSocketConnection {
         */
         *HttpServer::HttpWebSocketPollOperationHandle async_ws_poll_op;
 
+        #! Holds this object for the end of the connection
+        *WebSocketConnectionHolder end_holder;
+
+        #! True for a copy, which does not own the connection
+        bool is_copy = False;
 
         #! the status code with which the connection was closed; 0 if not closed (issue #5861)
         int close_code = 0;
@@ -737,6 +750,56 @@ public class WebSocketConnection {
     */
     constructor(WebSocketHandler handler) {
         self.handler = handler;
+    }
+
+    #! Creates a copy that does not own the connection: it is not closed when the copy is deleted
+    /** @since WebSocketHandler 2.19
+    */
+    copy(WebSocketConnection old) {
+        is_copy = True;
+        end_holder = NOTHING;
+    }
+
+    #! Closes the connection if it is still open when the application deletes the object
+    /** The client is disconnected as with @ref forceStop(), and the handler, the listener and the server end the
+        connection; @ref connectionClosed() and
+        @ref WebSocketHandler::WebSocketHandler::deregisterConnectionImpl() "deregisterConnectionImpl()" are not called,
+        as there is no object any more.  If the end of the connection has already begun, it goes on without the object.
+
+        @note Use @ref stop() or @ref forceStop() to end a connection that other threads can be using: if one of them is
+        sending to the client when the object is deleted, the connection is closed, but \c delete can raise a
+        \c LOCK-ERROR exception, and the other thread gets an \c OBJECT-ALREADY-DELETED exception
+
+        @since WebSocketHandler 2.19
+    */
+    destructor() {
+        if (is_copy) {
+            return;
+        }
+        # a stop that already waits for the end of the connection can go on, also if the object is deleted by a hook for
+        # the end
+        on_exit {
+            # not markEnded(), which a class derived from this one can override
+            endWaits();
+        }
+        if (!async_ws_poll_op && !stream_processor) {
+            # not connected to its transport, or not any more: the code that ends the connection does the rest
+            return;
+        }
+        # the end of the connection, which another thread runs, does not use the object any more
+        if (end_holder) {
+            end_holder.clear();
+        }
+        try {
+            # not forceStop() or stopIntern(), which a class derived from this one, whose part is gone already, can
+            # override; the destructor of a class of a trusted module also runs to its end in a cancelled thread
+            stopNow(True, WSCC_GoingAway, "", False);
+        } catch (hash<ExceptionInfo> ex) {
+            if (handler) {
+                handler.logError("exception closing a deleted WebSocket connection: %s",
+                    log_get_masked_exception_string(ex));
+            }
+        }
     }
 
     #! Sets the socket used by the server for the connection
@@ -864,6 +927,17 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
             throw "WEBSOCKET-CLOSING-ERROR", "cannot send a message on this WebSocket connection: the server exchanges "
                 "no more messages on it";
         }
+    }
+
+    #! Sets the object that holds this connection for its end
+    /** @note Internal API — not intended for use by subclasses.
+
+        @since WebSocketHandler 2.19
+    */
+    final setEndHolder(WebSocketConnectionHolder holder) {
+        end_holder = holder;
+        # the handler can also be given a copy for a new connection
+        is_copy = False;
     }
 
     #! Sets the stream processor for async HTTP/2 or HTTP/3 I/O
@@ -1656,8 +1730,31 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         @since WebSocketHandler 2.8
     */
     markEnded() {
-        if (end_counter.getCount()) {
-            end_counter.dec();
+        endWaits();
+    }
+
+    #! Ends the I/O of the connection and the waits for its end if the hooks for the end are not called
+    /** @note Internal API — not intended for use by subclasses.
+
+        @since WebSocketHandler 2.19
+    */
+    final markAbandoned() {
+        on_exit endWaits();
+        setWsPollOp();
+        markIoEnded();
+    }
+
+    #! Ends the waits for the end of the connection, once
+    private:internal endWaits() {
+        try {
+            if (end_counter.getCount()) {
+                end_counter.dec();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the end of the connection and the deletion of the object can come here at the same time
+            if (ex.err != "COUNTER-ERROR") {
+                rethrow;
+            }
         }
     }
 
@@ -1864,8 +1961,7 @@ conn.stop(WSCC_PolicyViolation, "access rights changed");
         } catch (hash<ExceptionInfo> ex) {
             # the client may have ended the stream already, or does not read; the handler's cleanup ends the stream
             # (see WebSocketHandler::finishConnection())
-            handler.logDebug("H2/H3 WebSocket close answer not sent: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            handler.logDebug("H2/H3 WebSocket close answer not sent: %s", log_get_masked_exception_summary(ex));
         }
         return True;
     }
@@ -2004,6 +2100,16 @@ conn.stop(4001, "login expired");
         @param reason the close reason, in UTF-8; used with \a code
     */
     private stopIntern(bool force, int code = WSCC_GoingAway, string reason = "") {
+        stopNow(force, code, reason, True);
+    }
+
+    #! The code of @ref stopIntern(), which no derived class can override: the destructor also calls it
+    /** @param force discard the messages not yet delivered
+        @param code the close code, unless an earlier call has set it
+        @param reason the close reason, in UTF-8; used with \a code
+        @param overridable @ref False to call no method that a derived class can override
+    */
+    private:internal stopNow(bool force, int code, string reason, bool overridable) {
         {
             AutoLock al(io_mutex);
             if (force) {
@@ -2019,7 +2125,11 @@ conn.stop(4001, "login expired");
         # initiate the transport close (no-op if the async transport is not wired yet — the
         # handler's startImpl() replays signalTransportClose() once the transport is registered,
         # so a stop() that arrives during the setup window is not lost)
-        signalTransportClose();
+        if (overridable) {
+            signalTransportClose();
+        } else {
+            signalTransportCloseIntern();
+        }
         # closing the channel wakes up the polling thread immediately
         channel.close();
         # signal the condition to wake up the I/O loop in case it's waiting
@@ -2058,6 +2168,11 @@ conn.stop(4001, "login expired");
         @since WebSocketHandler 2.8
     */
     signalTransportClose() {
+        signalTransportCloseIntern();
+    }
+
+    #! The code of @ref signalTransportClose(), which no derived class can override
+    private:internal signalTransportCloseIntern() {
         bool force;
         bool queue_close;
         int code;
@@ -2592,6 +2707,18 @@ class WebSocketStreamProcessor {
         *code<nothing()> deregister;
     }
 
+    #! Returns the stream context of the connection, or the one of the handler if the connection's object was deleted
+    private:internal *AsyncSocketIo::AbstractStreamContext getContext() {
+        try {
+            return wsc.getStreamContext();
+        } catch (hash<ExceptionInfo> ex) {
+            if (wsc) {
+                rethrow;
+            }
+            return stream_ctx;
+        }
+    }
+
     #! Logs why a message received fails the stream, with the logError() of the handler
     /** An exception of the log is not raised: the close that follows is what ends the stream, and the exception has
         nowhere to go (qore#8981)
@@ -2698,7 +2825,7 @@ class WebSocketStreamProcessor {
         # the client's close frame before the end of the stream reports the close code (connectionClosed() runs on
         # another thread once the done callback has run); another thread does not take the frames from it
         if (process_mutex.lockOwner()) {
-            recordReceivedClose(wsc.getStreamContext());
+            recordReceivedClose(getContext());
         }
         if (close_timer) {
             try {
@@ -2764,7 +2891,7 @@ class WebSocketStreamProcessor {
             }
             close_sent = True;
         }
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = getContext();
         if (!ctx) {
             markClosedOnce();
             return;
@@ -2784,7 +2911,7 @@ class WebSocketStreamProcessor {
             }
         } catch (hash<ExceptionInfo> ex) {
             # the client does not read, or it has ended the stream: the stream is not closed cleanly
-            handler.logDebug("H2/H3 WebSocket close frame not sent: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            handler.logDebug("H2/H3 WebSocket close frame not sent: %s", log_get_masked_exception_summary(ex));
             markClosedOnce();
             return;
         }
@@ -2816,8 +2943,8 @@ class WebSocketStreamProcessor {
             }
         }
         if (refused) {
-            handler.logDebug("H2/H3 WebSocket close timer not armed at the end of the process: %s: %s", refused.err,
-                log_get_masked_exception_desc(refused));
+            handler.logDebug("H2/H3 WebSocket close timer not armed at the end of the process: %s",
+                log_get_masked_exception_summary(refused));
             endStream(ctx);
             markClosedOnce();
         }
@@ -2852,7 +2979,7 @@ class WebSocketStreamProcessor {
         # no close frame was received from the client, so the close code is 1006, which is never sent
         handler.logDebug("H2/H3 WebSocket client did not answer the close frame within %d ms; ending the stream",
             close_timeout_ms);
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = getContext();
         if (ctx) {
             endStream(ctx);
         }
@@ -2994,7 +3121,7 @@ class WebSocketStreamProcessor {
             return;
         }
 
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = getContext();
         if (!ctx) {
             markClosedOnce();
             return;
@@ -3164,8 +3291,8 @@ class WebSocketStreamProcessor {
                         # any other exception of a transform fails the connection, as the payload is the peer's: 1007
                         # for WEBSOCKET-EXTENSION-ERROR, else 1011; the exception text is only logged (qore#8981)
                         logMessageFailure(sprintf("H2/H3 WebSocket: an extension failed to process a message "
-                            "received; closing the connection: %s: %s: %s", get_ex_pos(ex), ex.err,
-                                log_get_masked_exception_desc(ex)));
+                            "received; closing the connection: %s: %s", get_ex_pos(ex),
+                                log_get_masked_exception_summary(ex)));
                         hash<auto> fail = ws_transform_failure(ex);
                         wsc.startStreamCloseNow(fail.code, fail.reason);
                         return;
@@ -3220,7 +3347,7 @@ class WebSocketStreamProcessor {
             }
             # also if the error cannot be logged, as in a cancelled thread; process_mutex is held here
             on_exit markClosedOnce();
-            handler.logError("H2/H3 WebSocket stream error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            handler.logError("H2/H3 WebSocket stream error: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -3265,7 +3392,7 @@ class WebSocketStreamProcessor {
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            handler.logDebug("H2/H3 WebSocket close frame not read: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            handler.logDebug("H2/H3 WebSocket close frame not read: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -3340,7 +3467,7 @@ class WebSocketStreamProcessor {
         # handler has already been signaled above. Any blocking here affects
         # only this worker thread, not the listener's shutdown wait.
         AutoLock al(process_mutex);
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = getContext();
         if (ctx) {
             try {
                 ctx.sendWebSocketClose(ws_encode_message("", WSOP_Close));
@@ -3410,8 +3537,8 @@ class WebSocketStreamProcessor {
             }
             if (!heartbeat_shutdown_logged) {
                 heartbeat_shutdown_logged = True;
-                handler.logDebug("H2/H3 WebSocket heartbeat timer not re-armed at the end of the process: %s: %s",
-                    ex.err, log_get_masked_exception_desc(ex));
+                handler.logDebug("H2/H3 WebSocket heartbeat timer not re-armed at the end of the process: %s",
+                    log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -3450,7 +3577,7 @@ class WebSocketStreamProcessor {
         bool close_dead = False;
         data msg;
 
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = getContext();
         if (ctx && ctx.isWebSocketPeerEnded()) {
             # the client has ended the connection: the thread that processes the frames, which can still be busy, reads
             # its close frame and ends the stream with its code
@@ -3535,7 +3662,7 @@ class WebSocketStreamProcessor {
         if (isClosed() || isCloseSent()) {
             return;
         }
-        *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
+        *AsyncSocketIo::AbstractStreamContext ctx = getContext();
         if (ctx) {
             try {
                 # a PING is not queued while the stream's send buffer is over its backpressure threshold: the client
@@ -3566,11 +3693,39 @@ class WebSocketStreamProcessor {
                 if (!owner && AsyncSocketIo::AbstractStreamContext::isStreamEndError(ex)) {
                     return;
                 }
-                handler.logError("H2/H3 WebSocket heartbeat send error: %s: %s",
-                    ex.err, log_get_masked_exception_desc(ex));
+                handler.logError("H2/H3 WebSocket heartbeat send error: %s",
+                    log_get_masked_exception_summary(ex));
                 markClosedOnce();
             }
         }
+    }
+}
+
+# Holds a connection for the code that ends it, which can run in another thread while the application deletes the
+# object: the object's destructor clears the holder before it closes the connection, so that code does not use an object
+# that is being destroyed
+class WebSocketConnectionHolder {
+    private:internal {
+        *WebSocketConnection wsc;
+        Mutex lck();
+    }
+
+    constructor(WebSocketConnection wsc) {
+        self.wsc = wsc;
+    }
+
+    #! Returns the connection, which is not held any more; no value if its object was deleted
+    *WebSocketConnection take() {
+        *WebSocketConnection rv;
+        defer_thread_cancel(sub () {
+            AutoLock al(lck);
+            rv = remove wsc;
+        });
+        return rv;
+    }
+
+    clear() {
+        take();
     }
 }
 
@@ -4541,8 +4696,8 @@ handler.setCloseTimeout(2s);
                 upgradeAbandoned(cx, dup_err);
             } catch (hash<ExceptionInfo> ex) {
                 try {
-                    logError("upgradeAbandoned() raised an error, which is ignored: %s: %s: %s", get_ex_pos(ex),
-                        ex.err, log_get_masked_exception_desc(ex));
+                    logError("upgradeAbandoned() raised an error, which is ignored: %s: %s", get_ex_pos(ex),
+                        log_get_masked_exception_summary(ex));
                 } catch () {
                     # a logError() of a subclass that raises an error does not replace the error below
                 }
@@ -4696,8 +4851,11 @@ handler.setCloseTimeout(2s);
         # connection is registered, so that a connection whose setup raises an exception is deregistered, gets
         # connectionClosed() and is removed too (issue #6794)
         bool deferred = False;
+        # the stream context that this method creates for HTTP/2 or HTTP/3; the stream processor reads the frames from
+        # the context that the connection returns, and only a frame read from this one can pass its marker (qore#9079)
+        *AsyncSocketIo::AbstractStreamContext ws_stream_ctx;
         on_exit if (!deferred) {
-            finishConnectionIntern(wsc, ws_poll_op, cid);
+            finishConnectionIntern(wsc, ws_poll_op, cid, ws_stream_ctx);
         }
         sock.setEncoding("UTF-8");
         wsc.setSocket(sock);
@@ -4732,9 +4890,6 @@ handler.setCloseTimeout(2s);
             # below)
             wsc.forceStop();
         }
-        # the stream context that this method creates for HTTP/2 or HTTP/3; the stream processor reads the frames from
-        # the context that the connection returns, and only a frame read from this one can pass its marker (qore#9079)
-        *AsyncSocketIo::AbstractStreamContext ws_stream_ctx;
         if (is_http2) {
             @assert(h2_stream_id > 0, "missing HTTP/2 stream id for WebSocket");
             # The I/O controller reads HTTP/2 frames from TCP and
@@ -4876,7 +5031,7 @@ handler.setCloseTimeout(2s);
                 if (ws_poll_op.hasError()) {
                     *hash<auto> err = ws_poll_op.getError();
                     if (err && err.err != "SOCKET-NOT-OPEN") {
-                        logError("WebSocket connection error: %s: %s", err.err, log_get_masked_exception_desc(err));
+                        logError("WebSocket connection error: %s", log_get_masked_exception_summary(err));
                     }
                 }
                 logDebug("WebSocketHandler::startImpl() cid: %y connection closed (code %d)", cx.id,
@@ -4886,10 +5041,15 @@ handler.setCloseTimeout(2s);
             HttpServer::HttpWebSocketPollOperationHandle end_op = ws_poll_op;
             # the end holds the connection until it has ended it, and then releases it, so that an error of the
             # connection's destructor is logged (see releaseEndedConnection())
-            *WebSocketConnection end_wsc = wsc;
+            WebSocketConnectionHolder holder(wsc);
+            wsc.setEndHolder(holder);
+            # the end is complete also in a thread that is cancelled, which gets no lock
             code<nothing()> end = sub () {
-                on_exit releaseEndedConnection(\end_wsc);
-                endAsyncConnection(end_op, end_wsc, cid, lid, server_end, server_hold, server_started);
+                defer_thread_cancel(sub () {
+                    *WebSocketConnection end_wsc = holder.take();
+                    on_exit releaseEndedConnection(\end_wsc);
+                    endAsyncConnection(end_op, end_wsc, cid, lid, server_end, server_hold, server_started);
+                });
             };
             # one step also in a thread that is cancelled here: a connection whose end the server has left to this
             # handler has the code that ends it
@@ -4907,10 +5067,13 @@ handler.setCloseTimeout(2s);
             # connection is torn down instead of lingering until an unrelated timeout.  An error is logged, not
             # raised: the poll op ends the connection from here on, so this method must report it as externally
             # managed.
-            if (wsc.stop_flag) {
-                try {
+            try {
+                if (wsc.stop_flag) {
                     wsc.signalTransportClose();
-                } catch (hash<ExceptionInfo> ex) {
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a connection whose object was deleted is closed by its destructor
+                if (wsc) {
                     logError("exception closing a stopped WebSocket connection: %s",
                         log_get_masked_exception_string(ex));
                 }
@@ -4984,10 +5147,16 @@ handler.setCloseTimeout(2s);
         if (server_end && submit_end && accept_end) {
             # the stream processor ends the stream when it closes, on a thread of the server's handler pool
             # the end holds the connection until it has ended it (see releaseEndedConnection())
-            *WebSocketConnection end_wsc = wsc;
+            WebSocketConnectionHolder holder(wsc);
+            wsc.setEndHolder(holder);
+            # the end is complete also in a thread that is cancelled, which gets no lock
             code<nothing()> end = sub () {
-                on_exit releaseEndedConnection(\end_wsc);
-                endAsyncConnection(NOTHING, end_wsc, cid, lid, server_end, server_hold, server_started);
+                defer_thread_cancel(sub () {
+                    *WebSocketConnection end_wsc = holder.take();
+                    on_exit releaseEndedConnection(\end_wsc);
+                    endAsyncConnection(NOTHING, end_wsc, cid, lid, server_end, server_hold, server_started,
+                        ws_stream_ctx);
+                });
             };
             on_error if (deregister_listener) {
                 deregister_listener();
@@ -5005,10 +5174,13 @@ handler.setCloseTimeout(2s);
             # If stop() was called during the setup window (before setStreamProcessor() wired the processor), its
             # transport close was skipped; replay it now that the processor is wired.  An error is logged, not
             # raised: the stream processor ends the stream from here on.
-            if (wsc.stop_flag) {
-                try {
+            try {
+                if (wsc.stop_flag) {
                     wsc.signalTransportClose();
-                } catch (hash<ExceptionInfo> ex) {
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a connection whose object was deleted is closed by its destructor
+                if (wsc) {
                     logError("exception closing a stopped WebSocket stream: %s", log_get_masked_exception_string(ex));
                 }
             }
@@ -5039,16 +5211,38 @@ handler.setCloseTimeout(2s);
         start() took, and runs the server's end of the connection.
 
         @param ws_poll_op the poll operation of an HTTP/1.1 connection; @ref nothing for an HTTP/2 or HTTP/3 stream
-        @param wsc the connection
+        @param wsc the connection; @ref nothing if the application has deleted the object: the rest of the end runs also
+        then, as the listener and the server count the connection
         @param cid the connection ID
         @param lid the listener ID
         @param server_end the server's end of the connection, if any
         @param server_hold the server's code that holds it until its end of the connection has run (\c ws_end_hold in
         the connection's header-info), so that it is not destroyed in this handler's part of the end, while it still
         counts the connection (issue #7188)
+        @param server_started whether the server granted the start of the connection to this handler
+        @param stream_ctx the stream context of an HTTP/2 or HTTP/3 connection
     */
-    private:internal endAsyncConnection(*HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, WebSocketConnection wsc,
-            string cid, string lid, *code<nothing()> server_end, *code<nothing()> server_hold, bool server_started) {
+    private:internal endAsyncConnection(*HttpServer::HttpWebSocketPollOperationHandle ws_poll_op,
+            *WebSocketConnection wsc, string cid, string lid, *code<nothing()> server_end,
+            *code<nothing()> server_hold, bool server_started, *AsyncSocketIo::AbstractStreamContext stream_ctx) {
+        # the handler and then the server stop counting the connection whatever happens before, for example if a
+        # method that a derived class overrides raises an exception (the on_exit blocks run in reverse order)
+        on_exit if (server_end) {
+            try {
+                server_end();
+            } catch (hash<ExceptionInfo> ex) {
+                logError("exception ending a WebSocket connection in the server: %s",
+                    log_get_masked_exception_string(ex));
+            }
+        }
+        on_exit {
+            try {
+                handlerStopped(lid);
+            } catch (hash<ExceptionInfo> ex) {
+                logError("exception ending a WebSocket connection in the handler: %s",
+                    log_get_masked_exception_string(ex));
+            }
+        }
         # the server holds itself until its end of the connection (server_end) has run
         if (server_hold) {
             try {
@@ -5059,29 +5253,21 @@ handler.setCloseTimeout(2s);
             }
         }
         try {
-            if (ws_poll_op) {
-                # Log exit — suppress SOCKET-NOT-OPEN which is expected during disconnect
-                if (ws_poll_op.hasError()) {
-                    *hash<auto> err = ws_poll_op.getError();
-                    if (err && err.err != "SOCKET-NOT-OPEN") {
-                        logError("WebSocket connection error: %s: %s", err.err, log_get_masked_exception_desc(err));
-                    }
-                }
-                logDebug("WebSocketHandler::endAsyncConnection() cid: %y connection closed (code %d)", cid,
-                    ws_poll_op.getCloseCode());
-            } else {
-                logDebug("WebSocketHandler::endAsyncConnection() cid: %y H2/H3 stream closed", cid);
-            }
+            logConnectionEnd(ws_poll_op, cid);
         } catch (hash<ExceptionInfo> ex) {
             logError("exception logging the end of a WebSocket connection: %s", log_get_masked_exception_string(ex));
         }
-        if (!ws_poll_op) {
+        # how the stream ends if the object is deleted before finishConnection() has ended it
+        bool forced = isDropped(wsc);
+        if (wsc && !ws_poll_op) {
             try {
                 wsc.setStreamProcessor();
             } catch (hash<ExceptionInfo> ex) {
                 logError("exception clearing a WebSocket stream processor: %s", log_get_masked_exception_string(ex));
             }
         }
+        # set when the cleanup of the connection starts
+        bool started = False;
         try {
             # the connection's close callbacks run in this handler's thread-local context, as they did on the
             # thread that ran startImpl() and as gotMessage() does on a thread of the pool (for example a Qorus
@@ -5090,17 +5276,66 @@ handler.setCloseTimeout(2s);
             *hash<auto> tld_save;
             ServerFrameMarker tld_marker = ServerFrameMarker::enter(self, \tld_save, server_started);
             on_exit restoreThreadLocalData(tld_marker, tld_save);
-            finishConnectionIntern(wsc, ws_poll_op, cid);
+            started = True;
+            finishConnectionIntern(wsc, ws_poll_op, cid, stream_ctx, forced);
         } catch (hash<ExceptionInfo> ex) {
+            # without its thread-local context, the handler's code for the end of the connection is not called; the
+            # connection is still removed, its stream is ended, and the waits for its end go on
+            on_exit if (!started) {
+                abandonConnection(wsc, ws_poll_op, cid, stream_ctx, forced);
+            }
             logError("exception ending a WebSocket connection: %s", log_get_masked_exception_string(ex));
         }
-        handlerStopped(lid);
-        if (server_end) {
+    }
+
+    #! Logs how a connection ended
+    /** @param ws_poll_op the poll operation of an HTTP/1.1 connection; @ref nothing for an HTTP/2 or HTTP/3 stream
+        @param cid the connection ID
+    */
+    private:internal logConnectionEnd(*HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid) {
+        if (ws_poll_op) {
+            # Log exit — suppress SOCKET-NOT-OPEN which is expected during disconnect
+            if (ws_poll_op.hasError()) {
+                *hash<auto> err = ws_poll_op.getError();
+                if (err && err.err != "SOCKET-NOT-OPEN") {
+                    logError("WebSocket connection error: %s", log_get_masked_exception_summary(err));
+                }
+            }
+            logDebug("WebSocketHandler::endAsyncConnection() cid: %y connection closed (code %d)", cid,
+                ws_poll_op.getCloseCode());
+        } else {
+            logDebug("WebSocketHandler::endAsyncConnection() cid: %y H2/H3 stream closed", cid);
+        }
+    }
+
+    #! The end of a connection without the hooks for it, if its thread-local context cannot be set up
+    /** @param wsc the connection
+        @param ws_poll_op the connection's poll operation, if any
+        @param cid the connection ID
+        @param stream_ctx the stream context of an HTTP/2 or HTTP/3 connection, if any
+        @param forced @ref True if the stream is reset, @ref False if it is ended
+    */
+    private:internal abandonConnection(*WebSocketConnection wsc,
+            *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid,
+            *AsyncSocketIo::AbstractStreamContext stream_ctx, bool forced) {
+        # last, as in finishConnection(): a thread that waited for the end finds neither the connection nor its stream
+        on_exit if (wsc) {
             try {
-                server_end();
+                wsc.markAbandoned();
             } catch (hash<ExceptionInfo> ex) {
-                logError("exception ending a WebSocket connection in the server: %s",
+                logError("exception marking the end of a WebSocket connection: %s",
                     log_get_masked_exception_string(ex));
+            }
+        }
+        on_exit forgetConnection(cid);
+        on_exit if (stream_ctx) {
+            endStream(stream_ctx, isDropped(wsc, forced));
+        }
+        if (wsc && ws_poll_op) {
+            try {
+                wsc.setCloseInfo(ws_poll_op.getCloseCode(), ws_poll_op.getCloseReason());
+            } catch (hash<ExceptionInfo> ex) {
+                logError("exception reading the WebSocket close code: %s", log_get_masked_exception_string(ex));
             }
         }
     }
@@ -5133,14 +5368,17 @@ handler.setCloseTimeout(2s);
         @param wsc the connection
         @param ws_poll_op the connection's poll operation, if any
         @param cid the connection ID
+        @param stream_ctx the stream context of an HTTP/2 or HTTP/3 connection, if any
+        @param forced @ref True if the stream is reset if the object has been deleted, @ref False if it is ended
     */
-    private:internal finishConnectionIntern(WebSocketConnection wsc, *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op,
-            string cid) {
+    private:internal finishConnectionIntern(*WebSocketConnection wsc,
+            *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid,
+            *AsyncSocketIo::AbstractStreamContext stream_ctx, bool forced = True) {
         # the thread can have been cancelled, for example while it ran registered(): a cancelled thread gets no lock,
         # so without the deferral nothing of the cleanup would run and the connection would stay in the handler
         # (qore#10106)
         defer_thread_cancel(sub () {
-            finishConnectionDeferred(wsc, ws_poll_op, cid);
+            finishConnectionDeferred(wsc, ws_poll_op, cid, stream_ctx, forced);
         });
     }
 
@@ -5148,9 +5386,24 @@ handler.setCloseTimeout(2s);
     /** @param wsc the connection
         @param ws_poll_op the connection's poll operation, if any
         @param cid the connection ID
+        @param stream_ctx the stream context of an HTTP/2 or HTTP/3 connection, if any
+        @param forced @ref True if the stream is reset if the object has been deleted, @ref False if it is ended
     */
-    private:internal finishConnectionDeferred(WebSocketConnection wsc,
-            *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid) {
+    private:internal finishConnectionDeferred(*WebSocketConnection wsc,
+            *HttpServer::HttpWebSocketPollOperationHandle ws_poll_op, string cid,
+            *AsyncSocketIo::AbstractStreamContext stream_ctx, bool forced = True) {
+        # the application can have deleted the object, also while this method runs: finishConnection() does not remove
+        # the connection then
+        on_exit forgetConnection(cid);
+        forced = isDropped(wsc, forced);
+        # finishConnection() may not have ended the stream then, and the destructor leaves it to this method if the end
+        # of the connection had already begun; a stream that was ended in order is left as it is
+        on_exit if (!wsc && stream_ctx) {
+            endStream(stream_ctx, forced);
+        }
+        if (!wsc) {
+            return;
+        }
         # Clear async WebSocket poll op resources
         if (ws_poll_op) {
             # the connection's close code and reason, for connectionClosed() (issue #5861)
@@ -5177,6 +5430,16 @@ handler.setCloseTimeout(2s);
         finishConnection(wsc, cid);
     }
 
+    #! Removes a connection that has ended from the handler if it is still there
+    /** Without a look at the object: its destructor can still be running, and it is not deleted until then
+    */
+    private:internal forgetConnection(string cid) {
+        rwl.writeLock();
+        on_exit rwl.writeUnlock();
+        remove ch{cid};
+        remove pending_extensions{cid};
+    }
+
     #! This handler's cleanup of a connection that has ended, after its poll operation was cleared
     /** Closes the connection's stream context, deregisters it (deregisterConnectionImpl(),
         \c WebSocketConnection::connectionClosed()), marks it ended and removes it; a subclass that overrides it must
@@ -5196,20 +5459,7 @@ handler.setCloseTimeout(2s);
         # for would never reach it (qore#7325)
         *AsyncSocketIo::AbstractStreamContext ctx = wsc.getStreamContext();
         if (ctx) {
-            bool forced = wsc.isForceStopped();
-            try {
-                if (forced) {
-                    ctx.abort();
-                } else {
-                    ctx.close();
-                }
-            } catch (hash<ExceptionInfo> ex) {
-                logError("exception closing WebSocket stream: %s", log_get_masked_exception_string(ex));
-            }
-            if (!forced) {
-                # the end can be queued behind data that the client never takes
-                watchStreamEnd(ctx);
-            }
+            endStream(ctx, wsc.isForceStopped());
         }
         # the connection is removed before the hooks run: getConnectionIds() and sendAll() called from them do not
         # include a connection that has ended, as for a ServerSentEventHandler (qore#8042); a stop that waits for the
@@ -5235,6 +5485,41 @@ handler.setCloseTimeout(2s);
         }
         # a stop that waits for the connection to end (see startClosingConnections()) can go on
         wsc.markEnded();
+    }
+
+    #! Returns whether a connection was dropped with forceStop()
+    /** @param wsc the connection
+        @param forced the return value if the connection's object has been deleted
+    */
+    private:internal bool isDropped(*WebSocketConnection wsc, bool forced = True) {
+        try {
+            if (wsc) {
+                return wsc.isForceStopped();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the object was deleted after the check, or the method of a derived class raised an exception
+        }
+        return forced;
+    }
+
+    #! Ends or resets the stream of a connection that has ended
+    /** @param ctx the stream context
+        @param forced @ref True to reset the stream, @ref False to end it after the data sent before
+    */
+    private:internal endStream(AsyncSocketIo::AbstractStreamContext ctx, bool forced) {
+        try {
+            if (forced) {
+                ctx.abort();
+            } else {
+                ctx.close();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            logError("exception closing WebSocket stream: %s", log_get_masked_exception_string(ex));
+        }
+        if (!forced) {
+            # the end can be queued behind data that the client never takes
+            watchStreamEnd(ctx);
+        }
     }
 
     #! Resets the stream of a connection that has ended unless its client goes on taking the data left on it
@@ -5486,7 +5771,8 @@ WebSocketHandler handler(NOTHING, {"max_queue_bytes": 16 * 1024 * 1024});
             *WebSocketConnection wsc = conns[i];
             conns[i] = NOTHING;
             try {
-                if (!wsc.isClosing() && !wsc.refusesMessages()) {
+                # no value if the object was deleted meanwhile
+                if (wsc && !wsc.isClosing() && !wsc.refusesMessages()) {
                     if (wsc.needsPerConnectionEncoding()) {
                         wsc.send(d);
                     } else {
@@ -5494,7 +5780,10 @@ WebSocketHandler handler(NOTHING, {"max_queue_bytes": 16 * 1024 * 1024});
                     }
                 }
             } catch (hash<ExceptionInfo> ex) {
-                noteBroadcastError(ex, \error);
+                # an object that was deleted after the check is left out as well
+                if (wsc) {
+                    noteBroadcastError(ex, \error);
+                }
             }
             try {
                 wsc = NOTHING;
@@ -5539,23 +5828,35 @@ WebSocketHandler handler(NOTHING, {"max_queue_bytes": 16 * 1024 * 1024});
         *WebSocketConnection wsc = remove client.wsc;
         on_exit releaseEndedConnection(\wsc);
         on_exit removeWaitingBroadcast(key, broadcast.id);
-        if (wsc.isClosing() || wsc.refusesMessages()) {
-            return;
-        }
-        if (waitForEarlierBroadcasts(key, broadcast)) {
-            wsc.sendWaitingFrames(client.frames, broadcast.deadline_us);
-        } else {
-            wsc.dropWaiting();
+        try {
+            # no value if the object was deleted meanwhile
+            if (!wsc || wsc.isClosing() || wsc.refusesMessages()) {
+                return;
+            }
+            if (waitForEarlierBroadcasts(key, broadcast)) {
+                wsc.sendWaitingFrames(client.frames, broadcast.deadline_us);
+            } else {
+                wsc.dropWaiting();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the object can also be deleted while the client is waited for
+            if (wsc) {
+                rethrow;
+            }
         }
     }
 
     #! Returns the current connections; the lock is not held while they are used
+    /** A connection whose object was deleted is no value, and is left out
+    */
     private:internal list<*WebSocketConnection> getConnections() {
         rwl.readLock();
         on_exit rwl.readUnlock();
         list<*WebSocketConnection> rv = ();
-        foreach WebSocketConnection wsc in (ch.iterator()) {
-            rv += wsc;
+        foreach *WebSocketConnection wsc in (ch.iterator()) {
+            if (wsc) {
+                rv += wsc;
+            }
         }
         return rv;
     }
@@ -5738,7 +6039,7 @@ handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
         if (timeout <= 0s) {
             return;
         }
-        list<WebSocketConnection> conns = getConnectionsOf(lid);
+        list<*WebSocketConnection> conns = getConnectionsOf(lid);
         if (!conns) {
             return;
         }
@@ -5750,7 +6051,10 @@ handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
             close_deadline = deadline;
             close_deadline_us = clock_get_monotonic_us() + timeout.durationMicroseconds();
         }
-        foreach WebSocketConnection wsc in (conns) {
+        foreach *WebSocketConnection wsc in (conns) {
+            if (!wsc) {
+                continue;
+            }
             try {
                 wsc.stop();
             } catch (hash<ExceptionInfo> ex) {
@@ -5810,10 +6114,22 @@ handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
         @since WebSocketHandler 2.9
     */
     waitForConnectionsClosedMonotonic(int deadline_us, *softstring lid) {
-        foreach WebSocketConnection wsc in (getConnectionsOf(lid)) {
-            if (!wsc.waitForEndMonotonic(deadline_us)) {
-                # the deadline has passed: the connections still open are stopped at once by stop()
-                break;
+        foreach *WebSocketConnection wsc in (getConnectionsOf(lid)) {
+            if (!wsc) {
+                continue;
+            }
+            try {
+                if (!wsc.waitForEndMonotonic(deadline_us)) {
+                    # the deadline has passed: the connections still open are stopped at once by stop()
+                    break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "THREAD-CANCELLED" || ex.err == "PROGRAM-INTERRUPTED") {
+                    rethrow;
+                }
+                # for example, the object was deleted after the check: the wait goes on for the others
+                logError("error waiting for the end of a WebSocket connection: %s",
+                    log_get_masked_exception_string(ex));
             }
         }
     }
@@ -5840,31 +6156,69 @@ handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
     }
 
     #! Returns the connections of a listener, or all connections
-    private list<WebSocketConnection> getConnectionsOf(*softstring lid) {
-        list<WebSocketConnection> rv = ();
+    /** A connection whose object was deleted is left out; one that is deleted later is no value in the list
+    */
+    private list<*WebSocketConnection> getConnectionsOf(*softstring lid) {
+        list<*WebSocketConnection> rv = ();
         rwl.readLock();
         on_exit rwl.readUnlock();
-        foreach WebSocketConnection wsc in (ch.iterator()) {
-            if (!exists lid || wsc.getListenerId() == lid) {
+        foreach *WebSocketConnection wsc in (ch.iterator()) {
+            if (isConnectionOf(wsc, lid)) {
                 rv += wsc;
             }
         }
         # the connections that have ended and whose end has not been marked: a stop waits for their hooks (qore#8042)
-        foreach WebSocketConnection wsc in (ending.iterator()) {
-            if (!exists lid || wsc.getListenerId() == lid) {
+        foreach *WebSocketConnection wsc in (ending.iterator()) {
+            if (isConnectionOf(wsc, lid)) {
                 rv += wsc;
             }
         }
         return rv;
     }
 
+    #! Returns True if the connection exists and is one of the given listener, or of any without a listener ID
+    /** A connection whose object the application has deleted, also one that is deleted meanwhile, is none
+    */
+    private:internal bool isConnectionOf(*WebSocketConnection wsc, *softstring lid) {
+        if (!wsc) {
+            return False;
+        }
+        try {
+            return !exists lid || wsc.getListenerId() == lid;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "OBJECT-ALREADY-DELETED") {
+                rethrow;
+            }
+            return False;
+        }
+    }
+
+    #! Stops the connections of a listener, or all connections, at once; an error of one does not keep the others open
+    private:internal forceStopConnections(*softstring lid) {
+        list<hash<ExceptionInfo>> errors = ();
+        {
+            rwl.readLock();
+            on_exit rwl.readUnlock();
+            foreach *WebSocketConnection wsc in (ch.iterator()) {
+                if (!isConnectionOf(wsc, lid)) {
+                    continue;
+                }
+                try {
+                    wsc.forceStop();
+                } catch (hash<ExceptionInfo> ex) {
+                    errors += ex;
+                }
+            }
+        }
+        # logged without the lock, as the log can be the application's code
+        map logError("error stopping a WebSocket connection: %s", log_get_masked_exception_string($1)), errors;
+    }
+
     private stopImpl(string lid) {
         # The inherited stop() method has already marked lsh{lid} while holding m.  Wake up
         # connections for this listener immediately; rwl orders this sweep against listener-id
         # publication in startImpl().
-        rwl.readLock();
-        on_exit rwl.readUnlock();
-        map $1.forceStop(), ch.iterator(), $1.getListenerId() == lid;
+        forceStopConnections(lid);
     }
 
     #! Called when the handler itself is stopped; signals all connections to wake up blocked threads
@@ -5914,9 +6268,7 @@ handler.stopOne(cid, WSCC_PolicyViolation, "access rights changed");
         connection thread to complete and decrement the dThreads counter.
     */
     private stopAllConnections() {
-        rwl.readLock();
-        on_exit rwl.readUnlock();
-        map $1.forceStop(), ch.iterator();
+        forceStopConnections();
     }
 
 

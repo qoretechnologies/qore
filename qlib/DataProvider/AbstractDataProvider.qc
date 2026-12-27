@@ -1770,6 +1770,7 @@ public const hash<auto> RegexOpts = {
     "RE_MultiLine": RE_MultiLine,
     "RE_Unicode": RE_Unicode,
     "RE_Global": RE_Global,
+    "RE_DollarEndOnly": RE_DollarEndOnly,
     # Short flag names (as emitted by DPQL parser from /pattern/flags syntax)
     "i": RE_Caseless,
     "s": RE_DotAll,
@@ -1777,6 +1778,7 @@ public const hash<auto> RegexOpts = {
     "m": RE_MultiLine,
     "u": RE_Unicode,
     "g": RE_Global,
+    "D": RE_DollarEndOnly,
 };
 
 #! Regular expression argument info
@@ -1830,6 +1832,15 @@ public const list<hash<DataProviderArgInfo>> RegularExpressionArgInfo = (
                 "desc": "Makes start-of-line `^` or end-of-line `$` match after or before any "
                     "newline in the subject string",
                 "value": "RE_MultiLine",
+            },
+            <AllowedValueInfo>{
+                "display_name": "End of text only?",
+                "short_desc": "An end-of-line '$' matches only at the very end of the text, not before a newline at "
+                    "its end",
+                "desc": "An end-of-line `$` matches only at the very end of the text, not before a newline at its "
+                    "end; has no effect together with `RE_MultiLine`.  In SQL, this applies only to a `$` that is the "
+                    "last character of the pattern",
+                "value": "RE_DollarEndOnly",
             },
             <AllowedValueInfo>{
                 "display_name": "Global?",
@@ -6957,7 +6968,10 @@ if (provider.supportsRequestObservation()) {
 
     #! Evaluates the given expression with the generic internal implementation and returns the result
     /** @param rec the record hash to evaluate against
-        @param exp the expression to evaluate
+        @param exp the expression to evaluate.  Its levels are not counted, as this method is called for each record:
+        an expression that code makes itself, or reads from a saved form, must be prepared
+        (@ref prepareExpression()) or verified (@ref verifyGenericExpression()) before, which checks them (see
+        @ref dpql_levels)
         @param template_context optional context hash passed through to template callbacks
 
         @return the result of the expression
@@ -7048,6 +7062,9 @@ hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
         - @c pushdown: the expression that can be pushed down (or NOTHING)
         - @c client: the expression to evaluate client-side (or NOTHING)
 
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.51)
+
         @since DataProvider 3.4
         @since DataProvider 3.11 the \c field_reference parameter
     */
@@ -7057,13 +7074,20 @@ hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
         if (!cond) {
             return {"pushdown": NOTHING, "client": NOTHING};
         }
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", cond);
+        return AbstractDataProvider::splitPushdownableExpressionIntern(cond, expmap, field_reference);
+    }
+
+    #! Splits an expression whose levels have been checked
+    private static hash<auto> splitPushdownableExpressionIntern(hash<DataProviderExpression> cond, hash<auto> expmap,
+            *code<*hash<DataProviderFieldReference>(hash<DataProviderFieldReference>)> field_reference) {
         if (cond.exp == DP_OP_AND) {
             list<auto> push_args = ();
             list<auto> client_args = ();
             foreach auto arg in (cond.args) {
                 hash<auto> sub_split;
                 if (arg instanceof hash<DataProviderExpression>) {
-                    sub_split = AbstractDataProvider::splitPushdownableExpression(
+                    sub_split = AbstractDataProvider::splitPushdownableExpressionIntern(
                         cast<hash<DataProviderExpression>>(arg), expmap, field_reference);
                 } else if (field_reference && arg instanceof hash<DataProviderFieldReference>) {
                     # a field reference alone, as a boolean condition
@@ -7087,10 +7111,10 @@ hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
                 "client": AbstractDataProvider::getConjunction(client_args),
             };
         }
-        if (AbstractDataProvider::expressionPushdownable(cond, expmap, field_reference)) {
+        if (AbstractDataProvider::expressionPushdownableIntern(cond, expmap, field_reference)) {
             return {
                 "pushdown": field_reference
-                    ? AbstractDataProvider::translateFieldReferences(cond, field_reference)
+                    ? AbstractDataProvider::translateFieldReferencesIntern(cond, field_reference)
                     : cond,
                 "client": NOTHING,
             };
@@ -7105,10 +7129,20 @@ hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
         and every sub-expression argument is also pushdownable.  With @a field_reference, each field reference
         argument must be one that the provider can name (see @ref splitPushdownableExpression()).
 
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.51)
+
         @since DataProvider 3.4
         @since DataProvider 3.11 the \c field_reference parameter
     */
     static bool expressionPushdownable(hash<DataProviderExpression> cond, hash<auto> expmap,
+            *code<*hash<DataProviderFieldReference>(hash<DataProviderFieldReference>)> field_reference) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", cond);
+        return AbstractDataProvider::expressionPushdownableIntern(cond, expmap, field_reference);
+    }
+
+    #! Returns @ref True if an expression whose levels have been checked can be pushed down
+    private static bool expressionPushdownableIntern(hash<DataProviderExpression> cond, hash<auto> expmap,
             *code<*hash<DataProviderFieldReference>(hash<DataProviderFieldReference>)> field_reference) {
         *hash<auto> entry = expmap{cond.exp} ?? expmap{OperatorAliasMap{cond.exp}};
         if (!entry || !exists entry.code) {
@@ -7116,7 +7150,7 @@ hash<auto> split = AbstractDataProvider::splitPushdownableExpression(
         }
         foreach auto arg in (cond.args) {
             if (arg instanceof hash<DataProviderExpression>) {
-                if (!AbstractDataProvider::expressionPushdownable(
+                if (!AbstractDataProvider::expressionPushdownableIntern(
                         cast<hash<DataProviderExpression>>(arg), expmap, field_reference)) {
                     return False;
                 }
@@ -7150,10 +7184,19 @@ hash<DataProviderExpression> exp = AbstractDataProvider::translateFieldReference
         @return the expression with the field references replaced
 
         @throw FIELD-REFERENCE-ERROR the closure returned no field reference
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has more than @ref DpqlMaxExpressionLevels levels
+        (since %DataProvider 3.51)
 
         @since DataProvider 3.11
     */
     static hash<DataProviderExpression> translateFieldReferences(hash<DataProviderExpression> cond,
+            code<*hash<DataProviderFieldReference>(hash<DataProviderFieldReference>)> field_reference) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", cond);
+        return AbstractDataProvider::translateFieldReferencesIntern(cond, field_reference);
+    }
+
+    #! Returns an expression whose levels have been checked with its field references replaced
+    private static hash<DataProviderExpression> translateFieldReferencesIntern(hash<DataProviderExpression> cond,
             code<*hash<DataProviderFieldReference>(hash<DataProviderFieldReference>)> field_reference) {
         hash<DataProviderExpression> rv = cond;
         rv.args = map AbstractDataProvider::translateFieldReferenceArg($1, field_reference), cond.args;
@@ -7186,7 +7229,7 @@ hash<DataProviderExpression> exp = AbstractDataProvider::translateFieldReference
             return rv;
         }
         if (arg instanceof hash<DataProviderExpression>) {
-            return AbstractDataProvider::translateFieldReferences(cast<hash<DataProviderExpression>>(arg),
+            return AbstractDataProvider::translateFieldReferencesIntern(cast<hash<DataProviderExpression>>(arg),
                 field_reference);
         }
         return arg;
@@ -7306,17 +7349,24 @@ hash<DataProviderExpression> exp = AbstractDataProvider::translateFieldReference
         @return a new expression with pre-computed field paths
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR an expression in the tree is unknown or has too few or too many
-        arguments
+        arguments, or the expression has more than @ref DpqlMaxExpressionLevels levels
 
         @since DataProvider 3.3
         @since DataProvider 3.9 the expressions in the tree are verified
+        @since %DataProvider 3.51 the levels are checked
     */
     static hash<DataProviderExpression> prepareExpression(hash<DataProviderExpression> exp) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
+        return AbstractDataProvider::prepareExpressionIntern(exp);
+    }
+
+    #! Prepares an expression whose levels have been checked
+    private static hash<DataProviderExpression> prepareExpressionIntern(hash<DataProviderExpression> exp) {
         # each nested expression is verified when it is prepared
         AbstractDataProvider::verifyGenericExpressionNode(exp);
         return <DataProviderExpression>{
             "exp": exp.exp,
-            "args": map AbstractDataProvider::prepareExpressionArg($1), exp.args,
+            "args": map AbstractDataProvider::prepareExpressionArgIntern($1), exp.args,
         };
     }
 
@@ -7620,9 +7670,18 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     /** @param arg the argument to prepare (field reference, sub-expression, or literal)
         @return the prepared argument with pre-computed paths where applicable
 
+        @throw DATA-PROVIDER-EXPRESSION-ERROR see @ref prepareExpression()
+
         @since DataProvider 3.3
+        @since %DataProvider 3.51 the levels are checked
     */
     static auto prepareExpressionArg(auto arg) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", arg);
+        return AbstractDataProvider::prepareExpressionArgIntern(arg);
+    }
+
+    #! Prepares an argument whose levels have been checked
+    private static auto prepareExpressionArgIntern(auto arg) {
         if (arg instanceof hash<DataProviderFieldReference>) {
             return <DataProviderFieldReference>{
                 "field": arg.field,
@@ -7630,7 +7689,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             };
         }
         if (arg instanceof hash<DataProviderExpression>) {
-            return AbstractDataProvider::prepareExpression(arg);
+            return AbstractDataProvider::prepareExpressionIntern(arg);
         }
         return arg;
     }
@@ -7775,7 +7834,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param fields the fields of the record that the expression is evaluated on, if known, to verify the types of
         field references
 
-        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, etc
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, more than
+        @ref DpqlMaxExpressionLevels levels, etc
 
         @since DataProvider 3.9 the nested expressions and field references in the arguments are verified against
         the type of their argument position, and the \a fields parameter was added; the types are those of the
@@ -7784,9 +7844,10 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
     static verifyExpression(int role, *hash<string, hash<DataProviderExpressionInfo>> expmap, int caps,
             AbstractDataProviderType expected_type, hash<DataProviderExpression> exp,
             *hash<string, AbstractDataField> fields) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
         hash<DataProviderExpressionInfo> expinfo = AbstractDataProvider::verifyExpressionTree(role, expmap, caps, exp,
             fields);
-        AbstractDataProviderType type = ExpressionTypes::getType(exp, fields, expmap) ?? expinfo.return_type;
+        AbstractDataProviderType type = CheckedExpressionTypes::getType(exp, fields, expmap) ?? expinfo.return_type;
         if (!AbstractDataProvider::isArgTypeCompatible(expected_type, type)) {
             # the message is a sentence of its own here
             string msg = AbstractDataProvider::getTypeMismatchMessage(expected_type, type,
@@ -7827,7 +7888,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
-            arg_type = ExpressionTypes::getType(arg, fields, expmap);
+            arg_type = CheckedExpressionTypes::getType(arg, fields, expmap);
             if (arg_type) {
                 AbstractDataProvider::checkArgType(expinfo, $#, arg_type, arg_desc);
             }
@@ -8014,11 +8075,13 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
         @throw DATA-PROVIDER-EXPRESSION-ERROR an expression is unknown, has too few or too many arguments, has an
         argument of a type that its argument position does not accept, or has an argument that must be written as a
-        literal and is not, or is not valid
+        literal and is not, or is not valid; or the expression has more than @ref DpqlMaxExpressionLevels levels
 
-        @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals
+        @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals; %DataProvider 3.51 the
+        limit for the levels
     */
     static verifyGenericExpression(hash<DataProviderExpression> exp, *hash<string, AbstractDataField> fields) {
+        DpqlParser::checkLevels("DATA-PROVIDER-EXPRESSION-ERROR", exp);
         AbstractDataProvider::verifyGenericExpressionTree(exp, fields);
     }
 
@@ -8040,7 +8103,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 arg_desc = AbstractDataProvider::describeExpressionArg(arg);
             }
             # the type of the argument by the expression type rules, the same as in DPQL validation
-            arg_type = ExpressionTypes::getType(arg, fields);
+            arg_type = CheckedExpressionTypes::getType(arg, fields);
             # an expression without an argument signature is not checked
             if (arg_type && info.args) {
                 AbstractDataProvider::checkArgType(info, $#, arg_type, arg_desc);
@@ -8178,7 +8241,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                         pos + 1, expinfo.name,
                         is_exp ? "nested expression" : (is_ref ? "field reference" : "template reference"));
                 }
-                if (!arginfo.type.isAssignableFrom(Type::getType(val))) {
+                if (!arginfo.type.isAssignableFrom(Priv::get_value_type(val))) {
                     throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("argument %d expects type %y; got %y instead",
                         pos + 1, arginfo.type.getName(), val.fullType());
                 }

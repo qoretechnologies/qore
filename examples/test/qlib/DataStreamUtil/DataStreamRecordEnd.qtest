@@ -1,0 +1,380 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/** The compressed records of a data stream that arrive together in one buffer: the end of each one is found in one pass
+    over its data, and the records and the errors are those of a search that decompresses the data up to each
+    place where another record can start
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires DataStreamUtil
+%requires yaml
+
+%exec-class DataStreamRecordEndTest
+
+const Encoders = {
+    "gzip": \gzip(),
+    "deflate": \compress(),
+};
+
+const Decoders = {
+    "gzip": \gunzip_to_string(),
+    "deflate": \uncompress_to_string(),
+};
+
+#! The bytes that a gzip or a zlib stream can start with
+const Starts = (<1f8b>, <7801>, <789c>, <78da>);
+
+class DataStreamRecordEndTest inherits QUnit::Test {
+    private {
+        #! the state of the generator of the random corpus
+        int seed;
+        #! if the copy of the module that counts the bytes searched is loaded
+        bool counted = False;
+    }
+
+    constructor() : QUnit::Test("DataStreamRecordEnd", "1.0", \ARGV) {
+        foreach string encoding in (keys Encoders) {
+            addTestCase(encoding + ": each record is decompressed twice at most", \countTest(), encoding);
+            addTestCase(encoding + ": false starts at the end of a record", \falseStartTest(), encoding);
+            addTestCase(encoding + ": the limit for decompressed data", \limitTest(), encoding);
+            addTestCase(encoding + ": the limits of ds_get_recv()", \recvLimitTest(), encoding);
+            addTestCase(encoding + ": a record at the limit whose last bytes look like another record",
+                \trailerTest(), encoding);
+            addTestCase(encoding + ": the search ends at the limit", \searchedTest(), encoding);
+            addTestCase(encoding + ": the same as a search that decompresses at each start", \corpusTest(), encoding);
+        }
+        addTestCase("data for another decoder", \otherDecoderTest());
+        set_return_value(main());
+    }
+
+    #! returns a number from 0 up to and without the maximum; the same in each run
+    private int random(int max) {
+        seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+        return (seed >> 8) % max;
+    }
+
+    #! compresses without changing the data (stored blocks), so that all of its bytes are in the compressed record
+    private static binary store(string encoding, data d) {
+        BinaryOutputStream os();
+        TransformOutputStream ts(os, get_compressor(encoding == "gzip" ? COMPRESSION_ALG_GZIP : COMPRESSION_ALG_ZLIB,
+            0));
+        ts.write(binary(d));
+        ts.close();
+        return os.getData();
+    }
+
+    #! a text in which another record seems to start in many places
+    private static string startsText(int count) {
+        # 0x78 0x01 in ASCII
+        return strmul("x\x01-", count);
+    }
+
+    #! the reference: the data up to each place where another record can start is decompressed
+    private static list<string> decodeReference(code dce, binary data, int max_decoded_size) {
+        try {
+            return checkTotal((dce(data, "UTF-8"),), max_decoded_size);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "ZLIB-ERROR") {
+                rethrow;
+            }
+        }
+        list<string> rv();
+        int pos = 0;
+        while (pos < data.size()) {
+            int end = pos + 1;
+            while (True) {
+                for (++end; end < data.size() && !inlist(data.substr(end, 2), Starts); ++end) {
+                }
+                if (end > data.size()) {
+                    end = data.size();
+                }
+                try {
+                    rv += dce(data.substr(pos, end - pos), "UTF-8");
+                    break;
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "ZLIB-ERROR") {
+                        rethrow;
+                    }
+                    if (end == data.size()) {
+                        throw "ZLIB-ERROR", sprintf("could not decompose %d-byte buffer into concatenated compressed "
+                            "streams", end - pos);
+                    }
+                }
+            }
+            checkTotal(rv, max_decoded_size);
+            pos = end;
+        }
+        return rv;
+    }
+
+    private static list<string> checkTotal(list<string> records, int max_decoded_size) {
+        int total = 0;
+        map total += $1.size(), records;
+        if (max_decoded_size > 0 && total > max_decoded_size) {
+            throw "DECOMPRESSION-LIMIT-EXCEEDED", "too large";
+        }
+        return records;
+    }
+
+    #! returns the records, or the error
+    private static auto outcome(code<auto()> c) {
+        try {
+            return c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err == "ZLIB-ERROR" ? ex.err + ": " + ex.desc : ex.err;
+        }
+    }
+
+    countTest(string encoding) {
+        list<string> records = (startsText(50), "short", startsText(200) + "\x01", "x");
+        binary data = binary();
+        map data += store(encoding, $1), records;
+        code decode = Decoders{encoding};
+        int calls = 0;
+        int bytes = 0;
+        list<string> got = ds_decode_content_streams(string sub (binary part, *string enc) {
+            ++calls;
+            bytes += part.size();
+            return decode(part, enc);
+        }, data, "UTF-8");
+        assertEq(records, got, "the records");
+        # once for the buffer, which could be one record, and once for each record
+        assertEq(1 + records.size(), calls, "calls of the decoder");
+        assertEq(2 * data.size(), bytes, "bytes given to the decoder");
+    }
+
+    falseStartTest(string encoding) {
+        foreach binary start in (Starts) {
+            # the last bytes of the text and of the record's trailer precede the next record
+            for (int i = 0; i < 4; ++i) {
+                binary raw = binary(strmul("a", 20)) + start + binary(strmul("b", i));
+                binary data = store(encoding, raw) + store(encoding, "next") + store(encoding, raw);
+                code decode = binary sub (binary part, *string enc) {
+                    return encoding == "gzip" ? gunzip_to_binary(part) : uncompress_to_binary(part);
+                };
+                list<binary> got();
+                ds_decode_content_streams(string sub (binary part, *string enc) {
+                    push got, decode(part, enc);
+                    return "";
+                }, data, "UTF-8");
+                assertEq((raw, binary("next"), raw), got, sprintf("%y with %d bytes after it", start, i));
+            }
+        }
+    }
+
+    limitTest(string encoding) {
+        code decode = Decoders{encoding};
+        string first = startsText(100);
+        string second = startsText(300);
+        binary data = store(encoding, first) + store(encoding, second) + store(encoding, "x");
+        int total = first.size() + second.size() + 1;
+        assertEq((first, second, "x"), ds_decode_content_streams(decode, data, "UTF-8", total), "at the limit");
+        foreach int limit in (total - 1, second.size(), second.size() - 1, first.size(), first.size() - 1, 1) {
+            assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \ds_decode_content_streams(), (decode, data, "UTF-8", limit),
+                sprintf("limit %d", limit));
+        }
+        # a record without its end that is too large
+        int calls = 0;
+        code count = string sub (binary part, *string enc) {
+            ++calls;
+            return decode(part, enc);
+        };
+        binary cut = data.substr(0, first.size() + 10);
+        assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \ds_decode_content_streams(), (count, store(encoding, "x")
+            + cut, "UTF-8", 20), "a record without its end");
+        assertLe(4, calls, "the search ends at the limit");
+    }
+
+    #! the size of each message of ds_get_recv() at both limits
+    recvLimitTest(string encoding) {
+        # the records are compressed without changing them
+        string small = "%YAML 1.1\n--- \"s\"\n";
+        string text = "%YAML 1.1\n--- \"" + strmul("m", 200) + "\"\n";
+        int size = text.size();
+        binary one = store(encoding, small);
+        binary data = one + store(encoding, text) + one;
+        foreach hash<auto> i in ((
+            {"decoded": size, "record": 0},
+            {"decoded": 0, "record": size},
+            {"decoded": size * 2, "record": size},
+            {"decoded": size, "record": size * 2},
+            {"decoded": size - 1, "record": 0, "err": "DECOMPRESSION-LIMIT-EXCEEDED"},
+            {"decoded": 0, "record": size - 1, "err": "DATASTREAM-RECORD-SIZE-ERROR"},
+            {"decoded": size * 2, "record": size - 1, "err": "DATASTREAM-RECORD-SIZE-ERROR"},
+            {"decoded": size - 1, "record": size * 2, "err": "DECOMPRESSION-LIMIT-EXCEEDED"},
+        )) {
+            string label = sprintf("%y", i);
+            list<auto> got();
+            code recv = ds_get_recv(sub (auto d) { push got, d; }, sub (*string err) {}, NOTHING, NOTHING, NOTHING,
+                i.decoded, i.record);
+            Socket sock();
+            recv({"obj": sock, "hdr": {
+                DataStreamContentType.lwr(): DataStreamMimeTypeYaml,
+                "content-encoding": encoding,
+            }});
+            *string err;
+            try {
+                recv({"obj": sock, "data": data});
+                recv({"obj": sock, "hdr": {}});
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq(i.err, err, label);
+            if (!err) {
+                assertEq(("s", strmul("m", 200), "s"), got, label + ": messages");
+            }
+        }
+    }
+
+    trailerTest(string encoding) {
+        # the last two bytes of the checksum of zlib data (the sum of the bytes plus one) and the first two of the size
+        # at the end of gzip data are 0x78 0x01 here; all of the text has been decompressed before these bytes are given
+        # to the decompressor
+        string text = encoding == "gzip" ? strmul("x", 0x178) : strmul("x", 256);
+        binary record = store(encoding, text);
+        assertEq(<7801>, encoding == "gzip" ? record.substr(-4, 2) : record.substr(-2), "the last bytes");
+        assertEq((text, ""), ds_decode_content_streams(Decoders{encoding}, record + store(encoding, ""), "UTF-8",
+            text.size()));
+        assertThrows("DECOMPRESSION-LIMIT-EXCEEDED", \ds_decode_content_streams(), (Decoders{encoding},
+            record + store(encoding, ""), "UTF-8", text.size() - 1));
+    }
+
+    #! loads a copy of the module that counts the bytes given to the decompressor that searches the end of a record
+    private static loadCountedModule() {
+        string source = File::readTextFile(get_script_dir() + "/../../../../qlib/DataStreamUtil.qm");
+        foreach hash<auto> i in ((
+            {"text": "                ts.write(data.substr(end, next - end));\n",
+                "before": "                DataStreamUtil::SearchCount::searched += next - end;\n"},
+            {"text": "\npublic namespace DataStreamUtil {\n",
+                "after": "    public class SearchCount { public { static int searched = 0; } }\n"
+                    "    public int sub get_searched() {\n"
+                    "        on_exit SearchCount::searched = 0;\n"
+                    "        return SearchCount::searched;\n"
+                    "    }\n"},
+        )) {
+            if (source.find(i.text) < 0) {
+                throw "TEST-ERROR", sprintf("the module has no %y", i.text);
+            }
+            source = replace(source, i.text, (i.before ?? "") + i.text + (i.after ?? ""));
+        }
+        TmpDir dir();
+        string path = dir.path + "/DataStreamUtilCounted.qm";
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        # all of its namespaces have other names, so that both can be loaded
+        f.write(replace(replace(source, "DataStreamUtil", "DataStreamUtilCounted"), "DataStreamClient",
+            "DataStreamClientCounted"));
+        f.close();
+        load_module(path);
+    }
+
+    searchedTest(string encoding) {
+        const int Limit = 1000;
+        # the decompressor can hold a part of the data back
+        const int Most = 5000;
+
+        if (!counted) {
+            loadCountedModule();
+            counted = True;
+        }
+        # a record with a new part for the decompressor every 3 bytes, after a small one
+        binary small = store(encoding, "%YAML 1.1\n--- \"s\"\n");
+        binary data = small + store(encoding, "%YAML 1.1\n--- \"" + startsText(20000) + "\"\n");
+
+        code decode = Decoders{encoding};
+        string err = outcome(auto sub () {
+            return call_function("DataStreamUtilCounted::ds_decode_content_streams", string sub (binary part,
+                    *string enc) {
+                return decode(part, enc, Limit);
+            }, data, "UTF-8", Limit);
+        });
+        assertEq("DECOMPRESSION-LIMIT-EXCEEDED", err);
+        assertLe(Most, call_function("DataStreamUtilCounted::get_searched"), "ds_decode_content_streams()");
+
+        foreach hash<auto> i in ((
+            {"decoded": Limit, "record": 0, "err": "DECOMPRESSION-LIMIT-EXCEEDED"},
+            {"decoded": 0, "record": Limit, "err": "DATASTREAM-RECORD-SIZE-ERROR"},
+            {"decoded": Limit, "record": 50000, "err": "DECOMPRESSION-LIMIT-EXCEEDED"},
+            {"decoded": 50000, "record": Limit, "err": "DATASTREAM-RECORD-SIZE-ERROR"},
+        )) {
+            list<auto> got();
+            code recv = call_function("DataStreamUtilCounted::ds_get_recv", sub (auto d) { push got, d; },
+                sub (*string err) {}, NOTHING, NOTHING, NOTHING, i.decoded, i.record);
+            Socket sock();
+            recv({"obj": sock, "hdr": {
+                DataStreamContentType.lwr(): DataStreamMimeTypeYaml,
+                "content-encoding": encoding,
+            }});
+            assertThrows(i.err, recv, {"obj": sock, "data": data});
+            assertLe(Most, call_function("DataStreamUtilCounted::get_searched"), sprintf("ds_get_recv(): %y", i));
+        }
+    }
+
+    corpusTest(string encoding) {
+        seed = 10007;
+        code decode = Decoders{encoding};
+        int good = 0;
+        int bad = 0;
+        for (int i = 0; i < 400; ++i) {
+            binary data = binary();
+            int count = 1 + random(4);
+            for (int j = 0; j < count; ++j) {
+                string text = "";
+                int parts = random(6);
+                for (int k = 0; k < parts; ++k) {
+                    text += random(2) ? "x\x01" : strmul(chr(97 + random(26)), random(30));
+                }
+                data += random(2) ? store(encoding, text) : Encoders{encoding}(text);
+            }
+            # broken data: a part cut off, a byte changed, or bytes added
+            switch (random(6)) {
+                case 0: data = data.substr(0, 1 + random(data.size())); break;
+                case 1: {
+                    int p = random(data.size());
+                    data = data.substr(0, p) + binary(chr(random(128))) + data.substr(p + 1);
+                    break;
+                }
+                case 2: data += Starts[random(4)]; break;
+                case 3: data = data.substr(1 + random(3)); break;
+            }
+            foreach int limit in (0, 20 + random(100)) {
+                code dce = !limit ? decode : string sub (binary part, *string enc) {
+                    return decode(part, enc, limit);
+                };
+                auto expected = outcome(auto sub () { return decodeReference(dce, data, limit); });
+                auto got = outcome(auto sub () { return ds_decode_content_streams(dce, data, "UTF-8", limit); });
+                if (got !== expected) {
+                    assertEq(expected, got, sprintf("body %d, limit %d: %y", i, limit, data));
+                }
+                if (expected.typeCode() == NT_LIST) {
+                    ++good;
+                } else {
+                    ++bad;
+                }
+            }
+        }
+        # the corpus has enough of both
+        assertGe(200, good, "bodies with records only");
+        assertGe(200, bad, "bodies with an error");
+    }
+
+    #! gzip data for the decoder of deflate, and the other way round
+    otherDecoderTest() {
+        foreach hash<auto> i in (({"data": "gzip", "decoder": "deflate"}, {"data": "deflate", "decoder": "gzip"})) {
+            binary record = store(i.data, startsText(10));
+            binary data = record + record;
+            code dce = Decoders{i.decoder};
+            string expected = outcome(auto sub () { return decodeReference(dce, data, 0); });
+            assertRegex("^ZLIB-ERROR", expected);
+            assertEq(expected, outcome(auto sub () { return ds_decode_content_streams(dce, data, "UTF-8"); }),
+                sprintf("%s data", i.data));
+        }
+    }
+}

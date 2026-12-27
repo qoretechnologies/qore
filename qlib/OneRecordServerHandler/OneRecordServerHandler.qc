@@ -400,7 +400,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
             if (ex.err == "ONE-RECORD-BAD-REQUEST") {
                 return makeErrorResponse(400, "Bad Request", ex.desc);
             }
-            log(Logger::LoggerLevel::ERROR,"Internal error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(Logger::LoggerLevel::ERROR,"Internal error: %s", log_get_masked_exception_summary(ex));
             return makeErrorResponse(500, "Internal Server Error",
                 sprintf("%s: %s", ex.err, ex.desc));
         }
@@ -1159,7 +1159,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
         }
 
         try {
-            auto parsed = parse_json(body_str);
+            auto parsed = parse_json(body_str, json_peer_parse_options());
             if (parsed.typeCode() != NT_HASH) {
                 throw "ONE-RECORD-BAD-REQUEST", "request body must be a JSON object";
             }
@@ -1365,8 +1365,8 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
             # the pool was stopped between the check and the submit
             pending_notifications.dec();
             log(Logger::LoggerLevel::ERROR,
-                "Notification delivery could not be submitted for %y event %y: %s: %s",
-                object_uri, event_type, ex.err, log_get_masked_exception_desc(ex));
+                "Notification delivery could not be submitted for %y event %y: %s",
+                object_uri, event_type, log_get_masked_exception_summary(ex));
         }
     }
 
@@ -1457,8 +1457,8 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
             subs = storage.getMatchingSubscriptions(object_uri, event_type, object_type);
         } catch (hash<ExceptionInfo> ex) {
             log(Logger::LoggerLevel::ERROR,
-                "Error getting matching subscriptions for %y: %s: %s",
-                object_uri, ex.err, log_get_masked_exception_desc(ex));
+                "Error getting matching subscriptions for %y: %s",
+                object_uri, log_get_masked_exception_summary(ex));
             return;
         }
 
@@ -1511,11 +1511,11 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 # the error is logged and the other subscribers are still notified
                 if (url_parsed) {
                     log(Logger::LoggerLevel::ERROR,
-                        "Notification delivery failed to %y: %s: %s",
-                        get_masked_url(s.callbackUrl), ex.err, log_get_masked_exception_desc(ex));
+                        "Notification delivery failed to %y: %s",
+                        get_masked_url(s.callbackUrl), log_get_masked_exception_summary(ex));
                 } else {
-                    log(Logger::LoggerLevel::ERROR, "Notification delivery failed: %s: %s", ex.err,
-                        log_get_masked_exception_desc(ex));
+                    log(Logger::LoggerLevel::ERROR, "Notification delivery failed: %s",
+                        log_get_masked_exception_summary(ex));
                 }
             }
         }

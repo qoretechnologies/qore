@@ -45,7 +45,7 @@
 %requires(reexport) RestSchemaValidator >= 2.16
 %requires Swagger >= 2.19
 %requires OpenApi3 >= 1.11
-%requires(reexport) Logger >= 1.11
+%requires(reexport) Logger >= 1.12
 
 %requires yaml
 
@@ -56,7 +56,7 @@
 %requires json
 
 module RestClient {
-    version = "2.40";
+    version = "2.41";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -369,6 +369,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     See @subpage restclientrelnotes "Release Notes" for the changes in each version.
 */
 /** @page restclientrelnotes Release Notes
+
+    @section restclientv2_41 RestClient v2.41
+    - fixed logging in at the server given with \c oauth2_alt_token_url with \c oauth2_token_use_basic_auth or
+      \c oauth2_token_auth_secret_only, which raised a \c RUNTIME-TYPE-ERROR exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/10235">issue 10235</a>)
 
     @section restclientv2_40 RestClient v2.40
     - the names of an error's fields that join \c author with \c p7 (also \c p7b, \c p7c, \c p7m and \c p7s), \c p8,
@@ -11856,7 +11861,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             try {
                 *hash<string, bool> extra_sens = extra_headers();
                 debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-                    maskDiagnosticUrl(real_url ?? url), $1.err, redact(log_get_masked_exception_desc($1)),
+                    maskDiagnosticUrl(real_url ?? url), redact(log_get_masked_exception_code($1)),
+                    redact(log_get_masked_exception_desc($1)),
                     info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
                     RestDiagnostics::headers(info.headers, getRequestDiagnosticHeaders() + extra_sens),
                     redact(info."response-uri"), redact(info."response-headers-raw"),
@@ -11938,7 +11944,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             throw "OAUTH2-ERROR", sprintf("This connection is using the '%s' grant type and must be manually "
                 "authorized before it can be used", grant_type);
         }
-        hash<auto> login = {
+        hash<auto!> login = {
             "client_id": oauth2_client_id,
             "client_secret": oauth2_client_secret,
             "grant_type": grant_type,
@@ -12322,7 +12328,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 error("RestClient sent: %y received: %y err: %s: %s",
                     info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
                     RestDiagnostics::redact(info."response-uri", echo_hdr, sens, redacted_value_headers),
-                    ex.err, redacted_desc);
+                    log_get_masked_exception_code({
+                        "err": RestDiagnostics::redact(ex.err, echo_hdr, sens, redacted_value_headers),
+                    }), redacted_desc);
                 info."response-code" = info."response-headers".status_code;
                 if (negotiate_retry && info."response-code" == 401
                         && tryNegotiateAuthRetry(info."response-headers", \hdr, \negotiate_context)) {
@@ -14606,7 +14614,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         try {
             checkConfiguration();
         } catch (hash<ExceptionInfo> ex) {
-            info("connection %y cannot connect: %s: %s", name, ex.err, log_get_masked_exception_desc(ex));
+            info("connection %y cannot connect: %s", name, log_get_masked_exception_summary(ex));
             up = False;
             status = ex.desc;
         }

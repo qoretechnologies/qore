@@ -298,8 +298,6 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
         @debug(logDebug("RedisClient: connecting to %s:%d", get_masked_host(host) ?? "", port));
 
-        sock.setSendTimeout(io_timeout);
-        sock.setRecvTimeout(io_timeout);
         # an explicit TLS verification setting; without one, the process-wide mode applies (qore#8721)
         if (exists ssl_verify_cert) {
             sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
@@ -318,10 +316,33 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
                 sock.connect(target, connect_timeout);
             }
         } catch (hash<ExceptionInfo> ex) {
+            try {
+                sock.close();
+            } catch () {
+            }
             # a host that can hold credentials is masked: the compatibility reading of a URL can take text of its
             # user information for the host (qore#8827)
             throw "REDIS-CONNECT-ERROR", sprintf("failed to connect to Redis server at %s:%d: %s: %s",
                 get_masked_host(host) ?? "", port, ex.err, ex.desc);
+        }
+
+        if (sock.setSendTimeout(io_timeout) < 0) {
+            int err = errno();
+            try {
+                sock.close();
+            } catch () {
+            }
+            throw "REDIS-CONNECT-ERROR", sprintf("failed to set send timeout for option 'timeout' (%y): %s",
+                io_timeout, strerror(err));
+        }
+        if (sock.setRecvTimeout(io_timeout) < 0) {
+            int err = errno();
+            try {
+                sock.close();
+            } catch () {
+            }
+            throw "REDIS-CONNECT-ERROR", sprintf("failed to set receive timeout for option 'timeout' (%y): %s",
+                io_timeout, strerror(err));
         }
 
         connected = True;
@@ -429,10 +450,18 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         # only the command name: its arguments can be credentials (AUTH, HELLO ... AUTH) or secret values (qore#9180)
         @debug(logTrace("RedisClient: sending command: %y (%d argument%s)", cmd, args.size(),
             args.size() == 1 ? "" : "s"));
-        sock.send(encoded);
-
-        # Read and decode response
-        auto result = decodeRESP();
+        timeout recv_timeout = getCommandReadTimeout(cmd, args);
+        auto result;
+        try {
+            sock.send(encoded, io_timeout);
+            # Read and decode response
+            result = decodeRESP(recv_timeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "REDIS-ERROR") {
+                disconnect();
+            }
+            rethrow;
+        }
         # only the type of the response: it can be a secret value (qore#9180)
         @debug(logTrace("RedisClient: received response of type %y", result.type()));
         return result;
@@ -472,17 +501,26 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         }
 
         @debug(logTrace("RedisClient: pipeline sending %d commands", commands.size()));
-        sock.send(encoded);
+        try {
+            sock.send(encoded, io_timeout);
+        } catch () {
+            disconnect();
+            rethrow;
+        }
 
         # read one reply for each command; an error reply is raised after all replies have been read, so that the
         # connection stays in step with the server
         list<auto> results = ();
         *hash<ExceptionInfo> error;
         for (int i = 0; i < commands.size(); ++i) {
+            list<auto> cmdlist = commands[i];
+            timeout recv_timeout = getCommandReadTimeout(string(cmdlist[0]),
+                cmdlist.size() > 1 ? cmdlist[1..] : ());
             try {
-                push results, decodeRESP();
+                push results, decodeRESP(recv_timeout);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "REDIS-ERROR") {
+                    disconnect();
                     rethrow;
                 }
                 if (!error) {
@@ -496,6 +534,168 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         }
 
         return results;
+    }
+
+    #! Computes the effective read timeout for a Redis command
+    /** Blocking commands add their own server-side wait time on top of \c io_timeout, or use no timeout (-1) when
+        waiting indefinitely (wait time 0).
+    */
+    private timeout getCommandReadTimeout(string cmd, list<auto> args) {
+        if (io_timeout <= 0) {
+            return io_timeout;
+        }
+        string ucmd = cmd.upr();
+        switch (ucmd) {
+            case "BLPOP":
+            case "BRPOP":
+            case "BLMOVE":
+            case "BRPOPLPUSH":
+            case "BZPOPMIN":
+            case "BZPOPMAX":
+                if (args.size() >= 2) {
+                    return addBlockingSeconds(args.last());
+                }
+                break;
+
+            case "BLMPOP":
+            case "BZMPOP":
+                if (args.size() >= 1) {
+                    return addBlockingSeconds(args[0]);
+                }
+                break;
+
+            case "WAIT":
+                if (args.size() >= 2) {
+                    return addBlockingMs(args[1]);
+                }
+                break;
+
+            case "WAITAOF":
+                if (args.size() >= 3) {
+                    return addBlockingMs(args[2]);
+                }
+                break;
+
+            case "XREAD":
+            case "XREADGROUP": {
+                int i = 0;
+                if (ucmd == "XREADGROUP" && args.size() >= 3 && string(args[0]).upr() == "GROUP") {
+                    # Skip GROUP <group> <consumer> so group/consumer names are not parsed as options
+                    i = 3;
+                }
+                for (; i < args.size(); ++i) {
+                    string tok = string(args[i]).upr();
+                    if (tok == "STREAMS") {
+                        break;
+                    }
+                    if (tok == "COUNT") {
+                        ++i;
+                        continue;
+                    }
+                    if (tok == "BLOCK" && i + 1 < args.size()) {
+                        return addBlockingMs(args[i + 1]);
+                    }
+                }
+                break;
+            }
+        }
+        return io_timeout;
+    }
+
+    #! Adds a blocking command's wait time in seconds to io_timeout (0 = indefinite -> -1)
+    private timeout addBlockingSeconds(auto arg) {
+        float secs;
+        int tc = arg.typeCode();
+        if (tc == NT_INT || tc == NT_FLOAT || tc == NT_NUMBER) {
+            secs = float(arg);
+        } else if (tc == NT_STRING) {
+            if (!isRedisNonNegativeFloat(arg)) {
+                return io_timeout;
+            }
+            secs = arg.toFloat();
+        } else {
+            return io_timeout;
+        }
+        if (secs.nanp() || secs.infp() || secs < 0.0) {
+            return io_timeout;
+        }
+        if (secs == 0.0) {
+            return -1;
+        }
+        return io_timeout + int(ceil(secs * 1000.0));
+    }
+
+    #! Returns True if s is a non-negative decimal/scientific number accepted by Redis
+    private static bool isRedisNonNegativeFloat(string s) {
+        int len = s.size();
+        if (!len) {
+            return False;
+        }
+        int i = 0;
+        if (s[i] == "+") {
+            ++i;
+        }
+        bool saw_digit = False;
+        bool saw_dot = False;
+        while (i < len) {
+            string ch = s[i];
+            if (ch >= "0" && ch <= "9") {
+                saw_digit = True;
+                ++i;
+            } else if (ch == "." && !saw_dot) {
+                saw_dot = True;
+                ++i;
+            } else {
+                break;
+            }
+        }
+        if (!saw_digit) {
+            return False;
+        }
+        if (i < len && (s[i] == "e" || s[i] == "E")) {
+            ++i;
+            if (i < len && (s[i] == "+" || s[i] == "-")) {
+                ++i;
+            }
+            bool saw_exp_digit = False;
+            while (i < len && s[i] >= "0" && s[i] <= "9") {
+                saw_exp_digit = True;
+                ++i;
+            }
+            if (!saw_exp_digit) {
+                return False;
+            }
+        }
+        return i == len;
+    }
+
+    #! Adds a blocking command's wait time in milliseconds to io_timeout (0 = indefinite -> -1)
+    private timeout addBlockingMs(auto arg) {
+        int ms;
+        int tc = arg.typeCode();
+        if (tc == NT_INT) {
+            ms = arg;
+        } else if (tc == NT_STRING) {
+            int len = arg.size();
+            if (!len) {
+                return io_timeout;
+            }
+            for (int i = 0; i < len; ++i) {
+                if (arg[i] < "0" || arg[i] > "9") {
+                    return io_timeout;
+                }
+            }
+            ms = arg.toInt();
+        } else {
+            return io_timeout;
+        }
+        if (ms < 0) {
+            return io_timeout;
+        }
+        if (ms == 0) {
+            return -1;
+        }
+        return io_timeout + ms;
     }
 
     #! Encodes a command as RESP protocol
@@ -522,14 +722,16 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
     }
 
     #! Decodes a RESP response from the socket
-    /** @return the decoded value (string, int, list, or NOTHING for null)
+    /** @param recv_timeout read timeout in milliseconds (-1 for no limit)
+
+        @return the decoded value (string, int, list, or NOTHING for null)
 
         @throw REDIS-ERROR if the server returns an error
         @throw REDIS-PROTOCOL-ERROR if the response is malformed
     */
-    private auto decodeRESP() {
+    private auto decodeRESP(timeout recv_timeout = io_timeout) {
         # Read the type byte
-        string line = readLine();
+        string line = readLine(recv_timeout);
         if (!line.val()) {
             throw "REDIS-PROTOCOL-ERROR", "empty response from Redis server";
         }
@@ -552,11 +754,11 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
             case "$":
                 # Bulk string
-                return readBulkString(data.toInt());
+                return readBulkString(data.toInt(), recv_timeout);
 
             case "*":
                 # Array
-                return readArray(data.toInt());
+                return readArray(data.toInt(), recv_timeout);
 
             default:
                 throw "REDIS-PROTOCOL-ERROR", sprintf("unknown RESP type byte: %y", type);
@@ -564,16 +766,16 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
     }
 
     #! Reads a line from the socket (terminated by CRLF)
-    private string readLine() {
+    private string readLine(timeout recv_timeout) {
         string line = "";
         while (True) {
-            string byte = sock.recv(1);
+            string byte = sock.recv(1, recv_timeout);
             if (!byte.val()) {
                 throw "REDIS-PROTOCOL-ERROR", "unexpected end of data while reading line";
             }
             if (byte == "\r") {
                 # Expect \n next
-                string next = sock.recv(1);
+                string next = sock.recv(1, recv_timeout);
                 if (next != "\n") {
                     throw "REDIS-PROTOCOL-ERROR", "expected LF after CR in RESP protocol";
                 }
@@ -585,20 +787,20 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
     }
 
     #! Reads a bulk string of the given length
-    private *string readBulkString(int length) {
+    private *string readBulkString(int length, timeout recv_timeout) {
         if (length < 0) {
             # Null bulk string
             return NOTHING;
         }
         if (length == 0) {
             # Empty string - still need to read CRLF
-            sock.recv(2);  # Read and discard CRLF
+            sock.recv(2, recv_timeout);  # Read and discard CRLF
             return "";
         }
         # Read the string data
-        string data = sock.recv(length);
+        string data = sock.recv(length, recv_timeout);
         # Read trailing CRLF
-        sock.recv(2);
+        sock.recv(2, recv_timeout);
         return data;
     }
 
@@ -606,7 +808,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
     /** Each element is one entry of the list returned, also a null or an array element.  An error element is raised
         after all elements have been read, so that the connection stays in step with the server.
     */
-    private *list<auto> readArray(int length) {
+    private *list<auto> readArray(int length, timeout recv_timeout) {
         if (length < 0) {
             # Null array
             return NOTHING;
@@ -615,7 +817,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         *hash<ExceptionInfo> error;
         for (int i = 0; i < length; ++i) {
             try {
-                push result, decodeRESP();
+                push result, decodeRESP(recv_timeout);
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err != "REDIS-ERROR") {
                     rethrow;

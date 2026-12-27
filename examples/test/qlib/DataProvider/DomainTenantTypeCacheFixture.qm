@@ -59,7 +59,7 @@ public class DomainTenantTypeCache {
     }
 
     #! returns a type with the fields for the key, which are built on the first call and kept for every caller without
-    #! being frozen, as AssemblyAiTranscribeRequestDataType keeps its fields (qore#8966)
+    #! being frozen (qore#8966)
     static HashDataType getUnfrozen(string key) {
         AutoLock al(lck);
         if (!unfrozen{key}) {

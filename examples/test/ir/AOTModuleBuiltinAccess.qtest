@@ -34,7 +34,9 @@
     resolved by name was then checked against the caller's restrictions, although the parser had bound it to a variant
     checked against the module's parse options; IR lowering now keeps the parse-selected builtin variant, and the AOT
     loader binds a recorded no-argument variant, whose signature text is empty.  A call that the parser could not bind
-    either (an argument that may be \c NOTHING or has no type) is resolved at runtime in every mode, as in AST.
+    either (an argument that may be \c NOTHING or has no type) is resolved at runtime in every mode, as in AST, and
+    is checked with the module's parse options as well if the module's code writes the name (issue #9939); a call
+    reference is checked with the restrictions of the code that created it.
 
     Module code now runs with the restrictions of a calling Program only if that Program is sandboxed; the probes run
     from a lockdown Program restricted only by its parse options and from a sandboxed one.
@@ -156,9 +158,10 @@ sandboxed p_call_ref_overloaded_builtin: PARSE-EXCEPTION: parse options do not a
 
         #! expected output of the calls of overloaded builtins and of constructors with arguments in module code
         /** the parser binds each call to a variant and checks it against the module's parse options; a call whose
-            variant it cannot select (\c maybe_nothing, \c untyped) and a call through a call reference to a
-            builtin method (\c in_module_call_ref) are resolved when they are evaluated, against the runtime parse
-            options, which include the restrictions of a sandboxed calling Program
+            variant it cannot select (\c maybe_nothing, \c untyped) is resolved when it is evaluated and checked in the
+            same way, as the module's code writes the name (issue #9939); a call through a call reference to a builtin
+            method (\c in_module_call_ref) is checked against the runtime parse options, which include the restrictions
+            of a sandboxed calling Program
         */
         const ExpectedCallOutput = "local: local
 sandboxed local: local
@@ -189,9 +192,9 @@ sandboxed inherited_local: True|True
 inherited_via_methods: False|-1|True|True
 sandboxed inherited_via_methods: False|-1|True|True
 maybe_nothing: nothing
-sandboxed maybe_nothing: INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin method '::Qore::Thread::Mutex::lock()'; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
+sandboxed maybe_nothing: nothing
 untyped: untyped
-sandboxed untyped: INVALID-FUNCTION-ACCESS: parse options do not allow access to builtin method '::Qore::Thread::RWLock::readLock(timeout timeout_ms)'; functional domain: THREAD_CLASS (restricted by PO_NO_THREAD_CLASSES)
+sandboxed untyped: untyped
 ";
 
         #! expected output of the issue's reproduction in a lockdown Program: it is restricted from the network, so

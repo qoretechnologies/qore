@@ -196,11 +196,15 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
             payload = request.body;
         } else {
             try {
-                auto parsed = parse_json(body_str);
+                auto parsed = parse_json(body_str, json_peer_parse_options());
                 if (parsed.typeCode() == NT_HASH) {
                     payload = parsed;
                 }
             } catch (hash<ExceptionInfo> ex) {
+                # only a body that is not valid is dropped: a cancelled thread, for example, stops here
+                if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {
+                    rethrow;
+                }
                 log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: cannot parse webhook body: %s",
                     log_get_masked_exception_desc(ex));
                 return;

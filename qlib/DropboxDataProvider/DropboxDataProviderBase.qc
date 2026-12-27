@@ -176,8 +176,7 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
                 body = doRpc("/2/files/list_folder/continue", {"cursor": body.cursor});
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceItems(tag: %y): %s: %s", tag, ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "getReferenceItems(tag: %y): %s", tag, log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -203,7 +202,8 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
             } catch (hash<ExceptionInfo> ex) {
                 if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && retries < MaxIoRetries) {
                     ++retries;
-                    debug("Dropbox I/O error %s; retrying (%d/%d)", ex.err, retries, MaxIoRetries);
+                    debug("Dropbox I/O error %s; retrying (%d/%d)", log_get_masked_exception_code(ex), retries,
+                        MaxIoRetries);
                     continue;
                 }
                 throwDropboxError(ex, path);
@@ -234,7 +234,8 @@ public class DropboxDataProviderBase inherits DataProvider::AbstractDataProvider
             } catch (hash<ExceptionInfo> ex) {
                 if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && retries < MaxIoRetries) {
                     ++retries;
-                    debug("Dropbox I/O error %s; retrying (%d/%d)", ex.err, retries, MaxIoRetries);
+                    debug("Dropbox I/O error %s; retrying (%d/%d)", log_get_masked_exception_code(ex), retries,
+                        MaxIoRetries);
                     continue;
                 }
                 throwDropboxError(ex, path);

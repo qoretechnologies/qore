@@ -265,11 +265,9 @@ public class ConnectDatagramEventDataProvider inherits AbstractDataProvider, Del
         try {
             Connect::AbstractConnectCodec codec =
                 ConnectMethodDataProvider::createCodecStatic(m_opts);
-            Connect::ConnectClient client(m_opts.url, codec,
-                <Connect::ConnectClientOptions>{
-                    "accept_all_certs": m_opts.accept_all_certs ?? False,
-                    "protocol": m_opts.protocol ?? "h3",
-                });
+            hash<Connect::ConnectClientOptions> client_opts = ConnectDataProvider::getClientOptions(m_opts);
+            client_opts.protocol = m_opts.protocol ?? "h3";
+            Connect::ConnectClient client(m_opts.url, codec, client_opts);
             on_exit {
                 client.shutdown();
             }

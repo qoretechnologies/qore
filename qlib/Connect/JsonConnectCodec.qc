@@ -62,7 +62,7 @@ public class JsonConnectCodec inherits AbstractConnectCodec {
         @return the deserialized value
     */
     auto deserialize(binary data) {
-        return parse_json(data.toString("utf-8"));
+        return parse_json(data.toString("utf-8"), json_peer_parse_options());
     }
 }
 

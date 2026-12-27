@@ -762,10 +762,25 @@ class Complete inherits AbstractBase { string get() { return \"complete\"; } }",
             assertEq(NOTHING, p.parse("class X { private copy(X obj) {}}", ""));
         }
 
-        # it is illegal to declare a static copy() method
+        # declaring a static copy() method is illegal (in-class and out-of-line)
         {
             Program p(PO_NEW_STYLE|PO_STRICT_ARGS|PO_REQUIRE_TYPES);
             assertThrows("ILLEGAL-STATIC-METHOD", \p.parse(), ("class X { static copy(X obj) {}}", ""));
+        }
+        {
+            Program p(PO_NEW_STYLE|PO_STRICT_ARGS|PO_REQUIRE_TYPES);
+            assertThrows("ILLEGAL-STATIC-METHOD", \p.parse(), ("class S { static copy() {}}", ""));
+        }
+        {
+            Program p(0);
+            p.disableParseOptions(PO_STRONG_ENCAPSULATION);
+            assertThrows("ILLEGAL-STATIC-METHOD", \p.parse(), ("%new-style\nclass S {}\nstatic S::copy() {}\n", ""));
+        }
+        # non-static out-of-line S::copy() {} remains legal when PO_STRONG_ENCAPSULATION is disabled
+        {
+            Program p(0);
+            p.disableParseOptions(PO_STRONG_ENCAPSULATION);
+            assertEq(NOTHING, p.parse("%new-style\nclass S {}\nS::copy() {}\n", ""));
         }
     }
 

@@ -108,6 +108,9 @@ public class QoreDataType inherits AbstractDataProviderType {
         #! The long description for the type in markdown
         string desc;
 
+        #! flag for a Qore type whose class is derived from \c Type; see setOwnClass()
+        transient bool own_class = False;
+
         #! flag for soft types
         bool soft_type;
 
@@ -341,7 +344,7 @@ public class QoreDataType inherits AbstractDataProviderType {
         }
         # the language's conversion turns text that is no number or date into a zero value
         if (soft_type && value.typeCode() == NT_STRING && value.val()) {
-            switch (type.getBaseTypeCode()) {
+            switch ((own_class ? Priv::get_callable_type(type, "getBaseTypeCode") : type).getBaseTypeCode()) {
                 case NT_INT:
                 case NT_FLOAT:
                 case NT_NUMBER:
@@ -361,7 +364,11 @@ public class QoreDataType inherits AbstractDataProviderType {
             }
         }
         try {
-            value = Priv::assign_type_value(type, value);
+            # a call resolved at run time is refused for a sandboxed Program that cannot use reflection (qore#9939); the
+            # restrictions are read here and not in a function, as every conversion comes here
+            value = get_parse_options() & PO_NO_REFLECTION
+                ? Priv::assign_type_value(type, value, own_class)
+                : type.acceptsValue(value);
         } catch (hash<ExceptionInfo> ex) {
             # the only thing checked here is the value given by the caller, so this is a refused value and not a type
             # error in the code; see AbstractDataProviderType::getValueErrorCode()
@@ -370,31 +377,43 @@ public class QoreDataType inherits AbstractDataProviderType {
             }
             rethrow "TYPE-VALUE-ERROR", ex.desc, ex.arg;
         }
-        string name = type.getName();
         # no value, or null, which an optional type accepts, is not one of its choices
         if (allowed_values && !allowed_values_creatable && exists value && value.typeCode() != NT_NULL) {
             if (!DataProviderAllowedValueKeys::contains(allowed_values_map, value)) {
                 throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %y; allowed values: %y",
-                    name, value, (map $1.value, allowed_values));
+                    getQoreTypeName(), value, (map $1.value, allowed_values));
             }
         }
         if (element_allowed_values_map) {
             foreach auto v in (value) {
                 if (!DataProviderAllowedValueKeys::contains(element_allowed_values_map, v)) {
                     throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %y; allowed "
-                        "values for elements: %y", name, v, (map $1.value, element_allowed_values));
+                        "values for elements: %y", getQoreTypeName(), v, (map $1.value, element_allowed_values));
                 }
             }
         } else if (element_allowed_values && !element_allowed_values_creatable) {
             foreach auto v in (value) {
                 if (!inlist(v, element_allowed_values)) {
                     throw "TYPE-VALUE-ERROR", sprintf("Type %y does not accept value %y; allowed "
-                        "values for elements: %y", name, v, (map $1.value, element_allowed_values));
+                        "values for elements: %y", getQoreTypeName(), v, (map $1.value, element_allowed_values));
                 }
             }
         }
         checkConstraints(value);
         return value;
+    }
+
+    #! Records whether the class of the Qore type is derived from \c Type; called whenever the type is set
+    /** The methods of such a type are called in another way for code that cannot use reflection (qore#9939); a
+        conversion does not ask for the class each time
+    */
+    private:internal setOwnClass() {
+        own_class = Priv::is_own_type_class(type);
+    }
+
+    #! Returns the name of the Qore type for an error text
+    private:internal string getQoreTypeName() {
+        return Priv::get_callable_type(type, "getName").getName();
     }
 
     #! returns the fields of the data structure; if any
@@ -473,6 +492,7 @@ public class QoreDataType inherits AbstractDataProviderType {
                 rv.accept_type_hash_simple."null" = rv.accept_type_hash."null" = True;
             }
             rv.type = type.getOrNothingType();
+            rv.setOwnClass();
             return rv;
         }
         return self;
@@ -506,6 +526,7 @@ public class QoreDataType inherits AbstractDataProviderType {
             remove rv.base_type_hash{NT_NOTHING};
             remove rv.base_type_hash{NT_NULL};
             rv.type = type.getMandatoryType();
+            rv.setOwnClass();
             return rv;
         }
         return self;
@@ -522,6 +543,7 @@ public class QoreDataType inherits AbstractDataProviderType {
         if (info.desc.val()) {
             desc = info.desc;
         }
+        setOwnClass();
         Type type = info.type;
         base_type_hash{type.getBaseTypeCode()} = True;
         if (type.isOrNothingType()) {
@@ -572,6 +594,7 @@ public class QoreDataType inherits AbstractDataProviderType {
     # assigs the object's members after deserialization
     private:internal deserializeMembers(hash<auto> members) {
         self += members;
+        setOwnClass();
         # for type objects serialized before the accept_type_hash_simple attribute was added
         if (!accept_type_hash_simple) {
             accept_type_hash_simple = type.getAcceptTypeHash(True);
@@ -594,22 +617,61 @@ public class QoreDataType inherits AbstractDataProviderType {
 
 # Private namespace
 namespace Priv {
+#! The path of the class Type
+const TypeClassPath = Class::forName("Reflection::Type").getPathName();
+
+#! Returns True if the class of a type is derived from Type
+bool sub is_own_type_class(Type type) {
+    Class cls = Class::getClass(type);
+    return cls.getPathName() != TypeClassPath;
+}
+
+#! Returns the object to call a method of a type with
+/** Any call with an object of a class derived from Type is resolved at run time, so a method that such a class
+    inherits from Type is refused if the calling code is governed by a sandbox and cannot use reflection (qore#9939).
+    It is called with the Qore type that the object holds instead, which gives the same result.  A method that the
+    class overrides is code of the class and is called with the object itself.
+
+    @param type the type
+    @param method_name the name of the method
+
+    @return the type itself, or the Qore type that it holds if its class is derived from Type and does not override the
+    method
+*/
+Type sub get_callable_type(Type type, string method_name) {
+    Class cls = Class::getClass(type);
+    if (cls.getPathName() == TypeClassPath) {
+        return type;
+    }
+    hash<MethodAccessInfo> info = cls.findNormalMethod(method_name);
+    # variables that always have a type; see assign_type_value()
+    NormalMethod found = info.method;
+    Class owner = found.getClass();
+    if (owner.getPathName() != TypeClassPath) {
+        return type;
+    }
+    TypedHash holder = TypedHash::create(({"name": "value", "type": type},), "value");
+    TypedHashMember member = holder.getMember("value");
+    return member.getType();
+}
+
 #! Returns the value as the Qore type converts it
-/** For code that a sandbox governs, the value is given to the type in a variable with a type of its own, so that the
-    call is resolved when this code is parsed.  A call that is resolved at run time, as with a value of any type or
-    for a type that may be missing, is checked with the restrictions of the calling code as well, so it is refused if
-    that code is sandboxed and cannot use reflection (qore#9939).
+/** Only for code that cannot use reflection: the value is given to the type in a variable with a type of its own, so
+    that the call is resolved when this code is parsed.  A call that is resolved at run time, as with a value of any type
+    or for a type that may be missing, is checked with the restrictions of the calling code as well, so it is refused
+    if that code is governed by a sandbox and cannot use reflection (qore#9939).
 
     @param type the type
     @param value the value to assign to the type
+    @param own_class True if the class of the type is derived from Type, see is_own_type_class()
 
     @return the value to be assigned; can be converted by the type
 
     @throw RUNTIME-TYPE-ERROR value cannot be assigned to type
 */
-auto sub assign_type_value(Type type, auto value) {
-    if (!SandboxManager::isSandboxed()) {
-        return type.acceptsValue(value);
+auto sub assign_type_value(Type type, auto value, bool own_class = False) {
+    if (own_class) {
+        type = get_callable_type(type, "acceptsValue");
     }
     # first, and with a function: the class of an object can have methods with the names of those used below
     if (Qore::type(value) == Type::Object) {
@@ -661,8 +723,44 @@ auto sub assign_type_value(Type type, auto value) {
         case NT_NULL:
             return type.acceptsValue(NULL);
     }
-    # enum values and code have no single type that a variable can declare
-    return type.acceptsValue(value);
+    # enum values and code have no type that a variable can declare for such a call
+    if (own_class && is_own_type_class(type)) {
+        # a class derived from Type checks its values itself; the call of its method is not one of reflection
+        return type.acceptsValue(value);
+    }
+    # the value is converted as the member of a hash with this type
+    TypedHash holder = TypedHash::create(({"name": "value", "type": type},), "value");
+    hash<auto> given = {"value": value};
+    hash<auto> converted = holder.doCast(given);
+    return converted.value;
+}
+
+#! Returns the type of a value
+/** Type::getType() called with a value of any type is resolved at run time, so it is refused if the calling code is
+    governed by a sandbox and cannot use reflection (see assign_type_value()).  A list or a hash is given in a variable
+    with a type of its own, which keeps the exact type.  For any other value the type of a list with it as the only
+    element gives the exact type of the element (qore#9939).
+
+    @param value the value
+
+    @return the type of the value
+*/
+Type sub get_value_type(auto value) {
+    # not as elements of a list: one level more can pass the limit of nested types, which gives "auto" for the element;
+    # an object is no list or hash, and its class can have a method with the name of the one used here
+    switch (Qore::type(value) == Type::Object ? NT_OBJECT : value.typeCode()) {
+        case NT_LIST: {
+            list<auto> v = value;
+            return Type::getType(v);
+        }
+        case NT_HASH: {
+            hash<auto> v = value;
+            return Type::getType(v);
+        }
+    }
+    list<auto> values = (value,);
+    Type list_type = Type::getType(values);
+    return list_type.getElementType();
 }
 
 # checks the text that a soft numeric or date type converts, so that text that is no number or date is refused

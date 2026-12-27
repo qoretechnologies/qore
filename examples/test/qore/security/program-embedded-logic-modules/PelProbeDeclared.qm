@@ -28,4 +28,14 @@ public int sub own_untyped() {
 public int sub given_untyped(auto p) {
     return p.callFunction("f");
 }
+
+public int sub own_by_name() {
+    Program p(PO_NEW_STYLE);
+    p.parse("int sub f() { return 3; }", "own");
+    return call_object_method(p, "callFunction", "f");
+}
+
+public int sub given_by_name(Program p) {
+    return call_object_method(p, "callFunction", "f");
+}
 }

@@ -437,7 +437,15 @@ public class ConnectClientStream {
     private throwHttpError(int status, timeout timeout_ms, *data initial_body, bool ended) {
         binary body = exists initial_body ? binary(initial_body) : binary();
         while (!ended) {
-            auto data = m_stream.readData(timeout_ms);
+            auto data;
+            try {
+                data = m_stream.readData(timeout_ms);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "HTTPCLIENT-STREAM-CLOSED") {
+                    break;
+                }
+                rethrow;
+            }
             if (!exists data || (data.typeCode() == NT_HASH && (data.end_stream || data.error))) {
                 break;
             }

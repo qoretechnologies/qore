@@ -203,8 +203,27 @@
 
     Modules that receive YAML from another process or host, and those that load API documents, use the limits that
     @ref Qore::YAML::yaml_peer_parse_options() "yaml_peer_parse_options()" returns for the size of the document; an API
-    document can have at least 100,000 values from aliases.
+    document can have at least 100,000 values from aliases.  Their nesting depth is at most 224, except for API documents.
     @endparblock
+
+    @par Servers Read Documents of a Client With at Most 224 Nesting Levels
+    @parblock
+    The handlers for REST, JSON-RPC, YAML-RPC, MCP, A2A, GraphQL, Connect, DataStream and ONE Record, the WebSocket
+    handlers and the receivers of webhooks read JSON and YAML documents of a client with at most 224 nesting levels; a
+    deeper one is an error of the client.  Earlier releases had no limit.
+
+    Clients read YAML documents of a server with the same limit, and also the JSON documents that they read with the
+    modules Swagger, OpenApi3, AsyncApi, RestSchemaValidator and DataStreamUtil.
+
+    Code that receives such documents itself can use the same limit with
+    @ref Qore::Json::json_peer_parse_options() "json_peer_parse_options()" and
+    @ref Qore::YAML::yaml_peer_parse_options() "yaml_peer_parse_options()".
+    @endparblock
+
+    @par DataStreamRequestHandler Answers Data That Cannot Be Read With HTTP 400
+    A DataStream v1 request with a record that cannot be decompressed or deserialized is answered with HTTP 400 instead
+    of 409, and one of the Connect protocol with 400 instead of 500.  Errors of the handler's own code still give 409
+    and 500; see @ref datastreamrequesthandler_v1_6.
 
     @par Restricted Code Gets the Host's Paths in the Exceptions of Trusted Code by Their File Names
     Code restricted with @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gets the paths outside its own sandbox
@@ -2421,6 +2440,12 @@
     with @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" restores the previous behavior for such connections (see
     @ref tls_verification_migration; <a href="https://github.com/qoretechnologies/qore/issues/8721">issue 8721</a>).
 
+    @par CA Certificates Given to an HTTP Client Imply Verification
+    With @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant", CA certificates given with \c ssl_ca_file or
+    \c ssl_ca_path to an HTTP client or a connection based on one now imply the verification of the server, unless
+    \c ssl_verify_cert is given; a server without a certificate of one of these CAs is refused with
+    \c SOCKET-SSL-ERROR (see @ref tls_verification_migration).
+
     @par A TLS Client Connection Without a Target Host Name Must Set Verification
     With @ref Qore::TlsVerifyMode "TlsVerifyMode::Strict", a TLS client connection that has no target host name (over a
     UNIX domain socket, for example) and does not set verification itself is refused with \c SOCKET-SSL-ERROR (see
@@ -3932,6 +3957,8 @@
 
     - @ref csvutilintro "CsvUtil" module
       - the write provider opens its output with the first record (see @ref csvutil_v1_16)
+      - fixed the record type of CSV data with field definitions in a sandboxed Program that cannot use reflection
+        (see @ref csvutil_v1_17_1; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
         @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator" to report each record's 1-based physical starting line
         number (<a href="https://github.com/qoretechnologies/qore/issues/9349">issue 9349</a>)
@@ -4104,8 +4131,8 @@
         "DataProviderActionCatalog::getDataProviderForAction()" refuses a non-data-provider \c action.cls with
         \c PROVIDER-ERROR and restricts sandboxed callers to classes registered for the app (see @ref dataprovider_v3_28;
         <a href="https://github.com/qoretechnologies/qore/issues/9526">issue 9526</a>)
-      - fixed data types and fields in a sandboxed Program that cannot use reflection; enum and code values are still
-        refused by a data type there (see @ref dataprovider_v3_40_1;
+      - fixed data types, fields and arguments of expressions in a sandboxed Program that cannot use reflection (see
+        @ref dataprovider_v3_40_1 and @ref dataprovider_v3_51;
         <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - see @ref dataprovider_v3_32, @ref dataprovider_v3_31, @ref dataprovider_v3_30, @ref dataprovider_v3_29, @ref dataprovider_v3_28,
         @ref dataprovider_v3_27, @ref dataprovider_v3_26, @ref dataprovider_v3_25, @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22,
@@ -4361,7 +4388,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - requests are made with an @ref httpclientiointro "HttpClientIo" connection manager (HTTP/1.1, HTTP/2 and
         HTTP/3) (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
-      - see @ref httpclientdataprovider_v1_4, @ref httpclientdataprovider_v1_3 and
+      - fixed the child providers of the HTTP, REST and FTP client data providers in a sandboxed Program that cannot use
+        reflection (see also @ref restclientdataprovider_v2_13_1 and @ref ftpclientdataprovider_v2_2_1;
+        <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+      - see @ref httpclientdataprovider_v1_6_1, @ref httpclientdataprovider_v1_4, @ref httpclientdataprovider_v1_3 and
         @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
@@ -4509,6 +4539,8 @@
       - see @ref mailmessage_v1_5_1 for all changes
 
     - @ref mapperintro "Mapper" module
+      - fixed mappers with field types and definitions of their input or output in a sandboxed Program that cannot use
+        reflection (see @ref mapperv1_11_1; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - the documented @ref mapperoptions "trunc_all" option is accepted; it was rejected with \c MAP-ERROR
       - see @ref mapperv1_9 and @ref mapperv1_8 for all changes
 
@@ -4638,6 +4670,9 @@
       - enum reflection (@ref Qore::Reflection::Enum "Reflection::Enum")
       - @ref Qore::Reflection::Class::getAllMethods() "Class::getAllMethods()" and related methods return every
         method accessible in a class, inherited methods included
+      - reflection method lookups classify by function type and refuse constructors, destructors, and copy methods;
+        explicit method-pointer calls raise \c ILLEGAL-EXPLICIT-METHOD-CALL (or \c METHOD-ERROR on non-static or
+        mismatched calls), and \c static \c copy() raises \c ILLEGAL-STATIC-METHOD (see @ref reflection_3_0)
       - @ref Qore::Reflection::TypedHash "TypedHash" objects can be serialized
       - see @ref reflection_3_0 for all changes
 
@@ -4736,6 +4771,9 @@
       - cached masked request argument log strings across multi-hop REST class dispatch so large bodies are not
         re-masked at every path segment (see @ref rh_1_9;
         <a href="https://github.com/qoretechnologies/qore/issues/9637">issue 9637</a>)
+      - @ref RestHandler::RestStreamRequest::constructor() now checks the return values of \c setSendTimeout() and
+        \c setRecvTimeout() on HTTP/1.x request sockets and raises \c REST-STREAM-ERROR on failure (see @ref rh_1_18;
+        <a href="https://github.com/qoretechnologies/qore/issues/10229">issue 10229</a>)
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
       - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
@@ -4860,6 +4898,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref sqlutilintro "SqlUtil" module
+      - fixed the data types of columns in a sandboxed Program that cannot use reflection
+        (see @ref sqlutilv3_33; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - @ref sqlutilv3_31_0 "DPQL substr()" counts from zero in SQL and supports offsets from the end
       - @ref SqlUtil::AbstractTable::getSetLoggingSql() "table logging controls" support Oracle redo logging and
         PostgreSQL logged and unlogged tables (issue #2975)
@@ -5445,6 +5485,9 @@
     - An HTTP/2 client connection that a TLS server refuses with the alert \c no_application_protocol now fails with
       \c HTTP2-ALPN-ERROR, so that the asynchronous automatic protocol selection of
       @ref httpclientiointro "HttpClientIo" falls back to HTTP/1.1 (@ref Qore::Http2ClientPollOperationBase; #10086).
+    - @ref restclientintro "RestClient" can log in at the server of \c oauth2_alt_token_url with
+      \c oauth2_token_use_basic_auth or \c oauth2_token_auth_secret_only, which raised a \c RUNTIME-TYPE-ERROR
+      exception (@ref restclientv2_41 "RestClient 2.41"; #10235).
     - Two threads that remove members of objects held in members of each other's objects, or merge an object into such a
       member or a hash in it with <tt>+=</tt>, no longer wait for each other's locks for ever: the lock of the object
       that holds the member is released first (#9672).
@@ -6371,6 +6414,8 @@
     - a @ref signal_handling "signal handler" no longer finds the values of @ref thread_local variables of the handler
       that ran before it, nor the thread-local data that the cleanup of that handler's @ref thread_resources
       "thread resources" saved; use a global variable for a value that handlers share
+    - a thread that a @ref signal_handling "signal handler" starts leaves signals to their handlers like every other
+      thread, where a signal whose handler was set later could end the process
     - an object that a signal handler deletes is marked as being destroyed, so that a second deletion while its
       destructor runs is refused with \c DOUBLE-DELETE-EXCEPTION instead of running the destructor again
       (@ref signal_handler_object_deletion; <a href="https://github.com/qoretechnologies/qore/issues/7509">issue

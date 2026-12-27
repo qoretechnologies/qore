@@ -1495,9 +1495,11 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         foreach string h in (self.opts.sensitive_headers) {
             HttpClientConnectionManager::checkSensitiveHeaderName(h);
         }
-        # a trust store verifies server certificates: it implies verification unless a verification mode is given, so
-        # that it is not ignored (qoretechnologies/qore#7248)
-        if (self.opts.ssl_trust_store && !exists self.opts.ssl_verify_mode) {
+        # CA certificates, in any form, verify server certificates: they imply verification unless a verification mode
+        # is given, so that they are not ignored with the process-wide mode TlsVerifyMode::Tolerant
+        # (qoretechnologies/qore#7248)
+        if ((self.opts.ssl_trust_store || self.opts.ssl_ca_file || self.opts.ssl_ca_path)
+            && !exists self.opts.ssl_verify_mode) {
             self.opts.ssl_verify_mode = SSL_VERIFY_PEER;
         }
         # the pinned certificate is given as an SSLCertificate object or in PEM format, as it is passed in option
@@ -1663,8 +1665,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
         try {
             cleanupIdleConnectionsIntern();
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "cleanupIdleConnections error: %s: %s",
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "cleanupIdleConnections error: %s",
+                log_get_masked_exception_summary(ex));
         }
     }
 
@@ -2979,7 +2981,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                                     "%s", ex.err));
                             } catch (hash<ExceptionInfo> ex1) {
                                 log(LoggerLevel::DEBUG, "closing the connection of a failed connection_ready "
-                                    "callback: %s: %s", ex1.err, log_get_masked_exception_desc(ex1));
+                                    "callback: %s", log_get_masked_exception_summary(ex1));
                             }
                         }
                         rethrow;
@@ -3052,7 +3054,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                             ++retries;
                         }
                         log(LoggerLevel::DEBUG, "streaming %s, retrying%s on a fresh connection (%d/%d)",
-                            ex.err, recycled ? " (a recycled pooled connection, not counted)" : " once", retries,
+                            log_get_masked_exception_code(ex),
+                            recycled ? " (a recycled pooled connection, not counted)" : " once", retries,
                             max_retries);
                         evictDeadConnections(url);
                         retried_error = ex;
@@ -3076,7 +3079,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                         ++retries;
                     }
                     log(LoggerLevel::DEBUG, "streaming connection error %s, retrying%s (%d/%d)",
-                        ex.err, recycled ? " (a recycled pooled connection, not counted)" : "", retries,
+                        log_get_masked_exception_code(ex),
+                        recycled ? " (a recycled pooled connection, not counted)" : "", retries,
                         max_retries);
                     evictDeadConnections(url);
                     # Publish an ALPN refusal before the retry, as in request() (#9979).
@@ -3278,7 +3282,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                             ++retries;
                         }
                         log(LoggerLevel::DEBUG, "async %s, retrying%s on a fresh connection (%d/%d)",
-                            ex.err, recycled ? " (a recycled pooled connection, not counted)" : " once", retries,
+                            log_get_masked_exception_code(ex),
+                            recycled ? " (a recycled pooled connection, not counted)" : " once", retries,
                             max_retries);
                         evictDeadConnections(url);
                         retried_error = ex;
@@ -3303,14 +3308,15 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
                     }
                     if (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) {
                         log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)",
-                            ex.err, recycled ? " (a recycled pooled connection, not counted)" : "", retries,
+                            log_get_masked_exception_code(ex),
+                            recycled ? " (a recycled pooled connection, not counted)" : "", retries,
                             max_retries);
                         evictDeadConnections(url);
                         # h2c failure on plain HTTP → fall back to h1 for this host
                         handleProtocolFallback(url, ex.err, ex.arg, stream);
                     } else {
                         log(LoggerLevel::DEBUG, "capacity error %s (retry %d/%d)",
-                            ex.err, retries, max_retries);
+                            log_get_masked_exception_code(ex), retries, max_retries);
                     }
                     retried_error = ex;
                     # the error of every earlier attempt is kept: the request names the first cause (qore#9114)
@@ -4783,7 +4789,7 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         try {
             controller.cancelByOwner(owner: owner_id);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "closeAll: cancelByOwner error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "closeAll: cancelByOwner error: %s", log_get_masked_exception_summary(ex));
         }
 
         # a test hook point: the manager's operations are cancelled, and closeAll() waits for its in-flight calls next;
@@ -4881,8 +4887,8 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
                 try {
                     conn.close();
                 } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::DEBUG, "closeAll: close error for %s: %s: %s",
-                        http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
+                    log(LoggerLevel::DEBUG, "closeAll: close error for %s: %s",
+                        http_client_msg_key(key), log_get_masked_exception_summary(ex));
                 }
             }
         }
@@ -5554,9 +5560,8 @@ printf("%d connection(s) migrated\n", migrated);
                 if (MigrateAllCallerErrors{ex.err}) {
                     rethrow;
                 }
-                log(LoggerLevel::ERROR, "migration failed for connection %d to %s: %s: %s",
-                    item.conn.getConnectionId(), http_client_msg_key(item.key), ex.err,
-                    log_get_masked_exception_desc(ex));
+                log(LoggerLevel::ERROR, "migration failed for connection %d to %s: %s",
+                    item.conn.getConnectionId(), http_client_msg_key(item.key), log_get_masked_exception_summary(ex));
                 # a connection that cannot be migrated is drained, so new requests get a new connection
                 try {
                     item.conn.setDraining();
@@ -6957,8 +6962,8 @@ printf("%d connection(s) migrated\n", migrated);
                 (HttpClientIoSocketAccess::socketOf(conn.getPollOperation())).setUserTimeout(opts.tcp_user_timeout);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG,
-                    "TCP_USER_TIMEOUT could not be applied: %s: %s",
-                    ex.err, log_get_masked_exception_desc(ex));
+                    "TCP_USER_TIMEOUT could not be applied: %s",
+                    log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -7179,6 +7184,10 @@ printf("%d connection(s) migrated\n", migrated);
                 return createConnection(url_info, key, "h1");
             }
             if (heSettled(h2conn)) {
+                # as in heRunRace(): a state can have changed after it was read above
+                if (h2conn.isReady() || heH2RefusedViaAlpn(h2conn)) {
+                    continue;
+                }
                 if (h2conn.getConnectionState() == HttpClientConnectionState::Draining) {
                     heCloseLegs(NOTHING, h2conn);
                     throw "HTTPCLIENT-STATE-ERROR", sprintf("connection %d to %s is draining (the server ended it "
@@ -7254,8 +7263,8 @@ printf("%d connection(s) migrated\n", migrated);
             h1conn.setManagerContext(self, key);
             submitConnectionToController(key, h1conn);
         } catch (hash<ExceptionInfo> ex) {
-            recordClose(h1conn, sprintf("it could not be submitted to the I/O controller: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex)));
+            recordClose(h1conn, sprintf("it could not be submitted to the I/O controller: %s",
+                log_get_masked_exception_summary(ex)));
             try { h1conn.close(); } catch () {}
             rethrow;
         }
@@ -7478,8 +7487,8 @@ printf("%d connection(s) migrated\n", migrated);
             h3conn.setManagerContext(self, key);
             submitConnectionToController(key, h3conn);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "happy eyeballs: H3 creation failed (%s: %s), using H2",
-                http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "happy eyeballs: H3 creation for %s failed (%s), using H2",
+                http_client_msg_key(key), log_get_masked_exception_summary(ex));
             # a connection that was created but could not be submitted is not left open
             heCloseLegs(h3conn);
             # H3 not available — just return H2
@@ -7750,8 +7759,8 @@ printf("%d connection(s) migrated\n", migrated);
             heCloseLegs(h3conn, h2conn, h1conn);
             heEndBackgroundRace(key, claim);
             in_flight.dec();
-            log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s could not go on in the background: %s: %s",
-                http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s could not go on in the background: %s",
+                http_client_msg_key(key), log_get_masked_exception_summary(ex));
         }
     }
 
@@ -7806,7 +7815,7 @@ printf("%d connection(s) migrated\n", migrated);
             # an error of the logger, or of a manager that was deleted meanwhile, must not reach it either
             try {
                 log(LoggerLevel::DEBUG, "happy eyeballs: an error after the watch of a race in the background ended: "
-                    "%s: %s", ex.err, log_get_masked_exception_desc(ex));
+                    "%s", log_get_masked_exception_summary(ex));
             } catch () {
             }
         }
@@ -7852,8 +7861,8 @@ printf("%d connection(s) migrated\n", migrated);
             if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
                 rethrow;
             }
-            log(LoggerLevel::DEBUG, "background race safety timer not armed at the end of the process: %s: %s",
-                ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "background race safety timer not armed at the end of the process: %s",
+                log_get_masked_exception_summary(ex));
             return;
         }
         bool stale;
@@ -8007,8 +8016,8 @@ printf("%d connection(s) migrated\n", migrated);
             heThrowConnectError(h3conn, h2conn, h1conn, key);
         } catch (hash<ExceptionInfo> ex) {
             heCloseLegs(h3conn, h2conn, h1conn);
-            log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s that went on in the background failed: %s: %s",
-                http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "happy eyeballs: the race for %s that went on in the background failed: %s",
+                http_client_msg_key(key), log_get_masked_exception_summary(ex));
         }
     }
 
@@ -9014,8 +9023,8 @@ printf("%d connection(s) migrated\n", migrated);
             submitConnectionToController(key, h3conn);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG,
-                "happy eyeballs (async): H3 creation failed (%s: %s), using H2",
-                http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
+                "happy eyeballs (async): H3 creation for %s failed (%s), using H2",
+                http_client_msg_key(key), log_get_masked_exception_summary(ex));
             # a connection that was created but could not be submitted is not left open
             heCloseLegs(h3conn);
             {
@@ -9227,8 +9236,8 @@ printf("%d connection(s) migrated\n", migrated);
         try {
             defer_thread_cancel(sub () { ownerStep("watch-async-race", (race,)); });
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s cannot be watched: %s: %s",
-                http_client_msg_key(race.key), ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s cannot be watched: %s",
+                http_client_msg_key(race.key), log_get_masked_exception_summary(ex));
             defer_thread_cancel(\heFailAsyncRace(), race, heAsyncRaceError(race.key, ex));
         }
     }
@@ -9292,8 +9301,8 @@ printf("%d connection(s) migrated\n", migrated);
             if (ex.err != "ASYNC-IO-SHUTDOWN-ERROR") {
                 rethrow;
             }
-            log(LoggerLevel::DEBUG, "async race safety timer not armed at the end of the process: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "async race safety timer not armed at the end of the process: %s",
+                log_get_masked_exception_summary(ex));
             return;
         }
         bool stale;
@@ -9436,8 +9445,8 @@ printf("%d connection(s) migrated\n", migrated);
             try {
                 controller.cancelTimer(safety_timer);
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s: %s", ex.err,
-                    log_get_masked_exception_desc(ex));
+                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s",
+                    log_get_masked_exception_summary(ex));
             }
         }
         # a race that ended (won, failed, abandoned or closed) has nothing left to step
@@ -9471,8 +9480,8 @@ printf("%d connection(s) migrated\n", migrated);
             # a race that failed was ended with its error (heAsyncTerminal(), heStartAsyncLeg()); any other failure of
             # the step, also a cancellation of its thread, ends it here (idempotent)
             defer_thread_cancel(\abandonAsyncRaceLocked(), key, heAsyncRaceError(key, ex));
-            log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s ended with %s: %s",
-                http_client_msg_key(key), ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "happy eyeballs (async): the race for %s ended with %s",
+                http_client_msg_key(key), log_get_masked_exception_summary(ex));
             return False;
         }
     }
@@ -9593,7 +9602,7 @@ printf("%d connection(s) migrated\n", migrated);
                 controller.cancelTimer(race.stagger_timer_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG,
-                    "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                    "happy eyeballs (async): cancelTimer error: %s", log_get_masked_exception_summary(ex));
             }
             remove race.stagger_timer_id;
         }
@@ -9608,7 +9617,7 @@ printf("%d connection(s) migrated\n", migrated);
                 controller.cancelTimer(race.race_recheck_timer_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG,
-                    "happy eyeballs (async): cancelTimer error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                    "happy eyeballs (async): cancelTimer error: %s", log_get_masked_exception_summary(ex));
             }
             remove race.race_recheck_timer_id;
         }
@@ -9827,8 +9836,8 @@ printf("%d connection(s) migrated\n", migrated);
     */
     private reportHandOutCleanupError(HttpClientConnection conn, hash<ExceptionInfo> ex, string what) {
         try {
-            log(LoggerLevel::ERROR, "%s failed; connection %d is used: %s: %s", what, conn.getConnectionId(), ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::ERROR, "%s failed; connection %d is used: %s", what, conn.getConnectionId(),
+                log_get_masked_exception_summary(ex));
         } catch (hash<ExceptionInfo> lex) {
             if (HttpClientHandOutStopErrors{lex.err}) {
                 releaseUnhandedReservation(conn);
@@ -10056,8 +10065,8 @@ printf("%d connection(s) migrated\n", migrated);
             try {
                 controller.cancelTimer(safety_timer);
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s: %s", ex.err,
-                    log_get_masked_exception_desc(ex));
+                log(LoggerLevel::DEBUG, "happy eyeballs (async): cancelTimer error: %s",
+                    log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -10254,14 +10263,13 @@ printf("%d connection(s) migrated\n", migrated);
                     conn.close();
                 } catch (hash<ExceptionInfo> ex) {
                     try {
-                        log(LoggerLevel::DEBUG, "connection %d close after error: %s: %s",
-                            conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
+                        log(LoggerLevel::DEBUG, "connection %d close after error: %s",
+                            conn.getConnectionId(), log_get_masked_exception_summary(ex));
                     } catch () {}
                 }
                 removeConnectionFromPool(key, conn);
             }
-            recordClose(conn, sprintf("its I/O operation failed: %s: %s", result.ex.err,
-                log_get_masked_exception_desc(result.ex)));
+            recordClose(conn, sprintf("its I/O operation failed: %s", log_get_masked_exception_summary(result.ex)));
             recordH3FamilyFailure(key, conn, result.ex.err);
             # Cache the h1 fallback only on a definitive refusal of HTTP/2 by
             # the endpoint; see isDefinitiveH2AlpnRefusal() for why the broader
@@ -10275,8 +10283,8 @@ printf("%d connection(s) migrated\n", migrated);
                 }
                 log(LoggerLevel::DEBUG, "%s refused HTTP/2 via ALPN, caching h1 fallback", http_client_msg_key(key));
             }
-            log(LoggerLevel::ERROR, "connection %d error: %s: %s",
-                conn.getConnectionId(), result.ex.err, log_get_masked_exception_desc(result.ex));
+            log(LoggerLevel::ERROR, "connection %d error: %s",
+                conn.getConnectionId(), log_get_masked_exception_summary(result.ex));
             return;
         }
 
@@ -10295,7 +10303,7 @@ printf("%d connection(s) migrated\n", migrated);
             # result.ex branch above and isDefinitiveH2AlpnRefusal())
             *hash<auto> op_err = op.getError();
             recordClose(conn, op_err
-                ? sprintf("its I/O operation closed: %s: %s", op_err.err, log_get_masked_exception_desc(op_err))
+                ? sprintf("its I/O operation closed: %s", log_get_masked_exception_summary(op_err))
                 : "its I/O operation closed");
             recordH3FamilyFailure(key, conn, op_err.err);
             if (conn.getProtocol() == "h2" && isDefinitiveH2AlpnRefusal(op_err)) {
@@ -10335,10 +10343,10 @@ printf("%d connection(s) migrated\n", migrated);
                 try { conn.close(); } catch () {}
                 removeConnectionFromPool(key, conn);
             }
-            recordClose(conn, sprintf("its I/O operation could not go on reading: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex)));
-            log(LoggerLevel::ERROR, "connection %d continueReading error: %s: %s",
-                conn.getConnectionId(), ex.err, log_get_masked_exception_desc(ex));
+            recordClose(conn, sprintf("its I/O operation could not go on reading: %s",
+                log_get_masked_exception_summary(ex)));
+            log(LoggerLevel::ERROR, "connection %d continueReading error: %s",
+                conn.getConnectionId(), log_get_masked_exception_summary(ex));
             return;
         }
         # Re-submit with initial=False to suppress redundant log line; a connection that cannot be submitted again is
@@ -10351,10 +10359,10 @@ printf("%d connection(s) migrated\n", migrated);
                 removeConnectionFromPool(key, conn);
             }
             # the reason is logged and given by getStats(): its description is masked as in the log message
-            recordClose(conn, sprintf("its I/O operation could not be submitted again: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex)));
-            log(LoggerLevel::ERROR, "connection %d could not be submitted again: %s: %s", conn.getConnectionId(),
-                ex.err, log_get_masked_exception_desc(ex));
+            recordClose(conn, sprintf("its I/O operation could not be submitted again: %s",
+                log_get_masked_exception_summary(ex)));
+            log(LoggerLevel::ERROR, "connection %d could not be submitted again: %s", conn.getConnectionId(),
+                log_get_masked_exception_summary(ex));
             return;
         }
         if (draining_outstanding) {
@@ -10438,7 +10446,7 @@ printf("%d connection(s) migrated\n", migrated);
         if (isRefusedRequestErrorStatic(ex.err)) {
             countResend(\state, recycled);
             log(LoggerLevel::DEBUG, "the server did not process the request (%s); sending it again%s (%d/%d)",
-                ex.err, counted, state.retries, max_retries);
+                log_get_masked_exception_code(ex), counted, state.retries, max_retries);
             evictDeadConnections(url);
             return True;
         }
@@ -10452,7 +10460,8 @@ printf("%d connection(s) migrated\n", migrated);
                 state.h3_close_retried = True;
             }
             countResend(\state, recycled);
-            log(LoggerLevel::DEBUG, "%s; sending the request again%s on a fresh connection (%d/%d)", ex.err,
+            log(LoggerLevel::DEBUG, "%s; sending the request again%s on a fresh connection (%d/%d)",
+                log_get_masked_exception_code(ex),
                 recycled ? counted : " once", state.retries, max_retries);
             evictDeadConnections(url);
             return True;
@@ -10461,13 +10470,15 @@ printf("%d connection(s) migrated\n", migrated);
                 && canRetryRequest(method, stream, ex)) {
             countResend(\state, recycled);
             if (isConnectionError(ex.err) || isUnsentOnPooledConnection(ex, stream)) {
-                log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)", ex.err, counted,
+                log(LoggerLevel::DEBUG, "connection error %s, evicting and retrying%s (%d/%d)",
+                    log_get_masked_exception_code(ex), counted,
                     state.retries, max_retries);
                 evictDeadConnections(url);
                 # h2c failure on plain HTTP → fall back to h1 for this host
                 handleProtocolFallback(url, ex.err, ex.arg, stream);
             } else {
-                log(LoggerLevel::DEBUG, "capacity error %s (retry %d/%d)", ex.err, state.retries, max_retries);
+                log(LoggerLevel::DEBUG, "capacity error %s (retry %d/%d)", log_get_masked_exception_code(ex),
+                    state.retries, max_retries);
             }
             return True;
         }

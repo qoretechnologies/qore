@@ -32,7 +32,7 @@
 %requires(reexport) FtpPollerUtil >= 1.1
 %requires ProducerClose >= 1.2
 %requires(reexport) DataProvider >= 3.3
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 
 module FtpPoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
@@ -1513,8 +1513,8 @@ public class FtpPoller {
             if ((ex.err != "FTP-LIST-ERROR" && ex.err != "FTP-DATA-ERROR") || !ftp.isConnected()) {
                 rethrow;
             }
-            logDebug("%s: the server refused LIST (%s: %s); entry types are taken from MDTM", url, ex.err,
-                log_get_masked_exception_desc(ex));
+            logDebug("%s: the server refused LIST (%s); entry types are taken from MDTM", url,
+                log_get_masked_exception_summary(ex));
             return {};
         }
         # a server that refuses LIST with a 5xx gives no listing
@@ -2193,8 +2193,7 @@ public class FtpPoller {
             return poll_interval;
         } catch (hash<ExceptionInfo> ex) {
             if (isStopError(ex)) {
-                logInfo("polling operation in %y canceled by stop(): %s: %s", path, ex.err,
-                    log_get_masked_exception_desc(ex));
+                logInfo("polling operation in %y canceled by stop(): %s", path, log_get_masked_exception_summary(ex));
                 return 0;
             }
             if (get_files) {
@@ -2257,15 +2256,15 @@ public class FtpPoller {
 
     #! Handles an error that fails a poll, which is retried after the error delay
     private:internal pollError(hash<ExceptionInfo> ex) {
-        logError("FTP error in %y: %s: %s; waiting %ds for next try", path, ex.err, log_get_masked_exception_desc(ex),
+        logError("FTP error in %y: %s; waiting %ds for next try", path, log_get_masked_exception_summary(ex),
             error_delay);
         recordError(ErrorPoll, ex.err, ex.desc, NOTHING, error_delay);
     }
 
     #! Handles an error of the event handler of a file, which is kept; the poll is retried after the error delay
     private:internal eventError(hash<ExceptionInfo> ex) {
-        logError("event handler error in %y: %s: %s; the remote file is kept; waiting %ds for next try", path,
-            ex.err, log_get_masked_exception_desc(ex), error_delay);
+        logError("event handler error in %y: %s; the remote file is kept; waiting %ds for next try", path,
+            log_get_masked_exception_summary(ex), error_delay);
         recordError(ErrorEvent, ex.err, ex.desc, NOTHING, error_delay);
     }
 
@@ -2282,7 +2281,7 @@ public class FtpPoller {
 
     #! Handles an error after a file event was handled, which stops polling
     private:internal fatalError(hash<ExceptionInfo> ex) {
-        logError("error in post transfer code; polling terminated: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+        logError("error in post transfer code; polling terminated: %s", log_get_masked_exception_summary(ex));
         recordError(ErrorFatal, ex.err, ex.desc);
     }
 
@@ -2333,8 +2332,8 @@ public class FtpPoller {
                 sleepRun(state, poll_interval);
             } catch (hash<ExceptionInfo> ex) {
                 if (isStopError(ex)) {
-                    logInfo("polling operation in %y canceled by stop(): %s: %s", path, ex.err,
-                        log_get_masked_exception_desc(ex));
+                    logInfo("polling operation in %y canceled by stop(): %s", path,
+                        log_get_masked_exception_summary(ex));
                     break;
                 }
                 if (get_files) {

@@ -84,8 +84,8 @@ private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options
       field, is neither equal nor not equal to the value of the condition, so the condition is refused, also with
       \c "!=" and in \c "not"; a number, a date or a boolean value in the condition is also not compared with a value of
       another type if the type of the field is not known.  Empty text in a record is not equal to a number or a date
-    - \c "<", \c "<=", \c ">", \c ">=", \c "between" and \c "regex" do not fit a field that has no value; neither
-      \c "regex" (including @ref dp_op_like()) nor its negation with \c "not" fits a field that has no value
+    - \c "<", \c "<=", \c ">", \c ">=", \c "between", \c "in" and \c "regex" do not fit a field that has no value; the
+      negation of \c "in" and \c "regex" (including @ref dp_op_like()) with \c "not" does not fit it either
     - \c "between" includes both bounds; if the first one is greater than the second one, the condition is refused
     - \c "in" compares with each element of its list; an empty list is refused in an update or a delete: skip the
       operation if the selection is empty.  In a search, it fits no record
@@ -882,7 +882,7 @@ public final class DataProviderCondition {
         return rv;
     }
 
-    #! Evaluates a term; returns @ref nothing (unknown) when \c regex / \c like is evaluated on an unset field
+    #! Evaluates a term; returns @ref nothing (unknown) when \c in, \c regex or \c like is evaluated on an unset field
     private static *bool evalTerm(hash<auto> record, hash<DataProviderConditionTerm> term) {
         switch (term.op) {
             case DP_SEARCH_OP_EQ:
@@ -923,7 +923,7 @@ public final class DataProviderCondition {
 
         auto val = DataProviderCondition::getRecordValue(record, term);
         if (DataProviderCondition::isUnset(val)) {
-            return term.op == DP_SEARCH_OP_REGEX ? NOTHING : False;
+            return term.op == DP_SEARCH_OP_REGEX || term.op == DP_SEARCH_OP_IN ? NOTHING : False;
         }
         switch (term.op) {
             case DP_SEARCH_OP_BETWEEN:

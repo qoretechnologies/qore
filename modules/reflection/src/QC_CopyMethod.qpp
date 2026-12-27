@@ -103,7 +103,7 @@ CopyMethod::constructor(Class[QoreReflectionClass] cls) {
     }
 
     // the class pointer must be valid here
-    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(cls->cls, "copy", xsink), xsink);
+    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(cls->cls, "copy", xsink, MT_Copy), xsink);
     if (*xsink) {
         return;
     }
@@ -134,7 +134,7 @@ CopyMethod::constructor(string class_name) {
         return;
     }
 
-    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(npath->c_str(), "copy", xsink), xsink);
+    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(npath->c_str(), "copy", xsink, MT_Copy), xsink);
     if (*xsink) {
         return;
     }

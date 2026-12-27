@@ -238,6 +238,8 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         */
         list<hash<auto>> sites;
         *LlmThreadPoolExecutor executor;
+        #! the time limit of a request in milliseconds
+        int request_limit_ms = 20000;
     }
 
     constructor() : Test("LlmBackendTlsOptionsTest", "1.0", \ARGV) {
@@ -335,6 +337,21 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
                     "model": "command-a-03-2025"};
             }},
         );
+
+        # with a forced JIT mode, the code of the clients and of the servers is compiled in the first request that uses
+        # it, which is no part of what the tests check: the first request of each site has a limit of its own
+        request_limit_ms = 600000;
+        on_exit request_limit_ms = 20000;
+        foreach hash<auto> site in (sites) {
+            int hits;
+            int token_hits;
+            *hash<ExceptionInfo> ex;
+            (hits, token_hits, ex) = attempt(site, "trusted", {"ssl_ca_file": pki.ca_file});
+            if (!hits) {
+                throw "TEST-SETUP-ERROR", sprintf("%s: the first request did not reach its server: %s", site.name,
+                    ex ? tls_error_text(ex) : "no request");
+            }
+        }
     }
 
     globalTearDown() {
@@ -542,26 +559,25 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
             testSkip("no PKI");
         }
         # under the Tolerant process-wide mode, a token endpoint that is not verified is accepted unless the
-        # options turn verification on
+        # options turn verification on, as given CA certificates do
         TlsVerifyMode mode = get_global_tls_verify_mode();
         set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
         on_exit set_global_tls_verify_mode(mode);
         code token = bool sub (hash<auto> site) { return exists site.token; };
         GcpAuth::clearTokenCache();
-        checkAccepted("trusted", {"ssl_ca_file": pki.ca_file}, token, "Tolerant, untrusted token endpoint", NOTHING,
-            "unknown");
+        checkAccepted("trusted", {}, token, "Tolerant, untrusted token endpoint", NOTHING, "unknown");
+        GcpAuth::clearTokenCache();
+        checkRefused("trusted", {"ssl_ca_file": pki.ca_file}, token, "Tolerant, CA, untrusted token endpoint",
+            TlsVerifySelfSigned, "unknown");
         GcpAuth::clearTokenCache();
         checkRefused("trusted", {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file}, token,
             "Tolerant, verify on, untrusted token endpoint", TlsVerifySelfSigned, "unknown");
         # ... the same for the token exchange of the Vertex AI embedder, which takes them from its options
-        foreach bool verify in ((False, True)) {
+        foreach hash<auto> tls in ({}, {"ssl_ca_file": pki.ca_file},
+                {"ssl_ca_file": pki.ca_file, "ssl_verify_cert": True}) {
             GcpAuth::clearTokenCache();
             int token_before = ep.unknown.count(False);
-            hash<auto!> opts = {"gcp_project_id": "p", "gcp_sa_json_path": sa_files.unknown,
-                "ssl_ca_file": pki.ca_file};
-            if (verify) {
-                opts.ssl_verify_cert = True;
-            }
+            hash<auto> opts = {"gcp_project_id": "p", "gcp_sa_json_path": sa_files.unknown} + tls;
             *hash<ExceptionInfo> err;
             try {
                 VertexAiRestClient::VertexAiEmbedder emb(<EmbedderConfig>{"url": ep.trusted.url,
@@ -570,8 +586,8 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
             } catch (hash<ExceptionInfo> ex) {
                 err = ex;
             }
-            string label = sprintf("VertexAiEmbedder, Tolerant, ssl_verify_cert %y", verify);
-            if (verify) {
+            string label = sprintf("VertexAiEmbedder, Tolerant, %y", keys tls);
+            if (tls) {
                 assertEq(token_before, ep.unknown.count(False), label + ": the token endpoint is refused");
                 assertRegex("^GCP-AUTH-ERROR", err ? tls_error_text(err) : "", label);
             } else {
@@ -582,13 +598,16 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         LlmTlsEndpoint e = ep.unknown;
         int before = e.count(False);
         string tok = AzureAuth::getEntraTokenClientCredentials("t", "c", "s", "scope",
-            {"base_url": e.url, "force_refresh": True}, {"ssl_ca_file": pki.ca_file});
+            {"base_url": e.url, "force_refresh": True});
         assertEq("tok", tok);
         assertEq(before + 1, e.count(False));
-        assertThrows("AZURE-AUTH-ERROR", "verify error 18", sub () {
-            AzureAuth::getEntraTokenClientCredentials("t", "c", "s", "scope2",
-                {"base_url": e.url, "force_refresh": True}, {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file});
-        });
+        foreach hash<auto> tls in ({"ssl_ca_file": pki.ca_file},
+                {"ssl_verify_cert": True, "ssl_ca_file": pki.ca_file}) {
+            assertThrows("AZURE-AUTH-ERROR", "verify error 18", sub () {
+                AzureAuth::getEntraTokenClientCredentials("t", "c", "s", "scope2",
+                    {"base_url": e.url, "force_refresh": True}, tls);
+            });
+        }
         assertEq(before + 1, e.count(False), "no request reached the untrusted Entra endpoint");
 
         # a pinned client's credential exchange is always verified, also under the Tolerant mode: the servers of a
@@ -743,8 +762,8 @@ class LlmBackendTlsOptionsTest inherits QUnit::Test {
         # the clients of the providers use HTTP/2 only, without the race of HTTP/3 and HTTP/2 connections (the
         # servers have no QUIC listener), so that each request has one connection and one outcome
         config.protocol = "h2";
-        config.timeout_ms = 20000;
-        config.connect_timeout_ms = 20000;
+        config.timeout_ms = request_limit_ms;
+        config.connect_timeout_ms = request_limit_ms;
         if (exists tls) {
             # added as a hash, so that the test also runs where the hashdecl has no such member
             config += {"tls_options": tls};

@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.11";
+    version = "1.12";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -75,8 +75,11 @@ module Logger {
     - @ref Logger::log_get_masked_exception_string() "log_get_masked_exception_string()": the string of an
       exception, as with @ref Util::get_exception_string() "get_exception_string()", with its description and
       argument masked
-    - @ref Logger::log_get_masked_exception_desc() "log_get_masked_exception_desc()": the description of an
-      exception, masked, for a message that gives its error code and description
+    - @ref Logger::log_get_masked_exception_summary() "log_get_masked_exception_summary()": the error code and the
+      description of an exception, for a message of one line
+    - @ref Logger::log_get_masked_exception_code() "log_get_masked_exception_code()" and
+      @ref Logger::log_get_masked_exception_desc() "log_get_masked_exception_desc()": the error code and the
+      description of an exception, each alone
     - @ref Logger::log_mask_data() "log_mask_data()": a string, such as serialized data, with the values of
       sensitive names, URL user information and parameters and credentials of a known shape masked
     - @ref Logger::log_mask_value() "log_mask_value()": a copy of a value with the values of sensitive keys masked
@@ -342,6 +345,11 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_12 v1.12
+    - added @ref Logger::log_get_masked_exception_summary() "log_get_masked_exception_summary()" and
+      @ref Logger::log_get_masked_exception_code() "log_get_masked_exception_code()": the error code and the description
+      of an exception, and its error code alone, for a log message
 
     @section logger_v1_11 v1.11
     - @ref Logger::MaskingLoggerWrapper::maskException() "MaskingLoggerWrapper::maskException()" and
@@ -8316,16 +8324,66 @@ public string sub log_get_masked_exception_string(hash<auto> ex) {
     }
 }
 
-#! returns the description of an exception for a log, with its credentials masked
-/** For a log message that gives the error code and the description of an exception, such as the error of a request
-    to a service, whose description can hold a URL with a query, a request header or a response body: a description
-    that is a string is masked as with @ref log_mask_data(); a description of another type is given as with the
-    \c "%y" format, masked as with @ref log_mask_value() and @ref log_mask_data(); no description gives an empty
-    string
+#! returns the error code and the description of an exception for a log, with their credentials masked
+/** For a log message of one line about an exception, such as the error of a request to a service
 
     @par Example:
     @code{.py}
-logger.error("cannot read the record: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+logger.error("cannot read the record: %s", log_get_masked_exception_summary(ex));
+    @endcode
+
+    @param ex the exception
+
+    @return the results of @ref log_get_masked_exception_code() and @ref log_get_masked_exception_desc() with a colon and
+    a space between them
+
+    @note this function does not throw exceptions for any value of \a ex
+
+    @see @ref log_get_masked_exception_string() for the whole exception, with its argument and location
+
+    @since Logger 1.12
+*/
+public string sub log_get_masked_exception_summary(hash<auto> ex) {
+    string code = log_get_masked_exception_code(ex);
+    try {
+        return sprintf("%s: %s", code, log_get_masked_exception_desc(ex));
+    } catch () {
+        # two strings that cannot be put together in one encoding
+        return code;
+    }
+}
+
+#! returns the error code of an exception for a log, with its credentials masked
+/** @par Example:
+    @code{.py}
+logger.debug("%s: trying again", log_get_masked_exception_code(ex));
+    @endcode
+
+    @param ex the exception
+
+    @return the error code as it is if it has the form of an error code of %Qore (see
+    @ref MaskingLoggerWrapper::isErrorCodeName()); any other value is given as
+    @ref log_get_masked_exception_desc() gives a description
+
+    @note this function does not throw exceptions for any value of \a ex
+
+    @since Logger 1.12
+*/
+public string sub log_get_masked_exception_code(hash<auto> ex) {
+    # an exception can be a hashdecl instance without the key
+    auto err = ex.hasKey("err") ? ex.err : NOTHING;
+    return MaskingLoggerWrapper::isErrorCodeName(err) ? err : log_get_masked_exception_text(err);
+}
+
+#! returns the description of an exception for a log, with its credentials masked
+/** A description, such as that of the error of a request to a service, can hold a URL with a query, a request header or
+    a response body: a description that is a string is masked as with @ref log_mask_data(); a description of another type
+    is given as with the \c "%y" format, masked as with @ref log_mask_value() and @ref log_mask_data(); no description
+    gives an empty string
+
+    @par Example:
+    @code{.py}
+logger.error("the service refused the record: %s", log_get_masked_exception_desc(ex));
     @endcode
 
     @param ex the exception
@@ -8333,23 +8391,29 @@ logger.error("cannot read the record: %s: %s", ex.err, log_get_masked_exception_
     @return the description of the exception with its credentials masked; if it cannot be made,
     \c "<masked>"
 
-    @note this function does not throw exceptions for any value of \a ex
+    @note
+    - this function does not throw exceptions for any value of \a ex
+    - use @ref log_get_masked_exception_summary() for a message with the error code and the description
 
     @see @ref log_get_masked_exception_string() for the whole exception, with its argument and location
 
     @since Logger 1.3
 */
 public string sub log_get_masked_exception_desc(hash<auto> ex) {
+    # an exception can be a hashdecl instance without a description key (qore#9047)
+    return log_get_masked_exception_text(ex.hasKey("desc") ? ex.desc : NOTHING);
+}
+
+#! returns the code or the description of an exception as a string with its credentials masked; does not throw
+string sub log_get_masked_exception_text(auto value) {
     try {
-        # an exception can be a hashdecl instance without a description key (qore#9047)
-        auto desc = ex.hasKey("desc") ? ex.desc : NOTHING;
-        switch (log_type_code(desc)) {
+        switch (log_type_code(value)) {
             case NT_NOTHING:
                 return "";
             case NT_STRING:
-                return log_mask_data(desc);
+                return log_mask_data(value);
         }
-        return log_mask_data(sprintf("%y", log_mask_value(desc)));
+        return log_mask_data(sprintf("%y", log_mask_value(value)));
     } catch () {
         return "<masked>";
     }

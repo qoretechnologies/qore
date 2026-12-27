@@ -250,17 +250,36 @@ public class MemcachedClient {
             return;
         }
         sock.connect(sprintf("%s:%d", host, port), connect_timeout);
+        on_error {
+            try {
+                sock.close();
+            } catch () {
+            }
+        }
         if (ssl) {
             sock.upgradeClientToSSL();
         }
-        sock.setRecvTimeout(io_timeout);
-        sock.setSendTimeout(io_timeout);
+        if (sock.setRecvTimeout(io_timeout) < 0) {
+            int err = errno();
+            throw "MEMCACHED-CONNECT-ERROR", sprintf("failed to set receive timeout for option 'io_timeout' (%y): %s",
+                io_timeout, strerror(err));
+        }
+        if (sock.setSendTimeout(io_timeout) < 0) {
+            int err = errno();
+            throw "MEMCACHED-CONNECT-ERROR", sprintf("failed to set send timeout for option 'io_timeout' (%y): %s",
+                io_timeout, strerror(err));
+        }
         connected = True;
     }
 
     #! Disconnects from the server
     disconnect() {
         AutoLock al(m);
+        disconnectLocked();
+    }
+
+    #! Closes the socket and clears the connected flag (caller must hold m)
+    private disconnectLocked() {
         if (!connected) {
             return;
         }
@@ -762,19 +781,31 @@ public class MemcachedClient {
             request += value;
         }
 
-        sock.send(request);
+        try {
+            sock.send(request, io_timeout);
+        } catch () {
+            disconnectLocked();
+            rethrow;
+        }
     }
 
     private hash<auto> readResponse() {
         # Read 24-byte header
-        binary header = sock.recvBinary(24);
-        if (header.size() != 24) {
-            throw "MEMCACHED-PROTOCOL-ERROR", "Incomplete response header";
+        binary header;
+        try {
+            header = sock.recvBinary(24, io_timeout);
+            if (header.size() != 24) {
+                throw "MEMCACHED-PROTOCOL-ERROR", "Incomplete response header";
+            }
+        } catch () {
+            disconnectLocked();
+            rethrow;
         }
 
         # Binary indexing returns integers directly, no need for ord()
         int magic = header[0];
         if (magic != MAGIC_RESPONSE) {
+            disconnectLocked();
             throw "MEMCACHED-PROTOCOL-ERROR", sprintf("Invalid response magic: 0x%02x", magic);
         }
 
@@ -798,9 +829,14 @@ public class MemcachedClient {
 
         *binary body;
         if (total_body > 0) {
-            body = sock.recvBinary(total_body);
-            if (body.size() != total_body) {
-                throw "MEMCACHED-PROTOCOL-ERROR", "Incomplete response body";
+            try {
+                body = sock.recvBinary(total_body, io_timeout);
+                if (body.size() != total_body) {
+                    throw "MEMCACHED-PROTOCOL-ERROR", "Incomplete response body";
+                }
+            } catch () {
+                disconnectLocked();
+                rethrow;
             }
         }
         if (bad_lengths) {

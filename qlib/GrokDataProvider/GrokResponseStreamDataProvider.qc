@@ -347,7 +347,7 @@ public class GrokResponseStreamDataProvider inherits GrokDataProviderCommon, Dat
         }
         hash<auto> ctx = ctx_info.ctx ?? {};
         *hash<auto> effective_metadata = ctx.metadata ?? metadata;
-        hash<auto> ctx_data = {
+        hash<auto!> ctx_data = {
             "previous_response_id": payload.response.id,
             "conversation_id": payload.response.conversation_id ?? ctx.conversation_id,
         };

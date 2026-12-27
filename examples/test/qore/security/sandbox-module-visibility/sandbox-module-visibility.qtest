@@ -57,6 +57,10 @@ list<string> sub child_names(string f) {
     constructor() : QUnit::Test("SandboxModuleVisibilityTest", "1.0") {
         addTestCase("the listings of the modules", \listingTest());
         addTestCase("the listings read by module code for a sandboxed caller", \moduleCallerTest());
+        addTestCase("the listings read by a class of a sandboxed Program that the host has imported",
+            \importedClassTest());
+        addTestCase("the listings read by code that runs in another Program than its own", \foreignCodeTest());
+        addTestCase("two modules that load each other in two threads", \loadCycleTest());
         addTestCase("a module that another sandbox loaded", \tenantModuleTest());
         addTestCase("a module whose initialization failed", \failedInitTest());
         addTestCase("a library module that requires a module whose initialization failed", \libraryDependencyTest());
@@ -143,6 +147,41 @@ list<string> sub child_names(string f) {
         p.setSandboxManager(new SandboxManager());
         assertTrue(p.callFunction("listed").split(",").contains("SmvGate"), "module code");
         assertFalse(p.callFunction("names", "get_module_hash").contains("SmvGate"), "the code of the Program");
+    }
+
+    #! the code of a class is that of the Program that compiled it, also where another Program uses the class
+    importedClassTest() {
+        Program tenant(Options);
+        # the closures that the methods return run in the Program that compiled them, wherever they are called from
+        tenant.parse("public class SmvReader { static list<string> names(string f) { auto v = call_function(f); "
+            "return v.typeCode() == NT_HASH ? keys v : (map $1.name, v); } "
+            "static hash<auto> mask(string mod) { return get_module_parse_option_mask(mod); } "
+            "static code getNames(string f) { return list<string> sub () { auto v = call_function(f); "
+            "return v.typeCode() == NT_HASH ? keys v : (map $1.name, v); }; } "
+            "static code getMask(string mod) { return hash<auto> sub () { return get_module_parse_option_mask(mod); "
+            "}; } } sub give(Program p) { p.importClass('SmvReader'); }", "smv-reader");
+        Program host = getProgram(False, PO_ALLOW_REPARSE);
+        tenant.callFunction("give", host);
+        tenant.loadModule("Util");
+        tenant.setSandboxManager(new SandboxManager());
+        host.parse("list<string> sub reader_names(string f) { return SmvReader::names(f); } "
+            "hash<auto> sub reader_mask(string mod) { return SmvReader::mask(mod); } "
+            "list<string> sub closure_names(string f) { return SmvReader::getNames(f)(); } "
+            "hash<auto> sub closure_mask(string mod) { return SmvReader::getMask(mod)(); }", "smv-host");
+        foreach string kind in ("reader", "closure") {
+            foreach string f in (Listings) {
+                list<string> l = host.callFunction(kind + "_names", f);
+                assertTrue(l.contains("Util"), kind + ": " + f + ": the module of the sandboxed Program");
+                assertFalse(l.contains("SmvGate"), kind + ": " + f + ": a module of the host");
+            }
+            assertEq("MODULE-PARSE-OPTION-MASK-ERROR: module 'SmvGate' is not loaded",
+                getLoadError(sub () { host.callFunction(kind + "_mask", "SmvGate"); }), kind);
+        }
+        # the code of the host itself sees every module
+        foreach string f in (Listings) {
+            assertTrue(host.callFunction("names", f).contains("SmvGate"), f + ": the code of the host");
+        }
+        assertEq(get_module_parse_option_mask("SmvGate"), host.callFunction("mask", "SmvGate"), "the host");
     }
 
     tenantModuleTest() {
@@ -241,6 +280,67 @@ list<string> sub child_names(string f) {
             "parse options only");
     }
 
+    #! code that the library runs in another Program than the one that compiled it is that Program's code
+    foreignCodeTest() {
+        # no Qore code runs that way
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library is not a debug build (dbg_foreign_code_module_listed())");
+        }
+        Program tenant = getProgram(True);
+        tenant.callFunction("load", "Util");
+        # debug-builtin-guard: called by name: the case skips above when the hook does not exist
+        assertEq({"hash": False, "list": False, "mask": False},
+            call_function("dbg_foreign_code_module_listed", tenant, "SmvGate"), "a module of the host");
+        assertEq({"hash": True, "list": True, "mask": True},
+            call_function("dbg_foreign_code_module_listed", tenant, "Util"), "its own module");
+        assertEq({"hash": True, "list": True, "mask": True},
+            call_function("dbg_foreign_code_module_listed", getProgram(False), "SmvGate"), "code without a sandbox");
+    }
+
+    #! the error of a load that waits for itself says which threads load which modules only to code without a sandbox
+    loadCycleTest() {
+        string text = "^CIRCULAR-MODULE-DEPENDENCY: circular module dependency detected while loading feature '%s'";
+        {
+            hash<auto> h = getLoadCycle("SmvCycleTenant", True);
+            assertRegex(sprintf(text + "( [(]while loading|$)", h.feature), h.err, "sandboxed");
+        }
+        {
+            hash<auto> h = getLoadCycle("SmvCycleHost", False);
+            assertRegex(sprintf(text + ": .*%s", h.feature, h.feature), h.err, "not sandboxed");
+        }
+    }
+
+    #! loads two modules that load each other in two threads; returns the error of the cycle and the feature in it
+    private hash<auto> getLoadCycle(string name, bool sandboxed) {
+        list<string> names = (name + "A", name + "B");
+        list<string> paths = map dir.path + "/" + $1 + ".qm", names;
+        foreach int i in (xrange(2)) {
+            writeFile(names[i], "%modern\n%requires SmvGate\nmodule " + names[i] + " {\n    version = \"1.0\";\n"
+                "    desc = \"loads another module that loads it\";\n    author = \"test\";\n"
+                "    url = \"http://qore.org\";\n"
+                "    init = sub () { SmvGate::Gate::meet(); load_module(\"" + paths[1 - i] + "\"); };\n}\n");
+        }
+        SmvGate::Gate::reset();
+        Queue<string> errs();
+        # each thread gets its own path: closures would share the variable of the loop
+        code run = sub (Program p, string path) {
+            errs.push(getLoadError(sub () { p.callFunction("load", path); }));
+        };
+        foreach string path in (paths) {
+            background run(getProgram(sandboxed), path);
+        }
+        list<string> l = (errs.get(Timeout), errs.get(Timeout));
+        # one of the two threads finds the cycle; the other one gets the error of the load that it waits for
+        list<string> found = select l, $1.startsWith("CIRCULAR-MODULE-DEPENDENCY: circular ");
+        assertEq(1, found.size(), l.join("; "));
+        *string err = found[0];
+        return {
+            "err": err ?? "",
+            # the thread that finds the cycle asks for the module of the other one
+            "feature": err ? (err =~ x/feature '([^']+)'/)[0] : names[0],
+        };
+    }
+
     otherThreadTest() {
         # the test waits for the threads with a debug hook of debug builds
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
@@ -310,9 +410,10 @@ list<string> sub child_names(string f) {
         SmvGate::Gate::reset();
         Program tenant = getProgram(True);
         Program lent = getProgram(False);
+        Program other = getProgram(True);
         hash<string, string> errs;
         Mutex m();
-        Counter done(2);
+        Counter done(3);
         code run = sub (string label, code c) {
             on_exit done.dec();
             string err = getLoadError(c);
@@ -329,12 +430,15 @@ list<string> sub child_names(string f) {
             # both threads are started before the first check
             int rc = SmvGate::Gate::started.waitForZero(Timeout);
             background run("tenant", sub () { tenant.callFunction("load_into", lent, path); });
+            # the host loads the module into another sandboxed Program, whose code can get the error
+            background run("other", sub () { other.loadModule(path); });
             assertEq(0, rc, name);
             # debug-builtin-guard: called by name: the case skips above when the hook does not exist
-            assertTrue(call_function("dbg_module_load_waiters", name, 1, Timeout), name);
+            assertTrue(call_function("dbg_module_load_waiters", name, 2, Timeout), name);
         }
         assertRegex("text of the other tenant", errs.host, name);
         assertEq("LOAD-MODULE-ERROR: module '" + name + "' failed to load", errs.tenant);
+        assertEq("LOAD-MODULE-ERROR: module '" + name + "' failed to load", errs.other);
     }
 
     #! writes a module file in the directory of the test and returns its path

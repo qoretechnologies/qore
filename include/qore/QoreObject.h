@@ -502,7 +502,8 @@ public:
         @param xsink if an error occurs, the Qore-language exception information will be added here
 
         @note a call of a method of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
-        any of its variants has a functional domain, as a direct call is
+        any of its variants has a functional domain, as a direct call is; explicit calls to constructors, destructors,
+        or copy methods raise \c ILLEGAL-EXPLICIT-METHOD-CALL; pseudo-methods raise \c METHOD-ERROR
     */
     DLLEXPORT QoreValue evalMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink);
 
@@ -533,7 +534,8 @@ public:
         @since %Qore 0.9
 
         @note a call of a method of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
-        any of its variants has a functional domain, as a direct call is
+        any of its variants has a functional domain, as a direct call is; explicit calls to constructors, destructors,
+        or copy methods raise \c ILLEGAL-EXPLICIT-METHOD-CALL; pseudo-methods raise \c METHOD-ERROR
     */
     DLLEXPORT QoreValue evalMethod(const QoreMethod& method, const QoreClass* class_ctx, const QoreListNode* args, ExceptionSink* xsink);
 
@@ -770,6 +772,9 @@ public:
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
 
+        Explicit calls to constructors, destructors, or copy methods raise \c ILLEGAL-EXPLICIT-METHOD-CALL;
+        pseudo-methods or variants not belonging to \a method raise \c METHOD-ERROR
+
         If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
     */
     DLLEXPORT QoreValue evalMethodVariant(const QoreMethod& method, const QoreExternalMethodVariant* variant,
@@ -780,6 +785,9 @@ public:
         against the options of the Program that the method call enters (the Program of the class, if it is not the
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
+
+        Explicit calls to constructors, destructors, or copy methods raise \c ILLEGAL-EXPLICIT-METHOD-CALL;
+        pseudo-methods or variants not belonging to \a method raise \c METHOD-ERROR
 
         If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
 
@@ -792,7 +800,9 @@ public:
     /** @since %Qore 0.9
 
         @note a call of a method of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
-        any of its variants has a functional domain, as a direct call is
+        any of its variants has a functional domain, as a direct call is; explicit calls to constructors, destructors,
+        or copy methods raise \c ILLEGAL-EXPLICIT-METHOD-CALL; non-static methods and pseudo-methods raise
+        \c METHOD-ERROR
     */
     DLLEXPORT static QoreValue evalStaticMethod(const QoreMethod& method, const QoreListNode* args, ExceptionSink* xsink);
 
@@ -800,7 +810,9 @@ public:
     /** @since %Qore 0.9
 
         @note a call of a method of a class whose owning Program has been deleted is refused with \c PROGRAM-ERROR if
-        any of its variants has a functional domain, as a direct call is
+        any of its variants has a functional domain, as a direct call is; explicit calls to constructors, destructors,
+        or copy methods raise \c ILLEGAL-EXPLICIT-METHOD-CALL; non-static methods and pseudo-methods raise
+        \c METHOD-ERROR
     */
     DLLEXPORT static QoreValue evalStaticMethod(const QoreMethod& method, const QoreClass* class_ctx,
             const QoreListNode* args, ExceptionSink* xsink);
@@ -810,6 +822,9 @@ public:
         against the options of the Program that the method call enters (the Program of the class, if it is not the
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
+
+        Explicit calls to constructors, destructors, or copy methods raise \c ILLEGAL-EXPLICIT-METHOD-CALL;
+        non-static methods, pseudo-methods, or variants not belonging to \a method raise \c METHOD-ERROR
 
         If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
 
@@ -823,6 +838,9 @@ public:
         against the options of the Program that the method call enters (the Program of the class, if it is not the
         current Program) and, for a builtin method, against those of the calling code, as in a direct call of the
         method; \c INVALID-FUNCTION-ACCESS is raised if they are not allowed
+
+        Explicit calls to constructors, destructors, or copy methods raise \c ILLEGAL-EXPLICIT-METHOD-CALL;
+        non-static methods, pseudo-methods, or variants not belonging to \a method raise \c METHOD-ERROR
 
         If \a variant is nullptr, the call selects the variant for the arguments, as the call without a variant does
 

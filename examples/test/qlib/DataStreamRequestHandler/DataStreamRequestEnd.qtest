@@ -157,6 +157,7 @@ class DataStreamRequestEndTest inherits QUnit::Test {
         addTestCase("Connect: a body given whole", \wholeTest());
         addTestCase("Connect: a receive callback", \callbackTest());
         addTestCase("DataStream v1: the calls of a stream", \v1Test());
+        addTestCase("the status of the first error", \firstErrorTest());
         addTestCase("an exception raised when the end is reported", \endRaisesTest());
         addTestCase("an interactive stream", \interactiveTest());
         addTestCase("a server with HTTP/1.1, HTTP/2 and HTTP/3", \serverTest());
@@ -172,6 +173,10 @@ class DataStreamRequestEndTest inherits QUnit::Test {
         binary c = frame(message(3), encoding);
         list<string> two = ("data 1", "data 2");
         list<string> three = two + "data 3";
+        # a message that is said to be compressed but is not
+        *list<hash<auto>> compressed = encoding ? ({"name": "the last message cannot be decompressed",
+            "parts": (a, b, connect_frame_message(message(3), CONNECT_FLAG_COMPRESSED)), "calls": two + RecvError,
+            "code": 400},) : NOTHING;
         return (
             {"name": "whole messages and the end", "parts": (a, b, c, endFrame()), "calls": three + NoError,
                 "code": 200},
@@ -195,12 +200,12 @@ class DataStreamRequestEndTest inherits QUnit::Test {
             {"name": "an error of the sender", "parts": (a, b, endFrame("aborted")), "calls": two + SenderError,
                 "code": 400},
             {"name": "the last message is not readable", "parts": (a, b, frame(unreadable(), encoding)),
-                "calls": two + RecvError, "code": 500},
+                "calls": two + RecvError, "code": 400},
             {"name": "the last message is refused", "parts": (a, b, frame(message(RefusedValue), encoding)),
                 "calls": two + "data 99" + RecvError, "code": 500},
             {"name": "not readable, then an incomplete message", "parts": (a, frame(unreadable(), encoding)
-                + c.substr(0, 7)), "calls": ("data 1", RecvError), "code": 500},
-        );
+                + c.substr(0, 7)), "calls": ("data 1", RecvError), "code": 400},
+        ) + (compressed ?? ());
     }
 
     # the bodies of DataStream v1 requests
@@ -213,7 +218,7 @@ class DataStreamRequestEndTest inherits QUnit::Test {
             {"name": "whole messages", "parts": (a, b, c), "calls": two + "data 3" + NoError, "code": 200},
             {"name": "empty body", "parts": (), "calls": (NoError,), "code": 200},
             {"name": "the last message is not readable", "parts": (a, b, unreadable()), "calls": two + RecvError,
-                "code": 409},
+                "code": 400},
             {"name": "the last message is refused", "parts": (a, b, message(RefusedValue)),
                 "calls": two + "data 99" + RecvError, "code": 409},
         );
@@ -269,14 +274,20 @@ class DataStreamRequestEndTest inherits QUnit::Test {
     }
 
     wholeTest() {
-        foreach hash<auto> body in (connectBodies()) {
-            TestStream stream = getStream(ConnectHeader);
-            binary all = foldl $1 + $2, (binary(),) + body.parts;
-            if (all) {
-                stream.recv({"data": all, "chunked": False, "deserialized": True});
+        foreach *string encoding in ((NOTHING, "gzip")) {
+            hash<auto> hdr = ConnectHeader;
+            if (encoding) {
+                hdr{ConnectContentEncodingHdr} = encoding;
             }
-            stream.recv({"hdr": NOTHING});
-            check(body, stream, body.name);
+            foreach hash<auto> body in (connectBodies(encoding)) {
+                TestStream stream = getStream(hdr);
+                binary all = foldl $1 + $2, (binary(),) + body.parts;
+                if (all) {
+                    stream.recv({"data": all, "chunked": False, "deserialized": True});
+                }
+                stream.recv({"hdr": NOTHING});
+                check(body, stream, sprintf("%s (%s)", body.name, encoding ?? "not compressed"));
+            }
         }
     }
 
@@ -325,6 +336,29 @@ class DataStreamRequestEndTest inherits QUnit::Test {
         stream.recv({"hdr": {DataStreamError.lwr(): "stopped"}});
         check({"calls": ("data 99", RecvError), "code": 409}, stream, "a refused message, then an error of the sender");
         assertEq("TEST-ERROR", parse_yaml(stream.getErrorResponse().body).err, "the first error");
+    }
+
+    # the status is that of the first error, whatever comes after it
+    firstErrorTest() {
+        foreach hash<auto> i in ((
+            {"hdr": ConnectHeader, "refused": frame(message(RefusedValue)), "unreadable": frame(unreadable()),
+                "code": 500},
+            {"hdr": V1Header + {"transfer-encoding": "chunked"}, "refused": message(RefusedValue),
+                "unreadable": unreadable(), "code": 409},
+        )) {
+            string desc = i.code == 500 ? "Connect" : "v1";
+            TestStream stream = getStream(i.hdr);
+            stream.recv({"data": i.refused});
+            stream.recv({"data": i.unreadable});
+            stream.recv({"hdr": NOTHING});
+            assertEq(i.code, stream.getResponseHeaderMessage().code, desc + ": refused, then not readable");
+
+            stream = getStream(i.hdr);
+            stream.recv({"data": i.unreadable});
+            stream.recv({"data": i.refused});
+            stream.recv({"hdr": NOTHING});
+            assertEq(400, stream.getResponseHeaderMessage().code, desc + ": not readable, then refused");
+        }
     }
 
     endRaisesTest() {

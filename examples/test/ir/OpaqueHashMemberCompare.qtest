@@ -1,0 +1,107 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%exec-class OpaqueHashMemberCompareTest
+
+#! The read of a hashdecl member for a comparison, from a hash that is held as an opaque reference (\c @=)
+/** Code compiled by qcc reads such a member of a parameter that can be NOTHING without a reference
+    (\c qore_rt_hashdecl_member_peek_slot_guarded()), and that of a parameter that always has a value with one.  A value
+    read through an opaque reference is the hash itself, so the comparison gives the same result in every execution mode
+    and in qcc executables.
+
+    The results alone do not show that the parameter holds the opaque reference: a call that binds its argument gives
+    the parameter an ordinary one.
+*/
+class OpaqueHashMemberCompareTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string fixture = get_script_dir() + "/OpaqueHashMemberCompare.qr";
+
+        #! the output of the fixture, from the documentation of @= and of the operators
+        const Expected = "list assigned ==: [True, False]\n"
+            "list assigned !==: [False, True]\n"
+            "list optional ==: [True, False]\n"
+            "list optional !==: [False, True]\n"
+            "hash optional ==: [True, False, False]\n"
+            "hash optional !==: [False, True, True]\n"
+            "member: [True, False, False, True, True, False]\n";
+
+        #! the environment of the control, whose code reads the member with a reference
+        const DisabledEnv = "QORE_DISABLE_COMPARED_MEMBER_READS=1 ";
+
+        #! the directory of the compiled files, removed when the test ends
+        TmpDir dir("qore-opaque-hash-member-compare-");
+    }
+
+    constructor() : Test("comparison of members of hashes held as opaque references", "1.0", \ARGV) {
+        addTestCase("execution modes", \modes());
+        addTestCase("qcc executables", \aot());
+        addTestCase("the generated code", \code());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string env() {
+        return "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR="
+            + quote(libdir) + " ";
+    }
+
+    #! runs a qcc compile and returns its output
+    private string compile(string args, string prefix = "") {
+        int status;
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string out = backquote(prefix + env() + quote(qcc) + " " + args + " 2>&1", \status);
+        assertEq(0, status, out);
+        return out;
+    }
+
+    modes() {
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            assertEq(Expected, ExecModeHarness::run_stdout(env() + quote(qore) + " --exec-mode=" + mode + " "
+                + quote(fixture)), mode);
+        }
+    }
+
+    aot() {
+        foreach string opt in (("-O0", "-O3")) {
+            string executable = dir.path + "/aot" + opt;
+            compile(opt + " -o " + quote(executable) + " " + quote(fixture));
+            hash<ModeRunResult> r = ExecModeHarness::run_command(env() + quote(executable), NOTHING,
+                "QORE_JIT_TIMING=1");
+            assertEq(0, r.rc, r.out);
+            assertEq("", r.stderr, opt);
+            assertEq(Expected, r.stdout, opt);
+        }
+    }
+
+    #! the comparisons of a parameter that can be NOTHING read the members without a reference
+    code() {
+        foreach string prefix in (("", DisabledEnv)) {
+            string executable = dir.path + "/dump";
+            string dump = compile("-O0 -o " + quote(executable) + " " + quote(fixture),
+                prefix + "QORE_DUMP_IR_BEFORE_OPT=1 ");
+            string label = prefix ? "disabled" : "enabled";
+            int calls = (select dump.split("\n"),
+                $1 =~ /\bcall / && $1.find("@qore_rt_hashdecl_member_peek_slot_guarded(") >= 0).size();
+            if (prefix) {
+                assertEq(0, calls, label);
+            } else {
+                assertGt(0, calls, label);
+            }
+        }
+    }
+}

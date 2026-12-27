@@ -29,7 +29,7 @@
 %requires Util >= 3.0
 
 # requires the DataProvider module
-%requires(reexport) DataProvider >= 3.19
+%requires(reexport) DataProvider >= 3.50
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.31.0";
+    version = "3.33";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,15 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_33 SqlUtil v3.33
+    - fixed the data types of columns in a sandboxed Program that cannot use reflection
+      (@ref Qore::PO_NO_REFLECTION "PO_NO_REFLECTION"), which were refused with \c INVALID-FUNCTION-ACCESS
+      (<a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
+
+    @section sqlutilv3_32_0 SqlUtil v3.32.0
+    - @ref SqlUtil::sqlutil_get_regex_pattern() "sqlutil_get_regex_pattern()" gives the pattern of a regular expression
+      with the option @ref Qore::RE_DollarEndOnly "RE_DollarEndOnly" in the form of a database
 
     @section sqlutilv3_31_0 SqlUtil v3.31.0
     - DPQL \c substr() counts from zero or from the end for negative starts in SQL as in Qore, without
@@ -7231,6 +7240,41 @@ int rows_updated = t.update(("counter": uop_divide(2)));
                 }
                 break;
         }
+    }
+
+    #! Returns the pattern of a regular expression operator in the form of a database with \c "\z"
+    /** With the option @ref Qore::RE_DollarEndOnly "RE_DollarEndOnly" (or \c "D"), as given by
+        @ref DataProvider::dp_op_like() "dp_op_like()", a \c $ at the end of the pattern matches only at the end of the
+        text; it is returned as \c "\z", as databases have no such option.
+
+        @note Only one \c $ is covered: the last character of the pattern, without the option
+        @ref Qore::RE_MultiLine "RE_MultiLine".  Another \c $, as in \c "a$|b$" or \c "(a$)", keeps the meaning that it
+        has in the database, so there a pattern of the caller with this option can match before a line end at the end of
+        the text where it does not match in memory; with @ref Qore::RE_MultiLine "RE_MultiLine", the option has no
+        effect in memory
+
+        @param pattern the pattern; a value that is not a string, such as an expression, is returned unchanged
+        @param options the names of the regular expression options
+        @param atomic if the database supports atomic groups, a pattern with several \c ".*" and the options \c "s" and
+        \c "D" is returned with atomic groups, so that a long text that does not match takes no exponential time
+
+        @return the pattern
+
+        @since %SqlUtil 3.32.0
+    */
+    public auto sub sqlutil_get_regex_pattern(auto pattern, *softlist<auto> options, bool atomic = False) {
+        if (pattern.typeCode() != NT_STRING || !(inlist("D", options) || inlist("RE_DollarEndOnly", options))) {
+            return pattern;
+        }
+        # the last "$" is a literal character after an odd number of backslashes
+        *string escapes = (pattern =~ x/(\\*)\$\z/)[0];
+        if (!exists escapes || escapes.size() % 2) {
+            return pattern;
+        }
+        if (atomic && (inlist("s", options) || inlist("RE_DotAll", options))) {
+            pattern = dp_optimize_like_regex(pattern, foldl $1 | $2, (map RegexOpts{$1} ?? 0, options));
+        }
+        return pattern.substr(0, pattern.length() - 1) + "\\z";
     }
 
     #! Returns the vendor error code of a database driver's exception

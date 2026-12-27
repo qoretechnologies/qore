@@ -368,8 +368,8 @@ public class BaseLinkerDataProviderBase inherits DataProvider::AbstractDataProvi
                     return getReferenceCourierAccounts(action_opts.courier_code);
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "BaseLinker reference data (%s) failed: %s: %s",
-                type, ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "BaseLinker reference data (%s) failed: %s",
+                type, log_get_masked_exception_summary(ex));
         }
     }
 

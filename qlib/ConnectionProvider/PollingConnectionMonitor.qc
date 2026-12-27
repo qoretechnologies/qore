@@ -521,7 +521,7 @@ if (!info.complete) {
                 scope.cancel("the polling connection monitor cancelled the ping before its I/O");
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::WARN, "cannot cancel the start of a ping in TID %d; it ends by the ping timeout: "
-                    "%s: %s", scope.getThreadId(), ex.err, log_get_masked_exception_desc(ex));
+                    "%s", scope.getThreadId(), log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -843,8 +843,8 @@ if (!info.complete) {
                 rethrow;
             }
             # the monitor lock is held: emitted when it is released
-            deferLog(LoggerLevel::DEBUG, sprintf("ping of connection %y not scheduled at the end of the process: %s: "
-                "%s", name, ex.err, log_get_masked_exception_desc(ex)));
+            deferLog(LoggerLevel::DEBUG, sprintf("ping of connection %y not scheduled at the end of the process: "
+                "%s", name, log_get_masked_exception_summary(ex)));
         }
     }
 
@@ -1248,8 +1248,8 @@ if (!info.complete) {
             if (cache{name} && cache{name}.ping_gen == gen) {
                 cache{name}.ping_active = False;
                 releasePollOperation(name);
-                deferLog(LoggerLevel::INFO, sprintf("%y: the ping ended without a result: %s: %s", name, ex.err,
-                    log_get_masked_exception_desc(ex)));
+                deferLog(LoggerLevel::INFO, sprintf("%y: the ping ended without a result: %s", name,
+                    log_get_masked_exception_summary(ex)));
                 if (active) {
                     scheduleNextPing(name, ping_repeat);
                 }
@@ -1367,8 +1367,8 @@ if (!info.complete) {
             cache{name}.conn.handlePingFailed(0s, ex);
         } catch (hash<ExceptionInfo> pex) {
             if (pex.err == "PERMISSION-DENIED") {
-                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update on start failure: %s: %s",
-                    name, pex.err, log_get_masked_exception_desc(pex)));
+                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update on start failure: %s",
+                    name, log_get_masked_exception_summary(pex)));
             } else {
                 rethrow;
             }
@@ -1387,8 +1387,8 @@ if (!info.complete) {
             cache{name}.conn.handlePingSuccess(delta);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "PERMISSION-DENIED") {
-                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update: %s: %s",
-                    name, ex.err, log_get_masked_exception_desc(ex)));
+                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update: %s",
+                    name, log_get_masked_exception_summary(ex)));
             } else {
                 rethrow;
             }
@@ -1408,8 +1408,8 @@ if (!info.complete) {
             c.handlePingFailed(delta, ex);
         } catch (hash<ExceptionInfo> pex) {
             if (pex.err == "PERMISSION-DENIED") {
-                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update: %s: %s",
-                    name, pex.err, log_get_masked_exception_desc(pex)));
+                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update: %s",
+                    name, log_get_masked_exception_summary(pex)));
             } else {
                 rethrow;
             }
@@ -1451,8 +1451,8 @@ if (!info.complete) {
             c.handlePingFailed(delta, err);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "PERMISSION-DENIED") {
-                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update on timeout: %s: %s",
-                    name, ex.err, log_get_masked_exception_desc(ex)));
+                deferLog(LoggerLevel::WARN, sprintf("%y: skipping connection state update on timeout: %s",
+                    name, log_get_masked_exception_summary(ex)));
             } else {
                 rethrow;
             }

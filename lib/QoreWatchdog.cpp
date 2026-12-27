@@ -58,7 +58,7 @@ int QoreWatchdog::ensureStartedLocked() {
     }
     // after fork() the thread does not exist in this process
     started = stopping = false;
-    int rc = pthread_create(&native_id, nullptr, entry, this);
+    int rc = q_create_native_worker(&native_id, entry, this);
     if (rc) {
         errno = rc;
         return -1;

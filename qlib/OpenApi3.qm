@@ -28,7 +28,7 @@
 %requires qore >= 2.0
 
 # try importing JSON and YAML modules
-%requires json
+%requires json >= 3.0
 
 %requires yaml
 
@@ -39,7 +39,7 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 3.13
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.17
+%requires(reexport) RestSchemaValidator >= 2.18
 %requires(reexport) FileLocationHandler
 %requires(reexport) DataProvider >= 3.49
 
@@ -52,7 +52,7 @@ module OpenApi3 {
     # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "1.13";
+    version = "1.15";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -412,6 +412,13 @@ or a date, and a \c date-time string property of an object alternative a date
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
 
+    @section openapi1_15 OpenApi3 v1.15
+    - JSON message bodies are read with at most 224 nesting levels, as \c json_peer_parse_options() of the json module
+      returns; a deeper one is refused
+
+    @section openapi3_1_14 OpenApi3 v1.14
+    - an error of the check of an alternative itself is passed on, instead of being taken as a value that does not match
+
     @section openapi3_1_13 OpenApi3 v1.13
     - the checks of a value in the alternatives of compositions have a limit; a check that reaches it ends with
       \c SCHEMA-CHECK-LIMIT-ERROR (see @ref openapi3_check_limit)
@@ -628,7 +635,13 @@ const YamlSerialization = {
 const JsonSerialization = {
     "serialize": \make_json(),
     "serialize_verbose": string sub (auto val) {return make_json(val, JGF_ADD_FORMATTING);},
-    "deserialize": \parse_json(),
+    "deserialize": auto sub (auto s) {
+        if (s.typeCode() != NT_STRING) {
+            # raises the exception of parse_json()
+            return parse_json(s);
+        }
+        return parse_json(s, json_peer_parse_options());
+    },
     "module": "json",
 };
 
@@ -4381,7 +4394,7 @@ public class OperationObject inherits ObjectBase, ParameterGroup, RestSchemaVali
                     branch.acceptsValue(wire);
                     return wire;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isEnded(ex.err)) {
+                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                         rethrow;
                     }
                     # The full union validation reports a mismatch if no alternative accepts the value.
@@ -6359,7 +6372,7 @@ public class ResponseObject inherits ObjectBase, RestSchemaValidator::AbstractRe
                 }
                 matches{content} = True;
             } catch (hash<ExceptionInfo> ex) {
-                if (ex.err == "SCHEMA-CHECK-LIMIT-ERROR" || AbstractDataProviderType::isCheckEnded(ex.err)) {
+                if (AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
                     # it is not known if this representation accepts the value
                     rethrow;
                 }
@@ -9458,7 +9471,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     ++matches;
                     matched_schemas += schema.name;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isEnded(ex.err)) {
+                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                        # it is not known if this schema accepts the value
                         rethrow;
                     }
                     # schema didn't match, continue
@@ -9496,7 +9510,8 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                     matched = True;
                     break;
                 } catch (hash<ExceptionInfo> ex) {
-                    if (budget.isEnded(ex.err)) {
+                    if (budget.isUsedUp() || AbstractDataProviderType::isAlternativeCheckFailure(ex.err)) {
+                        # it is not known if this schema accepts the value
                         rethrow;
                     }
                     # schema didn't match, continue

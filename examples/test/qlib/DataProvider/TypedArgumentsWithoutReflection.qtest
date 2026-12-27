@@ -1,0 +1,329 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+/*  A Program that cannot use reflection searches with expressions whose arguments have a declared type, and reads CSV data
+    with field types: it gets the same records and the same errors as a Program without restrictions (qore#9939)
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires DataProvider
+%requires CsvUtil
+
+%exec-class TypedArgumentsWithoutReflectionTest
+
+enum Color {
+    RED = 1,
+    BLUE = 2,
+}
+
+hashdecl Point {
+    int x;
+}
+
+class Item {
+    public {
+        int typeCode = 3;
+    }
+
+    string getType() {
+        return "item";
+    }
+}
+
+# an object with a method that has the name of a pseudo-method
+class ListLike {
+    int typeCode() {
+        return NT_LIST;
+    }
+}
+
+class SpecialItem inherits Item {
+}
+
+const Code = "
+auto sub csv(hash<auto> opts, *hash<auto> cond) {
+    AbstractDataProvider dp = new CsvReadDataProvider(opts);
+    return cond.exp
+        ? (map $1, dp.searchRecords(cast<hash<DataProviderExpression>>(cond)))
+        : (map $1, dp.searchRecords(cond));
+}
+hash<string, string> sub csv_types(hash<auto> opts) {
+    return map {$1.key: $1.value.getTypeName()}, (new CsvReadDataProvider(opts)).getRecordType().pairIterator();
+}
+string sub dpql(string text) {
+    return DataProvider::serializeDpqlExpression(DataProvider::parseDpqlExpression(text));
+}
+list<auto> sub literal_issues(string name, list<auto> args, *hash<auto> expressions) {
+    return map $1.code, AbstractDataProvider::getLiteralArgIssues(name, args, (map False, args), expressions
+        ? cast<hash<string, hash<DataProviderExpressionInfo>>>(expressions)
+        : NOTHING);
+}
+string sub check_value(hash<auto> info, auto value) {
+    AbstractDataProvider::verifyExpressionArgValue(0, 0, cast<hash<DataProviderExpressionInfo>>(info), (value,), 0);
+    return 'taken';
+}
+object sub accept_object(ObjectClassNameDataType t, object o) {
+    return t.acceptsValue(o);
+}
+auto sub accept_value(ObjectClassNameDataType t, auto v) {
+    return t.acceptsValue(v);
+}
+";
+
+# code that uses reflection itself, with the error; each is parsed in a Program of its own that has the module
+const Reflecting = {
+    "a type": ("auto sub f() { return Type::getType(1); }", "INVALID-METHOD"),
+    "a type by name": ("auto sub f() { return new Type('int'); }", "ILLEGAL-CLASS-INSTANTIATION"),
+    "a type at run time": ("auto sub f() { return create_object('Type', 'int'); }", "CREATE-OBJECT-ERROR"),
+    "the function of the module": ("auto sub f() { return Priv::get_value_type(1); }", "PARSE-EXCEPTION"),
+};
+
+class TypedArgumentsWithoutReflectionTest inherits QUnit::Test {
+    private {
+        Program tenant;
+        Program host;
+
+        #! the restrictions of a Program that runs a tenant's code
+        const Restricted = (PO_LOCKDOWN & ~(PO_NO_MODULES | PO_NO_THREAD_CLASSES | PO_NO_NETWORK | PO_NO_DATABASE))
+            | PO_NO_UNCONTROLLED_APIS | PO_NO_EMBEDDED_LOGIC | PO_NO_THREAD_CONTROL | PO_NO_PROCESS_CONTROL
+            | PO_NO_INHERIT_USER_CLASSES | PO_NO_INHERIT_USER_FUNC_VARIANTS | PO_NO_INHERIT_GLOBAL_VARS
+            | PO_NO_INHERIT_USER_HASHDECLS | PO_NO_INHERIT_PROGRAM_DATA;
+
+        const Options = {
+            "data": "name,n,f\nabc,1,1.5\nbcd,2,2.5\nxyz,3,3.5\n",
+            "header_names": True,
+            "header_lines": 1,
+            "fields": {"name": "string", "n": "int", "f": "float"},
+        };
+    }
+
+    constructor() : QUnit::Test("typed arguments without reflection", "1.0", \ARGV) {
+        addTestCase("searches", \searchTest());
+        addTestCase("CSV field types", \csvTypeTest());
+        addTestCase("types of values", \valueTest());
+        addTestCase("types of deeply nested values", \nestedValueTest());
+        addTestCase("objects by the name of their class", \classNameTest());
+        addTestCase("DPQL", \dpqlTest());
+        addTestCase("reflection stays refused", \refusedTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        host = new Program(PO_NEW_STYLE);
+        map host.loadModule($1), ("DataProvider", "CsvUtil");
+        host.parse(Code, "host");
+        tenant = makeTenant();
+        tenant.parse(Code, "tenant");
+    }
+
+    #! Returns a restricted Program with a sandbox and without code
+    private static Program makeTenant(softlist<string> modules = ()) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | Restricted);
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        sm.setFilesystemDefaultPolicy(False);
+        sm.setNetworkDefaultPolicy(False);
+        p.setSandboxManager(sm);
+        map p.loadModule($1), ("DataProvider", "CsvUtil") + modules;
+        p.setParseOptions(PO_NO_MODULES);
+        p.disableParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        return p;
+    }
+
+    #! calls the function in a Program; returns the result or the error
+    private static hash<auto> run(Program p, string func, list<auto> args) {
+        try {
+            return {"value": p.callFunctionArgs(func, args)};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    #! calls the function in both Programs, which must do the same, and returns what they do
+    private hash<auto> both(string label, string func, list<auto> args) {
+        hash<auto> expected = TypedArgumentsWithoutReflectionTest::run(host, func, args);
+        assertEq(expected, TypedArgumentsWithoutReflectionTest::run(tenant, func, args), label);
+        return expected;
+    }
+
+    private static hash<DataProviderExpression> getExpression(string exp, list<auto> args) {
+        return <DataProviderExpression>{"exp": exp, "args": args};
+    }
+
+    private static hash<DataProviderFieldReference> getField(string name) {
+        return <DataProviderFieldReference>{"field": name};
+    }
+
+    searchTest() {
+        hash<DataProviderFieldReference> name = getField("name");
+        # each condition with the names of the records that it finds
+        hash<string, hash<auto>> conditions = {
+            "no condition": {"cond": NOTHING, "names": ("abc", "bcd", "xyz")},
+            "a value": {"cond": {"n": 2}, "names": ("bcd",)},
+            "regex": {"cond": getExpression(DP_SEARCH_OP_REGEX, (name, "^b")), "names": ("bcd",)},
+            "less than": {"cond": getExpression(DP_SEARCH_OP_LT, (getField("n"), 3)), "names": ("abc", "bcd")},
+            "in": {"cond": getExpression(DP_SEARCH_OP_IN, (name, "abc", "xyz")), "names": ("abc", "xyz")},
+            "nested": {"cond": getExpression(DP_OP_AND, (
+                getExpression(DP_SEARCH_OP_REGEX, (name, "c")),
+                getExpression(DP_SEARCH_OP_NOT, (getExpression(DP_SEARCH_OP_REGEX, (name, "^a")),)),
+            )), "names": ("bcd",)},
+        };
+        foreach hash<auto> i in (conditions.pairIterator()) {
+            hash<auto> rv = both(i.key, "csv", (Options, i.value.cond));
+            assertEq(i.value.names, (map $1.name, rv.value), i.key + ": records");
+        }
+        # a value of a wrong type is refused with the same error
+        foreach auto value in ((1, 1.5, True, now(), (1, 2), {"a": 1}, <ab>)) {
+            hash<auto> rv = both(sprintf("regex with %y", value), "csv",
+                (Options, getExpression(DP_SEARCH_OP_REGEX, (name, value))));
+            assertEq("DATA-PROVIDER-EXPRESSION-ERROR", rv.err, sprintf("%y", value));
+        }
+    }
+
+    csvTypeTest() {
+        hash<auto> rv = both("types", "csv_types", (Options,));
+        assertEq({"name": "*softstring", "n": "*softint", "f": "*softfloat"}, rv.value);
+        rv = both("no types", "csv_types", (Options - "fields",));
+        assertEq(("name", "n", "f"), keys rv.value);
+    }
+
+    #! an argument with a declared type takes and refuses the same values in both Programs
+    valueTest() {
+        hash<string, int> typed_hash = {"a": 1};
+        code<int(string)> typed_code = int sub (string str) { return str.size(); };
+        Color color = Color::RED;
+        list<auto> values = (
+            "text", 1, 1.5, 2n, True, now(), 5s, <ab>, NOTHING, NULL, (), (1, 2), ("a", "b"), ("a", 1), {},
+            {"a": 1}, {"a": 1, "b": "c"}, typed_hash, <Point>{"x": 1}, (<Point>{"x": 1},), new Item(), new ListLike(),
+            typed_code, color,
+        );
+        # the values that each type takes, by their positions
+        hash<string, int> taken;
+        foreach string type in ("string", "*string", "int", "float", "number", "bool", "date", "binary", "hash<auto>",
+                "hash<string, int>", "list<auto>", "list<string>", "list<int>", "object", "code", "data", "softint",
+                "softlist<string>", "auto", "any") {
+            hash<DataProviderSignatureTypeInfo> arg = <DataProviderSignatureTypeInfo>{
+                "type_code": ST_Value,
+                "type": AbstractDataProviderType::get(type),
+            };
+            hash<DataProviderExpressionInfo> info = DataProviderGenericExpressions{DP_SEARCH_OP_EQ};
+            info.name = "typed";
+            info.args = (arg,);
+            taken{type} = 0;
+            foreach auto value in (values) {
+                string label = sprintf("%s with %s", type, value.fullType());
+                hash<auto> rv = both(label, "check_value", (info, value));
+                # the rule of the type, asked directly
+                bool expected = arg.type.isAssignableFrom(Type::getType(value));
+                assertEq(expected ? "taken" : NOTHING, rv.value, label);
+                assertEq(expected ? NOTHING : "DATA-PROVIDER-EXPRESSION-ERROR", rv.err, label);
+                if (expected) {
+                    ++taken{type};
+                }
+            }
+        }
+        # some values are taken and some refused
+        foreach string type in ("string", "int", "list<string>", "hash<string, int>", "code") {
+            assertGt(0, taken{type}, type);
+            assertLt(values.size(), taken{type}, type);
+        }
+    }
+
+    #! a value is taken only by its own type also where its nesting reaches the limit of nested types
+    nestedValueTest() {
+        hash<string, hash<DataProviderExpressionInfo>> infos;
+        foreach string type in ("string", "list<string>", "hash<auto>", "list<auto>") {
+            hash<DataProviderExpressionInfo> info = DataProviderGenericExpressions{DP_SEARCH_OP_EQ};
+            info.name = "typed";
+            info.args = (<DataProviderSignatureTypeInfo>{
+                "type_code": ST_Value,
+                "type": AbstractDataProviderType::get(type),
+            },);
+            infos{type} = info;
+        }
+        foreach string kind in ("lists", "hashes", "both in turn") {
+            auto value = 1;
+            foreach int depth in (xrange(1, 261)) {
+                bool is_list = kind == "lists" || (kind == "both in turn" && depth % 2);
+                value = is_list ? (value,) : {"a": value};
+                # each depth near the limits, and some others
+                if (depth % 65 > 2 && depth % 65 < 62 && depth % 20) {
+                    continue;
+                }
+                foreach hash<auto> i in (infos.pairIterator()) {
+                    string label = sprintf("%s with %s, depth %d", i.key, kind, depth);
+                    hash<auto> rv = both(label, "check_value", (i.value, value));
+                    # the rule of the type, asked directly; a value over the limit has "auto" as the type of its elements
+                    bool expected = i.value.args[0].type.isAssignableFrom(Type::getType(value));
+                    if (i.key != "list<string>") {
+                        assertEq(i.key == (is_list ? "list<auto>" : "hash<auto>"), expected, label);
+                    }
+                    assertEq(expected ? "taken" : NOTHING, rv.value, label);
+                    assertEq(expected ? NOTHING : "DATA-PROVIDER-EXPRESSION-ERROR", rv.err, label);
+                }
+            }
+        }
+    }
+
+    #! an object is taken by the name of its class or of a parent class
+    classNameTest() {
+        ObjectClassNameDataType t("Item");
+        foreach object obj in ((new Item(), new SpecialItem())) {
+            hash<auto> rv = both(obj.className(), "accept_object", (t, obj));
+            assertEq(obj.className(), rv.value.className(), sprintf("%y", rv));
+        }
+        foreach auto value in ((new Mutex(), 1, "Item", NOTHING)) {
+            hash<auto> rv = both(value.fullType(), "accept_value", (t, value));
+            assertEq("TYPE-VALUE-ERROR", rv.err, value.fullType());
+        }
+    }
+
+    dpqlTest() {
+        hash<auto> rv = both("format", "dpql", ("format(\"%s\", @name) == \"x\"",));
+        assertEq("string", rv.value.type(), sprintf("%y", rv));
+        rv = both("a format that is no text", "dpql", ("format(1, @name) == \"x\"",));
+        assertEq("DPQL-PARSE-ERROR", rv.err, rv.desc);
+        # an argument that must be written as a string literal, with values of other types: of a built-in expression, and
+        # of an expression that an application defines
+        hash<DataProviderExpressionInfo> info = DataProviderGenericExpressions{DP_SEARCH_OP_EQ};
+        info.name = "own";
+        info.args = (<DataProviderSignatureTypeInfo>{
+            "type_code": ST_Value,
+            "type": AbstractDataProviderType::get("string"),
+        },);
+        info.arg_info = (<DataProviderArgInfo>{
+            "display_name": "Text",
+            "short_desc": "A text",
+            "desc": "A text",
+            "literal": True,
+        },);
+        hash<string, hash<DataProviderExpressionInfo>> expressions = {"own": info};
+        foreach auto value in ((1, 1.5, True, now(), (1, 2), {"a": 1}, <ab>)) {
+            rv = both(sprintf("format with %y", value), "literal_issues", (DP_FUNC_FORMAT, (value, "x")));
+            assertEq(("NOT-STRING",), rv.value, sprintf("%y: %y", value, rv));
+            rv = both(sprintf("own expression with %y", value), "literal_issues", ("own", (value,), expressions));
+            assertEq(("NOT-STRING",), rv.value, sprintf("%y: %y", value, rv));
+        }
+        rv = both("format with text", "literal_issues", (DP_FUNC_FORMAT, ("%s", "x")));
+        assertEq((), rv.value, sprintf("%y", rv));
+        rv = both("own expression with text", "literal_issues", ("own", ("x",), expressions));
+        assertEq((), rv.value, sprintf("%y", rv));
+    }
+
+    refusedTest() {
+        foreach hash<auto> i in (Reflecting.pairIterator()) {
+            Program p = TypedArgumentsWithoutReflectionTest::makeTenant("reflection");
+            string source = i.value[0];
+            assertThrows(i.value[1], sub () {
+                p.parse(source, "reflecting");
+                p.callFunction("f");
+            }, NOTHING, i.key);
+        }
+    }
+}

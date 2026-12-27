@@ -291,7 +291,18 @@ public class StripeBaseEventDataProvider inherits AbstractDataProvider, DataProv
             return;
         }
 
-        auto parsed = parse_json(body.toString());
+        auto parsed;
+        try {
+            parsed = parse_json(body.toString(), json_peer_parse_options());
+        } catch (hash<ExceptionInfo> ex) {
+            # only a body that is not valid is dropped: a cancelled thread, for example, stops here
+            if (ex.err !~ /^(JSON-PARSE-ERROR|INVALID-ENCODING)$/) {
+                rethrow;
+            }
+            log(LoggerLevel::ERROR, "%s: dropping a delivery whose body cannot be read: %s", self.className(),
+                log_get_masked_exception_summary(ex));
+            return;
+        }
         if (parsed.typeCode() != NT_HASH) {
             log(LoggerLevel::ERROR, "%s: dropping a delivery whose body is not a JSON object (type %y)",
                 self.className(), parsed.type());

@@ -55556,6 +55556,67 @@ static QoreValue f_dbg_enum_decl_reference_count(const QoreListNode* params, Run
     return qore_enum_decl_private::get(*v.getEnumMember()->getEnumDecl())->referenceCount();
 }
 
+#ifdef DEBUG
+//! the list or hash that dbg_watch_container() watches
+static QoreNeverDestroyed<std::mutex> dbg_watched_lock_storage;
+static std::mutex& dbg_watched_lock = dbg_watched_lock_storage.value;
+static const AbstractQoreNode* dbg_watched_node = nullptr;
+static const qore_hash_private* dbg_watched_hash = nullptr;
+//! the number of references to it at each access to its members, if it is a hash
+static QoreNeverDestroyed<std::vector<int>> dbg_watched_access_counts_storage;
+static std::vector<int>& dbg_watched_access_counts = dbg_watched_access_counts_storage.value;
+
+static void dbg_record_hash_access(const qore_hash_private* h) {
+    std::lock_guard<std::mutex> lg(dbg_watched_lock);
+    if (h == dbg_watched_hash) {
+        dbg_watched_access_counts.push_back(dbg_watched_node->reference_count());
+    }
+}
+#endif
+
+//! watches the references to a list or a hash until the next call; no value ends the watch
+/** Tests use this to verify that code that reads a list or a hash through a weak reference holds a reference of its own
+    while it uses it.  The watch takes no reference: the caller keeps the list or hash and ends the watch before it
+    releases it.
+*/
+static QoreValue f_dbg_watch_container(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreValue v = get_param_value(params, 0);
+    std::lock_guard<std::mutex> lg(dbg_watched_lock);
+    dbg_watched_node = v.getType() == NT_LIST || v.getType() == NT_HASH ? v.getInternalNode() : nullptr;
+    dbg_watched_hash = v.getType() == NT_HASH ? qore_hash_private::get(*v.get<const QoreHashNode>()) : nullptr;
+    dbg_watched_access_counts.clear();
+    qore_dbg_hash_access_hook.store(dbg_watched_hash ? dbg_record_hash_access : nullptr);
+#endif
+    return QoreValue();
+}
+
+//! returns the number of references to the list or hash that dbg_watch_container() watches, or -1 if there is none
+static QoreValue f_dbg_watched_references(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+#ifdef DEBUG
+    std::lock_guard<std::mutex> lg(dbg_watched_lock);
+    return dbg_watched_node ? static_cast<int64>(dbg_watched_node->reference_count()) : -1;
+#else
+    return -1;
+#endif
+}
+
+//! returns the number of references to the watched hash at each access to its members since the last call
+static QoreValue f_dbg_watched_accesses(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(bigIntTypeInfo), xsink);
+#ifdef DEBUG
+    std::vector<int> counts;
+    {
+        std::lock_guard<std::mutex> lg(dbg_watched_lock);
+        counts.swap(dbg_watched_access_counts);
+    }
+    for (int i : counts) {
+        rv->push(static_cast<int64>(i), xsink);
+    }
+#endif
+    return rv.release();
+}
+
 //! returns the number of dereferences in the current thread that took the locking path
 /** A dereference of an object or captured variable that has nothing to decide releases its reference with a single
     atomic operation and no lock; tests use this to verify that calling methods on a shared object outside a cycle
@@ -61639,6 +61700,8 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     operation is entering registerStream() (for every caller: submitRequest() and the registerStreamWith*() methods),
     after waking its I/O thread, so that the request is sent and its response can arrive before the registration;
     \c "h3-before-submit-ok": the submitting thread has a QUIC stream ID and has not recorded it yet;
+    \c "h3-mark-streaming": the submitting thread is about to mark the QUIC stream of its request as streaming, before
+    that point (with no lock held);
     \c "h3-delivery-error": after delivering a non-final HTTP/3 body chunk, raise \c HTTP3-DELIVERY-ERROR on
     the dispatching thread (both points hold no lock; qore#8769);
     \c "h2-delivery-error": raise \c HTTP2-DELIVERY-ERROR on the I/O thread instead of delivering an HTTP/2 response
@@ -61851,6 +61914,8 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3Register);
     } else if (!strcmp(name->c_str(), "h3-before-submit-ok")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3BeforeSubmitOk);
+    } else if (!strcmp(name->c_str(), "h3-mark-streaming")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::Http3MarkStreaming);
     } else if (!strcmp(name->c_str(), "h3-delivery-error")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http3DeliveryError);
     } else if (!strcmp(name->c_str(), "h3-response-buffered")) {
@@ -65641,6 +65706,16 @@ static QoreValue f_dbg_registration_walk_busy(const QoreListNode* params, Runtim
     return QoreValue();
 }
 
+//! Makes the marking walks of the thread that run with a lock held find the first object that they read locked by
+//! another thread for the given number of milliseconds, or the private data of an object if the second argument is
+//! true; 0 ends it (qore#9346)
+static QoreValue f_dbg_registration_walk_busy_for(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    qore_dbg_set_registration_walk_busy_for(get_param_value(params, 0).getAsBigInt(),
+        get_param_value(params, 1).getAsBool());
+    return QoreValue();
+}
+
 //! Makes the n-th try-lock of the next publication of the thread (SandboxManager::freezePublishedObjects() or the
 //! process-shared commit of a lazy value) report the lock as held by another thread; 0 for none (qore#6945); with
 //! skip, of the publication that follows the next skip top-level publication calls of the thread (publications or
@@ -66267,6 +66342,46 @@ static QoreValue f_dbg_sandbox_foreign_code_call(const QoreListNode* params, Run
         return QoreValue();
     }
     return call->invoke(nullptr, xsink);
+}
+
+//! Returns which listings have a module for code that a Program compiled and that runs in the current one
+/** Qore code enters the Program that compiled it, so a test cannot make such a call with Qore code (qore#9004)
+
+    @return a hash with \c hash, \c list (the listings of the modules) and \c mask (the lookup of
+    get_module_parse_option_mask())
+*/
+static QoreValue f_dbg_foreign_code_module_listed(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    const QoreObject* pgm_obj = get_param_value(params, 0).get<const QoreObject>();
+    QoreStringValueHelper name(get_param_value(params, 1));
+    ReferenceHolder<QoreProgram> pgm(static_cast<QoreProgram*>(pgm_obj->getReferencedPrivateData(CID_PROGRAM, xsink)),
+        xsink);
+    if (!pgm) {
+        return QoreValue();
+    }
+    QoreCallParseOptionsOverride o;
+    o.code_pgm = *pgm;
+    RuntimeParseOptionsOverrideHelper foreign_po(o);
+    QoreProgram* current = rc.getProgram();
+    ReferenceHolder<QoreHashNode> modules(QMM.getModuleHash(current), xsink);
+    ReferenceHolder<QoreListNode> l(QMM.getModuleList(current), xsink);
+    bool in_list = false;
+    ConstListIterator li(*l);
+    while (li.next()) {
+        const QoreValue entry = li.getValue();
+        if (entry.getType() != NT_HASH) {
+            continue;
+        }
+        QoreStringValueHelper entry_name(entry.get<const QoreHashNode>()->getKeyValue("name"));
+        if (**entry_name == name->c_str()) {
+            in_list = true;
+        }
+    }
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("hash", modules->existsKey(name->c_str()), xsink);
+    rv->setKeyValue("list", in_list, xsink);
+    rv->setKeyValue("mask", QMM.isListed(current, name->c_str()), xsink);
+    return rv.release();
 }
 
 //! Returns the number of active barriers of library code on the current thread that could not be recorded
@@ -67843,6 +67958,9 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_sandbox_foreign_code_call", f_dbg_sandbox_foreign_code_call, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "program", codeTypeInfo,
         QORE_PARAM_NO_ARG, "call");
+    qns.addBuiltinVariant("dbg_foreign_code_module_listed", f_dbg_foreign_code_module_listed, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, autoTypeInfo, 2, QC_PROGRAM->getTypeInfo(), QORE_PARAM_NO_ARG, "program", stringTypeInfo,
+        QORE_PARAM_NO_ARG, "name");
     qns.addBuiltinVariant("dbg_module_init_barrier_unrecorded", f_dbg_module_init_barrier_unrecorded, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_module_init_barrier_call", f_dbg_module_init_barrier_call, QCF_NO_FLAGS,
@@ -68036,6 +68154,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, nothingTypeInfo, 1, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n");
     qns.addBuiltinVariant("dbg_registration_walk_busy", f_dbg_registration_walk_busy, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo);
+    qns.addBuiltinVariant("dbg_registration_walk_busy_for", f_dbg_registration_walk_busy_for, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "ms", boolTypeInfo,
+        QoreValue(false), "private_data");
     qns.addBuiltinVariant("dbg_publication_busy_next", f_dbg_publication_busy_next, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, nothingTypeInfo, 2, bigIntTypeInfo, QORE_PARAM_NO_ARG, "n", bigIntTypeInfo,
         QoreValue((int64)0), "skip");
@@ -69091,6 +69212,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_enum_decl_reference_count", f_dbg_enum_decl_reference_count, QCF_NO_FLAGS,
         QDOM_DEBUG_HOOK, bigIntTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_watch_container", f_dbg_watch_container, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 1, anyTypeInfo, QORE_PARAM_NO_ARG, "v");
+    qns.addBuiltinVariant("dbg_watched_references", f_dbg_watched_references, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        bigIntTypeInfo);
+    qns.addBuiltinVariant("dbg_watched_accesses", f_dbg_watched_accesses, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        listTypeInfo);
     qns.addBuiltinVariant("dbg_scan_wait_notify", f_dbg_scan_wait_notify, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_COUNTER->getTypeInfo(), QORE_PARAM_NO_ARG, "c");
     qns.addBuiltinVariant("dbg_wait_scan_done_waiters", f_dbg_wait_scan_done_waiters, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

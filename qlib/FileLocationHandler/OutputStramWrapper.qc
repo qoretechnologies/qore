@@ -450,7 +450,7 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
             try {
                 dropImpl();
             } catch (hash<ExceptionInfo> ex) {
-                @debug("cannot drop the output stream: %s\n", ex.err);
+                @debug("cannot drop the output stream: %s\n", get_ex_pos(ex));
             }
         }
     }
@@ -590,7 +590,7 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
                         defer_thread_cancel(sub () { callCancelImpl(reason); });
                     } catch (hash<ExceptionInfo> ex0) {
                         # this object was destroyed; the end of a pipe must not look like the end of the data
-                        @debug("cannot cancel the output stream: %s\n", ex0.err);
+                        @debug("cannot cancel the output stream: %s\n", get_ex_pos(ex0));
                         OutputStreamWrapper::cancelPipe(s, reason);
                     }
                 }
@@ -805,7 +805,7 @@ public class OutputStreamWrapper inherits Qore::OutputStream {
         try {
             cancelImpl(ex);
         } catch (hash<ExceptionInfo> ex0) {
-            @debug("cannot cancel the output stream: %s\n", ex0.err);
+            @debug("cannot cancel the output stream: %s\n", get_ex_pos(ex0));
         }
     }
 

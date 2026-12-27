@@ -267,8 +267,8 @@ public class WooCommerceDataProviderBase inherits DataProvider::AbstractDataProv
                 bool retriable = DataProviderRetryUtil::isRetriableTransportError(ex,
                     IdempotentMethods{method} ? IdempotentRetrySet : RetrySet);
                 if (retriable && ++retries <= MaxRetries) {
-                    log(LoggerLevel::WARN, "WooCommerce %s %s: %s: %s; retrying (%d/%d)", method, path, ex.err,
-                        log_get_masked_exception_desc(ex), retries, MaxRetries);
+                    log(LoggerLevel::WARN, "WooCommerce %s %s: %s; retrying (%d/%d)", method, path,
+                        log_get_masked_exception_summary(ex), retries, MaxRetries);
                     continue;
                 }
                 rethrow;

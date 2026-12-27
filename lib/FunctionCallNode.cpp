@@ -2379,7 +2379,8 @@ int FunctionCallNode::parseInitCall(QoreValue& val, QoreParseContext& parse_cont
     }
     if (!fe && qore_aot_source_parse_active()) {
         if (has_explicit_type_args) {
-            parse_error(*loc, "cannot defer unresolved function call '%s()' with explicit type arguments", c_str);
+            parse_error(*loc, "cannot defer unresolved function call '%s()' with explicit type arguments; load the "
+                "module that declares it when the source is compiled, or call it without type arguments", c_str);
             return -1;
         }
 
@@ -3051,6 +3052,14 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
 
             if (qore_aot_source_parse_active() && scope->size() >= 2) {
                 if (defer_source_function) {
+                    // the call is made by name when the program runs, without the explicit type arguments, as for an
+                    // unqualified call (qore#10164)
+                    if (has_explicit_type_args) {
+                        parse_error(*loc, "cannot defer unresolved function call '%s()' with explicit type arguments; "
+                            "load the module that declares it when the source is compiled, or call it without type "
+                            "arguments", scope->ostr);
+                        return -1;
+                    }
                     const char* function_path = deferred_source_function_path.empty()
                         ? scope->ostr : deferred_source_function_path.c_str();
                     if (QoreProgram* pgm = parse_context.pgm ? parse_context.pgm : getProgram()) {

@@ -1899,10 +1899,10 @@ sse.setEventQueue();
             requested = stop || state.stop || do_reconnect;
         }
         if (requested) {
-            logInfo("SSE I/O thread stopping on request; the read of the stream ended with %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            logInfo("SSE I/O thread stopping on request; the read of the stream ended with %s",
+                log_get_masked_exception_summary(ex));
         } else {
-            logError("%s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
+            logError("%s: %s", get_ex_pos(ex), log_get_masked_exception_summary(ex));
         }
     }
 
@@ -2242,12 +2242,12 @@ sse.setEventQueue();
                 } catch (hash<ExceptionInfo> ex) {
                     ++retries;
                     if (MaxReconnectRetries > 0 && (retries == MaxReconnectRetries)) {
-                        logError("Reconnect %d: failed (%s: %s); max retries exhausted", retries, ex.err,
-                            log_get_masked_exception_desc(ex));
+                        logError("Reconnect %d: failed (%s); max retries exhausted", retries,
+                            log_get_masked_exception_summary(ex));
                         rethrow;
                     }
-                    logInfo("Reconnect %d: failed to connect to ServerSentEvent server: %s: %s; sleeping for %y and "
-                        "retrying", retries, ex.err, log_get_masked_exception_desc(ex), ReconnectDelay);
+                    logInfo("Reconnect %d: failed to connect to ServerSentEvent server: %s; sleeping for %y and "
+                        "retrying", retries, log_get_masked_exception_summary(ex), ReconnectDelay);
 
                     # Use the Mutex and Condition variable to delay, because sleep() is protected with
                     # PO_NO_PROCESS_CONTROL
@@ -2307,8 +2307,8 @@ sse.setEventQueue();
             LoggerWrapper::logArgs(level, sprintf("ServerSentEventClient %s: ", cid) + message, args);
         } catch (hash<ExceptionInfo> ex) {
             if (SandboxManager::isTerminalIoAllowed()) {
-                stderr.printf("ServerSentEventClient cannot log: %s: %s: %s msg: %s", ex.err,
-                    log_get_masked_exception_desc(ex), level.getStr(),
+                stderr.printf("ServerSentEventClient cannot log: %s: %s msg: %s",
+                    log_get_masked_exception_summary(ex), level.getStr(),
                     vsprintf(message, args));
             }
         }

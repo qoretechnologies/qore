@@ -4368,6 +4368,20 @@ void QoreIRToLLVM::collectLocals(const QoreIRFunction& func) {
             }
         }
     }
+    // a closure-bound local of a block that was removed as unreachable is still one of the body locals, but its scope
+    // instructions were removed with the block, so it is taken for a local of the function's own scope, which is
+    // instantiated at the function's entry; no instruction names it, so the slot map walk gives it no slot, and it is
+    // not instantiated or popped anywhere, as any other block-scoped local whose block does not run.  A local that is
+    // used has a scope instruction or another one that names it, so it has a slot, or its instruction asks for one,
+    // which recordCodegenSlotError() refuses; only a local of the head of a context statement can be used without any,
+    // so it is left as it is and is refused as well
+    if (aot_mode && aot_slots) {
+        for (const LocalVar* lv : func.all_body_locals) {
+            if (lv && lv->closureUse() && !lv->isContextHead() && !aot_slots->hasLocalSlot(lv)) {
+                block_scoped_locals.insert(reinterpret_cast<const void*>(lv));
+            }
+        }
+    }
 
     // the locals that the handlers of the function (and their nested handlers) declare in a scope of their own
     {
@@ -4972,9 +4986,12 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
                         arg_val = init.CreateSelect(init.CreateICmpEQ(stripped,
                             llvm::ConstantInt::get(i64_type, VAL_NOTHING)), arg_val, stripped);
                     }
-                    if (may_be_container) {
-                        // the copy is owned by the frame, which releases it at its exit with the parameters; the
-                        // borrowed argument is not
+                    // the frame holds an object that it borrows with a reference of its own until it exits, as the
+                    // binding on the runtime stack does: the caller can have read the object through a weak
+                    // reference, and the code can release the last strong reference while it uses the parameter
+                    if (may_be_container || QoreTypeInfo::parseReturns(param_ti, NT_OBJECT) != QTI_NOT_EQUAL) {
+                        // the copy, or the reference to the object, is owned by the frame, which releases it at its
+                        // exit with the parameters; the borrowed argument is not
                         auto share_fn = module.getOrInsertFunction("qore_rt_weak_share_borrowed_param",
                                 llvm::FunctionType::get(i64_type, {i64_type}, false));
                         llvm::Value* copy = init.CreateCall(share_fn, {arg_val});
@@ -13382,6 +13399,28 @@ llvm::Value* QoreIRToLLVM::getElementLocalReadFlag(const void* key, llvm::Functi
 }
 
 // documented in QoreIRToLLVM.h
+llvm::AllocaInst* QoreIRToLLVM::createRarelyHeldSlot(llvm::Function* llvm_func, const char* name) {
+    llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
+    llvm::IRBuilder<> alloca_builder(entry, entry->begin());
+    llvm::AllocaInst* slot = alloca_builder.CreateAlloca(i64_type, nullptr, name);
+    alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), slot);
+    rarely_held_cleanup_allocas.insert(slot);
+    registerInvokeCleanupAlloca(slot);
+    if (!element_read_held_flag) {
+        llvm::Type* i8_type = llvm::Type::getInt8Ty(ctx);
+        element_read_held_flag = alloca_builder.CreateAlloca(i8_type, nullptr, "element_read_held");
+        alloca_builder.CreateStore(llvm::ConstantInt::get(i8_type, 0), element_read_held_flag);
+    }
+    return slot;
+}
+
+//! Returns true if a value of the given type can be a weak reference to a list or a hash; no type means any value
+static bool qore_ir_type_may_hold_weak_container(const QoreTypeInfo* ti) {
+    return !QoreTypeInfo::hasType(ti) || QoreTypeInfo::parseReturns(ti, NT_HASH) != QTI_NOT_EQUAL
+        || QoreTypeInfo::parseReturns(ti, NT_LIST) != QTI_NOT_EQUAL;
+}
+
+// documented in QoreIRToLLVM.h
 llvm::Value* QoreIRToLLVM::loadLocalCacheValue(const void* key, const LocalCacheSlot& slot, llvm::Module& module,
         llvm::IRBuilder<>* load_builder, const char* name, llvm::AllocaInst** reference_read_slot,
         llvm::AllocaInst* receiver_slot, llvm::AllocaInst* receiver_flag) {
@@ -13395,8 +13434,8 @@ llvm::Value* QoreIRToLLVM::loadLocalCacheValue(const void* key, const LocalCache
     if (!ir_only_element_locals.count(key)) {
         return stored;
     }
-    // the variable of a foreach loop reads a weak reference as its target, borrowed from the weak reference in
-    // the cache, as the AST interpreter reads a weak local variable
+    // the variable of a foreach loop reads a weak reference as its target, as the AST interpreter reads a weak local
+    // variable: an object is borrowed from the weak reference in the cache
     auto read_fn = module.getOrInsertFunction("qore_rt_read_element_local",
             llvm::FunctionType::get(i64_type, {i64_type, ptr_type}, false));
     if (load_builder) {
@@ -13422,32 +13461,21 @@ llvm::Value* QoreIRToLLVM::loadLocalCacheValue(const void* key, const LocalCache
     llvm::Value* read;
     // a variable that no element and no store that can be a reference is assigned to (a loop over a list of ints)
     // never holds one
-    if (qore_ir_local_may_hold_reference(static_cast<const LocalVar*>(key))
-            && (!current_ir_func || current_ir_func->reference_element_locals.count(key)
-                || current_ir_func->reference_store_locals.count(key))) {
+    const LocalVar* local = static_cast<const LocalVar*>(key);
+    if (qore_ir_type_may_hold_weak_container(local->getTypeInfo())
+            || (qore_ir_local_may_hold_reference(local)
+                && (!current_ir_func || current_ir_func->reference_element_locals.count(key)
+                    || current_ir_func->reference_store_locals.count(key)))) {
         // an untyped variable can hold a reference, given by an element, which reads as the referenced lvalue: the
         // value read is owned, and held in the slots of the read site as emitReferenceLocalRead() holds it, released
         // at the following reads, at the end of the statement and at the exit of the function, or given to a call
         // that takes it as an argument (reference_read_slots); a typed variable is never assigned a reference
-        // (issue #6441: the value was never released)
-        llvm::BasicBlock* entry = &llvm_func->getEntryBlock();
-        llvm::IRBuilder<> alloca_builder(entry, entry->begin());
-        llvm::AllocaInst* current = alloca_builder.CreateAlloca(i64_type, nullptr, "element_reference_read");
-        alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), current);
-        llvm::AllocaInst* previous = alloca_builder.CreateAlloca(i64_type, nullptr,
-            "element_reference_read_previous");
-        alloca_builder.CreateStore(llvm::ConstantInt::get(i64_type, VAL_NOTHING), previous);
-        rarely_held_cleanup_allocas.insert(current);
-        rarely_held_cleanup_allocas.insert(previous);
-        registerInvokeCleanupAlloca(current);
-        registerInvokeCleanupAlloca(previous);
+        // (issue #6441: the value was never released).  The list or hash of a weak reference is held in the same way,
+        // as the interpreters hold it for the expression
+        llvm::AllocaInst* current = createRarelyHeldSlot(llvm_func, "element_reference_read");
+        llvm::AllocaInst* previous = createRarelyHeldSlot(llvm_func, "element_reference_read_previous");
         if (reference_read_slot) {
             *reference_read_slot = current;
-        }
-        if (!element_read_held_flag) {
-            element_read_held_flag = alloca_builder.CreateAlloca(llvm::Type::getInt8Ty(ctx), nullptr,
-                "element_read_held");
-            alloca_builder.CreateStore(llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx), 0), element_read_held_flag);
         }
         if (receiver_flag) {
             // the receiver of a call keeps the object of a weak reference until the call returns, and reads a
@@ -13892,8 +13920,11 @@ bool QoreIRToLLVM::releaseConsumedCallArgs(const QoreIRInstruction* inst, llvm::
         // (f((o,)), f(l + o); qore_ir_find_observable_temp_call_args(), qore#5712); a value borrowed from a variable
         // or a constant has no cleanup slot.
         // A read through a reference keeps its reference in the slot of its read site, which is released if it
-        // still holds the value
-        if (!id || weak_load_result_ids.count(id)) {
+        // still holds the value.
+        // The slot of the read of a weakly assigned local is released here as well if it was not given to the callee
+        // (givesCleanupSlot()); one that was given holds nothing now.  It is not released if the value is also the
+        // receiver of a call, which endWeakReceiverCall() releases
+        if (!id || (weak_load_result_ids.count(id) && receiver_value_ids.count(id))) {
             continue;
         }
         auto ref_read_it = reference_read_slots.find(id);
@@ -14975,18 +15006,30 @@ bool QoreIRToLLVM::buildAotFastEntryArgs(const QoreIRInstruction* inst,
 }
 
 // documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::givesCleanupSlot(uint32_t value_id) const {
+    // Virtual implicit arguments can reuse one owned SSA value for multiple calls (for example,
+    // map (f($1), g($1)), (map make($1), xs)).  Only let the callee release its cleanup at the final use; otherwise
+    // the first call frees the value while later operands still refer to it.
+    // An argument that a later execution of the call uses again (a read hoisted out of a loop, whose one static use
+    // runs on every iteration) is not given to the callee either.
+    if (!invoke_alloca_map.count(value_id)
+            || (weak_load_result_ids.count(value_id) && !owned_weak_load_ids.count(value_id))
+            || (value_id < reused_call_args.size() && reused_call_args[value_id])) {
+        return false;
+    }
+    auto uses_it = operand_remaining_uses.find(value_id);
+    return uses_it == operand_remaining_uses.end() || uses_it->second <= 1;
+}
+
+// documented in QoreIRToLLVM.h
 bool QoreIRToLLVM::callGivesArgs(const QoreIRInstruction* inst) const {
     int arg_start = qore_ir_call_arg_start(inst);
     if (arg_start < 0) {
         return false;
     }
-    // the test of buildArgCleanupArray() for an argument whose cleanup slot is given to the callee
     for (size_t i = static_cast<size_t>(arg_start); i < inst->operands.size(); ++i) {
         uint32_t value_id = inst->operands[i].id;
-        auto uses_it = operand_remaining_uses.find(value_id);
-        if (invoke_alloca_map.count(value_id)
-                && (uses_it == operand_remaining_uses.end() || uses_it->second <= 1)
-                && !(value_id < reused_call_args.size() && reused_call_args[value_id])) {
+        if (givesCleanupSlot(value_id)) {
             return true;
         }
         if (givenReferenceReadSlot(inst, value_id)) {
@@ -15099,18 +15142,8 @@ llvm::Value* QoreIRToLLVM::buildArgCleanupArray(const QoreIRInstruction* inst,
         llvm::Value* cleanup_ptr = null_ptr;
         if (i >= borrowed_prefix) {
             uint32_t value_id = inst->operands[arg_start + i].id;
-            // Virtual implicit arguments can reuse one owned SSA value for
-            // multiple calls (for example, map (f($1), g($1)), (map make($1), xs)).
-            // Only let the callee release its cleanup at the final use; otherwise
-            // the first call frees the value while later operands still refer to it.
-            // An argument that a later execution of the call uses again (a read hoisted out of a loop, whose one
-            // static use runs on every iteration) is not given to the callee either.
-            auto uses_it = operand_remaining_uses.find(value_id);
-            auto alloca_it = invoke_alloca_map.find(value_id);
-            if (alloca_it != invoke_alloca_map.end()
-                    && (uses_it == operand_remaining_uses.end() || uses_it->second <= 1)
-                    && !(value_id < reused_call_args.size() && reused_call_args[value_id])) {
-                cleanup_ptr = alloca_it->second;
+            if (givesCleanupSlot(value_id)) {
+                cleanup_ptr = invoke_alloca_map.find(value_id)->second;
                 if (!cleanup_ptr) {
                     cleanup_ptr = promoteSsaEntryToAlloca(value_id,
                             *current_module, llvm_func);
@@ -20150,11 +20183,11 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
             llvm::FunctionType::get(void_type, {ptr_type, i32_type, ptr_type}, false));
         builder->CreateCall(unbind_fn, {aot_ctx_arg, llvm::ConstantInt::get(i32_type, slot), xsink_arg});
     }
-    // the non-cross-module path keeps the arg cleanup folded into endAotInlineCallFrame (develop); the cross-module
-    // path (#6035) must release the arguments after leaving the callee's Program, so it is withheld from the frame
-    // teardown here and emitted after emitLeaveCrossModuleCall below
+    // the arguments given to the call are released in its frame, also in a call of a function of another module,
+    // which still runs in the callee's Program then, as the runtime path of such a call releases them
+    // (qore_rt_call_direct_aot_impl()), so that their destructors see the callee in the call stack (qore#9978)
     endAotInlineCallFrame(frame, !inline_body || !summary_nothrow, module,
-        (!cross_module && releases_given_slots) ? arg_cleanups : nullptr, nargs, summary_nothrow,
+        releases_given_slots ? arg_cleanups : nullptr, nargs, summary_nothrow,
         callee_info.return_kind == BatchCalleeReturnKind::Boxed ? &fast_result : nullptr);
     if (method_context) {
         auto leave = module.getOrInsertFunction("qore_rt_leave_native_method_v1",
@@ -20162,15 +20195,10 @@ llvm::Value* QoreIRToLLVM::emitAotBatchFastEntryOrFallback(
         builder->CreateCall(leave, {method_context});
     }
     if (cross_module) {
-        fast_result = emitLeaveCrossModuleCall(module, llvm_func, callee_info, fast_result, cross_module_skip_bb);
-        if (has_arg_cleanups) {
-            // after the value of the call if an exception is pending (#6039, #9689)
-            llvm::Value* value = emitArgCleanupClear(module, arg_cleanups, nargs, summary_nothrow,
-                callee_info.return_kind == BatchCalleeReturnKind::Boxed ? fast_result : nullptr);
-            if (value) {
-                fast_result = value;
-            }
-        }
+        // a call that could not enter the callee's Program pushed no frame and made no call: its arguments are
+        // released on that path
+        fast_result = emitLeaveCrossModuleCall(module, llvm_func, callee_info, fast_result, cross_module_skip_bb,
+            has_arg_cleanups ? arg_cleanups : nullptr, nargs);
     }
     const bool box_native_result = box_result && callee_info.return_kind != BatchCalleeReturnKind::Boxed;
     if (box_native_result) {
@@ -20647,23 +20675,30 @@ llvm::Value* QoreIRToLLVM::emitCrossModuleFastEntryCall(const BatchCalleeInfo& c
 }
 
 llvm::Value* QoreIRToLLVM::emitLeaveCrossModuleCall(llvm::Module& module, llvm::Function* llvm_func,
-        const BatchCalleeInfo& callee_info, llvm::Value* call_result, llvm::BasicBlock* skip_bb) {
+        const BatchCalleeInfo& callee_info, llvm::Value* call_result, llvm::BasicBlock* skip_bb,
+        llvm::Value* skip_arg_cleanups, int nargs) {
     assert(cross_module_call_state_storage && skip_bb);
     llvm::BasicBlock* done_bb = llvm::BasicBlock::Create(ctx, "cross_module_call_done", llvm_func);
-    builder->CreateBr(done_bb);
     llvm::BasicBlock* call_bb = builder->GetInsertBlock();
+    builder->CreateBr(done_bb);
 
     builder->SetInsertPoint(skip_bb);
     // the zero value of the return kind, as a fast entry returns it with an exception raised
     llvm::Value* skip_result = callee_info.return_kind == BatchCalleeReturnKind::Boxed
         ? static_cast<llvm::Value*>(llvm::ConstantInt::get(i64_type, VAL_NOTHING))
         : llvm::Constant::getNullValue(call_result->getType());
+    if (skip_arg_cleanups) {
+        // the exception of the entry is pending and the call has no value to release
+        emitArgCleanupClear(module, skip_arg_cleanups, nargs, false, nullptr);
+    }
+    // the cleanup can end in another block
+    llvm::BasicBlock* skip_end_bb = builder->GetInsertBlock();
     builder->CreateBr(done_bb);
 
     builder->SetInsertPoint(done_bb);
     llvm::PHINode* result = builder->CreatePHI(call_result->getType(), 2, "cross_module_call_result");
     result->addIncoming(call_result, call_bb);
-    result->addIncoming(skip_result, skip_bb);
+    result->addIncoming(skip_result, skip_end_bb);
     // the state is destroyed in either case
     auto leave = module.getOrInsertFunction("qore_rt_leave_cross_module_call",
         llvm::FunctionType::get(void_type, {ptr_type}, false));
@@ -24846,6 +24881,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     ir_only_element_locals.clear();
     element_local_read_flags.clear();
     weak_load_result_ids.clear();
+    owned_weak_load_ids.clear();
     receiver_value_ids.clear();
     weak_receiver_holds.clear();
     conditional_weak_receiver_holds.clear();
@@ -29430,6 +29466,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 trackResultForCleanup(result, inst->result.id, llvm_func);
                 if (weak_assigned_locals.count(key)) {
                     weak_load_result_ids.insert(inst->result.id);
+                    // qore_rt_load_local() took a reference to the value
+                    owned_weak_load_ids.insert(inst->result.id);
                 }
                 if (block_scoped_locals.count(key)) {
                     auto alloca_it = invoke_alloca_map.find(inst->result.id);
@@ -42583,9 +42621,14 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (!idx) { return false; }
             llvm::Value* list_boxed = boxValue(list, inst->operands[0].id);
             llvm::Value* idx_int = ensureIntTypeInline(idx, inst->operands[1].id);
-            auto helper = module.getOrInsertFunction("qore_rt_list_get_value_noref",
-                    llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type}, false));
-            llvm::Value* result = builder->CreateCall(helper, {list_boxed, idx_int, xsink_arg});
+            // the list or hash of a weak reference is held in the slot of the read site, as the interpreter holds it: a
+            // consumer can keep it.  The next read at this site that holds a value itself releases it, and otherwise the
+            // end of the statement or the exit of the function
+            llvm::AllocaInst* slot = createRarelyHeldSlot(llvm_func, "list_element_read");
+            auto helper = module.getOrInsertFunction("qore_rt_list_get_value_noref_held",
+                    llvm::FunctionType::get(i64_type, {i64_type, i64_type, ptr_type, ptr_type, ptr_type}, false));
+            llvm::Value* result = builder->CreateCall(helper, {list_boxed, idx_int, slot, element_read_held_flag,
+                xsink_arg});
             values[inst->result.id] = result;
             nanboxed_values.insert(inst->result.id);
             return true;
@@ -44557,6 +44600,10 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             }
             if (weak_assigned_locals.count(key)) {
                 weak_load_result_ids.insert(inst->result.id);
+                if (!receiver_flag) {
+                    // qore_rt_load_local() and qore_rt_load_closure_aot() took a reference to the value
+                    owned_weak_load_ids.insert(inst->result.id);
+                }
             }
             emitExceptionCheck(module, llvm_func, inst);
             return true;

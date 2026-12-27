@@ -84,6 +84,7 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
         addTestCase("trigger example data tests", \triggerExampleDataTests());
         addTestCase("negative tests", \negativeTests());
         addTestCase("connection tests", \connectionTests());
+        addTestCase("connection protocol", \connectionProtocolTest());
         addTestCase("read-only action tests", \readOnlyActionTests());
 
         # Integration tests (require Constant Contact credentials)
@@ -611,6 +612,33 @@ public class ConstantContactDataProviderTest inherits QUnit::Test {
         assertTrue(scheme.options.hasKey("oauth2_token_url"));
         assertTrue(scheme.options.hasKey("oauth2_client_id"));
         assertTrue(scheme.options.hasKey("oauth2_client_secret"));
+    }
+
+    #! the clients of a connection reach the server with every http_version value, also with the default
+    connectionProtocolTest() {
+        ProviderExampleServer server();
+        on_exit server.stop();
+        foreach *string v in (NOTHING, "auto", "1.1") {
+            string label = v ?? "default";
+            hash<auto!> opts = {"oauth2_client_id": "id", "oauth2_client_secret": "secret", "token": "token"};
+            if (exists v) {
+                opts.http_version = v;
+            }
+            ConstantContactRestConnection conn("cc", "cc", server.url, {"monitor": False}, opts);
+            # the server answers each request with 404
+            hash<PingInfo> ping = conn.ping();
+            assertRegex("404", ping.info ?? "", label);
+            assertTrue(conn.getAsync() instanceof RestClientIo::RestClientIo, label);
+        }
+        assertTrue(server.received());
+
+        # an explicit protocol option is not dropped, and a contradiction is still refused
+        assertEq("h1", ConstantContactRestClientBase::getOptions({}).protocol);
+        assertEq("h2", ConstantContactRestClientBase::getOptions({"protocol": "h2"}).protocol);
+        assertThrows("RESTCLIENTIO-OPTION-ERROR", "conflicts with", sub () {
+            new ConstantContactRestClientIo({"url": server.url, "apikey": "k", "protocol": "h1",
+                "http_version": "2.0"});
+        });
     }
 
     #! Integration tests - require real Constant Contact credentials

@@ -1,0 +1,37 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module EnvironmentHandlersSync {
+    version = "1.0";
+    desc = "test fixture of EnvironmentHandlers.qtest: stops the loading of the handler modules between two of them";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public class EnvironmentHandlersSync {
+    public {
+        #! reaches zero when the first handler module is being loaded
+        static Counter reached(1);
+        #! reaches zero when the loading may go on
+        static Counter go(1);
+    }
+
+    static Counter getReached() {
+        return reached;
+    }
+
+    static Counter getGo() {
+        return go;
+    }
+
+    static hold() {
+        # also in a cancelled thread
+        defer_thread_cancel(sub () {
+            reached.dec();
+            go.waitForZero(60s);
+        });
+    }
+}

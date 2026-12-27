@@ -578,8 +578,7 @@ public class SharePointRecordsDataProvider inherits SharePointDataProviderBase {
                 if (SharePointDataProviderBase::isIncompleteWalk(ex)) {
                     rethrow;
                 }
-                log(LoggerLevel::DEBUG, "getTableMap: site %y: %s: %s", site.id, ex.err,
-                    log_get_masked_exception_desc(ex));
+                log(LoggerLevel::DEBUG, "getTableMap: site %y: %s", site.id, log_get_masked_exception_summary(ex));
                 continue;
             }
             foreach hash<auto> l in (lists) {
@@ -620,7 +619,7 @@ public class SharePointRecordsDataProvider inherits SharePointDataProviderBase {
                     || SharePointDataProviderBase::isIncompleteWalk(ex)) {
                 rethrow;
             }
-            log(LoggerLevel::DEBUG, "getRecordSites: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "getRecordSites: %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }

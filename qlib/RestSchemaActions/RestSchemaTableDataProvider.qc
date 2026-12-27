@@ -636,6 +636,11 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
     }
 
     #! Returns an iterator over the records matching the search criteria
+    /** An update and a delete find their records with this method too, so that a subclass that limits the records here
+        also limits those that are changed.  An override must call this method in the same thread and before it returns
+        its iterator; otherwise an update or a delete skips a record with a value that cannot be read, instead of
+        raising an error, and takes a number in a field for a date as a count of seconds, as a search does.
+    */
     private AbstractDataProviderRecordIterator<hash<auto>> searchRecordsImpl(*hash<auto> where_cond,
             *hash<auto> search_options) {
         # the caller's own listing options are worked out first, so that a predicate cannot overwrite one:
@@ -652,8 +657,7 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
             # about it, and answering only the first half would return a record the search excluded.  The
             # identity equality is in the residual too and simply matches
             *hash<auto> rec = readOne(split.id, search_options);
-            return new DefaultRecordIterator<hash<auto>>(new ListHashIterator(rec ? (rec,) : ()),
-                split.client, search_options, getRecordTypeImpl(search_options));
+            return getRecordIterator(new ListHashIterator(rec ? (rec,) : ()), split.client, search_options);
         }
         hash<RestSchemaRecordTableInfo> listing = table;
         if (table.query_listing && exists split.options{table.query.option}) {
@@ -667,8 +671,30 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         }
         RestSchemaRecordPageIterator pages = new RestSchemaRecordPageIterator(getLister(listing.list_action),
             listing, getScope(search_options, "search", listing.list_action) + extra + split.options, hydrate);
-        return new DefaultRecordIterator<hash<auto>>(pages, split.client, search_options,
-            getRecordTypeImpl(search_options));
+        return getRecordIterator(pages, split.client, search_options);
+    }
+
+    #! Returns an iterator for the records that fit the part of a condition that the API does not evaluate
+    /** @param records the records
+        @param cond the part of the condition, if any
+        @param search_options the search options
+
+        If the records are found for an update or a delete, a value that cannot be read as the type of its field is an
+        error; in a search, the record does not match.
+
+        @throw WHERE-ERROR for an update or a delete: a value in the condition cannot be read as the type of its field
+    */
+    private:internal DefaultRecordIterator<hash<auto>> getRecordIterator(AbstractIterator records,
+            *hash<DataProviderExpression> cond, *hash<auto> search_options) {
+        *hash<string, AbstractDataField> fields = getRecordTypeImpl(search_options);
+        if (cond) {
+            RestSchemaRecordMatcher matcher(cond, fields, record_write_table === self.uniqueHash());
+            if (matcher.isTyped()) {
+                return new DefaultRecordIterator<hash<auto>>(new RestSchemaMatchingRecordIterator(records, matcher),
+                    NOTHING, search_options, fields);
+            }
+        }
+        return new DefaultRecordIterator<hash<auto>>(records, cond, search_options, fields);
     }
 
     #! Creates a record and returns it as the table presents it
@@ -761,8 +787,13 @@ bool known = RestSchemaTableDataProvider::hasRecordField(provider.getRecordType(
         list<hash<auto>> rv = ();
         # collected in full before the first write: a paged collection modified while it is read returns a
         # different set of pages, and records would be skipped or repeated
-        AbstractDataProviderRecordIterator<hash<auto>> i = searchRecordsImpl(where_cond,
-            (search_options ?? {}) - ("columns", "limit", "offset"));
+        AbstractDataProviderRecordIterator<hash<auto>> i;
+        {
+            *string other = record_write_table;
+            record_write_table = self.uniqueHash();
+            on_exit record_write_table = other;
+            i = searchRecordsImpl(where_cond, (search_options ?? {}) - ("columns", "limit", "offset"));
+        }
         while (i.next()) {
             rv += getRecordId(i.getValue(), what);
         }

@@ -1492,7 +1492,8 @@ protected:
     //! functional-domain (dom=...) check, so that a deliberate cross-Program QoreProgram::callFunction() evaluates
     //! the dom check against the CALLER's parse options (the cross-Program privilege model); for everything else
     //! (direct calls, method calls, call references, closures) the switch happens before the dom check, so the
-    //! check runs against the target/creation Program's options
+    //! check runs against the target/creation Program's options; QCEF_WRITTEN_CALL is set with loc and call_ref_po;
+    //! before loc, whose initialization can set a flag
     unsigned call_flags;
     const char* name;
     ExceptionSink* xsink;
@@ -1575,6 +1576,12 @@ protected:
     bool dbg_no_exception_on_entry = false;
     bool dbg_runtime_chosen_variant = false;
 #endif
+
+    //! returns the code making the call for a check of the called variant's functional domains
+    /** The code is marked as making a written call here (see QoreCallerCode::setWritten()), not when it is captured, so
+        that a call without such a check does no work for it; only after the capture; used in Function.cpp only
+    */
+    DLLLOCAL inline const QoreCallerCode* getCallerCode();
 
     //! @param td the current thread's data, or nullptr if the caller does not have it
     DLLLOCAL void init(const QoreFunction* func, const AbstractQoreFunctionVariant*& variant, bool is_copy,
@@ -3802,6 +3809,16 @@ public:
         return vlist.size();
     }
 
+    //! returns true if  v belongs to this function's variant list
+    DLLLOCAL bool hasVariant(const AbstractQoreFunctionVariant* v) const {
+        for (vlist_t::const_iterator i = vlist.begin(), e = vlist.end(); i != e; ++i) {
+            if (*i == v) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     //! Returns true if a call of this method can resolve to a variant inherited from a base class
     /** numVariants() counts only the variants declared in this function; a method that a derived class overrides
         with a single variant still has every non-abstract variant of its base classes' methods of the same name
@@ -3809,6 +3826,21 @@ public:
         resolves to unless this returns false.
     */
     DLLLOCAL bool hasInheritedVariants() const;
+
+    //! Returns true if a call can select a variant whose signature the typed callable type \a target accepts
+    /** The variants are those of the search of a call at run time (runtimeFindVariantImpl()), the nearest class first,
+        up to a class with a variant that takes every call through \a target (qore#10210)
+
+        @param target the typed callable type
+        @param cctx the class context given for the calls, as for the search: qore_no_class_ctx() for none, nullptr for
+        that of the code making the call
+        @param receiver the type of the object, or of the class of a static method, with its type arguments, or nullptr
+        @param explicit_inst the explicit type arguments of the reference (\f<T>()), or nullptr
+
+        @return also true if there is no variant that a call can select: the call raises the exception
+    */
+    DLLLOCAL bool callAcceptsCodeType(const QoreComplexCodeTypeInfo* target, const qore_class_private* cctx,
+        const QoreTypeInfo* receiver, const QoreTypeParamInstantiation* explicit_inst) const;
 
     //! Returns true if the caller's class can affect which method variants are visible
     DLLLOCAL bool hasNonPublicMethodVariants() const;
@@ -4943,6 +4975,9 @@ public:
     DLLLOCAL bool isStatic() const {
         return is_static;
     }
+
+    //! returns the concrete method type based on the function subclass
+    DLLLOCAL virtual method_type_e getMethodType() const = 0;
 
     DLLLOCAL bool hasPrivateInternalVariants() const {
         return has_private_internal_variants;

@@ -27,6 +27,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires DataProvider
+%requires DataProviderDataFrame
 %requires dataframe
 %requires i18n
 
@@ -55,6 +56,7 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
         addTestCase("string \"0\" as a condition", \stringZeroConditionFilters());
         addTestCase("contains an empty string", \emptySubstringFilters());
         addTestCase("slices and wildcards of list values", \listValueAccessorFilters());
+        addTestCase("the levels of an expression", \levelFilters());
 
         set_return_value(main());
     }
@@ -506,5 +508,36 @@ class ColumnarExpressionFilterTest inherits QUnit::Test {
             DataProvider::parseDpqlExpression('@rows[*][1] == (6, 8)'))));
         assertEq((1,), dataframeIds(ColumnarExpressionFilter::filterDataFrame(df,
             DataProvider::parseDpqlExpression('listContains(@rows[*][0], 9)'))));
+    }
+
+    #! Each way to filter a block refuses an expression with too many levels
+    private levelFilters() {
+        hash<auto> columns = makeColumns();
+        DataFrame::DataFrame df(columns);
+        ColumnarResult block = ColumnarResult::fromColumnHash(columns, NOTHING);
+        hash<string, code<auto(hash<DataProviderExpression>)>> filters = {
+            "DataFrame": auto sub (hash<DataProviderExpression> e) {
+                return dataframeIds(ColumnarExpressionFilter::filterDataFrame(df, e));
+            },
+            "ColumnarResult": auto sub (hash<DataProviderExpression> e) {
+                return columnarIds(ColumnarExpressionFilter::filterBufferColumns(block, e));
+            },
+            "DataFrame provider": auto sub (hash<DataProviderExpression> e) {
+                return dataframeIds(DataFrameDataProvider::applyWhere(df, e));
+            },
+        };
+        # with an even number of negations the comparison holds
+        hash<DataProviderExpression> exp = <DataProviderExpression>{"exp": DP_SEARCH_OP_GE,
+            "args": (<DataProviderFieldReference>{"field": "id"}, 3)};
+        for (int n = 1; n < DpqlMaxExpressionLevels; ++n) {
+            exp = <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (exp,)};
+        }
+        hash<DataProviderExpression> deeper = <DataProviderExpression>{"exp": DP_SEARCH_OP_NOT, "args": (exp,)};
+        foreach hash<auto> i in (filters.pairIterator()) {
+            code<auto(hash<DataProviderExpression>)> filter = i.value;
+            # 127 negations
+            assertEq((1, 2), filter(exp), i.key);
+            assertThrows("DATA-PROVIDER-EXPRESSION-ERROR", "at most 128 expressions", filter, (deeper,), i.key);
+        }
     }
 }

@@ -478,12 +478,19 @@ without debugging (`aot_debugger_checks`).
 The kill switches of the plain container and object rules gate only the call-site test; the prologue of a function whose
 parameter has the plain type always makes its conversion (it returns a hash or list that has no complex type as it is,
 with no copy and no reference of its own).  A parameter whose argument the caller lends (the borrowed form: the entry
-takes no reference and the exit releases none) is converted by `qore_rt_strip_plain_borrowed_param()`, which returns
+takes no reference and the exit releases none, except for an object, see below) is converted by
+`qore_rt_strip_plain_borrowed_param()`, which returns
 NOTHING when the argument needs no copy and otherwise the owned copy, which the exit releases like the value of a local;
 only that copy makes the parameter take a reference (`qore_aot_fast_entry_param_takes_ref()` does not count a plain
 container parameter, whose copy is made only for an argument with a complex type).  The test of an argument that needs
 no copy is a few instructions of the helper (about 13 per parameter, measured 2026-12: plain-given calls cost 45 (jit)
 and 64 (qcc) instructions more per call than before the binding was done at the entry, which is what the strip costs).
+
+An object that a lent parameter gets is not only lent: the entry takes a reference to it
+(`qore_rt_weak_share_borrowed_param()`) and releases it at its exit with the parameters, on every path, as the binding
+on the runtime stack does.  The caller can have read the object through a weak reference, which keeps its memory but
+not the object, and the code that runs can release the last strong reference.  A list or a hash needs none: a read
+through a weak reference gives the caller a strong reference to it, which it keeps until the call returns.
 
 Memory that the copy of a container cannot allocate raises MEMORY-ALLOCATION-ERROR, as the binding on the runtime stack
 raises it (`instantiateFastCallParams()`): the conversion helpers (`qore_rt_strip_plain_container_param()`,

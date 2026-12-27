@@ -1,0 +1,349 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - socket SO_SNDTIMEO/SO_RCVTIMEO option validation on loopback TCP connections
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# qore#10229: RedisClient::connect() checks Socket::setSendTimeout() / setRecvTimeout() results,
+# raises REDIS-CONNECT-ERROR with option/value/strerror before marking connected, and leaves no open socket
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires RedisDataProvider
+
+%exec-class RedisClientTimeoutTest
+
+class LoopbackRedisServer {
+    private {
+        Socket listener();
+        int port;
+        bool stop_flag = False;
+        Queue peer_closed();
+        Queue slow_req_seen();
+        Queue release_slow();
+        Counter workers(0);
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET, SOCK_STREAM);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background acceptLoop();
+    }
+
+    int getPort() {
+        return port;
+    }
+
+    bool waitPeerClosed(timeout t = 5s) {
+        try {
+            return peer_closed.get(t) === True;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    bool waitSlowRequest(timeout t = 5s) {
+        try {
+            return slow_req_seen.get(t) === True;
+        } catch (hash<ExceptionInfo> ex) {
+            return False;
+        }
+    }
+
+    releaseSlowReply() {
+        release_slow.push(True);
+    }
+
+    stop() {
+        stop_flag = True;
+        try {
+            listener.close();
+        } catch () {
+        }
+        workers.waitForZero(5s);
+    }
+
+    private acceptLoop() {
+        while (!stop_flag) {
+            try {
+                *Socket s = listener.accept(100ms);
+                if (!s) {
+                    continue;
+                }
+                workers.inc();
+                background handleClient(s);
+            } catch () {
+                if (stop_flag) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private handleClient(Socket s) {
+        on_exit {
+            try {
+                s.close();
+            } catch () {
+            }
+            peer_closed.push(True);
+            workers.dec();
+        }
+        try {
+            while (!stop_flag) {
+                *string data;
+                try {
+                    data = s.recv(0, 200ms);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "SOCKET-TIMEOUT") {
+                        continue;
+                    }
+                    return;
+                }
+                if (!data.val()) {
+                    return;
+                }
+                if (data.find("slow_key") >= 0 || data.find("STREAMS\r\n$5\r\nBLOCK") >= 0) {
+                    slow_req_seen.push(True);
+                    try {
+                        release_slow.get(500ms);
+                    } catch () {
+                    }
+                    try {
+                        s.send("$11\r\nstale_value\r\n");
+                    } catch () {
+                    }
+                } else if (data.find("fresh_key") >= 0) {
+                    s.send("$11\r\nfresh_value\r\n");
+                } else if (data.find("ERR_CMD") >= 0) {
+                    s.send("-ERR simulated error\r\n");
+                } else if (data.find("BLPOP") >= 0 || data.find("BRPOP") >= 0) {
+                    usleep(200ms);
+                    s.send("*2\r\n$6\r\nmylist\r\n$5\r\nitem1\r\n");
+                } else if (data.find("XREADGROUP") >= 0) {
+                    int pos = 0;
+                    while ((pos = data.find("XREADGROUP", pos)) >= 0) {
+                        usleep(200ms);
+                        s.send("*1\r\n$2\r\nok\r\n");
+                        pos += 10;
+                    }
+                } else if (data.find("XREAD") >= 0) {
+                    usleep(200ms);
+                    s.send("*1\r\n$2\r\nok\r\n");
+                } else if (data.find("WAIT") >= 0) {
+                    usleep(200ms);
+                    s.send(":1\r\n");
+                } else if (data.find("PING") >= 0) {
+                    s.send("+PONG\r\n");
+                }
+            }
+        } catch () {
+        }
+    }
+}
+
+class RedisClientTimeoutTest inherits QUnit::Test {
+    constructor() : Test("RedisClientTimeoutTest", "1.0") {
+        addTestCase("invalid timeout raises REDIS-CONNECT-ERROR and closes socket", \testInvalidTimeout());
+        addTestCase("valid timeout connects and works", \testValidTimeout());
+        addTestCase("second connect() after timeout error fails cleanly without leaking socket", \testSecondConnectAfterError());
+        addTestCase("normal command times out and disconnects without leaking stale reply", \testOperationTimeoutAndDisconnect());
+        addTestCase("blocking commands extend read timeout appropriately", \testBlockingCommands());
+        addTestCase("pipeline timeout disconnects client", \testPipelineTimeout());
+        addTestCase("REDIS-ERROR reply keeps connection open", \testRedisErrorKeepsConnection());
+        set_return_value(main());
+    }
+
+    testInvalidTimeout() {
+        LoopbackRedisServer srv();
+        on_exit srv.stop();
+
+        foreach int bad_to in (-1, 3000000000) {
+            RedisClient client({
+                "host": "127.0.0.1",
+                "port": srv.getPort(),
+                "timeout": bad_to,
+                "no_connect": True,
+            });
+            assertFalse(client.isConnected(), "precondition: client starts disconnected");
+
+            *hash<ExceptionInfo> caught;
+            try {
+                client.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertTrue(exists caught, sprintf("invalid timeout %d raises an exception", bad_to));
+            assertEq("REDIS-CONNECT-ERROR", caught.err, sprintf("exact error code for timeout %d", bad_to));
+            assertTrue(caught.desc.find("timeout") >= 0, "error description names option 'timeout'");
+            assertTrue(caught.desc.find(string(bad_to)) >= 0, "error description includes timeout value");
+            assertFalse(client.isConnected(), "client is not marked connected after timeout error");
+            assertTrue(srv.waitPeerClosed(5s), "server observed peer EOF (no open socket left)");
+        }
+    }
+
+    testValidTimeout() {
+        LoopbackRedisServer srv();
+        on_exit srv.stop();
+
+        RedisClient client({
+            "host": "127.0.0.1",
+            "port": srv.getPort(),
+            "timeout": 5000,
+            "no_connect": True,
+        });
+        assertFalse(client.isConnected(), "precondition: client starts disconnected");
+        client.connect();
+        on_exit client.disconnect();
+        assertTrue(client.isConnected(), "client connected with valid timeout");
+        assertEq("PONG", client.ping(), "PING round-trip succeeds with valid timeout");
+    }
+
+    testSecondConnectAfterError() {
+        LoopbackRedisServer srv();
+        on_exit srv.stop();
+
+        RedisClient client({
+            "host": "127.0.0.1",
+            "port": srv.getPort(),
+            "timeout": -1,
+            "no_connect": True,
+        });
+
+        for (int attempt = 1; attempt <= 2; ++attempt) {
+            *hash<ExceptionInfo> caught;
+            try {
+                client.connect();
+            } catch (hash<ExceptionInfo> ex) {
+                caught = ex;
+            }
+            assertTrue(exists caught, sprintf("attempt %d raises an exception", attempt));
+            assertEq("REDIS-CONNECT-ERROR", caught.err, sprintf("attempt %d exact error code", attempt));
+            assertFalse(client.isConnected(), sprintf("attempt %d leaves client disconnected", attempt));
+            assertTrue(srv.waitPeerClosed(5s), sprintf("attempt %d leaves no open socket", attempt));
+        }
+    }
+
+    testOperationTimeoutAndDisconnect() {
+        LoopbackRedisServer srv();
+        on_exit srv.stop();
+
+        RedisClient client({
+            "host": "127.0.0.1",
+            "port": srv.getPort(),
+            "timeout": 80,
+        });
+        on_exit client.disconnect();
+
+        *hash<ExceptionInfo> caught;
+        try {
+            client.command("GET", "slow_key");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "slow normal command raises timeout exception");
+        assertEq("SOCKET-TIMEOUT", caught.err, "normal command times out with SOCKET-TIMEOUT");
+        assertFalse(client.isConnected(), "client is disconnected after timeout");
+        assertTrue(srv.waitSlowRequest(5s), "server received the slow request");
+        srv.releaseSlowReply();
+        assertTrue(srv.waitPeerClosed(5s), "timed-out socket was closed");
+
+        # Calling a command while disconnected must fail with REDIS-NOT-CONNECTED, never reading the old reply
+        assertThrows("REDIS-NOT-CONNECTED", sub () { client.command("GET", "fresh_key"); });
+
+        # Reconnecting gets the fresh answer, never the stale reply from the timed-out command
+        client.connect();
+        assertTrue(client.isConnected(), "client reconnected cleanly");
+        assertEq("fresh_value", client.command("GET", "fresh_key"),
+            "command after reconnect receives fresh reply, not stale reply");
+    }
+
+    testBlockingCommands() {
+        LoopbackRedisServer srv();
+        on_exit srv.stop();
+
+        RedisClient client({
+            "host": "127.0.0.1",
+            "port": srv.getPort(),
+            "timeout": 80,
+        });
+        on_exit client.disconnect();
+
+        # Finite blocking wait (1s + 80ms > 200ms server delay)
+        assertEq(("mylist", "item1"), client.command("BLPOP", "mylist", 1),
+            "BLPOP with finite timeout succeeds past io_timeout");
+        # Indefinite blocking wait (0 -> no read timeout limit)
+        assertEq(("mylist", "item1"), client.command("BRPOP", "mylist", 0),
+            "BRPOP with 0 timeout succeeds past io_timeout");
+        # XREAD with finite BLOCK (500ms + 80ms > 200ms)
+        assertEq(("ok",), client.command("XREAD", "BLOCK", 500, "STREAMS", "s1", "0-0"),
+            "XREAD BLOCK 500 succeeds past io_timeout");
+        # XREAD with infinite BLOCK 0
+        assertEq(("ok",), client.command("XREAD", "BLOCK", 0, "STREAMS", "s1", "0-0"),
+            "XREAD BLOCK 0 succeeds past io_timeout");
+        # WAIT with finite ms timeout
+        assertEq(1, client.command("WAIT", 1, 500),
+            "WAIT with finite timeout succeeds past io_timeout");
+        # Seconds timeout forms: ".5", "0.5", "5e-1", 0, and 0.5 (numeric float)
+        foreach auto to_arg in (".5", "0.5", "5e-1", 0, 0.5) {
+            assertEq(("mylist", "item1"), client.command("BLPOP", "mylist", to_arg),
+                sprintf("BLPOP with timeout %y (%s) succeeds past io_timeout", to_arg, to_arg.type()));
+        }
+        # XREADGROUP with group/consumer names matching option keywords ("STREAMS", "BLOCK"), both command & pipeline
+        assertEq(("ok",), client.command("XREADGROUP", "GROUP", "STREAMS", "reader", "BLOCK", 500, "STREAMS", "k", ">"),
+            "XREADGROUP GROUP STREAMS reader BLOCK 500 succeeds past io_timeout");
+        assertEq(("ok",), client.command("XREADGROUP", "GROUP", "grp", "BLOCK", "BLOCK", 500, "STREAMS", "k", ">"),
+            "XREADGROUP GROUP grp BLOCK BLOCK 500 succeeds past io_timeout");
+        assertEq((("ok",), ("ok",)), client.pipeline((
+            ("XREADGROUP", "GROUP", "STREAMS", "reader", "BLOCK", 500, "STREAMS", "k", ">"),
+            ("XREADGROUP", "GROUP", "grp", "BLOCK", "BLOCK", 500, "STREAMS", "k", ">"),
+        )), "pipelined XREADGROUP with STREAMS/BLOCK group & consumer names succeeds past io_timeout");
+        assertTrue(client.isConnected(), "client remains connected after blocking commands");
+
+        # XREAD where BLOCK appears after STREAMS (a stream key name, not BLOCK option) still times out at io_timeout
+        assertThrows("SOCKET-TIMEOUT", sub () {
+            client.command("XREAD", "STREAMS", "BLOCK", "0");
+        });
+        assertFalse(client.isConnected(), "client disconnected after non-blocking XREAD timeout");
+        srv.releaseSlowReply();
+    }
+
+    testPipelineTimeout() {
+        LoopbackRedisServer srv();
+        on_exit srv.stop();
+
+        RedisClient client({
+            "host": "127.0.0.1",
+            "port": srv.getPort(),
+            "timeout": 80,
+        });
+        on_exit client.disconnect();
+
+        assertThrows("SOCKET-TIMEOUT", sub () {
+            client.pipeline((("GET", "slow_key"), ("PING",)));
+        });
+        assertFalse(client.isConnected(), "client disconnected after pipeline timeout");
+        srv.releaseSlowReply();
+        assertThrows("REDIS-NOT-CONNECTED", sub () { client.ping(); });
+    }
+
+    testRedisErrorKeepsConnection() {
+        LoopbackRedisServer srv();
+        on_exit srv.stop();
+
+        RedisClient client({
+            "host": "127.0.0.1",
+            "port": srv.getPort(),
+            "timeout": 500,
+        });
+        on_exit client.disconnect();
+
+        assertThrows("REDIS-ERROR", sub () { client.command("ERR_CMD"); });
+        assertTrue(client.isConnected(), "REDIS-ERROR reply keeps connection open");
+        assertEq("PONG", client.ping(), "subsequent PING succeeds after REDIS-ERROR");
+    }
+}

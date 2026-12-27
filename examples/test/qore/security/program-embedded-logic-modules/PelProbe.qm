@@ -3,7 +3,8 @@
 
 # a library module of program-embedded-logic-modules.qtest (qore#9125) that does not declare the EMBEDDED_LOGIC
 # domain: its functions call methods of the domain on a Program that it creates and on one that its caller gives it,
-# with a typed receiver (the variant is fixed when the module is parsed) and an untyped one (resolved at run time)
+# with a typed receiver (the variant is fixed when the module is parsed), an untyped one (resolved at run time) and by
+# the name of the method as a value
 
 %new-style
 %require-types
@@ -37,5 +38,15 @@ public int sub given_typed(Program p) {
 
 public int sub given_untyped(auto p) {
     return p.callFunction("f");
+}
+
+public int sub own_by_name() {
+    Program p(PO_NEW_STYLE);
+    p.parse("int sub f() { return 3; }", "own");
+    return call_object_method(p, "callFunction", "f");
+}
+
+public int sub given_by_name(Program p) {
+    return call_object_method(p, "callFunction", "f");
 }
 }

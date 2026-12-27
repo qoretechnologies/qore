@@ -1,0 +1,482 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires HttpClientIo
+%requires RestHandler
+%requires Logger
+%requires Mime
+%requires yaml
+%requires DataStreamUtil
+%requires DataStreamClientIo
+%requires DataStreamClient
+%requires DataStreamRequestHandler
+
+%exec-class DataStreamEndRecordTest
+
+const Guard = 30s;
+
+#! Simple raw HTTP/1.1 server sending a fixed response per connection
+class FixedH1Server {
+    public {
+        int port;
+    }
+
+    private {
+        Socket sock();
+        binary response;
+        Counter done();
+        bool ending = False;
+    }
+
+    constructor(binary response) {
+        self.response = response;
+        sock.bindINET("127.0.0.1", 0);
+        sock.listen();
+        port = sock.getSocketInfo().port;
+        done.inc();
+        background run();
+    }
+
+    nothing stop() {
+        ending = True;
+        try {
+            Socket s();
+            s.connect("127.0.0.1:" + port, Guard);
+            s.close();
+        } catch () {
+        }
+        done.waitForZero();
+        sock.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (!ending) {
+            Socket s;
+            try {
+                s = sock.accept(Guard);
+            } catch () {
+                break;
+            }
+            if (ending) {
+                s.close();
+                break;
+            }
+            try {
+                hash<auto> hdr = s.readHTTPHeader(Guard);
+                if (hdr."transfer-encoding" == "chunked") {
+                    s.readHTTPChunkedBodyBinary(Guard);
+                } else if (hdr."content-length" > 0) {
+                    s.recvBinary(hdr."content-length".toInt(), Guard);
+                }
+                s.send(response);
+            } catch () {
+            }
+            try {
+                s.close();
+            } catch () {
+            }
+        }
+    }
+}
+
+#! Single-body response handler (like SqlUtilWriteStream) returning a non-streaming body from getResponseHeaderMessageImpl()
+class SingleBodyWriteHandler inherits DataStreamRequestHandler::AbstractDataStreamRequestHandler {
+    private {
+        list<auto> received = ();
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+    }
+
+    private nothing recvDataImpl(auto data) {
+        push received, data;
+    }
+
+    private auto sendDataImpl() {
+        return NOTHING;
+    }
+
+    private hash<auto> getResponseHeaderMessageImpl() {
+        *hash<auto> err_resp = getErrorResponse();
+        if (err_resp) {
+            return err_resp;
+        }
+        return {
+            "code": 200,
+            "body": {"count": received.size()},
+        };
+    }
+}
+
+#! Interactive handler that queues a reply for ok ops, throws on "fail", and optionally throws in sendDataImpl() after error
+class InteractiveErrorHandler inherits DataStreamRequestHandler::AbstractDataStreamRequestHandler {
+    private {
+        Queue replies();
+        bool fail_in_send = False;
+    }
+
+    constructor(hash<auto> cx, *hash<auto> ah) : AbstractDataStreamRequestHandler(cx, ah) {
+    }
+
+    bool wantsInteractiveStreaming() {
+        return connect_mode && isMultiplexedTransport();
+    }
+
+    private hash<auto> getResponseHeaderMessageImpl() {
+        return {
+            "code": 200,
+            "hdr": {"Content-Type": ConnectStreamMimeTypeYaml},
+        };
+    }
+
+    private nothing recvDataImpl(auto data) {
+        if (!exists data) {
+            return;
+        }
+        if (data.cmd == "ok") {
+            replies.push({"ok": data.val});
+            return;
+        }
+        if (data.cmd == "fail-after-reply") {
+            replies.push({"before": True});
+            fail_in_send = data.fail_in_send ?? False;
+            throw "APP-RECV-ERROR", "invalid interactive record";
+        }
+        if (data.cmd == "fail") {
+            fail_in_send = data.fail_in_send ?? False;
+            throw "APP-RECV-ERROR", "invalid interactive record";
+        }
+    }
+
+    private auto sendDataImpl() {
+        if (replies.size()) {
+            return replies.get();
+        }
+        if (fail_in_send) {
+            fail_in_send = False;
+            throw "ROLLBACK-SEND-ERROR", "later send error after rollback";
+        }
+        return NOTHING;
+    }
+}
+
+class EndRecordRestHandler inherits RestHandler::RestHandler {
+    constructor() {
+        addClass(new SingleBodyRestClass());
+        addClass(new InteractiveErrorRestClass());
+    }
+}
+
+class SingleBodyRestClass inherits RestHandler::AbstractRestClass {
+    string name() {
+        return "write";
+    }
+
+    RestHandler::AbstractRestStreamRequestHandler streamPost(hash<auto> cx, *hash<auto> ah) {
+        return new SingleBodyWriteHandler(cx, ah);
+    }
+}
+
+class InteractiveErrorRestClass inherits RestHandler::AbstractRestClass {
+    string name() {
+        return "interactive";
+    }
+
+    RestHandler::AbstractRestStreamRequestHandler streamPost(hash<auto> cx, *hash<auto> ah) {
+        return new InteractiveErrorHandler(cx, ah);
+    }
+}
+
+class DataStreamEndRecordTest inherits QUnit::Test {
+    private {
+        const CertPem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+
+        const KeyPem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
+    }
+
+    constructor() : Test("DataStreamEndRecordTest", "1.0", \ARGV) {
+        addTestCase("missing Connect end record rejected in both clients", \missingEndRecordTest());
+        addTestCase("HTTP 204 without end record succeeds in both clients", \http204Test());
+        addTestCase("HTTP error status without end record gives the error of the response in both clients",
+            \httpErrorStatusTest());
+        addTestCase("single-body DataStreamRequestHandler works over H1, H2, H3", \singleBodyHandlerTest());
+        addTestCase("interactive stream recv error emits end record (first error wins)", \interactiveErrorTest());
+        set_return_value(main());
+    }
+
+    missingEndRecordTest() {
+        # Server sends one valid Connect data frame and closes without CONNECT_FLAG_END_STREAM
+        binary body = connect_frame_message(binary(make_yaml({"a": 1})), 0);
+        binary resp = binary(sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+            ConnectStreamMimeTypeYaml, body.size())) + body;
+        FixedH1Server srv(resp);
+        on_exit srv.stop();
+
+        # DataStreamClientIo
+        DataStreamClientIo cio({
+            "url": "http://127.0.0.1:" + srv.port,
+            "http_version": "1.1",
+            "protocol": "connect",
+        });
+        list<auto> io_items = ();
+        *string io_err;
+        cio.recvDataStream(sub (auto d) { push io_items, d; }, sub (*string e) { io_err = e; },
+            "POST", "/test", {"x": 1}, Guard);
+        assertEq(({"a": 1},), io_items, "DataStreamClientIo received item before EOF");
+        assertEq("the stream ended without an end-of-stream record", io_err,
+            "DataStreamClientIo reports missing end-of-stream record");
+
+        bool sent = False;
+        assertThrows("DATASTREAM-SEND-ERROR", "without an end-of-stream record", sub () {
+            cio.sendDataStream(auto sub () {
+                if (!sent) { sent = True; return {"x": 1}; }
+            }, "POST", "/test", Guard);
+        }, NOTHING, "DataStreamClientIo sendDataStream throws on missing end record");
+
+        # Sync DataStreamClient
+        DataStreamClient csync({
+            "url": "http://127.0.0.1:" + srv.port,
+            "protocol": "connect",
+        });
+        list<auto> sync_items = ();
+        *string sync_err;
+        csync.recvDataStream(sub (auto d) { push sync_items, d; }, sub (*string e) { sync_err = e; },
+            "POST", "/test", {"x": 1}, Guard);
+        assertEq(({"a": 1},), sync_items, "DataStreamClient received item before EOF");
+        assertEq("the stream ended without an end-of-stream record", sync_err,
+            "DataStreamClient reports missing end-of-stream record");
+    }
+
+    #! an HTTP error status tells more than the missing end record
+    httpErrorStatusTest() {
+        binary body = connect_frame_message(binary(make_yaml({"err": "ORDER-ERROR", "desc": "refused"})), 0);
+        binary resp = binary(sprintf("HTTP/1.1 422 Refused\r\nContent-Type: %s\r\nContent-Length: %d\r\n"
+            "Connection: close\r\n\r\n", ConnectStreamMimeTypeYaml, body.size())) + body;
+        FixedH1Server srv(resp);
+        on_exit srv.stop();
+
+        hash<auto> opts = {
+            "url": "http://127.0.0.1:" + srv.port,
+            "protocol": "connect",
+        };
+        DataStreamClientIo cio(opts + {"http_version": "1.1"});
+        # connects with the request: the server handles one connection at a time
+        DataStreamClient csync(opts, True);
+        foreach hash<auto> i in (
+            {"name": "DataStreamClientIo", "err": "CONNECT-HTTP-ERROR", "send": sub () {
+                cio.sendDataStream(auto sub () { return NOTHING; }, "POST", "/test", Guard);
+            }},
+            {"name": "DataStreamClient", "err": "ORDER-ERROR", "send": sub () {
+                csync.sendDataStream(auto sub () { return NOTHING; }, "POST", "/test", Guard);
+            }},
+        ) {
+            try {
+                i.send();
+                fail(i.name + ": no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(i.err, ex.err, i.name + ": the error of the HTTP response");
+                assertEq(422, ex.arg.status_code, i.name + ": the HTTP status");
+            }
+        }
+
+        # the status decides
+        foreach hash<auto> i in (
+            {"status": 200, "error": ConnectMissingEndRecordError},
+            {"status": 299, "error": ConnectMissingEndRecordError},
+            {"status": 204},
+            {"status": 300},
+            {"status": 422},
+        ) {
+            list<*string> ends = ();
+            code recv = connect_get_recv(sub (auto data) {}, sub (*string err) { push ends, err; }, NOTHING, NOTHING,
+                0, 0, 0, True);
+            recv({"hdr": {"status_code": i.status, "content-type": ConnectStreamMimeTypeYaml}});
+            recv({"data": body});
+            recv({"hdr": {}});
+            assertEq((i.error,), ends, sprintf("status %d", i.status));
+        }
+    }
+
+    http204Test() {
+        binary resp = binary(sprintf("HTTP/1.1 204 No Content\r\nContent-Type: %s\r\nConnection: close\r\n\r\n",
+            ConnectStreamMimeTypeYaml));
+        FixedH1Server srv(resp);
+        on_exit srv.stop();
+
+        DataStreamClientIo cio({
+            "url": "http://127.0.0.1:" + srv.port,
+            "http_version": "1.1",
+            "protocol": "connect",
+        });
+        bool io_eod = False;
+        *string io_err;
+        cio.recvDataStream(sub (auto d) {}, sub (*string e) { io_eod = True; io_err = e; },
+            "POST", "/test", {"x": 1}, Guard);
+        assertTrue(io_eod, "DataStreamClientIo 204 calls eod");
+        assertNothing(io_err, "DataStreamClientIo 204 has no error");
+
+        DataStreamClient csync({
+            "url": "http://127.0.0.1:" + srv.port,
+            "protocol": "connect",
+        });
+        bool sync_eod = False;
+        *string sync_err;
+        csync.recvDataStream(sub (auto d) {}, sub (*string e) { sync_eod = True; sync_err = e; },
+            "POST", "/test", {"x": 1}, Guard);
+        assertTrue(sync_eod, "DataStreamClient 204 calls eod");
+        assertNothing(sync_err, "DataStreamClient 204 has no error");
+    }
+
+    singleBodyHandlerTest() {
+        Logger logger("ds-single-body-test", LoggerLevel::getLevelError());
+        HttpServer::HttpServer server(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        });
+        server.setDefaultHandler("rest", new EndRecordRestHandler());
+        int port = server.addListener(<HttpServer::HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        on_exit server.stop();
+
+        foreach string ver in ("1.1", "2.0", "3.0") {
+            DataStreamClientIo client({
+                "url": "https://127.0.0.1:" + port,
+                "http_version": ver,
+                "protocol": "connect",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            int idx = 0;
+            list<auto> rows = ({"id": 1}, {"id": 2});
+            hash<auto> rv = client.sendDataStream(auto sub () {
+                return idx < rows.size() ? rows[idx++] : NOTHING;
+            }, "POST", "/write", Guard);
+            assertEq(200, rv.status_code, "H" + ver + " single-body handler status 200");
+            assertEq({"count": 2}, rv.body, "H" + ver + " single-body handler body");
+        }
+    }
+
+    interactiveErrorTest() {
+        Logger logger("ds-interactive-err-test", LoggerLevel::getLevelError());
+        HttpServer::HttpServer server(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        });
+        server.setDefaultHandler("rest", new EndRecordRestHandler());
+        int port = server.addListener(<HttpServer::HttpListenerOptionInfo>{
+            "service": 0,
+            "node": "127.0.0.1",
+            "cert": new SSLCertificate(CertPem),
+            "key": new SSLPrivateKey(KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        on_exit server.stop();
+
+        foreach string ver in ("2.0", "3.0") {
+            DataStreamClientIo client({
+                "url": "https://127.0.0.1:" + port,
+                "http_version": ver,
+                "protocol": "connect",
+                "ssl_verify_mode": SSL_VERIFY_NONE,
+            });
+            # Case 1: recvDataImpl() throws after queueing a reply, and sendDataImpl() also throws later;
+            # queued reply must arrive first, then end-of-stream error record with the FIRST error (APP-RECV-ERROR)
+            list<auto> received = ();
+            *string err;
+            int idx = 0;
+            list<auto> reqs = ({"cmd": "fail-after-reply", "fail_in_send": True},);
+            client.sendRecvDataStream(
+                auto sub () { return idx < reqs.size() ? reqs[idx++] : NOTHING; },
+                sub (auto d) { push received, d; },
+                sub (*string e) { err = e; },
+                "POST", "/interactive", Guard);
+            assertEq(({"before": True},), received, "H" + ver + " queued reply delivered before error end record");
+            assertRegex("APP-RECV-ERROR", err ?? "", "H" + ver + " first recv error wins in end record");
+            assertFalse((err ?? "") =~ /ROLLBACK-SEND-ERROR/,
+                "H" + ver + " later send error does not replace first error");
+
+            # Case 2: sender reports an error in its Connect EndStreamResponse frame on an interactive stream;
+            # server must emit an EndStreamResponse containing that error (not an empty good end record)
+            HttpClientIo::HttpClientStreamHandle stream = client.openConnectInteractiveStream("POST", "/interactive");
+            binary end_err_json = binary("{\"error\":{\"code\":\"aborted\",\"message\":\"sender failed\"}}");
+            stream.sendData(connect_frame_message(end_err_json, CONNECT_FLAG_END_STREAM), True);
+            binary resp_buf = binary();
+            while (True) {
+                auto rd = stream.readData(Guard);
+                if (!exists rd || (rd.typeCode() == NT_HASH && (rd.end_stream || rd.error))) {
+                    break;
+                }
+                if (rd.typeCode() == NT_BINARY) {
+                    resp_buf += rd;
+                }
+            }
+            assertTrue(resp_buf.size() >= 5, "H" + ver + " sender-error interactive stream received end frame");
+            int flags = resp_buf[0];
+            int flen = (resp_buf[1] << 24) | (resp_buf[2] << 16) | (resp_buf[3] << 8) | resp_buf[4];
+            assertEq(CONNECT_FLAG_END_STREAM, flags & CONNECT_FLAG_END_STREAM,
+                "H" + ver + " sender-error interactive stream emits END_STREAM frame");
+            *string end_err = connect_get_end_error(resp_buf.substr(5, flen));
+            assertRegex("sender failed", end_err ?? "",
+                "H" + ver + " sender-error interactive stream end record carries sender error");
+        }
+    }
+}

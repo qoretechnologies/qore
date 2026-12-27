@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# An error that ends the reading of a response before its end also ends the request: the server gets the end of the
+# connection, and the client can make the next request on its only connection
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires DataStreamUtil
+%requires DataStreamClientIo
+%requires ../../TestConnectionCount.qm
+
+%exec-class DataStreamClientIoUnreadAnswerTest
+
+# the bound on every blocking wait: a hang guard only, never a timing assertion
+const Guard = 30s;
+
+# the maximum message size of the client
+const Limit = 1000;
+
+const ConnectType = "application/connect+yaml";
+const YamlType = "text/x-yaml";
+
+# gives the first request the answer of the test, and each other one a good one
+class AnswerServer {
+    public {
+        int port;
+        # the number of connections
+        Counter connections();
+        # how the connection of an answer without its end ended
+        Queue end();
+    }
+
+    private {
+        Socket listener();
+        Counter threads();
+        # the first answer, until it is given
+        Queue first();
+        # if the first answer is longer than what is sent of it
+        bool open;
+    }
+
+    constructor(int status, hash<string, string> headers, binary start, bool open) {
+        self.open = open;
+        first.push(AnswerServer::getAnswer(status, headers, start, open ? 100000 : 0));
+        listener.bindINET("127.0.0.1", "0", True);
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        threads.inc();
+        background accept();
+    }
+
+    # call this when the client is gone
+    stop() {
+        listener.shutdown();
+        listener.close();
+        threads.waitForZero(Guard);
+    }
+
+    private static binary getAnswer(int status, hash<string, string> headers, binary body, int missing = 0) {
+        return binary(sprintf("HTTP/1.1 %d Answer\r\n%sContent-Length: %d\r\n\r\n", status,
+            (map sprintf("%s: %s\r\n", $1.key, $1.value), headers.pairIterator()).join(""), body.size() + missing))
+            + body;
+    }
+
+    private accept() {
+        on_exit threads.dec();
+        try {
+            while (True) {
+                Socket s = TestConnectionCount::acceptOwn(listener, Guard);
+                connections.inc();
+                threads.inc();
+                background serve(s);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the listener is closed
+        }
+    }
+
+    private serve(Socket s) {
+        on_exit threads.dec();
+        on_exit s.close();
+        try {
+            while (True) {
+                bool connect = readRequest(s);
+                if (first.empty()) {
+                    s.send(connect
+                        ? AnswerServer::getAnswer(200, {"Content-Type": ConnectType},
+                            connect_frame_message(binary("{n: 2}"))
+                            + connect_frame_message(binary("{}"), CONNECT_FLAG_END_STREAM))
+                        : AnswerServer::getAnswer(200, {"Content-Type": YamlType}, binary("{n: 2}")));
+                    continue;
+                }
+                s.send(first.get());
+                if (open) {
+                    break;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the client has closed the connection
+            return;
+        }
+        try {
+            end.push(s.recvBinary(0, Guard) ? "more data" : "closed");
+        } catch (hash<ExceptionInfo> ex) {
+            end.push(ex.err == "SOCKET-TIMEOUT" ? "open" : "closed");
+        }
+    }
+
+    # reads a request; returns True if it is in the Connect protocol
+    private bool readRequest(Socket s) {
+        hash<auto> h = s.readHTTPHeader(Guard);
+        if (h."transfer-encoding" =~ /chunked/) {
+            binary raw;
+            while (raw.size() < 5 || raw.substr(-5) != binary("0\r\n\r\n")) {
+                binary part = s.recvBinary(0, Guard);
+                if (!part) {
+                    throw "TEST-CLOSED", "the request has no end";
+                }
+                raw += part;
+            }
+        } else if (int size = h."content-length".toInt()) {
+            s.recvBinary(size, Guard);
+        }
+        return h."content-type" == ConnectType;
+    }
+}
+
+public class DataStreamClientIoUnreadAnswerTest inherits QUnit::Test {
+    constructor() : Test("DataStreamClientIoUnreadAnswer", "1.0", \ARGV) {
+        hash<string, string> connect = {"Content-Type": ConnectType};
+        hash<string, string> yaml = {"Content-Type": YamlType};
+        hash<string, string> encoding = {"Content-Encoding": "unknown"};
+        binary message = connect_frame_message(binary("{n: 1}"));
+        addTestCase("connect: the body of an error response is larger than the maximum", \openTest(),
+            ("connect", 500, {"Content-Type": "text/plain"}, binary(strmul("x", Limit + 1)), "CONNECT-HTTP-ERROR"));
+        # the length of a message is before its data
+        addTestCase("connect: a message is larger than the maximum", \openTest(),
+            ("connect", 200, connect, connect_frame_message(binary(strmul("x", Limit + 1))).substr(0, 10),
+                "CONNECT-MESSAGE-SIZE-ERROR"));
+        addTestCase("connect: the response is not in the Connect protocol", \openTest(),
+            ("connect", 200, {"Content-Type": "text/plain"}, binary("text"), "CONNECT-PROTOCOL-ERROR"));
+        addTestCase("connect: a message that cannot be read", \openTest(),
+            ("connect", 200, connect, connect_frame_message(binary("{n: [}")), "YAML-PARSER-ERROR"));
+        addTestCase("connect: the callback raises an exception", \openTest(),
+            ("connect", 200, connect, message, "TEST-ERROR"));
+        addTestCase("connect: an unknown content encoding", \openTest(),
+            ("connect", 200, connect + encoding, message, "DESERIALIZATION-ERROR"));
+        addTestCase("datastream: an unknown content encoding", \openTest(),
+            ("datastream", 200, yaml + encoding, binary("{n: 1}"), "DESERIALIZATION-ERROR"));
+        # the callback is called when the whole response has arrived
+        addTestCase("datastream: the callback raises an exception", \completeTest(),
+            ("datastream", 200, yaml, binary("{n: 1}"), "TEST-ERROR"));
+        addTestCase("datastream: the body of an error response is larger than the maximum", \completeTest(),
+            ("datastream", 500, {"Content-Type": "text/plain"}, binary(strmul("x", Limit + 1)),
+                "DATASTREAM-CLIENT-RECEIVE-ERROR"));
+        set_return_value(main());
+    }
+
+    # an answer that has no end: the request ends with the error
+    openTest(string protocol, int status, hash<string, string> headers, binary start, string err) {
+        AnswerServer server(status, headers, start, True);
+        on_exit server.stop();
+        requestTest(server, protocol, status, err);
+        assertEq("closed", server.end.get(Guard), "the server gets the end of the connection");
+        assertEq(2, server.connections.getCount(), "connections");
+    }
+
+    # a complete answer: the connection takes the next request
+    completeTest(string protocol, int status, hash<string, string> headers, binary body, string err) {
+        AnswerServer server(status, headers, body, False);
+        on_exit server.stop();
+        requestTest(server, protocol, status, err);
+        assertEq(1, server.connections.getCount(), "connections");
+    }
+
+    # makes a request that ends with an error, and another one
+    private requestTest(AnswerServer server, string protocol, int status, string err) {
+        DataStreamClientIo client({
+            "url": sprintf("http://127.0.0.1:%d", server.port),
+            "http_version": "1.1",
+            "protocol": protocol,
+            "max_message_size": Limit,
+            "max_connections_per_host": 1,
+            "timeout": Guard,
+        });
+        hash<auto> info;
+        code recv = sub (auto data) {
+            throw "TEST-ERROR", "the caller does not want more";
+        };
+        code eod = sub (*string e) {};
+        try {
+            client.recvDataStream(recv, eod, "POST", "/test", {"n": 1}, Guard, \info);
+            fail("no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, ex.desc);
+        }
+        assertEq(status, info."response-code", "the status is in the information of the request");
+
+        list<auto> messages();
+        client.recvDataStream(sub (auto data) { push messages, data; }, eod, "POST", "/test", {"n": 1}, Guard);
+        assertEq(({"n": 2},), messages, "the next request");
+    }
+}

@@ -217,7 +217,7 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getBucketReferenceData(): %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            log(LoggerLevel::DEBUG, "getBucketReferenceData(): %s", log_get_masked_exception_summary(ex));
         }
         return rv;
     }
@@ -403,7 +403,8 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
             } catch (hash<ExceptionInfo> ex) {
                 if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && retries < MaxIoRetries) {
                     ++retries;
-                    debug("S3 I/O error %s; retrying (%d/%d)", ex.err, retries, MaxIoRetries);
+                    debug("S3 I/O error %s; retrying (%d/%d)", log_get_masked_exception_code(ex), retries,
+                        MaxIoRetries);
                     continue;
                 }
                 rethrowS3Error(ex, method, bucket, key);
@@ -520,8 +521,8 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
                 debug("S3 aborted multipart upload %y after a failure", upload_id);
             } catch (hash<ExceptionInfo> ignored) {
                 LoggerWrapper::error("could not abort the multipart upload %y of %s/%s after a "
-                    "failure; its parts remain stored and billed until a lifecycle rule removes them: %s: %s",
-                    upload_id, bucket, key, ignored.err, log_get_masked_exception_desc(ignored));
+                    "failure; its parts remain stored and billed until a lifecycle rule removes them: %s",
+                    upload_id, bucket, key, log_get_masked_exception_summary(ignored));
             }
             rethrow;
         }

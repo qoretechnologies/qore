@@ -558,10 +558,13 @@ public class RestClientDataProvider inherits RestClientDataProviderBase {
         @see getChildProviderEx()
     */
     private *AbstractDataProvider getChildProviderImpl(string name) {
-        *Class cls = ChildMap{name};
-        if (!cls) {
+        *Class child_class = ChildMap{name};
+        if (!child_class) {
             return;
         }
+        # the variable always has a type, so that the call is resolved when this code is parsed (qore#9939); the class is
+        # always one that this module names
+        Class cls = child_class;
         return cls.newObject(rest);
     }
 

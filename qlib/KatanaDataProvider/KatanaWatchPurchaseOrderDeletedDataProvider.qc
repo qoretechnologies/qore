@@ -50,8 +50,7 @@ public class KatanaWatchPurchaseOrderDeletedDataProvider inherits KatanaWebhookE
             }
             return deleted;
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error("Error fetching deleted purchase orders: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            LoggerWrapper::error("Error fetching deleted purchase orders: %s", log_get_masked_exception_summary(ex));
             return ();
         }
     }

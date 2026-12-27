@@ -14,6 +14,7 @@
 %requires AsyncApiDataProvider
 %requires RestSchemaDataProvider
 %requires RestClientDataProvider
+%requires FileLocationHandler
 %requires HttpServer
 %requires HttpServerUtil
 %requires Logger
@@ -66,6 +67,9 @@ HttpServer http(<HttpServerOptionInfo>{"logger": new Logger("files", LoggerLevel
 on_exit http.stop();
 http.setDefaultHandler("files", new FileHandler());
 string url = "http://127.0.0.1:" + http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+# in jit and tiered mode, the code of the client and of the server is compiled during the first request, which can take
+# longer than a request can on a busy host; this one has a limit of its own, so that no result depends on that time
+FileLocationHandler::getTextFileFromLocation(url + "/plain.json{timeout=600000}");
 foreach hash<auto> p in (values.pairIterator()) {
     code title = Providers{p.key};
     foreach hash<auto> i in (p.value.pairIterator()) {

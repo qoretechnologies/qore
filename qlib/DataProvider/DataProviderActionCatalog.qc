@@ -4580,7 +4580,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             # log but do not fail the surrounding registration
             if (SandboxManager::isTerminalIoAllowed()) {
                 stderr.printf("DataProviderActionCatalog: failed to auto-register generic API call action for "
-                    "app %y: %s: %s\n", app.name, ex.err, log_get_masked_exception_desc(ex));
+                    "app %y: %s\n", app.name, log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -4617,8 +4617,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             if (SandboxManager::isTerminalIoAllowed()) {
                 stderr.printf("DataProviderActionCatalog: REST app %y qualifies for the framework-injected "
                     "%y action, but the builder-provider module %y could not be loaded; the action will be "
-                    "missing from this app: %s: %s\n", app.name, AbstractDataProvider::GenericApiCallActionName,
-                    GenericApiCallBuilderModule, ex.err, log_get_masked_exception_desc(ex));
+                    "missing from this app: %s\n", app.name, AbstractDataProvider::GenericApiCallActionName,
+                    GenericApiCallBuilderModule, log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -6033,7 +6033,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         if (!t1) {
             return -1;
         }
-        return t0.isEqual(t1) ? 0 : -1;
+        # variables that always have a type; see Priv::assign_type_value()
+        Type type0 = t0;
+        Type type1 = t1;
+        return type0.isEqual(type1) ? 0 : -1;
     }
 
     # process-wide registry getter (qore#8245)

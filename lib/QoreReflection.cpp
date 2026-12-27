@@ -659,8 +659,29 @@ unsigned QoreExternalFunction::numVariants() const {
     return reinterpret_cast<const QoreFunction*>(this)->numVariants();
 }
 
+static int qore_check_external_function_call(const QoreFunction* f, const QoreExternalVariant* variant,
+        ExceptionSink* xsink) {
+    if (dynamic_cast<const MethodFunctionBase*>(f)) {
+        xsink->raiseException("METHOD-ERROR",
+            "method '%s()' cannot be called via QoreExternalFunction::evalFunction()", f->getName());
+        return -1;
+    }
+    if (variant) {
+        const AbstractQoreFunctionVariant* v = reinterpret_cast<const AbstractQoreFunctionVariant*>(variant);
+        if (dynamic_cast<const MethodVariantBase*>(v) || !f->hasVariant(v)) {
+            xsink->raiseException("METHOD-ERROR",
+                "variant does not belong to function '%s()'", f->getName());
+            return -1;
+        }
+    }
+    return 0;
+}
+
 QoreValue QoreExternalFunction::evalFunction(const QoreExternalVariant* variant, const QoreListNode* args,
         QoreProgram* pgm, ExceptionSink* xsink) const {
+    if (qore_check_external_function_call(reinterpret_cast<const QoreFunction*>(this), variant, xsink)) {
+        return QoreValue();
+    }
     // a variant fixed by the caller is decided as one that the call selects for the arguments (qore#8086): the call
     // runs in the Program of the function (its defining Program for a user variant, else pgm), and is made from pgm if
     // it enters pgm first, otherwise from the calling code (see QoreCallProgramEntryHelper)
@@ -717,6 +738,9 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
         const QoreExternalVariant* variant, const QoreListNode* args, QoreProgram* pgm, const QoreNamespace* ns,
         const QoreReflectionCaller& caller, ExceptionSink* xsink) {
     const QoreFunction* f = reinterpret_cast<const QoreFunction*>(&external);
+    if (qore_check_external_function_call(f, variant, xsink)) {
+        return QoreValue();
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     // a function that a user module does not export, or that is in a namespace that it does not export, cannot be
     // called by a caller its export boundary applies to

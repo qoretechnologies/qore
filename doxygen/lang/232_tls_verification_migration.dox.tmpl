@@ -260,12 +260,13 @@ set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
       @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL") and raises \c PROCESS-ACCESS-DENIED if called by
       sandboxed code or code acting on behalf of a sandbox (see @ref sandbox_process_control).
     - <b>Explicit per-connection settings still win:</b> any connection that sets \c ssl_verify_cert: \c True,
-      \c SSL_VERIFY_PEER, the \c ssl_trust_store option on HTTP/REST/WebSocket clients, or \c ssl_pinned_cert still
-      verifies its peer even when the process-wide mode is \c TlsVerifyMode::Tolerant.  Note that raw
-      @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()",
-      @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()", and \c ssl_ca_file / \c ssl_ca_path do
-      not turn verification on by themselves under \c TlsVerifyMode::Tolerant: set \c SSL_VERIFY_PEER /
-      \c ssl_verify_cert: \c True explicitly or remove \c TlsVerifyMode::Tolerant.
+      \c SSL_VERIFY_PEER, CA certificates (\c ssl_ca_file, \c ssl_ca_path, or \c ssl_trust_store), or
+      \c ssl_pinned_cert still verifies its peer even when the process-wide mode is \c TlsVerifyMode::Tolerant, so a
+      server whose certificate was not issued by one of the given CAs is refused.  Note that the methods
+      @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()" and
+      @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()" of a raw socket do not turn verification
+      on by themselves under \c TlsVerifyMode::Tolerant: set \c SSL_VERIFY_PEER explicitly or remove
+      \c TlsVerifyMode::Tolerant.
     - <b>A per-connection opt-out is not extended:</b> \c TlsVerifyMode::Tolerant does not apply to a connection that
       has \c ssl_verify_cert set to @ref False "False", so its redirect to another origin still verifies the server
       there.  Remove the option from the connection for \c TlsVerifyMode::Tolerant to apply (see

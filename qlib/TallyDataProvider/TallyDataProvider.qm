@@ -30,7 +30,7 @@
 %requires(reexport) DataProvider >= 3.27
 %requires(reexport) TallyRestClient
 %requires RestClientIo
-%requires Logger >= 1.3
+%requires Logger >= 1.12
 %try-module uuid
 %define NoUuid
 %endtry

@@ -1,0 +1,356 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/1.1 connections whose response has been sent when their server or listener starts to drain
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A drain counts the entries of the connections, so the entry of a connection that the server closes is removed.
+
+    A connection whose response an operation of its own has sent (one with an after_send callback) is kept for another
+    request, or closed if its server or its listener drains by then, or if the client is gone.  The connection of a
+    delayed response that cannot be sent is closed as well.
+
+    A debug hook of the controller holds the completion of the response where the drain is started, so the order is
+    fixed; timeouts only bound a failing run.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+
+%exec-class HttpServerDrainResponseSentTest
+
+#! Upper bound for any wait that a regression turns into a hang
+const HangTimeout = 30s;
+#! The drain timeout: a drain that waits for the connection takes all of it
+const DrainTimeout = 10s;
+
+#! Records the messages of the server
+class LogRecorder inherits LoggerAppenderWithLayout {
+    public {
+        #! zero when a drain has counted the connections
+        Counter draining(1);
+    }
+
+    private {
+        list<string> msgs = ();
+        Mutex lck();
+    }
+
+    constructor() : LoggerAppenderWithLayout("recorder", new LoggerLayoutPattern("%m")) {
+        open();
+    }
+
+    #! returns the messages that match the pattern
+    list<string> get(string pattern) {
+        AutoLock al(lck);
+        return map $1, msgs, regex($1, pattern);
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(lck);
+            push msgs, string(params);
+            if (params =~ /Async HTTP drain (of listener "[0-9a-f]+" )?started/ && draining.getCount()) {
+                draining.dec();
+            }
+        }
+    }
+}
+
+#! returns a response with a callback for its end, which is sent by an operation of its own
+class OkHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue sent();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": "ok",
+            "after_send": sub (hash<auto> cx0, bool ok) {
+                sent.push(ok);
+            },
+        };
+    }
+}
+
+#! Gives a response a delay, and keeps the socket of the last request
+class TestTarget inherits HttpAsyncTarget {
+    public {
+        *Socket sock;
+        #! the response is delayed, and has a header value that cannot be sent
+        bool bad_delayed = False;
+        #! the delay of the response, if any
+        *date delay;
+        #! gets the result of the transmission of a delayed response
+        Queue<bool> sent();
+    }
+
+    private {
+        HttpAsyncTarget target;
+    }
+
+    constructor(HttpAsyncTarget target) {
+        self.target = target;
+    }
+
+    hash<HttpRequestResultInfo> onHttpRequest(hash<HttpConnectionInfo> info) {
+        sock = info.sock;
+        hash<HttpRequestResultInfo> rv = target.onHttpRequest(info);
+        if (bad_delayed) {
+            rv.response_delay = 1ms;
+            rv.hdr."X-Test" = "a\r\nb";
+        }
+        if (delay) {
+            rv.response_delay = delay;
+            # a callback of the target's own: the server calls that of a handler also if the controller does not
+            rv.after_send = TestTarget::getAfterSend(sent);
+        }
+        return rv;
+    }
+
+    #! static, so that the callback does not refer to the target, which the test deletes
+    private static code<nothing(bool)> getAfterSend(Queue<bool> sent) {
+        return sub (bool ok) {
+            sent.push(ok);
+        };
+    }
+
+    onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        target.onIdleTimeout(sock, listener, cx);
+    }
+
+    onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
+        target.onError(sock, ex, listener, cx);
+    }
+
+    onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
+        target.onSseDisconnect(sock, listener, cx);
+    }
+
+    onWebSocketFrame(Socket sock, hash<WebSocketFrameInfo> frame, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        target.onWebSocketFrame(sock, frame, listener, cx);
+    }
+
+    onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener,
+            hash<auto> cx) {
+        target.onWebSocketClose(sock, code, reason, listener, cx);
+    }
+}
+
+#! A server with a test target
+class TestServer inherits HttpServer {
+    public {
+        TestTarget target;
+    }
+
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        target = new TestTarget(asyncTarget);
+        asyncTarget = target;
+    }
+}
+
+class HttpServerDrainResponseSentTest inherits QUnit::Test {
+    constructor() : Test("HttpServerDrainResponseSentTest", "1.0", \ARGV) {
+        addTestCase("the server starts to drain when a response has been sent", \drainTest(), (False,));
+        addTestCase("the listener starts to drain when a response has been sent", \drainTest(), (True,));
+        addTestCase("the connection is closed when its response has been sent (control)", \closedTest());
+        addTestCase("a delayed response cannot be sent", \delayTest());
+        addTestCase("the target is deleted while a response is delayed", \delayedTargetTest());
+        addTestCase("the connection is kept without a drain", \keepTest());
+        set_return_value(main());
+    }
+
+    #! the target of the connection is deleted while the response waits for its delay
+    delayedTargetTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook of the connection updates is only in a debug build of the library");
+        }
+        LogRecorder log();
+        int port;
+        int lid;
+        TestServer server = getServer(log, \port, \lid);
+        on_exit delete server;
+        server.target.delay = 1ms;
+        Queue<bool> sent = server.target.sent;
+        # the response waits for its delay only when the hook has returned
+        Counter deleted(1);
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook",
+            sub (HttpAsyncSocketIoController controller, string point, string uh) {
+                if (point == "response-delayed") {
+                    delete server.target;
+                    deleted.dec();
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook");
+        Socket sock = getClient(port);
+        sock.send("GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", HangTimeout);
+        assertThrows("SOCKET-CLOSED", \sock.recv(), (1, HangTimeout));
+        assertEq(0, deleted.getCount(), "the target was deleted before the delay");
+        assertFalse(sent.get(HangTimeout), "the callback is told that the response was not sent");
+        server.stop();
+        assertEq(0, sent.size(), "the callback is called once");
+        assertEq((), log.get("did not finish in the drain timeout"), "the drain does not wait for the connection");
+    }
+
+    #! returns a server with one listener
+    private TestServer getServer(LogRecorder log, reference<int> port, reference<int> lid) {
+        Logger logger("test", LoggerLevel::getLevelAll());
+        logger.addAppender(log);
+        TestServer server(<HttpServerOptionInfo>{"logger": logger, "drain_timeout": DrainTimeout});
+        on_error delete server;
+        server.setDefaultHandler("ok", new OkHandler());
+        hash<auto> info = server.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"});
+        port = info.port;
+        lid = info.id;
+        return server;
+    }
+
+    private Socket getClient(int port) {
+        Socket sock();
+        sock.connect("127.0.0.1:" + port, HangTimeout);
+        return sock;
+    }
+
+    private int request(Socket sock) {
+        sock.send("GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", HangTimeout);
+        hash<auto> hdr = sock.readHTTPHeader(HangTimeout);
+        assertEq("ok", sock.recv(hdr."content-length".toInt(), HangTimeout));
+        return hdr.status_code;
+    }
+
+    drainTest(bool listener) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook of the connection updates is only in a debug build of the library");
+        }
+        LogRecorder log();
+        int port;
+        int lid;
+        TestServer server = getServer(log, \port, \lid);
+        on_exit delete server;
+
+        Counter stopped(1);
+        Queue calls();
+        *hash<ExceptionInfo> err;
+        # only the completion of the first response starts the stop, and waits until the drain counts its connection
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook",
+            sub (HttpAsyncSocketIoController controller, string point, string uh) {
+                if (point != "response-sent" || calls.size()) {
+                    return;
+                }
+                calls.push(point);
+                background sub () {
+                    on_exit stopped.dec();
+                    try {
+                        if (listener) {
+                            server.stopListenerID(lid);
+                        } else {
+                            server.stop();
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        err = ex;
+                    }
+                }();
+                log.draining.waitForZero(HangTimeout);
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook");
+        Queue timeouts();
+        call_static_method("HttpServer::HttpListener", "dbgSetStopPhaseHook", sub (HttpListener l, string phase) {
+            if (phase == "drain-timeout") {
+                timeouts.push(phase);
+            }
+        });
+        on_exit call_static_method("HttpServer::HttpListener", "dbgSetStopPhaseHook");
+
+        Socket sock = getClient(port);
+        assertEq(200, request(sock));
+        assertEq(0, stopped.waitForZero(HangTimeout), "the stop returns");
+        assertNothing(err);
+        assertEq(1, calls.size(), "the response was sent by an operation of its own");
+        assertEq(0, log.draining.getCount(), "the drain started before the connection was kept");
+        assertEq((), log.get("did not finish in the drain timeout"), "the drain does not wait for the connection");
+        assertEq(0, timeouts.size(), "the drain of the listener does not wait for the connection");
+        assertThrows("SOCKET-CLOSED", \sock.recv(), (1, HangTimeout));
+    }
+
+    #! the connection is found closed before it is given back (a control: only a close between this check and the
+    #! registration reaches the check of addIdleConnection())
+    closedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook of the connection updates is only in a debug build of the library");
+        }
+        LogRecorder log();
+        int port;
+        int lid;
+        TestServer server = getServer(log, \port, \lid);
+        on_exit delete server;
+        Counter closed(1);
+        call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook",
+            sub (HttpAsyncSocketIoController controller, string point, string uh) {
+                if (point == "response-sent" && closed.getCount()) {
+                    server.target.sock.close();
+                    closed.dec();
+                }
+            });
+        on_exit call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionUpdateHook");
+        Socket sock = getClient(port);
+        assertEq(200, request(sock));
+        assertEq(0, closed.waitForZero(HangTimeout), "the server's socket is closed");
+        assertThrows("SOCKET-CLOSED", \sock.recv(), (1, HangTimeout));
+        server.stop();
+        assertEq((), log.get("did not finish in the drain timeout"), "the drain does not wait for the connection");
+    }
+
+    #! the entry of the connection that waits for the delay is removed when the response cannot be sent
+    delayTest() {
+        LogRecorder log();
+        int port;
+        int lid;
+        TestServer server = getServer(log, \port, \lid);
+        on_exit delete server;
+        server.target.bad_delayed = True;
+        Socket sock = getClient(port);
+        sock.send("GET /x HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", HangTimeout);
+        assertThrows("SOCKET-CLOSED", \sock.recv(), (1, HangTimeout));
+        server.stop();
+        assertEq(1, log.get("Error sending HTTP/1.x response").size());
+        assertEq((), log.get("did not finish in the drain timeout"), "the drain does not wait for the connection");
+    }
+
+    keepTest() {
+        LogRecorder log();
+        int port;
+        int lid;
+        TestServer server = getServer(log, \port, \lid);
+        on_exit delete server;
+        Socket sock = getClient(port);
+        assertEq(200, request(sock));
+        assertEq(200, request(sock), "another request on the same connection");
+    }
+}

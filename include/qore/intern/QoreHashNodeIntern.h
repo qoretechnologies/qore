@@ -288,8 +288,8 @@ private:
     (std::bad_alloc) only when the array grows, before anything is changed, and removing one cannot fail; a
     hardening that cannot allocate its array changes nothing, and the next insert that would make a chain longer than
     MaxChain tries it again.  The map reads the hash of the members of a bucket when it searches it, so a member is
-    removed from the map before it is deleted while code can search the map; when no code can (the release of a
-    hash), the map is cleared after the members are deleted, without reading them (qore#7194, qore#7265).
+    removed from the map before it is deleted; the release of a hash clears the map before it deletes the members,
+    without reading them (qore#7194, qore#7265).
 */
 class DLLLOCAL qore_hash_member_map {
 public:
@@ -656,9 +656,14 @@ public:
     std::atomic<bool> weak_pinned{false};
     //! set on a pinned hash that a registered object or a variable that a closure of a registered graph captured holds
     //! (or held): a write through a weak reference to it applies the rule of its owner, which the write does not
-    //! resolve (see LValueHelper::lockWeakHash(), qore#8936); also set when a process-wide registration or a
-    //! publication reaches it (qore_container_mark_registered(), qore#6948); never cleared
+    //! resolve (see LValueHelper::lockWeakHash(), qore#8936); never cleared
     std::atomic<bool> weak_registered{false};
+    //! set when a process-wide registration or a publication reaches the hash, or a weak reference to it is taken
+    //! through one (see qore_container_mark_registered()): code that a sandbox governs cannot change it through a weak
+    //! reference, which no check of the registered values sees (qore#6948); never cleared; unlike weak_registered,
+    //! also set on a hash that no weak reference pinned, and a change through a weak reference is made in place, with
+    //! the lock of these changes held; in the padding before weak_commits
+    std::atomic<bool> registry_reached{false};
     //! set when a public member of an object with the rule of lent objects reaches the hash through a weak reference
     //! (see qore_container_mark_lent()): code that a sandbox governs cannot change it through a weak reference, which
     //! no check of the object sees (qore#9701); never cleared; unlike a hash with weak_registered, it is changed in
@@ -691,10 +696,10 @@ public:
     bool is_obj = false;
     //! true while the members are freed (freeMembers(), and the release of the hash from QoreHashNode::derefImpl()
     //! until finishFreeMembers()): no code can look up, change or iterate the members then (qore#7569)
-    /** In freeMembers() the members are deleted while the key map and the member list still link them, until both
-        are emptied at its end; a read through a weak reference gets an empty stand-in during the release
-        (lockWeak()), so no access path reaches the members then.  A new access path that did not would read freed
-        members: assertNotReleasing() makes it fail in debug builds; release builds have no flag.  It is asserted by
+    /** freeMembers() empties the key map and the member list before it deletes the members; a read through a weak
+        reference gets an empty stand-in during the release (lockWeak()), so no access path reaches the hash then.  A
+        new access path that did not would read a hash that loses its members: assertNotReleasing() makes it fail in
+        debug builds; release builds have no flag.  It is asserted by
         the member lookups (findMember(), and so the lvalue helpers, hash_assignment_priv, findCreateMember()), the
         hash iterators, the copies (copy(), copyIntern(), evalImpl()), membersEqual(), getKeys(), getValues(), the
         first and last key and value accessors, and the JIT's hashdecl slot access.
@@ -726,12 +731,16 @@ public:
     //! runs the hook that dbg_hash_access_during_release() arms, at each step of the release of a hash: at the start
     //! of freeMembers() and of each freeNextMember() call, while \c releasing is set (qore#7569)
     DLLLOCAL void dbgReleaseStep();
+
+    //! runs the hook that dbg_watch_container() sets, at each access that assertNotReleasing() checks
+    DLLLOCAL void dbgAccess() const;
 #endif
 
     //! asserts that the members are not being freed (see \c releasing); nothing in a release build
     DLLLOCAL void assertNotReleasing() const {
 #ifdef DEBUG
         assert(!releasing);
+        dbgAccess();
 #endif
     }
 
@@ -1545,9 +1554,10 @@ public:
     }
 
     //! Frees all members; the hash itself stays valid (see clear())
-    /** Only for a hash that no code can reach any more, or whose values' release runs no code (see clear()): no code
-        searches the key map while the members are deleted, so it is cleared after them, in one pass.  In debug builds
-        \c releasing is set meanwhile, so that an access to the members fails (qore#7569)
+    /** Only for a hash that no code can reach any more, or whose values' release runs no code (see clear()).  The
+        member list and the key map are emptied before the members are deleted, in one pass that reads no member, so
+        that the hash never links a deleted member.  In debug builds \c releasing is set meanwhile, so that an access
+        to the members fails (qore#7569)
     */
     // always inline, as before qore#7265, in the release of a hash and of an object's members
 #if defined(__GNUC__) || defined(__clang__)
@@ -1571,15 +1581,18 @@ public:
         } releasing_helper(*this);
         dbgReleaseStep();
 #endif
+        HashMember* first = reverse ? member_list.back() : member_list.front();
+        member_list.reset();
+        hm.clear();
         if (reverse) {
-            for (HashMember* m = member_list.back(); m;) {
+            for (HashMember* m = first; m;) {
                 HashMember* p = m->prev;
                 m->val.discard(xsink);
                 delete m;
                 m = p;
             }
         } else {
-            for (HashMember* m = member_list.front(); m;) {
+            for (HashMember* m = first; m;) {
                 HashMember* n = m->next;
                 m->val.discard(xsink);
                 delete m;
@@ -1587,8 +1600,6 @@ public:
             }
         }
 
-        member_list.reset();
-        hm.clear();
         obj_count = 0;
         sbClear();
     }
@@ -1740,8 +1751,7 @@ public:
     */
     DLLLOCAL void takeFreeMemberForClear(ExceptionSink* xsink);
 
-    //! the number of members: the members in the key map, which are those of the member list (except in
-    //! freeMembers(), which empties both at its end)
+    //! the number of members: the members in the key map, which are those of the member list
     DLLLOCAL size_t size() const {
         assert(hm.empty() == member_list.empty());
         return hm.size();
@@ -2035,14 +2045,29 @@ public:
         }
     }
 
-    //! marks the hash as reached by a process-wide registration or a publication (see qore_container_mark_registered())
+    //! counts the members of \a h that need a scan again
+    /** For the original of a copy that applyContents() gives it: a member that both hold can have been pinned since the
+        copy was made, which the write counted in the copy only (qore#9052)
+    */
+    DLLLOCAL static void recountScan(const QoreHashNode& h) {
+        assert(!h.priv->is_obj);
+        unsigned count = 0;
+        for (const HashMember* m : h.priv->member_list) {
+            if (needs_scan(m->val)) {
+                ++count;
+            }
+        }
+        h.priv->obj_count = count;
+    }
+
+    //! marks the hash as reached by a process-wide registration or a publication (see registry_reached)
     DLLLOCAL static void markRegistryReached(const QoreHashNode& h) {
-        h.priv->weak_registered.store(true, std::memory_order_release);
+        h.priv->registry_reached.store(true, std::memory_order_release);
     }
 
     //! returns true if the hash has the mark of markRegistryReached()
     DLLLOCAL static bool isRegistryReached(const QoreHashNode& h) {
-        return h.priv->weak_registered.load(std::memory_order_acquire);
+        return h.priv->registry_reached.load(std::memory_order_acquire);
     }
 
     //! marks the hash as reached by a member of an object with the rule of lent objects (see lent_reached)

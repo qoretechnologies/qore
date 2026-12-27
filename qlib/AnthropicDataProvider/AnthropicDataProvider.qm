@@ -37,13 +37,13 @@
 %requires Mime >= 1.10
 
 %requires json
-%requires Logger >= 1.8
+%requires Logger >= 1.12
 
 module AnthropicDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.4";
+    version = "1.4.1";
     desc = "user module providing a data provider API for Anthropic Claude services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -666,6 +666,10 @@ if (result.tool_calls) {
     - \c error - stream error
 
     @section anthropicdataprovider_relnotes Release Notes
+
+    @subsection anthropicdataprovider_v1_4_1 AnthropicDataProvider v1.4.1
+    - the conversation of a streamed message with a system prompt is saved again
+      (<a href="https://github.com/qoretechnologies/qore/issues/10235">issue 10235</a>)
 
     @subsection anthropicdataprovider_v1_4 AnthropicDataProvider v1.4
     - an exception that the client cannot mask is raised with its error code and a fixed description,

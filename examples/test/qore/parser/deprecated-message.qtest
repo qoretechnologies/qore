@@ -402,7 +402,7 @@ class C {
         assertNothing(c.getNormalMethod("o").getVariants()[0].getDeprecationMessage());
         # copy() and destructor() methods are never flagged deprecated, so they have no message, as before
         foreach string m in ("copy", "destructor") {
-            AbstractMethodVariant v = c.getNormalMethod(m).getVariants()[0];
+            AbstractMethodVariant v = c.getMethod(m).getVariants()[0];
             assertEq(0, v.getCodeFlags() & CF_DEPRECATED, m);
             assertNothing(v.getDeprecationMessage(), m);
         }

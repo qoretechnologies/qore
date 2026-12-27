@@ -1127,6 +1127,7 @@ NormalMethod Class::getNormalMethod(string name) [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
+    assert(m->mtype == MT_Normal);
     QoreProgram* cls_pgm = m->pgm;
     return new QoreObject(QC_NORMALMETHOD, cls_pgm, m.release());
 }
@@ -1174,6 +1175,7 @@ StaticMethod Class::getStaticMethod(string name) [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
+    assert(m->mtype == MT_Static);
     QoreProgram* cls_pgm = m->pgm;
     return new QoreObject(QC_STATICMETHOD, cls_pgm, m.release());
 }
@@ -1203,7 +1205,8 @@ ConstructorMethod Class::getConstructorMethod() [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
-    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(c->cls, "constructor", xsink), xsink);
+    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(c->cls, "constructor", xsink, MT_Constructor),
+        xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -1239,7 +1242,8 @@ DestructorMethod Class::getDestructorMethod() [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
-    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(c->cls, "destructor", xsink), xsink);
+    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(c->cls, "destructor", xsink, MT_Destructor),
+        xsink);
     if (*xsink) {
         return QoreValue();
     }
@@ -1275,7 +1279,7 @@ CopyMethod Class::getCopyMethod() [flags=RET_VALUE_ONLY] {
         return QoreValue();
     }
 
-    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(c->cls, "copy", xsink), xsink);
+    ReferenceHolder<QoreReflectionMethod> m(new QoreReflectionMethod(c->cls, "copy", xsink, MT_Copy), xsink);
     if (*xsink) {
         return QoreValue();
     }

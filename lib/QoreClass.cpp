@@ -8483,10 +8483,51 @@ QoreValue QoreClass::evalPseudoMethod(const QoreValue n, const char* nme, const 
     return priv->evalPseudoMethod(n, nme, args, rc, xsink);
 }
 
+static int qore_check_pseudo_method(const QoreClass& cls, const QoreMethod* m,
+        const QoreExternalMethodVariant* variant, ExceptionSink* xsink) {
+    if (!cls.isPseudoClass()) {
+        xsink->raiseException("METHOD-ERROR", "class '%s' is not a pseudo-class", cls.getName());
+        return -1;
+    }
+    if (!m || !m->getClass()->isPseudoClass() || m->getMethodType() != MT_Normal) {
+        xsink->raiseException("METHOD-ERROR", "method '%s::%s()' is not a pseudo-method",
+            m ? m->getClassName() : "<null>", m ? m->getName() : "<null>");
+        return -1;
+    }
+    if (variant) {
+        const AbstractQoreFunctionVariant* av = reinterpret_cast<const AbstractQoreFunctionVariant*>(variant);
+        if (!dynamic_cast<const BuiltinNormalMethodVariantBase*>(av)
+                || !reinterpret_cast<const QoreFunction*>(m->getFunction())->hasVariant(av)) {
+            xsink->raiseException("METHOD-ERROR", "variant does not belong to pseudo-method '%s::%s()'",
+                m->getClassName(), m->getName());
+            return -1;
+        }
+    }
+    return 0;
+}
+
+static int qore_check_constructor_variant(const QoreClass& cls, const QoreExternalMethodVariant* mv,
+        ExceptionSink* xsink) {
+    if (!mv) {
+        return 0;
+    }
+    const AbstractQoreFunctionVariant* av = reinterpret_cast<const AbstractQoreFunctionVariant*>(mv);
+    const QoreMethod* ctor = qore_class_private::get(cls)->constructor;
+    if (!dynamic_cast<const ConstructorMethodVariant*>(av) || !ctor
+            || !reinterpret_cast<const QoreFunction*>(ctor->getFunction())->hasVariant(av)) {
+        xsink->raiseException("METHOD-ERROR", "variant is not a constructor variant of class '%s'",
+            cls.getName());
+        return -1;
+    }
+    return 0;
+}
+
 QoreValue QoreClass::evalPseudoMethod(const QoreMethod* m, const QoreExternalMethodVariant* variant,
         const QoreValue n, const QoreListNode* args, ExceptionSink* xsink) const {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
-    assert(isPseudoClass());
+    if (qore_check_pseudo_method(*this, m, variant, xsink)) {
+        return QoreValue();
+    }
     // a variant chosen by the caller is not called with some of its parameters if it takes all or none (qore#7990)
     if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args, getName(),
             m ? m->getName() : nullptr, xsink)) {
@@ -12526,7 +12567,8 @@ void qore_method_ops::assign_classImpl(QoreMethod* b, const QoreClass* p_class) 
 
 QoreValue QoreMethod::execManaged(QoreObject* self, const QoreListNode* args, ExceptionSink* xsink) const {
     // a method of a class whose owning Program has been deleted is refused, as a direct call is (qore#8086)
-    if (qore_check_method_deleted_owner(*this, xsink)) {
+    if (qore_check_method_deleted_owner(*this, xsink)
+            || qore_class_private::checkExplicitMethodCall(*this, nullptr, xsink)) {
         return QoreValue();
     }
     // to ensure the object does not get referenced for the call
@@ -12536,20 +12578,8 @@ QoreValue QoreMethod::execManaged(QoreObject* self, const QoreListNode* args, Ex
 }
 
 method_type_e QoreMethod::getMethodType() const {
-    // set type
-    if (isStatic()) {
-        return MT_Static;
-    }
-    if (dynamic_cast<const ConstructorMethodFunction*>(priv->func)) {
-        return MT_Constructor;
-    }
-    if (dynamic_cast<const DestructorMethodFunction*>(priv->func)) {
-        return MT_Destructor;
-    }
-    if (dynamic_cast<const CopyMethodFunction*>(priv->func)) {
-        return MT_Copy;
-    }
-    return MT_Normal;
+    // decide by the concrete MethodFunctionBase subclass, never trusting the static flag alone
+    return priv->func->getMethodType();
 }
 
 // only called for ::methodGate() and ::memberGate() which cannot be overloaded
@@ -14584,6 +14614,9 @@ QoreObject* QoreClass::execConstructor(const QoreClass& obj_cls, const QoreListN
 
 QoreObject* QoreClass::execConstructorVariant(const QoreExternalMethodVariant* mv, const QoreListNode *args,
         ExceptionSink* xsink) const {
+    if (qore_check_constructor_variant(*this, mv, xsink)) {
+        return nullptr;
+    }
     // a variant fixed by the caller is decided as one selected for the arguments (qore#8086); without one (nullptr),
     // the call selects it for the arguments as execConstructor() does, which checks the variant that it selects
     // (qore#8227)
@@ -15927,7 +15960,7 @@ int qore_class_private::addUserMethod(const char* mname, MethodVariantBase* f, b
 
     // check for illegal static method
     if (n_static) {
-        if ((con || dst || cpy || checkSpecialStaticIntern(mname))) {
+        if (con || dst || cpy || checkSpecialStaticIntern(mname)) {
             parseException(*static_cast<UserSignature*>(f->getSignature())->getParseLocation(),
                 "ILLEGAL-STATIC-METHOD", "%s methods cannot be static", mname);
             return -1;
@@ -21436,6 +21469,9 @@ QoreObject* qore_lexical_reflection_construct(LexicalSemanticPolicy policy, cons
         const QoreExternalMethodVariant* variant, const QoreListNode* args, const QoreTypeInfo* object_type,
         ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    if (qore_check_constructor_variant(cls, variant, xsink)) {
+        return nullptr;
+    }
     if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
             cls.getName(), "constructor", xsink)) {
         return nullptr;
@@ -21454,6 +21490,22 @@ QoreValue qore_lexical_reflection_method(LexicalSemanticPolicy policy, QoreObjec
         const QoreMethod& method, const QoreClass* class_ctx, const QoreExternalMethodVariant* variant,
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
+    if (qore_class_private::checkExplicitMethodCall(method, variant, xsink)) {
+        return QoreValue();
+    }
+    if (!self && method.getMethodType() != MT_Static) {
+        xsink->raiseException("METHOD-ERROR", "method '%s::%s()' is not a static method",
+            method.getClassName(), method.getName());
+        return QoreValue();
+    }
+    if (!variant) {
+        if (qore_check_method_deleted_owner(method, xsink)) {
+            return QoreValue();
+        }
+    } else if (qore_check_external_fixed_method_variant(reinterpret_cast<const QoreFunction*>(method.getFunction()),
+            *method.getClass(), reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), xsink)) {
+        return QoreValue();
+    }
     if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
             method.getClassName(), method.getName(), xsink)) {
         return QoreValue();
@@ -21474,7 +21526,9 @@ QoreValue qore_lexical_reflection_pseudo(LexicalSemanticPolicy policy, const Qor
         const QoreMethod* method, const QoreExternalMethodVariant* variant, QoreValue value,
         const QoreListNode* args, ExceptionSink* xsink) {
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
-    assert(cls.isPseudoClass());
+    if (qore_check_pseudo_method(cls, method, variant, xsink)) {
+        return QoreValue();
+    }
     if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
             cls.getName(), method ? method->getName() : nullptr, xsink)) {
         return QoreValue();

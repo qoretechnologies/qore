@@ -712,13 +712,12 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         }
         # the request that failed has no stream: the active streams are those of other requests
         if (getActiveStreamCount() && !isClosed()) {
-            setCloseReason(sprintf("a request could not be submitted (%s: %s), and the streams in progress were "
-                "completed first", ex.err, log_get_masked_exception_desc(ex)));
+            setCloseReason(sprintf("a request could not be submitted (%s), and the streams in progress were "
+                "completed first", log_get_masked_exception_summary(ex)));
             self.setDraining();
             return;
         }
-        setCloseReason(sprintf("a request could not be submitted: %s: %s", ex.err,
-            log_get_masked_exception_desc(ex)));
+        setCloseReason(sprintf("a request could not be submitted: %s", log_get_masked_exception_summary(ex)));
         self.setClosed();
     }
 
@@ -976,8 +975,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             on_exit releaseDroppedRequestImpl(stream_id);
             cancelRequest(stream_id);
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::WARN, "cancel stream %d failed: %s: %s", stream_id, ex.err,
-                log_get_masked_exception_desc(ex));
+            log(LoggerLevel::WARN, "cancel stream %d failed: %s", stream_id, log_get_masked_exception_summary(ex));
         }
     }
 
@@ -1014,7 +1012,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         if (getPollOperation().isClosed()) {
             *hash<auto> err = getPollOperation().getError();
             setCloseReason(err
-                ? sprintf("its I/O operation closed: %s: %s", err.err, log_get_masked_exception_desc(err))
+                ? sprintf("its I/O operation closed: %s", log_get_masked_exception_summary(err))
                 : "its I/O operation closed");
             self.setClosed();
         }

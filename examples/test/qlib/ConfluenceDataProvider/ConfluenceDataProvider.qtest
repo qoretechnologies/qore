@@ -307,6 +307,7 @@ public class ConfluenceDataProviderTest inherits QUnit::Test {
         addTestCase("event providers", \eventProviderTest());
         addTestCase("event polling", \eventPollingTest());
         addTestCase("record tables", \recordTableTest());
+        addTestCase("dates in record tables", \recordTableDateTest());
         addTestCase("read-only record tables", \readOnlyTableTest());
         set_return_value(main());
     }
@@ -858,6 +859,36 @@ public class ConfluenceDataProviderTest inherits QUnit::Test {
                 sprintf("%y resolves its options from the chosen table", i.key));
             assertTrue(i.value.data_provider_info.has_record);
         }
+    }
+
+    # dates in the records are text: a condition reads them as dates (issue #10204)
+    private recordTableDateTest() {
+        FakeConfluenceRestClient rest();
+        AbstractDataProvider table = (new ConfluenceDataProvider::ConfluenceDataProvider(rest)).getChildProviderEx(
+            ConfluenceDataProvider::ConfluenceDataProvider::TablesChildName).getChildProviderEx("pages");
+        rest.default_response = {"body": {"results": (
+            {"id": "1", "createdAt": "2026-03-01T11:00:00.000Z"},
+            {"id": "2", "createdAt": "2026-03-01T13:00:00.000Z"},
+        )}};
+        assertEq(("2",), (map $1.id, table.searchRecords(DataProvider::parseDpqlExpression(
+            '@createdAt > 2026-03-01T12:00:00Z'))));
+        assertEq(("1",), (map $1.id, table.searchRecords(DataProvider::parseDpqlExpression(
+            '@createdAt <= 2026-03-01T12:00:00Z'))));
+
+        # only the record that fits is deleted
+        rest.reset();
+        assertEq(1, table.deleteRecords(DataProvider::parseDpqlExpression(
+            '@createdAt < 2026-03-01T12:00:00Z')));
+        list<string> deleted = map $1.path, rest.requests, $1.method == "DELETE";
+        assertEq(1, deleted.size());
+        assertRegex("/1$", deleted[0]);
+
+        # and none if the date in the condition cannot be read
+        rest.reset();
+        assertThrows("DELETE-RECORDS-ERROR", "WHERE-ERROR.*field \"createdAt\"", sub () {
+            table.deleteRecords(DataProvider::parseDpqlExpression('@createdAt < "soon"'));
+        });
+        assertEq((), rest.requests);
     }
 
     #! The three read-only tables declare what Confluence actually offers, and no more

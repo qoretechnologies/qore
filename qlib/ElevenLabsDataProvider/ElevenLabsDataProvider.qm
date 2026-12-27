@@ -33,7 +33,7 @@
 # Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
 %requires Mime >= 1.10
 %requires json
-%requires Logger >= 1.8
+%requires Logger >= 1.12
 
 module ElevenLabsDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)

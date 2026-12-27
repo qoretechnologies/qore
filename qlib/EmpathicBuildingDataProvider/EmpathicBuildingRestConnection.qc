@@ -144,8 +144,8 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         # the request body (credentials or the refresh token) is not logged, and the request and response headers
         # are logged with their credentials redacted, the request headers with those of the client's redacted_headers
         # option too (qore#8748)
-        on_error debug("Haltian: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            url, $1.err, log_get_masked_exception_desc($1), info."request-uri".typeCode() == NT_STRING
+        on_error debug("Haltian: POST to %y failed: %s request: %y headers: %y response: %y headers: %y body: %y",
+            url, log_get_masked_exception_summary($1), info."request-uri".typeCode() == NT_STRING
                 ? http_mask_url(info."request-uri")
                 : info."request-uri",
             getSafeHeaders(info.headers), info."response-uri".typeCode() == NT_STRING
@@ -167,8 +167,8 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         # the request body (credentials or the refresh token) is not logged, and the request and response headers
         # are logged with their credentials redacted, the request headers with those of the client's redacted_headers
         # option too (qore#8748)
-        on_error debug("Haltian: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            url, $1.err, log_get_masked_exception_desc($1), info."request-uri".typeCode() == NT_STRING
+        on_error debug("Haltian: POST to %y failed: %s request: %y headers: %y response: %y headers: %y body: %y",
+            url, log_get_masked_exception_summary($1), info."request-uri".typeCode() == NT_STRING
                 ? http_mask_url(info."request-uri")
                 : info."request-uri",
             getSafeHeaders(info.headers), info."response-uri".typeCode() == NT_STRING

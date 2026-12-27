@@ -1,0 +1,175 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+
+# A connection whose tokens come from an alternate token server sends that server the token URL and the option for the
+# client's credentials with its login; RestClient and RestClientIo are tested with each option and grant type
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires json
+
+%exec-class AlternateTokenServerLoginTest
+
+class TokenServerHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the login forms that the alternate token server received
+        Queue forms();
+        #! the paths of the other token requests, which are sent to the token URL itself
+        Queue direct();
+        #! the authorization header of each API request
+        Queue auth();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        hash<auto> json_hdr = {"Content-Type": MimeTypeJson};
+        switch (hdr.path) {
+            case "alt":
+                forms.push(mime_parse_form_urlencoded_string(body.toString()));
+                return makeResponse(json_hdr, 200, make_json({
+                    "access_token": "token-" + forms.size(),
+                    "token_type": "Bearer",
+                    "refresh_token": "refresh",
+                    "expires_in": 3600,
+                }));
+            case "token":
+                direct.push(hdr.path);
+                break;
+        }
+        auth.push(hdr.authorization);
+        return makeResponse(json_hdr, 200, make_json({"ok": True}));
+    }
+}
+
+public class AlternateTokenServerLoginTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        TokenServerHandler handler();
+        string url;
+
+        #! the options for the client's credentials, and the keys that the alternate token server gets for them
+        const Options = {
+            "no option": {},
+            "basic authentication": {"oauth2_token_use_basic_auth": True},
+            "secret only": {"oauth2_token_auth_secret_only": True},
+        };
+
+        const OptionKeys = ("oauth2_token_use_basic_auth", "oauth2_token_auth_secret_only");
+    }
+
+    constructor() : Test("AlternateTokenServerLogin", "1.0", \ARGV) {
+        foreach string client in ("RestClient", "RestClientIo") {
+            foreach string option in (keys Options) {
+                addTestCase(sprintf("%s: login, %s", client, option), \login(), (client, option));
+                addTestCase(sprintf("%s: refresh, %s", client, option), \refresh(), (client, option));
+            }
+            addTestCase(sprintf("%s: login with token arguments", client), \tokenArguments(), client);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelError()),
+        });
+        server.setHandler("api", "/", NOTHING, handler);
+        server.setDefaultHandler("api", handler);
+        url = "http://127.0.0.1:" + server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        delete server;
+    }
+
+    private AbstractRestClient getClient(string name, hash<auto> opts) {
+        hash<auto!> all = {
+            "url": url,
+            "data": "json",
+            "oauth2_client_id": "id",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_token_url": url + "/token",
+            "oauth2_alt_token_url": url + "/alt",
+        } + opts;
+        return name == "RestClient" ? new RestClient(all, True) : new RestClientIo(all);
+    }
+
+    #! Makes one API request and returns the login form that the alternate token server got for it
+    private hash<auto> request(AbstractRestClient rest) {
+        assertEq({"ok": True}, (rest instanceof RestClient
+            ? cast<RestClient>(rest).doRequest("GET", "/api")
+            : cast<RestClientIo>(rest).restDoRequest("GET", "/api")).body);
+        assertEq(0, handler.direct.size(), "no request to the token URL itself");
+        assertEq(1, handler.forms.size(), "one token request");
+        hash<auto> form = handler.forms.get();
+        assertRegex("^Bearer token-", handler.auth.get());
+        return form;
+    }
+
+    private login(string client, string option) {
+        hash<auto> form = request(getClient(client, Options{option}));
+        assertEq("client_credentials", form.grant_type);
+        checkForm(option, form);
+    }
+
+    private refresh(string client, string option) {
+        # a token that has expired is refreshed before the request
+        hash<auto> form = request(getClient(client, Options{option} + {
+            "token": "expired",
+            "oauth2_refresh_token": "first",
+            "oauth2_token_expiry": now_us() - 1h,
+        }));
+        assertEq("refresh_token", form.grant_type);
+        assertEq("first", form.refresh_token);
+        checkForm(option, form, client == "RestClientIo");
+    }
+
+    #! Checks what the alternate token server needs to make the token request itself
+    private checkForm(string option, hash<auto> form, bool flags = True) {
+        assertEq("id", form.client_id);
+        assertEq("secret", form.client_secret);
+        assertEq(url + "/token", form.oauth2_token_url);
+        foreach string key in (OptionKeys) {
+            assertEq(flags && Options{option}{key} ?? False, boolean(form{key}), key);
+        }
+    }
+
+    private tokenArguments(string client) {
+        hash<auto> form = request(getClient(client, {
+            "oauth2_token_use_basic_auth": True,
+            "oauth2_token_args": {"audience": "all"},
+        }));
+        assertEq("all", form.audience);
+        checkForm("basic authentication", form);
+    }
+}

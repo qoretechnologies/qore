@@ -70,11 +70,17 @@ QoreReflectionMethod::QoreReflectionMethod(QoreProgram* pgm, const QoreMethod* m
 }
 
 void QoreReflectionMethod::setMethod(const QoreClass* cls, const char* name, ExceptionSink* xsink, method_type_e type) {
-    if (type == MT_None || type == MT_Normal) {
+    if (type == MT_None || type == MT_Normal || type == MT_Constructor || type == MT_Destructor || type == MT_Copy) {
         m = cls->findLocalMethod(name);
+        if (m && type != MT_None && m->getMethodType() != type) {
+            m = nullptr;
+        }
     }
     if (!m && (type == MT_None || type == MT_Static)) {
         m = cls->findLocalStaticMethod(name);
+        if (m && type != MT_None && m->getMethodType() != type) {
+            m = nullptr;
+        }
     }
     setType(cls, name, type, xsink);
 }
@@ -89,6 +95,18 @@ void QoreReflectionMethod::setType(const QoreClass* cls, const char* name, metho
 
             case MT_Static:
                 typestr = "static ";
+                break;
+
+            case MT_Constructor:
+                typestr = "constructor ";
+                break;
+
+            case MT_Destructor:
+                typestr = "destructor ";
+                break;
+
+            case MT_Copy:
+                typestr = "copy ";
                 break;
 
             case MT_None:
@@ -123,9 +141,15 @@ QoreReflectionHierarchyMethod::QoreReflectionHierarchyMethod(const QoreClass* cl
 void QoreReflectionHierarchyMethod::setMethod(const QoreClass* cls, const char* name, ExceptionSink* xsink, method_type_e type) {
     if (type == MT_None || type == MT_Normal) {
         m = cls->findMethod(name, class_access);
+        if (m && type == MT_Normal && m->getMethodType() != MT_Normal) {
+            m = nullptr;
+        }
     }
     if (!m && (type == MT_None || type == MT_Static)) {
         m = cls->findStaticMethod(name, class_access);
+        if (m && type == MT_Static && m->getMethodType() != MT_Static) {
+            m = nullptr;
+        }
     }
     setType(cls, name, type, xsink);
 }

@@ -7749,6 +7749,10 @@ int qore_socket_object_private::sendQuicClientStreamControlFrameForAsyncPoll(int
 void qore_socket_object_private::setQuicClientStreamStreamingDirect(int64_t stream_id) {
     std::shared_ptr<QuicSession> session = qore_socket_object_get_first_quic_session(so);
     if (session) {
+#ifdef DEBUG
+        // a test holds the thread here, so that the stream is marked during a pass of the I/O thread
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3MarkStreaming);
+#endif
         session->setStreamStreaming(stream_id);
     }
 }

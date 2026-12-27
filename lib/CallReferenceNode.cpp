@@ -1881,6 +1881,10 @@ QoreFunction* RunTimeResolvedMethodReferenceNode::getFunction() const {
     return method ? qore_method_private::get(*method)->getFunction() : 0;
 }
 
+const QoreTypeInfo* RunTimeResolvedMethodReferenceNode::getCallReceiverTypeInfo() const {
+    return qore_get_object_receiver_type_info(obj);
+}
+
 bool qore_object_has_pseudo_or_member_method(const qore_class_private* cls, const char* method,
         const qore_class_private* class_ctx) {
     QoreClass* pqc;
@@ -2042,7 +2046,9 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchValue(const QoreListNode* ar
     // a code member of a hash with the name of the method, as a direct call calls (QoreDotEvalOperatorNode)
     ReferenceHolder<QoreHashNode> member_hash(xsink);
     if (const ResolvedCallReferenceNode* ref = getHashMember(member_hash)) {
-        return ref->execValue(args, xsink);
+        // not execValue(): a reference that a module implements runs in the scope of a native callback, which hides
+        // the location of this call
+        return ref->invoke(args, xsink);
     }
     return pseudo_classes_eval(val, method.c_str(), args, xsink);
 }
@@ -2062,7 +2068,7 @@ QoreValue RunTimePseudoMethodReferenceNode::dispatchLexicalValue(const QoreListN
         if (policy.hasCallStep()) {
             return qore_resolved_call_reference_node_ops(ref).invokeLexical(args, xsink, policy);
         }
-        return ref->execValue(args, xsink);
+        return ref->invoke(args, xsink);
     }
     return pseudo_classes_eval(policy, val, method.c_str(), args, xsink);
 }
@@ -2560,6 +2566,22 @@ const QoreMethod* RunTimeObjectMethodReferenceNode::findMethod() const {
         m = cls->findHiddenPublicMethod(method.c_str(), qc, access);
     }
     return m;
+}
+
+QoreFunction* RunTimeObjectMethodReferenceNode::getFunction() const {
+    if (missing) {
+        return nullptr;
+    }
+    const QoreMethod* m = findMethod();
+    return m ? qore_method_private::get(*m)->getFunction() : nullptr;
+}
+
+const QoreTypeInfo* RunTimeObjectMethodReferenceNode::getCallReceiverTypeInfo() const {
+    return qore_get_object_receiver_type_info(obj);
+}
+
+const qore_class_private* RunTimeObjectMethodReferenceNode::getCallClassContext() const {
+    return qc ? qc : qore_no_class_ctx();
 }
 
 // the checks of a fast call are those of any call of the reference (checkObject(), inline above; qore#5725)
@@ -3800,6 +3822,12 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
         }
     }
     if (defer_source_static_receiver && !defer_source_function) {
+        // as for a class that is not deferred below
+        if (!explicit_parse_type_args.empty()) {
+            parse_error(*loc, "explicit type arguments are not supported in the call reference '\\%s()' to a "
+                "method; call the method, or reference a function", scope->ostr);
+            return -1;
+        }
         qore_class_private* class_ctx = parse_context.oflag
             ? qore_class_private::get(*const_cast<QoreClass*>(
                 QoreTypeInfo::getUniqueReturnClass(parse_context.oflag->getTypeInfo())))
@@ -3872,6 +3900,14 @@ int UnresolvedStaticMethodCallReferenceNode::parseInit(QoreValue& val, QoreParse
             return make_function_ref(fe);
         }
         if (qore_aot_source_parse_active() && scope->size() >= 2) {
+            // the reference is resolved by name when the program runs, without the explicit type arguments, as a
+            // deferred call is (qore#10164)
+            if (defer_source_function && !explicit_parse_type_args.empty()) {
+                parse_error(*loc, "cannot defer unresolved function call reference '\\%s()' with explicit type "
+                    "arguments; load the module that declares it when the source is compiled, or reference it without "
+                    "type arguments", scope->ostr);
+                return -1;
+            }
             if (QoreProgram* pgm = parse_context.pgm ? parse_context.pgm : getProgram()) {
                 if (defer_source_function) {
                     qore_aot_record_source_parse_call_import(pgm, loc,
@@ -4403,10 +4439,15 @@ QoreValue qore_resolved_call_reference_node_ops::invokeLexicalImpl(ResolvedCallR
 
 namespace {
 //! Only external/native callbacks use this scope; Qore entries clear policy in their existing CEH flags store.
+/** It also hides the location of the call expression that calls the callback: a callback implemented by a module
+    creates no frame of a Qore call that takes it, so the first call of the native code, such as the construction of an
+    object, would take it and count as a call that the code calling the callback wrote (see
+    QoreCallerCode::setWritten()).
+*/
 class NativeCallbackPolicyScope {
 public:
     explicit NativeCallbackPolicyScope(LexicalSemanticPolicy policy)
-            : rc(rc_get_tls_ref()), saved(QoreRuntimeFlags::get(rc)) {
+            : hide_call_site(true), rc(rc_get_tls_ref()), saved(QoreRuntimeFlags::get(rc)) {
         QoreRuntimeFlags::set(rc, (saved & ~LexicalSemanticPolicy::NativeMask) | policy.nativeFlags());
     }
 
@@ -4415,6 +4456,7 @@ public:
     }
 
 private:
+    QoreHideCallSiteHelper hide_call_site;
     RuntimeConfig& rc;
     q_rt_flags_t saved;
 };

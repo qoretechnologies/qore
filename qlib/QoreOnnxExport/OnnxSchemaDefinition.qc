@@ -137,37 +137,16 @@ public const OnnxProtoDefinition =
     "}\n"
 ;
 
-#! Thread-safe lazy singleton for the ONNX ProtobufSchema
-class OnnxSchemaHolder {
-    private {
-        static Mutex mtx();
-        static Protobuf::ProtobufSchema schema;
-    }
+#! Returns a new schema of the ONNX format
+/** Each call parses the definition (well under a millisecond): an object belongs to the sandbox of the code that it is
+    created for, so one schema for all callers would belong to the first one
+    (<a href="https://github.com/qoretechnologies/qore/issues/10220">issue 10220</a>). Keep the returned object to
+    encode or decode several models.
 
-    #! Returns the cached ONNX ProtobufSchema, creating it on first call
-    /** Thread-safe: uses double-checked locking to ensure exactly one
-        schema is created even under concurrent access.
-    */
-    static Protobuf::ProtobufSchema get() {
-        # Fast path: already initialized
-        if (schema) {
-            return schema;
-        }
-        # Slow path: initialize under lock
-        mtx.lock();
-        on_exit mtx.unlock();
-        if (!schema) {
-            schema = new Protobuf::ProtobufSchema(OnnxProtoDefinition);
-        }
-        return schema;
-    }
-}
-
-#! Returns the cached ONNX ProtobufSchema
-/** @return the ProtobufSchema for ONNX ModelProto encoding/decoding
+    @return the ProtobufSchema for ONNX ModelProto encoding/decoding
 */
 public Protobuf::ProtobufSchema sub getOnnxSchema() {
-    return OnnxSchemaHolder::get();
+    return new Protobuf::ProtobufSchema(OnnxProtoDefinition);
 }
 
 #! ONNX TensorProto DataType constants

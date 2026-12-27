@@ -24,7 +24,7 @@
 
 # minimum required Qore version
 %requires qore >= 2.0
-%requires Logger >= 1.7
+%requires Logger >= 1.12
 # assume local scope for variables, do not use "$" signs
 %modern
 

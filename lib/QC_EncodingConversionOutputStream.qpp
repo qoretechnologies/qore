@@ -100,8 +100,9 @@ EncodingConversionOutputStream::constructor(Qore::OutputStream[OutputStream] out
    o->setValueIntern(cls, "os", static_cast<QoreObject *>(obj_output_stream->refSelf()), xsink);
 }
 
-//! Flushes any buffered (unwritten) bytes, closes the output stream and releases all resources.
-/** Any methods called on a closed output stream will throw an exception.
+//! Writes any remaining data to the underlying stream and closes this stream
+/** The underlying stream given to the constructor stays open and must be closed by the caller.  Any methods called on
+    a closed output stream will throw an exception.
 
     @throw INVALID-ENCODING the data written ends in the middle of a character or shift sequence and the
     \a encoding_errors option of the constructor is \c "raise"; the message gives its byte offset in the data

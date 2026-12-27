@@ -1882,7 +1882,7 @@ public class McpClient {
             obs.registerObserver(observer);
             obs.observersReady();
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("subscriptions/listen failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logDebug("subscriptions/listen failed: %s", log_get_masked_exception_summary(ex));
             return False;
         }
 
@@ -1954,7 +1954,7 @@ public class McpClient {
             obs.registerObserver(observer);
             obs.observersReady();
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("Listener start failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logDebug("Listener start failed: %s", log_get_masked_exception_summary(ex));
             return False;
         }
 
@@ -2013,8 +2013,8 @@ public class McpClient {
             msg = parse_json(data.data);
         } catch (hash<ExceptionInfo> ex) {
             # only the size of the data: it can hold a credential in any form (qore#9192)
-            logDebug("Failed to parse SSE message (event %y, keys %y): %s: %s: %s", data.event,
-                keys data, ex.err, log_get_masked_exception_desc(ex), http_get_value_summary(data.data));
+            logDebug("Failed to parse SSE message (event %y, keys %y): %s: %s", data.event,
+                keys data, log_get_masked_exception_summary(ex), http_get_value_summary(data.data));
             invokeCallback("onError", (("Failed to parse SSE message: " + ex.desc),));
             return;
         }
@@ -2167,8 +2167,8 @@ public class McpClient {
                     flushed_connections{conn_key} = True;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                logDebug("Failed to submit cancellation for request %s: %s: %s",
-                    id, ex.err, log_get_masked_exception_desc(ex));
+                logDebug("Failed to submit cancellation for request %s: %s",
+                    id, log_get_masked_exception_summary(ex));
             }
         }
     }
@@ -2430,8 +2430,8 @@ public class McpClient {
                 } catch (hash<ExceptionInfo> ex) {
                     # a tool with invalid annotations is excluded by listTools(); if one is
                     # called anyway, send no Mcp-Param-* headers rather than malformed ones
-                    logDebug("Not mirroring parameters of tool %y into headers: %s: %s",
-                        params.name, ex.err, log_get_masked_exception_desc(ex));
+                    logDebug("Not mirroring parameters of tool %y into headers: %s",
+                        params.name, log_get_masked_exception_summary(ex));
                 }
             }
         }
@@ -2546,7 +2546,7 @@ public class McpClient {
         try {
             listTools();
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("Could not refresh tool schemas: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+            logDebug("Could not refresh tool schemas: %s", log_get_masked_exception_summary(ex));
         }
     }
 
@@ -2788,8 +2788,8 @@ public class McpClient {
                     || ex.err == "HTTPCLIENT-REQUEST-ERROR") {
                 rethrow;
             }
-            throw "MCP-STREAMABLE-ERROR", sprintf("Streamable HTTP request failed: %s: %s", ex.err,
-                log_get_masked_exception_desc(ex));
+            throw "MCP-STREAMABLE-ERROR", sprintf("Streamable HTTP request failed: %s",
+                log_get_masked_exception_summary(ex));
         }
 
         # Check for session ID in response headers
@@ -2841,7 +2841,7 @@ public class McpClient {
             try {
                 msg = parse_json(evt.data);
             } catch (hash<ExceptionInfo> ex) {
-                logDebug("Failed to parse SSE message: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+                logDebug("Failed to parse SSE message: %s", log_get_masked_exception_summary(ex));
                 invokeCallback("onError", (("Failed to parse SSE message: " + ex.desc),));
                 continue;
             }
@@ -3000,7 +3000,7 @@ public class McpClient {
             auto result = cb(message.params ?? {});
             sendServerResponse(message.id, result.typeCode() == NT_HASH ? result : {});
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("Callback %s threw handling %s: %s: %s", event, method, ex.err, log_get_masked_exception_desc(ex));
+            logDebug("Callback %s threw handling %s: %s", event, method, log_get_masked_exception_summary(ex));
             # the server that sent the request gets the error of its callback as it is: it is not logged here
             # (sendServerResponse() logs only the metadata of the response)
             sendServerResponse(message.id, NOTHING, {
@@ -3034,7 +3034,7 @@ public class McpClient {
         try {
             mgr.request(url, "POST", url_path, headers, body);
         } catch (hash<ExceptionInfo> ex) {
-            logDebug("Failed to answer server request %y: %s: %s", id, ex.err, log_get_masked_exception_desc(ex));
+            logDebug("Failed to answer server request %y: %s", id, log_get_masked_exception_summary(ex));
             # the callback gets the message unmasked, as documented for onError; only the log is masked
             invokeCallback("onError", (sprintf("failed to answer server request: %s", ex.desc),));
         }
@@ -3086,7 +3086,7 @@ public class McpClient {
             try {
                 call_function_args(cb, args);
             } catch (hash<ExceptionInfo> ex) {
-                logDebug("Callback %s threw exception: %s: %s", event, ex.err, log_get_masked_exception_desc(ex));
+                logDebug("Callback %s threw exception: %s", event, log_get_masked_exception_summary(ex));
             }
         }
     }

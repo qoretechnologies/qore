@@ -1,0 +1,119 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a script in a child process that sets its own --exec-mode, or AOT
+# test-platform: macos - qcc links executables against compiled modules and calls their native entries
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+
+%exec-class AotArgReleaseFrameTest
+
+#! issue #9978: the frame on the call stack when a temporary argument of a call is released in AOT code
+/** The AST interpreter moves the evaluated arguments of a call into the callee's parameters, so the last reference of
+    a temporary argument is released by the callee while its frame is still on the call stack.  AOT code released
+    the argument after the frame of the call in three cases: a native call of a function of another compiled module
+    (from the compiled module \c ArgFrameUser), a function that calls itself, and a call of a function that only
+    returns one of its arguments, which was replaced with that argument.
+
+    The script next to the test runs in every execution mode (its functions compiled before they run), on the IR tier
+    and as AOT executables compiled against the compiled modules, and its output, which shows the call stack of each
+    release, must be that of the AST interpreter.
+*/
+class AotArgReleaseFrameTest inherits QUnit::Test {
+    public {
+        #! the script
+        const Script = "arg-release-frame-cases";
+        #! the output of the AST interpreter
+        const Expected = "rel a [\"Rec::destructor\", \"take\", \"case_other_module\"]\n"
+            "other module: 1\n"
+            "rel r++ [\"Rec::destructor\", \"recurse\", \"recurse\", \"recurse\", \"case_recursive\"]\n"
+            "rel r+ [\"Rec::destructor\", \"recurse\", \"recurse\", \"case_recursive\"]\n"
+            "rel r [\"Rec::destructor\", \"recurse\", \"case_recursive\"]\n"
+            "recursive: 2\n"
+            "rel b [\"Rec::destructor\", \"first\", \"case_returns_argument\"]\n"
+            "returns argument: x\n";
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("temporary argument release frame in AOT code", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("AST semantics", \astTest());
+        addTestCase("execution modes", \modesTest());
+        addTestCase("AOT executables", \aotTest());
+        set_return_value(main());
+    }
+
+    #! checks the output of the AST interpreter
+    private astTest() {
+        assertEq(Expected, ExecModeHarness::run(sprintf("%s %s --exec-mode=ast %s", env(sourceModuleDir()), qore_bin,
+            scriptPath())));
+    }
+
+    #! runs the script in every execution mode and on the IR tier
+    private modesTest() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            if (mode == "ast") {
+                continue;
+            }
+            assertEq(Expected, ExecModeHarness::run(sprintf("%s %s --exec-mode=%s %s", env(sourceModuleDir()),
+                qore_bin, mode, scriptPath())), mode);
+        }
+        assertEq(Expected, ExecModeHarness::run_ir_tier(sprintf("%s %s --exec-mode=tiered %s",
+            env(sourceModuleDir()), qore_bin, scriptPath())), ExecModeHarness::IRTierName);
+    }
+
+    #! compiles the modules and the script with qcc -O0 and -O3 and checks that the executables give the output of the
+    #! AST interpreter, with the native calls of the other module's function and with the runtime path of such calls
+    private aotTest() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir dir("aot-arg-release-frame-");
+        foreach string opt in ("-O0", "-O3") {
+            string mod_dir = sprintf("%s/mod%s", dir.path, opt);
+            mkdir(mod_dir);
+            foreach string name in ("ArgFrameMod", "ArgFrameUser") {
+                string qmod = sprintf("%s/%s.qmod", mod_dir, name);
+                # ArgFrameUser is compiled against the compiled ArgFrameMod
+                string out = ExecModeHarness::run_any(sprintf("%s QORE_DUMP_LLVM_IR=1 %s --module %s -o %s %s/%s.qm",
+                    env(mod_dir), qcc_bin, opt, qmod, sourceModuleDir(), name));
+                assertTrue(is_file(qmod), sprintf("%s: qcc compiles %s: %s", opt, name, out));
+                if (name == "ArgFrameUser") {
+                    # the case of another module is a native call of its fast entry
+                    assertNeq(-1, out.find("qore_rt_try_get_cross_module_fast_entry"),
+                        sprintf("%s: %s calls ArgFrameMod::take() natively", opt, name));
+                }
+            }
+            string exe = sprintf("%s/%s%s", dir.path, Script, opt);
+            string out = ExecModeHarness::run_any(sprintf("%s %s %s -o %s %s", env(mod_dir), qcc_bin, opt, exe,
+                scriptPath()));
+            assertTrue(is_file(exe), sprintf("%s: qcc compiles the script: %s", opt, out));
+            assertEq(Expected, ExecModeHarness::run_any(sprintf("%s %s", env(mod_dir), exe)), "AOT " + opt);
+            assertEq(Expected, ExecModeHarness::run_any(sprintf("%s QORE_DISABLE_AOT_CROSS_MODULE_FAST_CALLS=1 %s",
+                env(mod_dir), exe)), "AOT " + opt + " without native calls of other modules");
+        }
+    }
+
+    #! the environment of a child process that loads the module from \a module_dir
+    private string env(string module_dir) {
+        # the functions are compiled to native code before they run, not in the background
+        return sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_JIT_SYNC_COMPILE=1 QORE_MODULE_DIR=%s", libqore_dir,
+            libqore_dir, module_dir);
+    }
+
+    private string sourceModuleDir() {
+        return get_script_dir() + "/mod";
+    }
+
+    private string scriptPath() {
+        return get_script_dir() + "/" + Script + ".qr";
+    }
+}

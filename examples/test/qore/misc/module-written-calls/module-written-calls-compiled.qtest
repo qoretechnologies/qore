@@ -1,0 +1,69 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# test-exec-mode: children - the child processes set their own --exec-mode
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+
+%requires QUnit
+%requires FsUtil
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ModuleWrittenCallsCompiledTest
+
+#! Runs the cases of module-written-calls.qtest with the module compiled by qcc
+class ModuleWrittenCallsCompiledTest inherits QUnit::Test {
+    constructor() : Test("module-written-calls-compiled", "1.0", \ARGV) {
+        addTestCase("the module compiled without its source", \compiledTest());
+        set_return_value(main());
+    }
+
+    compiledTest() {
+        TmpDir tmp("qore-module-written-calls-");
+        string dir = get_script_dir();
+        string env = sprintf("QORE_IR_THRESHOLD=1 QORE_MODULE_DIR=%s ", quote(dir + "/../../../../../qlib"
+            + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "")));
+        string qmod = tmp.path + "/WrittenCalls.qmod";
+        # the source is not in the directory of the compiled module: the child cannot fall back to it
+        hash<ModeRunResult> r = run_command(sprintf("%s%s --module --strip-source -o %s %s", env,
+            quote(TestInterpreter::require_qcc_compiler()), quote(qmod), quote(dir + "/WrittenCalls.qm")));
+        assertEq(0, r.rc, r.out);
+        assertTrue(is_file(qmod), "the module was compiled");
+        string script = tmp.path + "/child.qtest";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(sprintf("%%modern\n%%no-child-restrictions\n%%prepend-module-path \"%s\"\n%%requires QUnit\n"
+            "%%requires WrittenCalls\n%%exec-class ChildTest\n%%include %s/ModuleWrittenCallsBase.qc\n"
+            "class ChildTest inherits ModuleWrittenCallsBase { "
+            "constructor() : ModuleWrittenCallsBase(\"child\") {} }\n",
+            tmp.path, dir));
+        f.close();
+        # the calls of the caller's code of another language, with the compiled module; the module with other language
+        # rules is there as source, as only a module with %modern can be compiled
+        string lexical = "/WrittenCallsLexical.qm";
+        f.open2(tmp.path + lexical, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(File::readTextFile(dir + lexical));
+        f.close();
+        string native = tmp.path + "/native.qtest";
+        f.open2(native, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(replace(replace(File::readTextFile(dir + "/module-written-calls-native.qtest"),
+            "\"${SCRIPT_DIR}/", "\"" + dir + "/"), "\"${SCRIPT_DIR}\"", "\"" + tmp.path + "\""));
+        f.close();
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            r = run_command(sprintf("%s%s --enable-debug --exec-mode=%s %s", env,
+                quote(TestInterpreter::qore_interpreter()), mode, quote(script)));
+            assertEq(0, r.rc, mode + ": " + r.out);
+            assertRegex("Ran 7 test cases, 7 succeeded", r.stdout, mode);
+            r = run_command(sprintf("%s%s --enable-debug --exec-mode=%s %s", env,
+                quote(TestInterpreter::qore_interpreter()), mode, quote(native)));
+            assertEq(0, r.rc, mode + ", native: " + r.out);
+            assertRegex("Ran 3 test cases", r.stdout, mode + ", native");
+        }
+    }
+
+    private static string quote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+}

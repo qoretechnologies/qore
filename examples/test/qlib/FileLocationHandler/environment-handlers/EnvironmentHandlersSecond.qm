@@ -1,0 +1,54 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%requires FileLocationHandler
+
+module EnvironmentHandlersSecond {
+    version = "1.0";
+    desc = "test fixture of EnvironmentHandlers.qtest: the second handler module of the environment";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    init = nothing sub () {
+        FileLocationHandler::registerHandler("env-test", new EnvironmentTestHandler());
+    };
+}
+
+public class EnvironmentTestHandler inherits AbstractFileLocationHandler {
+    private string getTextFileImpl(string scheme, string location, *hash<auto> opts) {
+        return "the text of " + location;
+    }
+
+    private binary getBinaryFileImpl(string scheme, string location, *hash<auto> opts) {
+        return binary(getTextFileImpl(scheme, location, opts));
+    }
+
+    private InputStream getBinaryStreamImpl(string scheme, string location, *hash<auto> opts) {
+        return new BinaryInputStream(getBinaryFileImpl(scheme, location, opts));
+    }
+
+    private StreamReader getStreamReaderImpl(string scheme, string location, *hash<auto> opts) {
+        return new StreamReader(getBinaryStreamImpl(scheme, location, opts));
+    }
+
+    private AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location, *hash<auto> opts) {
+        throw "NOT-SUPPORTED", "not used by the test";
+    }
+
+    private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
+        throw "NOT-SUPPORTED", "not used by the test";
+    }
+
+    private nothing writeFileImpl(string scheme, string location, data contents, *hash<auto> opts) {
+        throw "NOT-SUPPORTED", "not used by the test";
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getReadOptionsImpl() {
+        return {};
+    }
+
+    private hash<string, hash<FileHandlerOptionInfo>> getWriteOptionsImpl() {
+        return {};
+    }
+}

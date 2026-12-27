@@ -80,7 +80,7 @@ public class ConstantContactWatchDataProviderBase inherits ConstantContactDataPr
 
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
-        log(LoggerLevel::ERROR, "Error polling %s: %s: %s", getEventName(), ex.err, log_get_masked_exception_desc(ex));
+        log(LoggerLevel::ERROR, "Error polling %s: %s", getEventName(), log_get_masked_exception_summary(ex));
     }
 
     #! Logs an informational message about a polling cycle

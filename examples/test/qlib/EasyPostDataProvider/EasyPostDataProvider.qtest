@@ -133,6 +133,9 @@ class RecordingEasyPostTrackerCreatedEventDataProvider
     public {
         #! the waits for the rate limit, in order
         list<date> waits = ();
+
+        #! the events that were reported to observers
+        list<auto> notified = ();
     }
 
     constructor(RestClientIo rest) : EasyPostWatchTrackerCreatedEventDataProvider(rest) {
@@ -140,6 +143,15 @@ class RecordingEasyPostTrackerCreatedEventDataProvider
 
     private waitForRateLimit(date delay) {
         waits += delay;
+    }
+
+    #! Delivers a webhook request, as the webhook endpoint would
+    deliver(string body) {
+        handleWebhookEvent({"body": body, "hdr": {}});
+    }
+
+    notifyObservers(string event_id, hash<auto> data) {
+        notified += data;
     }
 }
 
@@ -179,6 +191,7 @@ public class EasyPostDataProviderTest inherits QUnit::Test {
         addTestCase("integration: get-address (round-trip)", \integrationGetAddress());
         addTestCase("integration: verify-address", \integrationVerifyAddress());
         addTestCase("integration: create-tracker", \integrationCreateTracker());
+        addTestCase("webhook deliveries have a nesting limit", \webhookDepthTest());
         addTestCase("integration: get-tracker (round-trip)", \integrationGetTracker());
         addTestCase("integration: list-trackers", \integrationListTrackers());
         addTestCase("integration: list-shipments", \integrationListShipments());
@@ -566,6 +579,18 @@ public class EasyPostDataProviderTest inherits QUnit::Test {
         assertEq((), events.waits);
         assertEq("evt_example", example.id);
         assertEq("tracker.created", example.description);
+    }
+
+    #! A delivery is read with at most 224 nesting levels; a deeper one is dropped
+    webhookDepthTest() {
+        EasyPostRestClient::EasyPostRestClientIo rest({"url": "http://127.0.0.1:1", "apikey": "test"});
+        RecordingEasyPostTrackerCreatedEventDataProvider events(rest);
+        foreach int levels in (224, 225) {
+            events.notified = ();
+            events.deliver(sprintf("{\"description\": \"tracker.created\", \"nested\": %s0%s}", strmul("[", levels - 1),
+                strmul("]", levels - 1)));
+            assertEq(levels == 224 ? 1 : 0, events.notified.size(), sprintf("%d levels", levels));
+        }
     }
 
     #! Integration: search the addresses collection
