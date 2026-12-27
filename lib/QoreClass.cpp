@@ -925,6 +925,12 @@ QoreProgram* qore_get_method_pgm_context(const QoreClass& cls, QoreSourceProgram
     // of it is evaluated
     const qore_program_id_t released = c->released_spgm_id.load();
     if (released && !c->sys) {
+        // a call that names a deleted Program, such as a call of a reference that its code made, is refused when it
+        // enters that Program, also if the Program that compiled the class exists: the copy of a class that a Program
+        // imported is released with the importing Program.  A Program named that exists does not run the code
+        if (explicit_pgm && qore_program_private::get(*explicit_pgm)->deletedByOtherThread()) {
+            return qore_check_pgm_context(explicit_pgm);
+        }
         holder.setReleasedProgram(released);
         if (!holder.sourceDeleted()) {
             return qore_check_pgm_context(holder.get());
