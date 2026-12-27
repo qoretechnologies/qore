@@ -152,6 +152,22 @@ class AnthropicProviderReader inherits AnthropicRestClient::AnthropicLlmProvider
     }
 }
 
+class CohereProviderReader inherits CohereRestClient::CohereLlmProvider {
+    constructor() : CohereLlmProvider(ModelConfig) {
+    }
+
+    #! Returns the arguments of the tool call in an answer
+    auto readToolArguments(string text) {
+        return parseCohereChatResponse({
+            "id": "example",
+            "finish_reason": "TOOL_CALL",
+            "message": {
+                "tool_calls": ({"id": "call", "function": {"name": "example", "arguments": text}},),
+            },
+        }).tool_calls[0].arguments;
+    }
+}
+
 class OpenAiProviderReader inherits OpenAiRestClient::OpenAiLlmProvider {
     constructor() : OpenAiLlmProvider(ModelConfig) {
     }
@@ -484,6 +500,14 @@ public class PeerDocumentDepthApplicationsTest inherits QUnit::Test {
         check("tool arguments of Gemini", auto sub (string text) {
             return GeminiBodyShape::decodeToolArguments({"value": text}, (("value",),)).value.typeCode() == NT_HASH;
         });
+        CohereProviderReader cohere();
+        check("tool arguments of Cohere", auto sub (string text) {
+            return cohere.readToolArguments(text).levels.typeCode() == NT_LIST;
+        });
+        check("error body of Gemini", auto sub (string text) {
+            return GeminiBodyShape::requestErrorDetail(PeerDocumentDepthApplicationsTest::getError(text))
+                == "status 400 (HTTP 400: reason of the service)";
+        }, {"message": "reason of the service"});
         OpenAiSessionReader session();
         check("OpenAiResponseActionSession", auto sub (string text) {
             return session.read(text).type == "json";
@@ -498,6 +522,9 @@ public class PeerDocumentDepthApplicationsTest inherits QUnit::Test {
                 return LlmStructuredRepair::parseJsonObject(sprintf(i.value, text)).valid;
             });
         }
+        check("LlmStructuredRepair, literals of Python", auto sub (string text) {
+            return LlmStructuredRepair::parseJsonObject("{\"flag\": None, " + text.substr(1)).valid;
+        });
     }
 
     #! Checks a reader with documents of 224 and of 225 levels and with other text that is not JSON

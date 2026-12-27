@@ -211,7 +211,19 @@ const OtherReaders = {
             "hash<auto> presentation = parse_json(Priv::StabilityPresentationText);",
         ),
     },
+    "only the name of the function": {
+        "DataProvider/AbstractDataProviderRecordIterator.qc": (
+            "public const string DP_FUNC_PARSE_JSON = \"parse_json\";",
+        ),
+        "DataProvider/DataProviderExpressions.qc": (
+            "\"display_name\": \"parse_json\",",
+        ),
+    },
     "a value of a database of the program": {
+        "QoreRagUtils/PgVectorRagProvider.qc": (
+            "typed_payload = call_function_args(\"parse_json\", (payload,));",
+            "value = call_function_args(\"parse_json\", (rows.val[i],));",
+        ),
         "A2aServerHandler/A2aServerHandler.qc": (
             "status.message = parse_json(task.statusMessage);",
         ),
@@ -517,6 +529,8 @@ class PeerDocumentDepthClientsTest inherits QUnit::Test {
     }
 
     #! Each call of parse_json() in qlib has the limit for a document of a server, or is listed with a reason
+    /** The name of the function as a string counts, too, as it can be called with it.
+    */
     staticReaders() {
         string root = normalize_dir(get_script_dir() + "/../../../../qlib");
         # how often each line of a file is listed
@@ -540,12 +554,12 @@ class PeerDocumentDepthClientsTest inherits QUnit::Test {
                     comment = !lines[i].contains("*/");
                     continue;
                 }
-                if (lines[i] =~ /^\s*#/ || lines[i] !~ /\bparse_json\(/) {
+                if (lines[i] =~ /^\s*#/ || lines[i] !~ /\bparse_json\(|["']parse_json["']/) {
                     continue;
                 }
                 # the options can be on one of the next lines of the call
                 string call = foldl $1 + " " + $2, lines[i..i + 3];
-                call = call.substr(call.find("parse_json("));
+                call = call.substr(call.find("parse_json"));
                 *string own = (call =~ x/^(.*?;)/)[0];
                 if ((own ?? call) =~ /json_peer_parse_options\(\)/) {
                     ++limited;

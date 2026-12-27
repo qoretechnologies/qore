@@ -666,8 +666,7 @@ public class CohereLlmProvider inherits QoreLlmUtils::AbstractLlmProvider, HttpC
                 *hash<auto> args;
                 if (tc."function".arguments && tc."function".arguments.typeCode() == NT_STRING) {
                     try {
-                        args = call_function_args("parse_json",
-                            (tc."function".arguments,));
+                        args = parse_json(tc."function".arguments, json_peer_parse_options());
                     } catch (hash<ExceptionInfo> ex) {
                         # leave args undefined on parse failure
                     }
