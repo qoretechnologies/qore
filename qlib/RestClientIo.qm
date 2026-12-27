@@ -254,6 +254,10 @@ resp = rc.restGet("/api/data");
     @subsection restclientio_v1_39 Version 1.39
     - the ID of a resumable upload (\c upload_id) in the \c Location header of an error response is masked in the whole
       exception, also where the response repeats it
+    - a cancellation of the thread during @ref RestClientIo::RestClientIo::setLogger() "RestClientIo::setLogger()" no
+      longer leaves the connection manager with the new logger and the client with the old one: the client gets it too,
+      and the cancellation is raised at the next cancellation point
+      (<a href="https://github.com/qoretechnologies/qore/issues/9655">issue 9655</a>)
 
     @subsection restclientio_v1_37 Version 1.37
     - added @ref RestClientIo::RestClientIo::getCredentialProxyOptions() "getCredentialProxyOptions()", which returns the
@@ -1449,6 +1453,16 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             #! The masking logger used with a URL path mask (see @ref setUrlPathMask()); its logger is @ref logger
             transient *MaskingLoggerWrapper log_masker;
 
+            #! Guards logger, log_masker and url_path_mask, which are changed together
+            /** Held only while these members are read or written: no other lock is acquired and no other code runs with
+                it, also no destructor (what a change replaces is released after the lock), so that a thread can wait
+                for it with its cancellation deferred (see setLoggerIntern()).  It can be acquired with
+                \c config_lock held, never the reverse.  \c url_path_mask is written with both locks held, as
+                \c config_lock guards it together with \c log_mask_id.  One of the members alone is also read without
+                the lock where only its value at that time matters, such as whether the client logs at all (qore#9655)
+            */
+            transient Mutex log_state_lock();
+
             #! Monotonic sequence number assigned on construction to verify copySelf() returns a fresh copy (qore#8630)
             transient int instance_seq = copy_seq.next();
 
@@ -1770,10 +1784,11 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! The members that public methods change after the client is created, which takeStateIntern() copies
             /** \c validator is given to the constructor of the copy, and copyWithUrlIntern() copies the members with an
-                own rule: the sealed credentials, sensitive headers, cookie jar, URL path mask and token signer
+                own rule: the sealed credentials, sensitive headers, cookie jar, URL path mask and token signer; the
+                logger is copied by takeStateIntern() itself
             */
             const list<string> ChangeableState = (
-                "logger", "request_timeout_override", "allow_any_response", "connection_path", "body_encoding",
+                "request_timeout_override", "allow_any_response", "connection_path", "body_encoding",
                 "basic_auth_user", "basic_auth_pass", "headers", "ds", "sct", "seh", "token_type_val", "token_val",
                 "token_timestamp", "refresh_token", "oauth2_token_expiry", "oauth2_token_refresh_time",
                 "oauth2_token_expiry_hint", "oauth2_grant_type", "oauth2_client_id", "oauth2_client_secret",
@@ -3068,6 +3083,8 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
                 AutoReadLock al(original.config_lock);
                 state = original{ChangeableState};
             }
+            # the logger, with which the copy also masks what it logs if it has a mask
+            setLoggerIntern(original.logger);
             AutoWriteLock al(config_lock);
             # a member without a value in the original is cleared
             foreach string member in (ChangeableState) {
@@ -3081,10 +3098,6 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             basic_auth = exists basic_auth_user
                 ? new HttpAuthenticator(basic_auth_user, basic_auth_pass ?? "")
                 : NOTHING;
-            # the copy masks what it logs with the mask that it has
-            if (log_masker) {
-                log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
-            }
         }
 
         #! Gives a copy for another origin the owner of the copy of the manager of the original for that origin
@@ -3397,8 +3410,10 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             client gets the logger, and the manager keeps its own; set it on the manager itself.
 
             The manager gets the logger first, so that a manager that refuses it leaves the client as it was.  When the
-            \c setLogger() method of the manager raises an exception after it stored the logger (such as an override in a
-            subclass), the manager has the new logger, and the client keeps its own until its logger is set again.
+            thread is cancelled after the manager got the logger, the client gets it too, and the cancellation is raised
+            at the next cancellation point.  When the \c setLogger() method of the manager raises an exception after it
+            stored the logger (such as an override in a subclass), the manager has the new logger, and the client keeps
+            its own until its logger is set again.
 
             The %Programs that one @ref Qore::SandboxManager "SandboxManager" governs are one owner: another %Program of
             the same manager that holds the client (a %Program next to the one that created it, or a child %Program),
@@ -3445,14 +3460,41 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
         }
 
         #! Stores the logger of this client and replaces its masking logger, if any
+        /** The cancellation of the thread is deferred, so that a cancellation that arrives after the connection manager
+            got the logger does not leave the client with another one (qore#9655); it is raised at the next cancellation
+            point.  Only the wait for \c log_state_lock is deferred, with which no other code runs; what the client held
+            is released when this method returns, after the lock and the deferral
+        */
         private:internal setLoggerIntern(*LoggerInterface logger) {
-            AutoWriteLock al(config_lock);
+            hash<auto> old = defer_thread_cancel(\storeLoggerIntern(), logger);
+        }
+
+        #! Stores the logger with \c log_state_lock held; returns what the client held, for the caller to release
+        private:internal hash<auto> storeLoggerIntern(*LoggerInterface logger) {
+            AutoLock al(log_state_lock);
+            hash<auto> old = {"logger": self.logger, "log_masker": log_masker};
             # the masking logger, if any, is replaced by one that logs into the new logger; a new object, so that
             # this does not depend on the owner of the old one
             if (log_masker) {
                 log_masker = new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
             }
             self.logger = logger;
+            return old;
+        }
+
+        #! Returns what the client logs with: its masking logger with a URL path mask, else its logger, if any
+        /** Both are read under \c log_state_lock, so that a mask or a logger that is set meanwhile applies to both; the
+            cancellation of the thread is deferred, as the client also logs on a thread that is being cancelled
+        */
+        private:internal *LoggerInterface getLogTargetIntern() {
+            # no lock is needed for a client that logs nothing
+            if (!log_masker && !logger) {
+                return NOTHING;
+            }
+            return defer_thread_cancel(*LoggerInterface sub () {
+                AutoLock al(log_state_lock);
+                return log_masker ?? logger;
+            });
         }
 
         #! Returns the logger of this client, which it gets back when a delegation of it is revoked (see
@@ -3468,21 +3510,24 @@ RestClientIo::RestClientIo rest = cast<RestClientIo::RestClientIo>(lent.copyWith
             # must not keep it; without the lock, this can race a writer that holds it, which can then rebuild the
             # masking logger with the logger that it read before (a residual, see
             # Logger::LoggerOwnerDelegation::delegateLoggerToCaller())
-            bool locked;
-            if (!config_lock.writeLockOwner()) {
+            # what the client held is released after the lock
+            hash<auto> old;
+            {
+                bool locked;
                 try {
-                    config_lock.writeLock();
+                    log_state_lock.lock();
                     locked = True;
                 } catch (hash<ExceptionInfo> ex) {
                     # removed without the lock
                 }
-            }
-            on_exit if (locked) {
-                config_lock.writeUnlock();
-            }
-            remove logger;
-            if (log_masker) {
-                log_masker = new MaskingLoggerWrapper(NOTHING, (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
+                on_exit if (locked) {
+                    log_state_lock.unlock();
+                }
+                old = {"logger": remove logger, "log_masker": log_masker};
+                if (log_masker) {
+                    log_masker = new MaskingLoggerWrapper(NOTHING,
+                        (RestDiagnostics::getUrlPathTextMask(url_path_mask),));
+                }
             }
         }
 
@@ -5559,13 +5604,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 *auto gss_context) {
             *string cache;
             *string keytab;
-            *LoggerInterface req_logger;
             {
                 AutoReadLock al(config_lock);
                 cache = negotiate_credential_cache;
                 keytab = negotiate_keytab;
-                req_logger = log_masker ?? logger;
             }
+            *LoggerInterface req_logger = getLogTargetIntern();
             load_module("Krb5Util");
             hash<auto> target = getNegotiateTargetInfo();
             try {
@@ -5580,11 +5624,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
 
         #! Finds a Negotiate challenge in response headers
         private *hash<auto> findNegotiateChallenge(hash<auto> response_headers) {
-            *LoggerInterface req_logger;
-            {
-                AutoReadLock al(config_lock);
-                req_logger = log_masker ?? logger;
-            }
+            *LoggerInterface req_logger = getLogTargetIntern();
             load_module("Krb5Util");
             return call_function_args("Krb5Util::findNegotiateHeader",
                 (response_headers, "www-authenticate", req_logger));
@@ -7480,7 +7520,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             @since RestClientIo 1.0
         */
         bool hasUrlPathMask() {
-            AutoReadLock al(config_lock);
+            AutoLock al(log_state_lock);
             return exists url_path_mask;
         }
 
@@ -7651,19 +7691,32 @@ rest.addSensitiveHeaders("Qorus-Token");
         */
         private:internal setUrlPathMaskIntern(*code<string(string)> mask, *string id) {
             *string old_id;
+            # what the client held is released after the locks
+            hash<auto> old;
             {
                 AutoWriteLock al(config_lock);
+                # first, as its lock is a cancellation point: then nothing is changed
+                old = storeUrlPathMaskIntern(mask);
                 old_id = log_mask_id;
                 log_mask_id = id;
-                url_path_mask = mask;
-                log_masker = mask
-                    ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(mask),))
-                    : NOTHING;
             }
             # removed only after the lock is released: copyWithUrl() copies the registration under the lock
             if (old_id) {
                 mgr.removeLogMask(old_id);
             }
+        }
+
+        #! Stores the mask and the masking logger with \c log_state_lock held; returns what the client held
+        private:internal hash<auto> storeUrlPathMaskIntern(*code<string(string)> mask) {
+            AutoLock al(log_state_lock);
+            hash<auto> old = {"mask": url_path_mask, "log_masker": log_masker};
+            # made before anything is assigned, so that an error leaves the client as it was
+            *MaskingLoggerWrapper masker = mask
+                ? new MaskingLoggerWrapper(logger, (RestDiagnostics::getUrlPathTextMask(mask),))
+                : NOTHING;
+            url_path_mask = mask;
+            log_masker = masker;
+            return old;
         }
 
         #! Returns the masked form of an exception, if a URL path mask is set (see @ref setUrlPathMask())
@@ -7738,7 +7791,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             # exception handlers that mask an exception read it: a client without a mask then raises the exception
             # as it is, also on a thread whose cancellation is requested (qore#9668)
             return defer_thread_cancel(*code<string(string)> sub () {
-                AutoReadLock al(config_lock);
+                AutoLock al(log_state_lock);
                 return url_path_mask;
             });
         }
@@ -8758,7 +8811,7 @@ rest.addSensitiveHeaders("Qorus-Token");
         #! Internal: logging helper
         private log(int level, string fmt) {
             # with a URL path mask, everything the client logs is masked (see setUrlPathMask())
-            *LoggerInterface l = log_masker ?? logger;
+            *LoggerInterface l = getLogTargetIntern();
             if (l) {
                 call_function_args(\l.log(), (level, "RestClientIo: " + fmt) + argv);
             }
