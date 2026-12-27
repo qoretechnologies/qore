@@ -26387,7 +26387,12 @@ int SocketHttp2FlushPollOperation::initLocked(ExceptionSink* xsink) {
         // Nested flush while a legacy public poll operation owns non-blocking
         // mode.  The fd is already non-blocking; do not claim or clear the
         // parent's non-block flag.
-        return sock->priv->checkAsyncSequenceAllowedForTid(xsink, NB_ALL, controller_deferred_tid);
+        if (sock->priv->checkAsyncSequenceAllowedForTid(xsink, NB_ALL, controller_deferred_tid)) {
+            return -1;
+        }
+        // the step of the parent operation waits for this one and cannot read the data of a stream (qore#10124)
+        stream_data_hold.hold(h2_session);
+        return 0;
     }
 
     int rc = controller_deferred_init
@@ -26397,13 +26402,25 @@ int SocketHttp2FlushPollOperation::initLocked(ExceptionSink* xsink) {
         return -1;
     }
     set_non_block = true;
+    // no other operation can read the data of a stream while this one has the socket (qore#10124)
+    stream_data_hold.hold(h2_session);
     return 0;
 }
 
 QoreHashNode* SocketHttp2FlushPollOperation::continuePoll(ExceptionSink* xsink) {
     auto clear_non_block = [&]() {
-        qore_socket_poll_claim::release(this);
+        AutoLocker al(sock->priv->m);
+        stream_data_hold.release();
+        qore_socket_poll_claim::releaseLocked(this);
     };
+    // a step that fails ends the operation, also if the object is kept
+    ON_BLOCK_EXIT([&]() {
+        if (*xsink) {
+            // abort() can run in another thread
+            AutoLocker al(sock->priv->m);
+            stream_data_hold.release();
+        }
+    });
 
     if (!initialized) {
         AutoLocker al(sock->priv->m);

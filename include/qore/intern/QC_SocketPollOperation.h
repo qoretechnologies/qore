@@ -1510,6 +1510,7 @@ public:
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
         if (ROdereference()) {
+            stream_data_hold.release();
             qore_socket_poll_claim::release(this);
             poll_state.reset();
             sock->deref(xsink);
@@ -1543,6 +1544,7 @@ public:
             // running under a parent poll operation's non-block claim) (qore#9115).
             closed_socket = set_non_block && abortNeedsClose() && (h2f_state != H2F_DONE);
             session_to_cleanup = std::move(h2_session);
+            stream_data_hold.release();
             SocketPollSocketOperationBase::abortLocked(xsink);
         }
         if (closed_socket && session_to_cleanup) {
@@ -1554,6 +1556,10 @@ public:
 private:
     enum FlushState { H2F_FLUSHING, H2F_DONE };
     Http2SessionPtr h2_session;
+    //! held while the operation has the socket, until it ends: no stream data can be read meanwhile (qore#10124)
+    /** Changed under the socket's lock, but for the destruction of the operation
+    */
+    Http2StreamDataHold stream_data_hold;
     FlushState h2f_state = H2F_FLUSHING;
     bool initialized = false;
     bool controller_deferred_init = false;

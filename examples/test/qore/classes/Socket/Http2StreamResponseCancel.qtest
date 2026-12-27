@@ -1,0 +1,176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - responses submitted to the I/O thread of an HTTP/2 connection and cancelled waits for it
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A canceled thread can submit an HTTP/2 response with an InputStream: the stream is released once
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+
+%exec-class Http2StreamResponseCancelTest
+
+class Http2StreamResponseCancelTest inherits QUnit::Test {
+    private {
+        #! the outer limit of every wait
+        const Limit = 60s;
+
+        #! a canceled call raises an exception only if it has to wait for the I/O thread
+        const Repeats = 50;
+
+        #! the most calls if the session has not taken the stream of a canceled one before
+        const MaxRepeats = 1000;
+    }
+
+    constructor() : QUnit::Test("Http2StreamResponseCancel", "1.0", \ARGV) {
+        addTestCase("a thread that is not canceled", \testSubmit(), (False,));
+        addTestCase("a canceled thread", \testSubmit(), (True,));
+        addTestCase("a refused submission", \testRefused());
+        set_return_value(main());
+    }
+
+    #! Returns an int with the given number of bytes, the highest first
+    private static binary encode(int i, int size) {
+        return parse_hex_string(sprintf("%08x", i)).substr(4 - size);
+    }
+
+    private static binary frame(int type, int flags, int stream_id, binary payload) {
+        return encode(payload.size(), 3) + encode(type, 1) + encode(flags, 1) + encode(stream_id, 4) + payload;
+    }
+
+    #! Submits the answer and returns the result of the call, or the code of its exception
+    /** The only reference of the caller to the stream is gone when this returns
+    */
+    private static auto submitHere(Socket s, int stream_id, hash<auto> hdr, *code<nothing()> before) {
+        StringInputStream body(strmul("x", 1000));
+        try {
+            if (before) {
+                before();
+            }
+            return s.submitHttp2StreamingResponseWithStream(stream_id, 200, hdr, body);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+
+    #! Submits the answer in another thread and returns what submitHere() returns there
+    private static auto submit(Socket s, int stream_id, bool cancel) {
+        Queue ready();
+        Queue start();
+        Queue done();
+        background sub () {
+            auto rc;
+            on_exit done.push(rc);
+            rc = submitHere(s, stream_id, {"content-type": "text/plain"}, sub () {
+                if (cancel) {
+                    ready.push(gettid());
+                    defer_thread_cancel(sub () { start.get(Limit); });
+                }
+            });
+        }();
+        if (cancel) {
+            cancel_thread(ready.get(Limit));
+            start.push(True);
+        }
+        return done.get(Limit);
+    }
+
+    #! Returns the server's end of a new connection on which the client has sent a request on stream 1
+    private Socket accept(Socket client) {
+        Socket s;
+        {
+            Socket ls();
+            on_exit ls.close();
+            ls.bindINET("127.0.0.1", "0", True);
+            ls.listen();
+            client.connect("127.0.0.1:" + ls.getSocketInfo(False).port, Limit);
+            s = ls.accept(Limit);
+        }
+        binary block = binary();
+        foreach hash<auto> h in ({
+            ":method": "GET",
+            ":scheme": "http",
+            ":path": "/",
+            ":authority": "localhost",
+        }.pairIterator()) {
+            # a literal field without indexing
+            block += <00> + encode(h.key.size(), 1) + binary(h.key) + encode(h.value.size(), 1) + binary(h.value);
+        }
+        client.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + frame(4, 0, 0, binary()) + frame(1, 5, 1, block));
+        AbstractPollOperation op = s.startPollReadHttp2Request();
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 1s);
+        }
+        assertEq(1, op.getOutput().stream_id);
+        return s;
+    }
+
+    #! The caller's reference is the last one if the session does not take the stream
+    testRefused() {
+        Socket client();
+        on_exit client.close();
+        Socket s = accept(client);
+        assertEq("HTTP-HEADER-ERROR", submitHere(s, 1, {"x-test": "a\nb"}));
+        # the request still gets its answer
+        assertEq(0, submitHere(s, 1, {"content-type": "text/plain"}));
+        s.close();
+        assertEq("HTTP2-ERROR", submitHere(s, 1, {"content-type": "text/plain"}));
+    }
+
+    testSubmit(bool cancel) {
+        int canceled = 0;
+        # the canceled calls whose stream the session had taken
+        int taken = 0;
+        bool more = cancel && HAVE_LIBRARY_DEBUGGING;
+        for (int i = 0; i < Repeats || (more && !taken && i < MaxRepeats); ++i) {
+            Socket client();
+            on_exit client.close();
+            Socket s = accept(client);
+            auto rc = submit(s, 1, cancel);
+            if (rc != 0) {
+                assertEq("THREAD-CANCELLED", rc);
+                ++canceled;
+            }
+            if (HAVE_LIBRARY_DEBUGGING && rc != 0) {
+                # debug-builtin-guard: the condition of this block
+                taken += call_function("dbg_socket_stream_records", s).stream_input_streams;
+            }
+            # the end of the connection releases the body, if the session has taken it; a debug build ends the process
+            # if a body is released twice
+            s.close();
+        }
+        if (cancel) {
+            assertGt(0, canceled, "the call was canceled");
+            if (more && !taken) {
+                # valgrind runs one thread at a time: the thread of the call can always be the first one
+                testSkip("the session took the stream of none of the canceled calls");
+            }
+        } else {
+            assertEq(0, canceled);
+        }
+    }
+}

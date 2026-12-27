@@ -1,0 +1,583 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - flushes of HTTP/2 connections with open tunnels: non-blocking sockets and the I/O controller
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A flush of an HTTP/2 connection ends when everything that can be sent has been sent, also if a tunnel is open
+    (qoretechnologies/qore#10124)
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires ../../../TestCertificates.qm
+
+%exec-class Http2FlushOpenTunnelTest
+
+#! an HTTP/2 server operation, whose steps the test runs
+class StepOperation inherits Http2PollOperationBase {
+    constructor(Socket s, AbstractPollOperation request) : Http2PollOperationBase(s, request, True) {
+    }
+
+    onStreamData(int stream_id) {
+    }
+}
+
+#! a server connection whose client is a plain socket
+class Connection {
+    public {
+        Socket client();
+        Socket s;
+    }
+
+    /** @param window the number of bytes that the client takes on a stream; it takes 65535 on the connection
+        @param tls @ref True for a connection with TLS
+    */
+    constructor(int window = 65535, bool tls = False) {
+        Socket ls();
+        on_exit ls.close();
+        ls.bindINET("127.0.0.1", "0", True);
+        ls.listen();
+        client.connect("127.0.0.1:" + ls.getSocketInfo(False).port, 60s);
+        s = ls.accept(60s);
+        if (tls) {
+            s.setCertificate(new SSLCertificate(TestCertificates::CertPem));
+            s.setPrivateKey(new SSLPrivateKey(TestCertificates::KeyPem));
+            Queue server();
+            background sub () {
+                try {
+                    s.upgradeServerToSSL(60s);
+                    server.push(True);
+                } catch (hash<ExceptionInfo> ex) {
+                    server.push(ex.err + ": " + ex.desc);
+                }
+            }();
+            # the certificate is self-signed
+            client.setSslVerifyMode(SSL_VERIFY_NONE);
+            client.upgradeClientToSSL(60s);
+            auto rc = server.get(60s);
+            if (rc != True) {
+                throw "TEST-ERROR", rc;
+            }
+        }
+        client.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + frame(4, 0, 0, <0004> + encode(window, 4)));
+    }
+
+    #! Sends the header of a CONNECT request for a protocol, and frames after it
+    sendTunnelRequest(int stream_id, binary more = binary()) {
+        binary block = binary();
+        foreach hash<auto> i in ({
+            ":method": "CONNECT",
+            ":protocol": "test",
+            ":scheme": "http",
+            ":path": "/",
+            ":authority": "localhost",
+        }.pairIterator()) {
+            # a literal field without indexing
+            block += <00> + encode(i.key.size(), 1) + binary(i.key) + encode(i.value.size(), 1) + binary(i.value);
+        }
+        client.send(frame(1, 4, stream_id, block) + more);
+    }
+
+    #! Reads the request of a tunnel, with everything that the client sent after it
+    readTunnelRequest(int stream_id) {
+        AbstractPollOperation op = s.startPollReadHttp2Request({"headers_only": True});
+        Http2FlushOpenTunnelTest::runOperation(op);
+        hash<auto> request = op.getOutput();
+        if (request.stream_id != stream_id) {
+            throw "TEST-ERROR", sprintf("expected a request on stream %d, got %y", stream_id, request);
+        }
+    }
+
+    #! Opens a tunnel; the client has the answer in its socket after the next flush
+    openTunnel(int stream_id, binary more = binary()) {
+        sendTunnelRequest(stream_id, more);
+        readTunnelRequest(stream_id);
+        s.submitHttp2ConnectResponse(stream_id, 200, {});
+    }
+
+    #! Returns the frames of a type that the client gets, until one of them is on the given stream
+    list<hash<auto>> readFrames(int type, int stream_id) {
+        list<hash<auto>> frames = ();
+        while (True) {
+            binary header = client.recvBinary(9, 60s);
+            int size = get_byte(header, 0) * 65536 + get_byte(header, 1) * 256 + get_byte(header, 2);
+            hash<auto> f = {
+                "type": get_byte(header, 3) & 0xff,
+                "flags": get_byte(header, 4) & 0xff,
+                "stream": get_byte(header, 8) & 0xff,
+                "data": size ? client.recvBinary(size, 60s) : binary(),
+            };
+            if (f.type == type) {
+                frames += f;
+                if (f.stream == stream_id) {
+                    return frames;
+                }
+            }
+        }
+    }
+
+    end() {
+        client.close();
+        s.close();
+    }
+
+    static binary frame(int type, int flags, int stream_id, binary payload) {
+        return encode(payload.size(), 3) + encode(type, 1) + encode(flags, 1) + encode(stream_id, 4) + payload;
+    }
+
+    #! Returns an int with the given number of bytes, the highest first
+    static binary encode(int i, int size) {
+        return parse_hex_string(sprintf("%08x", i)).substr(4 - size);
+    }
+}
+
+class Http2FlushOpenTunnelTest inherits QUnit::Test {
+    private {
+        const DataFrame = 0;
+        const HeadersFrame = 1;
+        const SettingsFrame = 4;
+        const PingFrame = 6;
+        const WindowUpdateFrame = 8;
+
+        #! the outer limit of every wait, in microseconds
+        const LimitUs = 60000000;
+
+        #! the most steps of a flush until it waits: the settings, the two answers and events of the client
+        const MaxIdleSteps = 10;
+    }
+
+    constructor() : QUnit::Test("Http2FlushOpenTunnel", "1.0", \ARGV) {
+        addTestCase("nothing to send", \testNothingToSend());
+        addTestCase("data to send", \testDataToSend());
+        addTestCase("end of a tunnel", \testEndOfTunnel());
+        addTestCase("end of a tunnel by trailers without fields", \testEmptyTrailers());
+        addTestCase("a second end of a tunnel", \testSecondEnd());
+        addTestCase("a streaming response", \testStreamingResponse());
+        addTestCase("unread data", \testUnreadData());
+        addTestCase("data that the client does not take yet", \testWaitForClient(), (False,));
+        addTestCase("data that the client does not take yet, with TLS", \testWaitForClient(), (True,));
+        addTestCase("a used-up window of the connection", \testConnectionWindow(), (False,));
+        addTestCase("a used-up window of the connection, with TLS", \testConnectionWindow(), (True,));
+        addTestCase("a client that closes while its window holds data back", \testClientEnd());
+        addTestCase("a flush that fails", \testError());
+        addTestCase("a flush that is aborted", \testAbort());
+        addTestCase("flush by a step of a server operation", \testServerStep());
+        addTestCase("flush by a step that waits for the client", \testServerStepWaits());
+        addTestCase("flush by a step that is canceled", \testServerStepCanceled());
+        set_return_value(main());
+    }
+
+    #! Runs an operation to its end; an operation that does not end raises an exception
+    static runOperation(AbstractPollOperation op) {
+        int end = clock_get_monotonic_us() + LimitUs;
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            if (clock_get_monotonic_us() > end) {
+                op.abort();
+                throw "TEST-TIMEOUT", "the operation does not end: " + op.getState();
+            }
+            Socket::poll((info,), 1s);
+        }
+        if (!op.goalReached()) {
+            throw "TEST-ERROR", "the operation ended without its goal: " + op.getState();
+        }
+    }
+
+    #! Runs a flush to its end; it must not wait for the client
+    private flush(Socket s, string info) {
+        AbstractPollOperation op = s.startPollHttp2Flush();
+        int steps = 0;
+        while (op.continuePoll()) {
+            if (++steps > 20) {
+                op.abort();
+                throw "TEST-ERROR", info + ": the flush waits for the client";
+            }
+        }
+        assertTrue(op.goalReached(), info);
+    }
+
+    testNothingToSend() {
+        Connection c();
+        on_exit c.end();
+        c.openTunnel(1);
+        flush(c.s, "the answer to the request");
+        assertEq(1, c.readFrames(HeadersFrame, 1).size());
+        flush(c.s, "nothing");
+        # a second tunnel changes nothing
+        c.openTunnel(3);
+        flush(c.s, "the answer to the second request");
+        assertEq(1, c.readFrames(HeadersFrame, 3).size());
+    }
+
+    testDataToSend() {
+        Connection c();
+        on_exit c.end();
+        c.openTunnel(1);
+        c.s.sendHttp2StreamData(1, binary("first"));
+        flush(c.s, "data");
+        assertEq("first", c.readFrames(DataFrame, 1)[0].data.toString());
+        # the tunnel still takes data
+        c.s.sendHttp2StreamData(1, binary("second"));
+        flush(c.s, "more data");
+        assertEq("second", c.readFrames(DataFrame, 1)[0].data.toString());
+    }
+
+    testEndOfTunnel() {
+        Connection c();
+        on_exit c.end();
+        c.openTunnel(1);
+        c.openTunnel(3);
+        # the client leaves its own direction of the stream open
+        c.s.sendHttp2StreamData(1, binary("last"), True);
+        flush(c.s, "the end of the data");
+        list<hash<auto>> frames = c.readFrames(DataFrame, 1);
+        assertEq("last", frames[0].data.toString());
+        # END_STREAM is on this frame or on an empty one after it
+        if (!(frames[0].flags & 1)) {
+            frames = c.readFrames(DataFrame, 1);
+            assertEq(0, frames[0].data.size());
+        }
+        assertEq(1, frames[0].flags & 1);
+        c.s.resetHttp2Stream(3);
+        flush(c.s, "a stream that was reset");
+    }
+
+    testEmptyTrailers() {
+        Connection c();
+        on_exit c.end();
+        c.openTunnel(1);
+        c.s.sendHttp2Trailers(1, {});
+        flush(c.s, "the end of the tunnel");
+        assertEq(1, c.readFrames(DataFrame, 1)[0].flags & 1);
+        # the client leaves its own direction of the stream open
+        flush(c.s, "nothing");
+    }
+
+    testSecondEnd() {
+        Connection c();
+        on_exit c.end();
+        c.openTunnel(1);
+        c.s.sendHttp2StreamData(1, binary(), True);
+        flush(c.s, "the end of the tunnel");
+        assertEq(1, c.readFrames(DataFrame, 1)[0].flags & 1);
+        c.s.sendHttp2StreamData(1, binary(), True);
+        flush(c.s, "the second end");
+        c.openTunnel(3);
+        flush(c.s, "the answer to another request");
+        assertEq((3,), (map $1.stream, c.readFrames(HeadersFrame, 3)));
+    }
+
+    testStreamingResponse() {
+        Connection c();
+        on_exit c.end();
+        c.sendTunnelRequest(1);
+        c.readTunnelRequest(1);
+        c.s.submitHttp2StreamingResponseHeaders(1, 200, {});
+        flush(c.s, "the header");
+        c.s.sendHttp2StreamData(1, binary("part"));
+        flush(c.s, "a part of the body");
+        assertEq("part", c.readFrames(DataFrame, 1)[0].data.toString());
+        c.s.sendHttp2Trailers(1, {"x-test": "1"});
+        flush(c.s, "the trailers");
+        assertEq(1, c.readFrames(HeadersFrame, 1)[0].flags & 1);
+    }
+
+    testUnreadData() {
+        Connection c();
+        on_exit c.end();
+        c.openTunnel(1);
+        # the data of the first tunnel is read with the request for the second one
+        c.client.send(Connection::frame(DataFrame, 0, 1, binary("unread")));
+        c.openTunnel(3);
+        flush(c.s, "with unread data");
+        # the answers to both requests
+        assertEq((1, 3), (map $1.stream, c.readFrames(HeadersFrame, 3)));
+    }
+
+    #! Nothing arrives for half a second: a flush that runs again and again takes this time of a CPU
+    private assertIdle() {
+        code<int()> cpu = int sub () {
+            # the thread that compiles code in the background has nothing to do with the flush
+            return (foldl $1 + $2, (map $1.cpu_ns, get_process_thread_cpu_times(), $1.name != "qore-jit-bg"))
+                / 1000000;
+        };
+        int before = cpu();
+        usleep(500ms);
+        assertLe(250, cpu() - before, "CPU time in milliseconds while the flush waits");
+    }
+
+    #! The I/O controller runs a flush that waits for the client only when something arrives
+    testWaitForClient(bool tls) {
+        # the client takes no data of a stream
+        Connection c(0, tls);
+        on_exit c.end();
+        c.openTunnel(1);
+        c.client.send(Connection::frame(DataFrame, 0, 1, binary("unread")));
+        c.openTunnel(3);
+        c.s.sendHttp2StreamData(1, binary("answer"));
+
+        # the operation that the counting operation runs is kept here
+        AbstractPollOperation flush_op = c.s.startPollHttp2Flush();
+        Queue waiting();
+        SocketPollOperation op = HAVE_LIBRARY_DEBUGGING
+            # debug-builtin-guard: the condition of this expression
+            ? call_function("dbg_counting_poll_operation", flush_op, waiting)
+            : flush_op;
+        Queue<hash<SocketPollResultInfo>> results();
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": c.s,
+            "spop": op,
+            "to": 60s,
+            "resultQueue": results,
+            "owner": "Http2FlushOpenTunnel",
+        });
+        # the client has the answers to its requests, and the flush waits for it to take data
+        c.readFrames(HeadersFrame, 3);
+        if (HAVE_LIBRARY_DEBUGGING) {
+            assertEq(True, waiting.get(60s));
+        }
+        assertIdle();
+        if (HAVE_LIBRARY_DEBUGGING) {
+            # a controller that does not wait for the socket runs hundreds of steps
+            assertLe(MaxIdleSteps, call_function("dbg_counting_poll_operation_steps", op),
+                "steps while nothing arrives");
+        }
+        assertEq(0, results.size(), "the flush waits for the client");
+        # the client takes the data
+        c.client.send(Connection::frame(WindowUpdateFrame, 0, 1, Connection::encode(1000, 4)));
+        assertEq("answer", c.readFrames(DataFrame, 1)[0].data.toString());
+        hash<SocketPollResultInfo> result = results.get(LimitUs / 1000);
+        assertNothing(result.ex);
+        assertTrue(flush_op.goalReached());
+    }
+
+    #! Runs a flush until it waits for the client
+    private AbstractPollOperation startFlush(Socket s) {
+        AbstractPollOperation op = s.startPollHttp2Flush();
+        *hash<SocketPollInfo> info;
+        # the first steps can read what the client has sent already
+        for (int i = 0; i < 3; ++i) {
+            info = op.continuePoll();
+        }
+        assertEq(SOCK_POLLIN, info.events, "the flush waits for the client");
+        return op;
+    }
+
+    #! Checks that the unread data of the connection's streams is reported again
+    private assertNoHold(Socket s, string info) {
+        if (HAVE_LIBRARY_DEBUGGING) {
+            # debug-builtin-guard: the condition of this block
+            assertEq(0, call_function("dbg_socket_stream_records", s).stream_data_holds, info);
+        }
+    }
+
+    #! The client takes much on a stream, but only 65535 bytes on the connection
+    testConnectionWindow(bool tls) {
+        Connection c(1000000, tls);
+        on_exit c.end();
+        c.openTunnel(1);
+        flush(c.s, "the answer to the request");
+        c.s.sendHttp2StreamData(1, binary(strmul("x", 70000)));
+        AbstractPollOperation op = startFlush(c.s);
+        on_error op.abort();
+        int size = 0;
+        while (size < 65535) {
+            size += c.readFrames(DataFrame, 1)[0].data.size();
+        }
+        assertEq(65535, size);
+        assertFalse(op.goalReached());
+        c.client.send(Connection::frame(WindowUpdateFrame, 0, 0, Connection::encode(10000, 4)));
+        runOperation(op);
+        while (size < 70000) {
+            size += c.readFrames(DataFrame, 1)[0].data.size();
+        }
+        assertEq(70000, size);
+        assertNoHold(c.s, "after the flush");
+    }
+
+    #! The flush ends without an error if the client closes the connection while data is held back
+    testClientEnd() {
+        Connection c(0);
+        on_exit c.end();
+        c.openTunnel(1);
+        c.s.sendHttp2StreamData(1, binary("answer"));
+        AbstractPollOperation op = startFlush(c.s);
+        on_error op.abort();
+        c.readFrames(HeadersFrame, 1);
+        # the client reads everything, so that its close is no reset
+        c.client.shutdown();
+        runOperation(op);
+        assertTrue(op.goalReached());
+    }
+
+    #! After a flush that failed, the session reports the unread data of a tunnel again, also if the object is kept
+    testError() {
+        # the client takes no data of a stream
+        Connection c(0);
+        on_exit c.end();
+        c.openTunnel(1);
+        c.client.send(Connection::frame(DataFrame, 0, 1, binary("unread")));
+        c.openTunnel(3);
+        c.s.sendHttp2StreamData(1, binary("answer"));
+        AbstractPollOperation op = startFlush(c.s);
+        on_exit op.abort();
+        if (HAVE_LIBRARY_DEBUGGING) {
+            # debug-builtin-guard: the condition of this block
+            assertEq(1, call_function("dbg_socket_stream_records", c.s).stream_data_holds);
+        }
+        # more settings at a time than the server answers
+        c.client.send((foldl $1 + $2, (map Connection::frame(SettingsFrame, 0, 0, binary()), xrange(5000))));
+        assertThrows("HTTP2-ERROR", "nghttp2_session_mem_recv", sub () { runOperation(op); });
+        assertTrue(c.s.isOpen(), "the connection still has its session");
+        assertNoHold(c.s, "after the flush failed");
+    }
+
+    #! An aborted flush closes the connection, as no other operation can go on with it
+    testAbort() {
+        Connection c(0);
+        on_exit c.end();
+        c.openTunnel(1);
+        c.client.send(Connection::frame(DataFrame, 0, 1, binary("unread")));
+        c.openTunnel(3);
+        c.s.sendHttp2StreamData(1, binary("answer"));
+        AbstractPollOperation op = startFlush(c.s);
+        # several threads can abort it
+        Counter start(1);
+        Counter done();
+        for (int i = 0; i < 4; ++i) {
+            done.inc();
+            background sub () {
+                on_exit done.dec();
+                start.waitForZero();
+                op.abort();
+            }();
+        }
+        start.dec();
+        assertEq(0, done.waitForZero(LimitUs / 1000));
+        assertFalse(op.goalReached());
+        assertFalse(c.s.isOpen());
+        assertThrows("SOCKET-NOT-OPEN", \c.s.startPollHttp2Flush());
+    }
+
+    #! A step of an operation that no I/O thread runs flushes the connection with QoreSocketObject
+    testServerStep() {
+        Connection c();
+        on_exit c.end();
+        c.openTunnel(1);
+        c.s.sendHttp2StreamData(1, binary("data"));
+        StepOperation op(c.s, c.s.startPollReadHttp2Request({"headers_only": True}));
+        on_exit op.abort();
+        # the step reads a ping
+        c.client.send(Connection::frame(PingFrame, 0, 0, binary("12345678")));
+        runInThread(c, sub () { op.continuePoll(); });
+        assertEq("data", c.readFrames(DataFrame, 1)[0].data.toString());
+        # the step reads more data of the tunnel, which nobody takes from the session
+        c.client.send(Connection::frame(DataFrame, 0, 1, binary("unread")));
+        runInThread(c, sub () { op.continuePoll(); });
+    }
+
+    #! The flush of a step waits for the client while the session has data of a tunnel that nobody can take
+    testServerStepWaits() {
+        # the client takes no data of a stream
+        Connection c(0);
+        on_exit c.end();
+        c.openTunnel(1);
+        c.s.sendHttp2StreamData(1, binary("answer"));
+        StepOperation op(c.s, c.s.startPollReadHttp2Request({"headers_only": True}));
+        on_exit op.abort();
+        c.client.send(Connection::frame(DataFrame, 0, 1, binary("unread")));
+        Queue done();
+        background sub () {
+            done.push(runCall(c, sub () { op.continuePoll(); }));
+        }();
+        c.readFrames(HeadersFrame, 1);
+        assertIdle();
+        assertEq(0, done.size(), "the step waits for the client");
+        c.client.send(Connection::frame(WindowUpdateFrame, 0, 1, Connection::encode(1000, 4)));
+        assertEq("answer", c.readFrames(DataFrame, 1)[0].data.toString());
+        assertEq(True, done.get(LimitUs / 1000), "the step ends");
+    }
+
+    #! After the flush of a step was canceled, the session reports the unread data of a tunnel again and still has it
+    testServerStepCanceled() {
+        # the client takes no data of a stream
+        Connection c(0);
+        on_exit c.end();
+        c.openTunnel(1);
+        c.s.sendHttp2StreamData(1, binary("answer"));
+        StepOperation op(c.s, c.s.startPollReadHttp2Request({"headers_only": True}));
+        on_exit op.abort();
+        c.client.send(Connection::frame(DataFrame, 0, 1, binary("unread")));
+        Queue tids();
+        Queue done();
+        background sub () {
+            tids.push(gettid());
+            try {
+                op.continuePoll();
+                done.push("no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                done.push(ex.err);
+            }
+        }();
+        c.readFrames(HeadersFrame, 1);
+        assertIdle();
+        assertTrue(cancel_thread(tids.get(60s)));
+        assertEq("THREAD-CANCELLED", done.get(LimitUs / 1000));
+        assertNoHold(c.s, "after the step");
+        assertTrue(c.s.isOpen(), "the flush of a step does not close the connection");
+        if (HAVE_LIBRARY_DEBUGGING) {
+            # debug-builtin-guard: the condition of this block
+            assertEq(1, call_function("dbg_socket_stream_records", c.s).pending_body_data, "the tunnel's data is kept");
+        }
+    }
+
+    private runInThread(Connection c, code<nothing()> call) {
+        assertEq(True, runCall(c, call));
+    }
+
+    #! Runs a call in another thread; if it does not return, the connection is closed, which ends it
+    /** @return @ref True if the call returned, or a string with the error
+    */
+    private static auto runCall(Connection c, code<nothing()> call) {
+        Queue q();
+        background sub () {
+            try {
+                call();
+                q.push(True);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        auto rc;
+        try {
+            rc = q.get(20s);
+        } catch (hash<ExceptionInfo> ex) {
+            c.end();
+            q.get(LimitUs / 1000);
+            rc = "the call does not return";
+        }
+        return rc;
+    }
+}

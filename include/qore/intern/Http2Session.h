@@ -1351,9 +1351,7 @@ public:
     */
     DLLLOCAL bool wantWriteNow() const;
 
-    //! Returns true if any stream has outgoing DATA still to be sent
-    //! (queued in @c pending_body_data or waiting on a registered
-    //! @c pending_data_providers entry).
+    //! Returns true if any stream has outgoing DATA still to be sent: buffered data, or the end of its data
     /** Used by @ref SocketHttp2FlushPollOperation to tell the difference
         between "everything nghttp2 is willing to emit has been drained"
         (@c !wantWrite() && !hasPendingData()) and "a streaming response has
@@ -1365,12 +1363,15 @@ public:
         read side so peer WINDOW_UPDATE frames can re-open the window
         and let the next @c session_mem_send pull from the data provider.
 
+        An open stream without buffered data has nothing to send now, whether or not it has a data provider: that of an
+        open tunnel (extended CONNECT) or of a streaming response waits for more data of the application
+        (qoretechnologies/qore#10124).  The InputStream of a response is not looked at.  Nor is a request that nghttp2
+        holds back while the peer allows no more streams: the operation of the client's connection, which exists as long
+        as its session, sends it
+
         @since %Qore 3.0
     */
-    DLLLOCAL bool hasUnsentStreamData() const {
-        std::lock_guard<std::recursive_mutex> lg(m);
-        return !pending_body_data.empty() || !pending_data_providers.empty();
-    }
+    DLLLOCAL bool hasUnsentStreamData() const;
 
     //! Returns true if a streaming stream has buffered body data waiting to be drained
     /** Used by QoreSocketObject::hasPendingData() to trigger re-polling of H2
@@ -1383,8 +1384,13 @@ public:
         still pending; treating an ordinary partial body as actionable makes the
         async controller poll with a zero timeout until the peer finishes the
         response.
+
+        Always false while an operation that reads no stream data has the socket (@ref Http2StreamDataHold).
     */
     DLLLOCAL bool hasStreamData() const {
+        if (stream_data_holds.load(std::memory_order_acquire)) {
+            return false;
+        }
         std::lock_guard<std::recursive_mutex> lg(m);
         for (auto& [sid, info] : streams) {
             if ((info->streaming || info->is_connect) && !info->body.empty()) {
@@ -1743,6 +1749,10 @@ private:
     };
     // keyed by stream ID (std::hash): bounded by the streams that the session may have open (qore#7750)
     std::unordered_map<int32_t, std::unique_ptr<DataProviderContext>> pending_data_providers;
+
+    //! the number of @ref Http2StreamDataHold objects of the session
+    std::atomic<unsigned> stream_data_holds{0};
+    friend class Http2StreamDataHold;
 
     DLLLOCAL static ssize_t dataProviderReadCallback(nghttp2_session* session, int32_t stream_id,
         uint8_t* buf, size_t length, uint32_t* data_flags, nghttp2_data_source* source,
@@ -2211,6 +2221,43 @@ public:
 
 //! Shared pointer type for Http2Session with thread-safe atomic reference counting
 using Http2SessionPtr = std::shared_ptr<Http2Session>;
+
+//! Keeps buffered stream data from being reported by Http2Session::hasStreamData() while the object holds a session
+/** For an operation that has the socket for itself and reads no stream data: the data cannot be taken before the
+    operation ends, and reporting it would make the I/O controller run the operation again and again without waiting for
+    the socket (qoretechnologies/qore#10124).  The object has no lock of its own: if several threads can use it, its
+    owner must lock its calls
+*/
+class Http2StreamDataHold {
+public:
+    DLLLOCAL Http2StreamDataHold() = default;
+    DLLLOCAL Http2StreamDataHold(const Http2StreamDataHold&) = delete;
+    DLLLOCAL Http2StreamDataHold& operator=(const Http2StreamDataHold&) = delete;
+
+    DLLLOCAL ~Http2StreamDataHold() {
+        release();
+    }
+
+    //! Holds the data of the given session; the object must hold none
+    DLLLOCAL void hold(const Http2SessionPtr& s) {
+        assert(!session);
+        assert(s);
+        session = s;
+        session->stream_data_holds.fetch_add(1, std::memory_order_acq_rel);
+    }
+
+    //! Ends the hold; nothing is done if there is none
+    DLLLOCAL void release() {
+        if (session) {
+            [[maybe_unused]] unsigned holds = session->stream_data_holds.fetch_sub(1, std::memory_order_acq_rel);
+            assert(holds);
+            session.reset();
+        }
+    }
+
+private:
+    Http2SessionPtr session;
+};
 
 //! Convert HTTP/2 or HTTP/3 multi-value headers map to a QoreHashNode
 // see qore_string_private.h

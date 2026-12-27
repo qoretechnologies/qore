@@ -3979,6 +3979,18 @@ ssize_t Http2Session::dataProviderReadCallbackIntern(nghttp2_session* session, i
     return static_cast<ssize_t>(to_copy);
 }
 
+bool Http2Session::hasUnsentStreamData() const {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    // a stream that owes data of the application's calls, the end of its data or its trailers has an entry here.
+    // Nothing takes the entry of a stream whose end was sent (-1: the stream is not open yet)
+    for (const auto& i : pending_body_data) {
+        if (!session || nghttp2_session_get_stream_local_close(session, i.first) != 1) {
+            return true;
+        }
+    }
+    return false;
+}
+
 uint32_t Http2Session::getMaxHeaderListSize() const {
     size_t max_size = sock ? sock->getMaxHeaderSize() : QORE_MAX_HEADER_SIZE;
     return max_size > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(max_size);
@@ -4408,6 +4420,7 @@ QoreHashNode* Http2Session::dbgGetStreamRecordCounts() const {
         h->setKeyValue(key, static_cast<int64>(count), nullptr);
     };
     set("streams", streams.size());
+    set("stream_data_holds", stream_data_holds.load(std::memory_order_acquire));
     set("peer_reset_streams", peer_reset_streams.size());
     set("pending_peer_reset_reports", pending_peer_reset_reports.size());
     set("response_send_watches", response_send_watches.size());

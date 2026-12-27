@@ -560,6 +560,10 @@ if (accepted) {
     //! Submit HTTP/2 streaming response with InputStream body (non-blocking)
     /** Handler thread calls this and returns immediately. The I/O thread reads from
         the InputStream and sends DATA frames incrementally.
+
+        The caller keeps its reference of \a body.  An exception does not mean that the response was not submitted: the
+        wait for the I/O thread can be canceled
+
         @since %Qore 3.0
     */
     DLLEXPORT int submitHttp2StreamingResponseWithStream(int32_t stream_id, int status_code,
