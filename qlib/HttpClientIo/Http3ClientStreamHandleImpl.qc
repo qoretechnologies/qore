@@ -85,10 +85,10 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         bool pending_end_stream = False;
 
         #! Deferred body: set when a single channel event coalesces response
-        #! metadata (status_code/headers) with the first body chunk (no
-        #! end_stream).  Returned on the next readData() call so the payload is
-        #! not lost.  Type is *data (not *binary) because streamed bodies may be
-        #! strings as well as binaries.
+        #! metadata (status_code/headers) with the first body chunk, also if the
+        #! event ends the stream.  Returned on the next readData() call, before
+        #! the end of the stream.  Type is *data (not *binary) because streamed
+        #! bodies may be strings as well as binaries.
         *data pending_body;
 
         #! True when the request write side remains open after startStreaming()
@@ -809,6 +809,9 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                 # chunks), so this is the only reliable way to tell the response
                 # headers event from a mid-stream body chunk.
                 bool first_response = !exists response;
+                # The status and headers of an event that also carries the first body data, with or without the end of
+                # the stream, are returned first, the data by the next call and the end after the data
+                *data coalesced_body = getCoalescedDeferredBody(rv, first_response);
                 # Capture response metadata (status_code, headers, protocol)
                 # for getResponse() — H2 does this in its own readData, and
                 # DataStreamClientIo calls getResponse() to recover headers
@@ -826,14 +829,20 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                     if (rv.trailers) {
                         response.trailers = rv.trailers;
                     }
-                    # If body is coalesced with end_stream, we return the
-                    # body now and defer the end_stream sentinel to the
-                    # next call — otherwise the caller never sees the
-                    # completion signal and blocks forever on the next
-                    # readData().
+                    # If body is coalesced with end_stream, the end_stream
+                    # sentinel is deferred until the body has been returned —
+                    # otherwise the caller never sees the completion signal
+                    # and blocks forever on the next readData().
                     if (rv.body) {
                         pending_end_stream = True;
                     }
+                    # deferred together with the end, so that no read returns the end before the data
+                    if (exists coalesced_body) {
+                        pending_body = coalesced_body;
+                    }
+                } else if (exists coalesced_body) {
+                    AutoLock al(lock);
+                    pending_body = coalesced_body;
                 }
                 # For initial response headers (no body) — return the full hash
                 # so callers can inspect the response (CONNECT 200, etc.)
@@ -841,18 +850,13 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                     # a response without a body can end with its headers
                     return rv.end_stream ? returnStreamEnd(rv) : rv;
                 }
-                # Coalesced response metadata + first body chunk WITHOUT
-                # end_stream (the WebSocket extended-CONNECT case): deliver the
-                # response hash as a standalone event so the handshake can
-                # validate the status code, and defer the body to the next
-                # readData() call.  See getCoalescedDeferredBody() for the gating.
-                *data coalesced_body = getCoalescedDeferredBody(rv, first_response);
+                # Coalesced response metadata + first body chunk: deliver the
+                # response hash as a standalone event, so that a caller can
+                # validate the status code before it gets data (ex: the
+                # WebSocket extended-CONNECT handshake); neither the data nor
+                # the end of the stream, which follow, is in the hash
                 if (exists coalesced_body) {
-                    {
-                        AutoLock al(lock);
-                        pending_body = coalesced_body;
-                    }
-                    return rv - "body";
+                    return rv - ("body", "end_stream");
                 }
                 # Return body data if present
                 if (rv.body) {

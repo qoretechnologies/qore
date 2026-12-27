@@ -7866,9 +7866,9 @@ ws.setEventQueue();
 
         # Read the CONNECT response
         auto rh = readHandshakeResponse();
-        # the response's headers can arrive with its body and the end of the stream in one event, which the stream
-        # delivers as the body: they are read from the response that the stream received (an HTTP/3 refusal, or a
-        # server that answered with a resource instead of a tunnel; issue #5668)
+        # the status and the headers are in the first item, also if the body and the end of the stream arrive with them
+        # (an HTTP/3 refusal, or a server that answered with a resource instead of a tunnel; issue #5668); an item
+        # without them leaves the response that the stream received
         if (rh.typeCode() != NT_HASH || !(rh.status_code || rh.headers)) {
             *hash<auto> resp = stream.getResponse();
             if (resp.status_code || resp.headers) {

@@ -2298,6 +2298,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         h3stream.writesDone();
 
         binary received = binary();
+        bool got_status = False;
         date end_time = microseconds(clock_get_monotonic_us()) + 30s;
         while (microseconds(clock_get_monotonic_us()) < end_time) {
             auto data = h3stream.readData(5s);
@@ -2310,6 +2311,12 @@ l50Xb2GWQesIt9k5jF5IOw==
             if (data.typeCode() == NT_HASH && data.error) {
                 fail(sprintf("Connect-framed body response error: %y", data.error));
                 break;
+            }
+            # the status comes first, before any data; any other item without data is an error
+            if (!got_status) {
+                assertEq(200, data.status_code, "the first item has the status");
+                got_status = True;
+                continue;
             }
             received += data.typeCode() == NT_BINARY ? data : binary(data);
         }
@@ -2364,6 +2371,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         h3stream.writesDone();
 
         binary received = binary();
+        bool got_status = False;
         date end_time = microseconds(clock_get_monotonic_us()) + 30s;
         while (microseconds(clock_get_monotonic_us()) < end_time) {
             auto data = h3stream.readData(5s);
@@ -2376,6 +2384,12 @@ l50Xb2GWQesIt9k5jF5IOw==
             if (data.typeCode() == NT_HASH && data.error) {
                 fail(sprintf("REST Connect-framed body response error: %y", data.error));
                 break;
+            }
+            # the status comes first, before any data; any other item without data is an error
+            if (!got_status) {
+                assertEq(200, data.status_code, "the first item has the status");
+                got_status = True;
+                continue;
             }
             received += data.typeCode() == NT_BINARY ? data : binary(data);
         }
