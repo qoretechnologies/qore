@@ -902,6 +902,7 @@ public:
             top_level_committed(old.top_level_committed),
             is_auto_type(old.is_auto_type), no_narrowing(old.no_narrowing), read_only(old.read_only),
             weak_assigned(old.weak_assigned), ever_deleted(old.ever_deleted), initial_value(old.initial_value),
+            context_head(old.context_head),
             typeInfo(old.typeInfo), refTypeInfo(old.refTypeInfo),
             narrowedTypeInfo(old.narrowedTypeInfo), type_info_needs_substitution(old.type_info_needs_substitution),
             ref_type_info_needs_substitution(old.ref_type_info_needs_substitution),
@@ -1309,6 +1310,20 @@ public:
         if (!closure_use) {
             closure_use = true;
         }
+    }
+
+    //! Marks a variable that the head of a context statement declares; see isContextHead()
+    DLLLOCAL void parseSetContextHead() {
+        context_head = true;
+    }
+
+    //! Returns true if the head of a context statement (its data, where or sort expression) declares the variable
+    /** IR has no scope instructions for such a variable, unlike for those of blocks and of the heads of other
+        statements: only the expressions of the head and the captures of closures can name it, so a function whose IR
+        has no instruction for the variable itself can use it nevertheless
+    */
+    DLLLOCAL bool isContextHead() const {
+        return context_head;
     }
 
     DLLLOCAL bool closureUse() const {
@@ -1725,7 +1740,9 @@ private:
         //! the operand of delete or remove; see parseDeleted()
         ever_deleted = false,
         //! a parameter, or declared with an initial value; see parseInitialValue()
-        initial_value = false;
+        initial_value = false,
+        //! declared in the head of a context statement; see isContextHead()
+        context_head = false;
     const QoreTypeInfo* typeInfo = nullptr;
     const QoreTypeInfo* refTypeInfo = nullptr;
     const QoreTypeInfo* narrowedTypeInfo = nullptr;  // narrowed type from assignment (parse-time only)

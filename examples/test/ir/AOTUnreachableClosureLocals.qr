@@ -80,6 +80,34 @@ hash<auto> sub with_handlers(bool fail) {
     return rv;
 }
 
+# unreachable code in a handler that runs
+int sub in_handler(int x) {
+    int rv = x;
+    {
+        on_exit {
+            int live = rv;
+            code get = int sub () { return live + 1; };
+            if (Never) {
+                foreach int i in (1, 2) {
+                    int dead = i;
+                    code c = int sub () { return ++dead; };
+                    printf("not reached: %d\n", c());
+                }
+            }
+            rv = get();
+            if (!Never) {
+                add(1);
+            } else {
+                string s = "x";
+                code c = string sub () { return s; };
+                printf("not reached: %s\n", c());
+            }
+        }
+        rv *= 2;
+    }
+    return rv;
+}
+
 class Base {
     private { int m = 3; }
 
@@ -104,6 +132,7 @@ try {
 } catch (hash<ExceptionInfo> ex) {
     printf("with_handlers: %s %y\n", ex.err, ex.arg);
 }
+printf("in_handler: %d\n", in_handler(4));
 printf("method: %d\n", (new Base()).method(4));
 # the code in a closure
 code outer = int sub (int x) {
@@ -119,4 +148,17 @@ code outer = int sub (int x) {
     return get() + get();
 };
 printf("closure: %d %d\n", outer(1), outer(2));
+# a block of the top-level code
+if (Never) {
+    foreach int i in (1, 2) {
+        int dead = i;
+        code c = int sub () { return ++dead; };
+        printf("not reached: %d\n", c());
+    }
+}
+{
+    int live = 7;
+    code c = int sub () { return ++live; };
+    printf("top level: %d %d\n", c(), c());
+}
 printf("calls: %d\n", calls);

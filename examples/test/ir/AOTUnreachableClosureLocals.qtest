@@ -20,6 +20,9 @@
     program with "internal AOT error: ... the AOT slot map walk did not assign".
 
     AOTUnreachableClosureLocals.qr must print the same in every execution mode and compiled with qcc.
+
+    A variable that the head of a context statement declares has no scope instructions either, but is used: qcc refuses
+    a program in which it has no slot, or compiles it to a program that prints what the interpreter prints.
 */
 class AOTUnreachableClosureLocalsTest inherits QUnit::Test {
     private {
@@ -33,10 +36,42 @@ after_return: 3
 in_the_middle: 128374655
 with_handlers: {n: 5}
 with_handlers: FAIL {n: 5}
+in_handler: 9
 method: 7
 closure: 5 7
-calls: 2
+top level: 8 9
+calls: 3
 ";
+
+        #! programs in which the head of a context statement declares a variable that a closure uses
+        const ContextPrograms = {
+            "captured in the head": "sub t(int n) {
+    context c (hash<auto> h = {\"a\": (1, 2, 3)}) where ((sub (int x) { h.a[0] = x; })(5) || True) {
+        printf(\"%d\\n\", %a);
+    }
+    if (n) {
+        t(n - 1);
+    }
+}
+t(2);
+",
+            "captured in the body in top-level code": "context c (hash<auto> h = {\"a\": (1, 2, 3)}) {
+    code f = int sub () { return h.a.size(); };
+    printf(\"%d %d\\n\", %a, f());
+}
+",
+            "captured in the body in a function": "sub t(int n) {
+    context c (hash<auto> h = {\"a\": (1, 2, 3)}) {
+        code f = int sub () { return h.a.size() + n; };
+        printf(\"%d %d\\n\", %a, f());
+    }
+    if (n) {
+        t(n - 1);
+    }
+}
+t(2);
+",
+        };
     }
 
     constructor() : QUnit::Test("closure-bound locals of unreachable code", "1.0", \ARGV) {
@@ -48,6 +83,7 @@ calls: 2
             });
         }
         addTestCase("qcc", \checkQcc());
+        addTestCase("the head of a context statement", \checkContextHead());
         set_return_value(main());
     }
 
@@ -68,6 +104,40 @@ calls: 2
             assertEq(0, r.rc, label + ": exit code: " + r.out);
             assertEq(Expected, r.stdout, label);
             unlink(program);
+        }
+    }
+
+    #! a program with a variable of the head of a context statement is refused or prints what the interpreter prints
+    private checkContextHead() {
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+        string tmp = make_tmp_dir();
+        on_exit remove_tree(tmp);
+        string source = tmp + "/context.q";
+        string program = tmp + "/context";
+        foreach hash<auto> i in (ContextPrograms.pairIterator()) {
+            File f();
+            f.open2(source, O_CREAT | O_WRONLY | O_TRUNC);
+            f.write("%modern\n" + i.value);
+            f.close();
+            hash<ExecModeHarness::ModeRunResult> ast = ExecModeHarness::run_command(sprintf("%s --exec-mode=ast %s",
+                shellQuote(qore_bin), shellQuote(source)));
+            assertEq(0, ast.rc, i.key + ": ast: " + ast.out);
+            assertTrue(ast.stdout.val(), i.key + ": ast: output");
+            foreach int opt in ((0, 3)) {
+                string label = sprintf("%s: -O%d", i.key, opt);
+                string out = backquote(sprintf("%s -O%d -o %s %s 2>&1", shellQuote(qcc_bin), opt,
+                    shellQuote(program), shellQuote(source)));
+                if (!is_file(program)) {
+                    assertRegex("internal AOT error: .* the AOT slot map walk did not assign", out, label);
+                    continue;
+                }
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(shellQuote(program));
+                assertEq(0, r.rc, label + ": exit code: " + r.out);
+                assertEq(ast.stdout, r.stdout, label);
+                unlink(program);
+            }
         }
     }
 

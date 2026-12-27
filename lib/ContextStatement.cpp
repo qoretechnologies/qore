@@ -189,6 +189,18 @@ int ContextStatement::parseInitImpl(QoreParseContext& parse_context) {
         err = -1;
     }
 
+    // marks the variables of the head when lh has saved them; see LocalVar::isContextHead()
+    struct ContextHeadMarker {
+        LVList*& lvars;
+
+        DLLLOCAL ~ContextHeadMarker() {
+            if (lvars) {
+                for (LocalVar* lv : lvars->lv) {
+                    lv->parseSetContextHead();
+                }
+            }
+        }
+    } context_head_marker{lvars};
     // saves local variables after parsing
     QoreParseContextLvarHelper lh(parse_context, lvars);
 
