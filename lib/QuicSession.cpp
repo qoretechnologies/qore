@@ -5696,6 +5696,8 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
     // mtx_ first, then connect_data_mutex_: the stream credit of the data that a raw Queue registration had no room
     // for is granted here (issue #5877).  What the registration replaces is released after the locks
     EndedQuicConsumer replaced(mtx_);
+    // the reference of this call: the last one if the registration ends at once, as the stream has ended
+    EndedQuicConsumer registered(mtx_);
     std::lock_guard<QuicSessionMutex> lock(mtx_);
 
     // the record of the stream's close frame exists before the stream can carry one, so that the connection's stream
@@ -5738,7 +5740,8 @@ std::string QuicSession::registerConnectStreamFrameStateIntern(int64_t stream_id
             }
         };
 
-    auto frame_state = std::make_shared<WebSocketStreamFrameState>(
+    std::shared_ptr<WebSocketStreamFrameState>& frame_state = registered.frame_state;
+    frame_state = std::make_shared<WebSocketStreamFrameState>(
         msg_queue, std::move(send_cb), /* is_server */ is_server_);
     // once the client has ended the connection, a send that waits for room in the stream's buffer ends
     // (waitForStreamDrain()); called with connect_data_mutex_ held for the end of the stream, so it takes no lock of
@@ -10634,10 +10637,9 @@ void QuicSession::noteDatagramsDropped(int64_t stream_id, size_t count) {
         (long long)session_id_, (long long)stream_id);
 }
 
-void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue,
-                                         ExceptionSink* xsink) {
+void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue) {
     if (!queue) {
-        unregisterDatagramQueue(stream_id, xsink);
+        unregisterDatagramQueue(stream_id);
         return;
     }
 
@@ -10734,7 +10736,7 @@ void QuicSession::registerDatagramQueue(int64_t stream_id, Queue* queue,
     }
 }
 
-void QuicSession::unregisterDatagramQueue(int64_t stream_id, ExceptionSink* /* xsink */) {
+void QuicSession::unregisterDatagramQueue(int64_t stream_id) {
     // released after the lock
     EndedQuicConsumer ended(mtx_);
     ended.queue = takeDatagramRegistration(stream_id);

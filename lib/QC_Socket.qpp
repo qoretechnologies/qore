@@ -12275,6 +12275,9 @@ nothing Socket::submitQuicDatagram(int session_id, int stream_id, binary data) [
 
     Call @ref unregisterQuicDatagramQueue() when the handler is done reading.
 
+    If the Queue that is replaced is not used anywhere else, its values are released; an exception raised by a
+    destructor of one of them is discarded.
+
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID (anchor stream)
     @param queue the Queue to populate
@@ -12310,6 +12313,9 @@ nothing Socket::registerQuicDatagramQueue(int session_id, int stream_id,
 /** Subsequent datagrams for @a stream_id fall back to the internal buffered path
     used by legacy @ref readQuicDatagram() callers.  Idempotent — calling this
     without a prior register (or on a session that no longer exists) is a no-op.
+
+    If the Queue is not used anywhere else, its values are released; an exception raised by a destructor of one of
+    them is discarded.
 
     @param session_id the QUIC session ID
     @param stream_id the HTTP/3 stream ID

@@ -105,6 +105,8 @@ QoreHashNode* Http2PollOperationPriv::continuePoll(ExceptionSink* xsink) {
     // the references of the registrations that end in this step, released after op_lock; an exception of a destructor
     // that this runs is reported as unhandled, as it is no error of the connection
     ReleasedRegistrations released;
+    // the streams of the bodies that end in this step are released after op_lock too (qore#9742)
+    QuicReleaseScope release_scope;
     AutoLocker al(op_lock);
     // take the results of watched responses written in this cycle on every exit, while op_lock is held; responses
     // are also written by the socket's enqueue operations, whose results are taken in the next cycle, which the
@@ -192,6 +194,9 @@ void Http2PollOperationPriv::abort(ExceptionSink* xsink) {
     // the operation is closed, which is final, no step of the operation continues the inner operation, and no
     // method of the operation uses it.  The I/O thread can therefore complete the closed operation, and deliver its
     // result, before the inner operation is aborted (before it releases the socket and resets its stream).
+    // The streams of the bodies that the session still sends are released once other threads that abort the operation
+    // do not wait for this one any more (qore#9742)
+    QuicReleaseScope release_scope;
     ReferenceHolder<SocketPollOperationBase> inner(xsink);
     // the persistent-session close-delivery binding, captured and cleared under op_lock and released after it
     // (op_lock is non-recursive — mirrors deregisterPersistentSessionQueue())

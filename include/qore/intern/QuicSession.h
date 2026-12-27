@@ -2132,28 +2132,32 @@ public:
         Queue is dereferenced and gets no sentinel).  Passing @c nullptr for @a queue is equivalent to
         @ref unregisterDatagramQueue().
 
+        The release of a replaced Queue that no other code holds releases its values too, after the locks of the
+        session.  An exception that a destructor raises then is discarded, as for each registration that ends
+        (@ref EndedQuicReferences): it is no error of this call, and the Queue can be released later by another
+        thread.
+
         @param stream_id the HTTP/3 stream ID (anchor stream)
         @param queue the @ref Queue to populate; may be @c nullptr to unregister
-        @param xsink exception sink for push errors during backfill drain
 
         @note Any datagrams already buffered in the internal deque at registration time
         are drained into the Queue in arrival order, so no frame is lost in the switch.
 
         @since %Qore 3.0
     */
-    DLLLOCAL void registerDatagramQueue(int64_t stream_id, Queue* queue, ExceptionSink* xsink);
+    DLLLOCAL void registerDatagramQueue(int64_t stream_id, Queue* queue);
 
     //! Unregister the @ref Queue previously registered for a stream's datagrams
     /** Subsequent datagrams for @a stream_id fall back to the internal deque path (so
         synchronous @c Socket::readQuicDatagram() callers continue to work).  The
-        registered Queue is dereferenced.
+        registered Queue is dereferenced after the locks of the session; an exception that this raises is discarded,
+        as in @ref registerDatagramQueue().
 
         @param stream_id the HTTP/3 stream ID
-        @param xsink exception sink for Queue deref
 
         @since %Qore 3.0
     */
-    DLLLOCAL void unregisterDatagramQueue(int64_t stream_id, ExceptionSink* xsink);
+    DLLLOCAL void unregisterDatagramQueue(int64_t stream_id);
 
     //! Get the maximum datagram payload size for this connection (RFC 9221)
     /** Returns the maximum payload that can be sent in a single QUIC DATAGRAM frame,

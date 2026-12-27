@@ -5103,11 +5103,30 @@ void Http2Session::processStreamInputStream(int32_t stream_id, StreamInputStream
     }
 }
 
+//! Releases the streams of bodies that the session gave up; called without the lock of the session
+/** The release of a stream can run code: it is made once the poll operation that runs the step or the abort has left
+    its locks too (qore#9742)
+*/
+static void h2_release_input_stream(SimpleRefHolder<InputStream>& input_stream) {
+    EndedQuicReferences ended;
+    ended.input_stream = input_stream.release();
+    if (ended.input_stream) {
+        QuicReleaseScope::release(ended);
+    }
+}
+
 void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
     if (isSessionClosed()) {
         cleanupStreamInputStreams();
         return;
     }
+    // the bodies that end in this pass; their streams are released after the lock
+    std::vector<decltype(stream_input_streams_)::node_type> ended;
+    ON_BLOCK_EXIT([&ended]() {
+        for (auto& node : ended) {
+            h2_release_input_stream(node.mapped().input_stream);
+        }
+    });
     std::unique_lock<std::recursive_mutex> lg(m);
     if (isSessionClosed()) {
         lg.unlock();
@@ -5157,7 +5176,7 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
                 tmp.clear();
                 it->second.claim_tid = -1;
             }
-            it = stream_input_streams_.erase(it);
+            ended.push_back(stream_input_streams_.extract(it++));
         } else {
             ++it;
         }
@@ -5174,8 +5193,13 @@ void Http2Session::cleanupStreamInputStreams() {
     // unassignThreadOf() CAS under m so any concurrent caller of cleanupStreamInputStreams()
     // that acquires m and observes an empty map is strictly serialized AFTER every stream's
     // recorded TID has been released.  Keep potentially reentrant stream reference destruction
-    // outside m (when streams_to_release leaves scope below).
+    // outside m, and outside the locks of the poll operation that ends the session (qore#9742).
     std::unordered_map<int32_t, StreamInputStreamInfo> streams_to_release;
+    ON_BLOCK_EXIT([&streams_to_release]() {
+        for (auto& [stream_id, info] : streams_to_release) {
+            h2_release_input_stream(info.input_stream);
+        }
+    });
     {
         std::lock_guard<std::recursive_mutex> lg(m);
         streams_to_release.swap(stream_input_streams_);
