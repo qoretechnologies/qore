@@ -135,6 +135,11 @@ class StreamHolder {
 
         #! the errors that the connection manager of the stream logs
         TaskErrorLog log();
+
+        #! manager and target URL for tests that open additional streams
+        *HttpClientConnectionManager mgr;
+        *string url;
+        *HoldHandler handler;
     }
 }
 
@@ -163,6 +168,50 @@ class StreamListenerOrderTest inherits QUnit::Test {
             addTestCase(protocol + ": a call that raises an exception", \run(), (protocol, \errorTest()));
             addTestCase(protocol + ": a call in a thread that is cancelled", \run(), (protocol, \cancelTest()));
             addTestCase(protocol + ": a call in a sandbox that is stopped", \run(), (protocol, \stoppedTest()));
+            addTestCase(protocol + ": a notification during a call ended by wall time limit (notify)", \run(),
+                (protocol, \wallTimeLimitNotifyTest()));
+            addTestCase(protocol + ": a notification during a call ended by wall time limit (register)", \run(),
+                (protocol, \wallTimeLimitRegisterTest()));
+            addTestCase(protocol + ": a notification during a call ended by CPU time limit", \run(),
+                (protocol, \cpuTimeLimitTest()));
+            addTestCase(protocol + ": a notification during a call interrupted while interrupt still holds", \run(),
+                (protocol, \interruptDuringCallTest()));
+            addTestCase(protocol + ": case 1 - self-notifying listener gets no fresh budget", \run(),
+                (protocol, \selfNotifyWallTimeLimitTest()));
+            addTestCase(protocol + ": case 2 - listener starting a thread gets no fresh budget", \run(),
+                (protocol, \threadNotifyWallTimeLimitTest()));
+            addTestCase(protocol + ": case 3 - thread of a thread gets no fresh budget", \run(),
+                (protocol, \threadOfThreadWallTimeLimitTest()));
+            addTestCase(protocol + ": case 4a - two connections notifying each other get no fresh budget", \run(),
+                (protocol, \twoConnectionsWallTimeLimitTest()));
+            addTestCase(protocol + ": case 4b - two timed sandboxed calls notifying each other stay bounded", \run(),
+                (protocol, \twoSandboxedCallsWallTimeLimitTest()));
+            addTestCase(protocol + ": case 5 - new stream opened in listener gets no fresh budget", \run(),
+                (protocol, \newStreamInListenerWallTimeLimitTest()));
+            addTestCase(protocol + ": case 6 - release and re-register in listener gets no fresh budget", \run(),
+                (protocol, \releaseAndReregisterWallTimeLimitTest()));
+            addTestCase(protocol + ": alternating time limits and ordinary errors do not grant a second fresh budget",
+                \run(), (protocol, \alternatingLimitAndErrorTest()));
+            addTestCase(protocol + ": case 7a - sandbox-created untimed client (incl. memory-only) I/O earns fresh budget",
+                \sandboxClientUntimedIoTest(), (protocol,));
+            addTestCase(protocol + ": case 7b - sandbox-created timed client stops after submitter deadline",
+                \sandboxClientTimedSubmitTest(), (protocol,));
+            addTestCase(protocol + ": multiple notifications (own/data, data/own, own/data/own) on host client",
+                \run(), (protocol, \multipleNotificationsHostClientTest()));
+            addTestCase(protocol + ": multiple notifications (own/data, data/own, own/data/own) on untimed sandbox client",
+                \multipleNotificationsSandboxClientTest(), (protocol,));
+            addTestCase(protocol + ": case 9a - external notification kept when timed call ends normally near limit",
+                \run(), (protocol, \case9NormalEndNearLimitTest()));
+            addTestCase(protocol + ": case 9b - external notification kept when timed call raises ordinary error near limit",
+                \run(), (protocol, \case9OrdinaryErrorNearLimitTest()));
+            addTestCase(protocol + ": ordinary errors in sandboxed calls still deliver every notification", \run(),
+                (protocol, \ordinaryErrorsSandboxedTest()));
+            addTestCase(protocol + ": ordinary errors in unsandboxed calls still deliver every notification", \run(),
+                (protocol, \ordinaryErrorsUnsandboxedTest()));
+            addTestCase(protocol + ": refused CallContext gives stream back and preserves pending", \run(),
+                (protocol, \refusedCallContextKeepsPendingTest()));
+            addTestCase(protocol + ": release during a call drops kept CallContext", \run(),
+                (protocol, \releaseDuringCallDropsKeptContextTest()));
             addTestCase(protocol + ": a notification before the registration", \run(), (protocol, \beforeTest()));
             addTestCase(protocol + ": notifications during the registration", \run(), (protocol, \registrationTest()));
             addTestCase(protocol + ": a listener that registers another one", \run(), (protocol, \replaceTest()));
@@ -170,6 +219,8 @@ class StreamListenerOrderTest inherits QUnit::Test {
                 (protocol, \replaceReleaseTest()));
             addTestCase(protocol + ": the listener of a released stream", \run(), (protocol, \releaseTest()));
         }
+        addTestCase("submit failure after normal return near limit preserves pending",
+            \submitFailureAfterNormalReturnKeepsPendingTest());
         set_return_value(main());
     }
 
@@ -208,7 +259,11 @@ class StreamListenerOrderTest inherits QUnit::Test {
             "logger": logger,
         });
         on_exit mgr.closeAll();
-        holder.stream = mgr.acquireStream(sprintf("https://127.0.0.1:%d", port));
+        string url = sprintf("https://127.0.0.1:%d", port);
+        holder.mgr = mgr;
+        holder.url = url;
+        holder.handler = handler;
+        holder.stream = mgr.acquireStream(url);
         int id = holder.stream.submitAsync("GET", "/held").stream_id;
         # not in the call: the stream would be referenced until the call returns
         HttpClientConnection conn = holder.stream.getConnection();
@@ -352,6 +407,1382 @@ class StreamListenerOrderTest inherits QUnit::Test {
         assertEq(NOTHING, notify(conn, id).get(HangGuard));
         assertEq((1,), listener.found, "the next notification makes the call");
         assertEq(1, listener.calls, "once");
+    }
+
+    #! issue #10114: a notification during a call ended by a sandbox wall-time limit runs at once with a fresh budget
+    wallTimeLimitNotifyTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        wallTimeLimitCase(conn, id, holder, False);
+
+        # Verify the follow-up task still enforces the sandbox wall-time limit on itself
+        ReadingListener runaway();
+        Counter entered2(1);
+        Counter gate2(1);
+        runaway.hook = sub (int call) {
+            if (call > 2) {
+                return;
+            }
+            if (call == 1) {
+                entered2.dec();
+                gate2.waitForZero();
+            }
+            int t0 = clock_get_monotonic_us();
+            while (clock_get_monotonic_us() - t0 < 10000000) {
+            }
+        };
+        SandboxManager sandbox2();
+        sandbox2.setWallTimeLimit(200);
+        Program pgm2(PO_NEW_STYLE);
+        pgm2.setSandboxManager(sandbox2);
+        pgm2.parse("sub call_it(code c) { c(); }", "wall_limit_runaway");
+        register(conn, id, runaway);
+
+        Queue err2();
+        background sub () {
+            try {
+                pgm2.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                err2.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                err2.push(ex.err);
+            }
+        }();
+        {
+            on_exit gate2.dec();
+            assertEq(0, entered2.waitForZero(HangGuard), "runaway call 1 entered");
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), "notification during runaway call 1");
+        }
+        assertEq("SANDBOX-TIMEOUT", err2.get(HangGuard), "runaway call 1 timed out");
+        assertRegex("SANDBOX-TIMEOUT", holder.log.errors.get(HangGuard),
+            "runaway call 2 also bounded by its own fresh wall-time budget");
+        assertEq(2, runaway.calls, "runaway call 2 actually ran and hit its own limit");
+    }
+
+    wallTimeLimitRegisterTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        wallTimeLimitCase(conn, id, holder, True);
+    }
+
+    private wallTimeLimitCase(HttpClientConnection conn, int id, StreamHolder holder, bool via_register) {
+        string label = via_register ? "register" : "notify";
+        ReadingListener listener();
+        Counter entered(1);
+        Counter gate(1);
+        Counter second_done(1);
+        *string second_domain;
+        listener.hook = sub (int call) {
+            if (call == 1) {
+                entered.dec();
+                gate.waitForZero();
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 10000000) {
+                }
+            } else if (call == 2) {
+                second_domain = SandboxManager::getCallerIsolationDomain();
+                second_done.dec();
+            }
+        };
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(1500);
+        sandbox.setIsolationDomain("listener-tenant");
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "wall_limit_" + label);
+
+        if (via_register) {
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), label + ": pending notification");
+        } else {
+            register(conn, id, listener);
+        }
+
+        Queue first_err();
+        background sub () {
+            try {
+                pgm.callFunction("call_it", sub () {
+                    if (via_register) {
+                        register(conn, id, listener);
+                    } else {
+                        call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                    }
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+        {
+            on_exit gate.dec();
+            assertEq(0, entered.waitForZero(HangGuard), label + ": call 1 entered");
+            listener.data.push(1);
+            listener.data.push(2);
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), label + ": notification during call 1");
+            assertTrue(first_err.empty(), label + ": call 1 still active when notification arrived");
+        }
+        assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), label + ": call 1 ended by wall time limit");
+        assertEq(0, second_done.waitForZero(HangGuard),
+            label + ": kept notification dispatched at once without another notification");
+        assertEq((1, 2), listener.found, label + ": call 2 read the data that arrived during call 1");
+        assertEq(2, listener.calls, label + ": exactly two calls");
+        assertEq("listener-tenant", second_domain, label + ": sandbox isolation domain preserved");
+    }
+
+    #! issue #10114: a notification during a call ended by a sandbox CPU-time limit runs at once with a fresh budget
+    cpuTimeLimitTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        Counter entered(1);
+        Counter gate(1);
+        Counter second_done(1);
+        listener.hook = sub (int call) {
+            if (call == 1) {
+                entered.dec();
+                gate.waitForZero();
+                int x = 0;
+                while (True) {
+                    ++x;
+                }
+            } else if (call == 2) {
+                second_done.dec();
+            }
+        };
+
+        SandboxManager sandbox();
+        sandbox.setCPUTimeLimit(80);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "cpu_limit");
+        register(conn, id, listener);
+
+        Queue first_err();
+        background sub () {
+            try {
+                pgm.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+        {
+            on_exit gate.dec();
+            assertEq(0, entered.waitForZero(HangGuard), "cpu call 1 entered");
+            listener.data.push(10);
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), "notification during cpu call 1");
+            assertTrue(first_err.empty(), "cpu call 1 still active when notification arrived");
+        }
+        assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), "call 1 ended by CPU time limit");
+        assertEq(0, second_done.waitForZero(HangGuard), "kept notification dispatched at once after CPU time limit");
+        assertEq((10,), listener.found, "call 2 read the data that arrived during call 1");
+        assertEq(2, listener.calls, "exactly two calls");
+    }
+
+    #! A notification during an interrupted call does NOT run while the interrupt still holds
+    interruptDuringCallTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        Counter entered(1);
+        Counter gate(1);
+        listener.hook = sub (int call) {
+            if (call == 1) {
+                entered.dec();
+                gate.waitForZero();
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 5000000) {
+                }
+            }
+        };
+
+        SandboxManager sandbox();
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "int_during");
+        on_exit sandbox.clearInterrupt();
+        register(conn, id, listener);
+
+        Queue first_err();
+        background sub () {
+            try {
+                pgm.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+        {
+            on_exit gate.dec();
+            assertEq(0, entered.waitForZero(HangGuard), "interrupt call 1 entered");
+            listener.data.push(99);
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), "notification during interrupted call 1");
+            sandbox.requestInterrupt();
+        }
+        assertEq("PROGRAM-INTERRUPTED", first_err.get(HangGuard), "call 1 interrupted");
+        assertRegex("PROGRAM-INTERRUPTED", holder.log.errors.get(HangGuard),
+            "follow-up task sees the active interrupt and does not call the listener");
+        assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 300ms, "no follow-up task loop");
+        assertEq(1, listener.calls, "call 2 did not run while interrupt still held");
+        sandbox.clearInterrupt();
+        assertEq(NOTHING, notify(conn, id).get(HangGuard));
+        assertEq((99,), listener.found, "kept notification served once interrupt cleared");
+        assertEq(2, listener.calls);
+    }
+
+    #! Case 1: a self-notifying listener gets NO fresh budget (self-notification carries the expired budget)
+    selfNotifyWallTimeLimitTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        bool spin = True;
+        on_exit spin = False;
+        listener.hook = sub (int call) {
+            if (!spin || !SandboxManager::isSandboxed() || call > 6) {
+                return;
+            }
+            call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+            int t0 = clock_get_monotonic_us();
+            while (clock_get_monotonic_us() - t0 < 2000000) {
+            }
+        };
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(150);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "self_notify_limit");
+        register(conn, id, listener);
+
+        Queue first_err();
+        background sub () {
+            try {
+                pgm.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+
+        assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), "call 1 ended by wall time limit");
+        assertRegex("SANDBOX-TIMEOUT", holder.log.errors.get(HangGuard),
+            "follow-up task ran in call 1's expired context and stopped");
+        assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 500ms, "no further follow-up tasks");
+        assertEq(1, listener.calls, "self-notifying listener stayed at exactly 1 call");
+
+        # Kept notification is still served once an external notification arrives
+        spin = False;
+        listener.data.push(77);
+        assertEq(NOTHING, notify(conn, id).get(HangGuard));
+        assertEq((77,), listener.found, "kept notification served by next external notification");
+        assertEq(2, listener.calls);
+    }
+
+    #! Case 2: a listener that starts a thread to notify the stream and burn its wall time gets NO fresh budget
+    threadNotifyWallTimeLimitTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        bool go = True;
+        on_exit go = False;
+        hash<string, bool> own;
+        Mutex m();
+        listener.hook = sub (int call) {
+            if (!go || !SandboxManager::isSandboxed() || call >= 12) {
+                return;
+            }
+            string t = gettid().toString();
+            bool is_child;
+            {
+                AutoLock al(m);
+                is_child = remove own{t} ?? False;
+            }
+            if (is_child) {
+                call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 2000000) {
+                }
+                return;
+            }
+            background sub () {
+                try {
+                    usleep(20ms);
+                    {
+                        AutoLock al(m);
+                        own{gettid().toString()} = True;
+                    }
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                } catch () {
+                }
+            }();
+        };
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(600);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "thread_notify_limit");
+        register(conn, id, listener);
+
+        pgm.callFunction("call_it", sub () {
+            call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+        });
+
+        assertRegex("SANDBOX-TIMEOUT", holder.log.errors.get(HangGuard),
+            "follow-up from child thread's expired context stopped");
+        assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 800ms, "no ongoing thread-chain follow-ups");
+        go = False;
+        assertEq(2, listener.calls, "thread-spawning listener stopped at exactly 2 calls");
+    }
+
+    #! Case 3: a thread of a thread inherits the parent call's budget and gets NO fresh budget
+    threadOfThreadWallTimeLimitTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        bool go = True;
+        on_exit go = False;
+        hash<string, bool> own;
+        Mutex m();
+        listener.hook = sub (int call) {
+            if (!go || !SandboxManager::isSandboxed() || call >= 12) {
+                return;
+            }
+            string t = gettid().toString();
+            bool is_grandchild;
+            {
+                AutoLock al(m);
+                is_grandchild = remove own{t} ?? False;
+            }
+            if (is_grandchild) {
+                call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 2000000) {
+                }
+                return;
+            }
+            background sub () {
+                try {
+                    background sub () {
+                        try {
+                            usleep(20ms);
+                            {
+                                AutoLock al(m);
+                                own{gettid().toString()} = True;
+                            }
+                            call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                        } catch () {
+                        }
+                    }();
+                } catch () {
+                }
+            }();
+        };
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(600);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "grandchild_notify_limit");
+        register(conn, id, listener);
+
+        pgm.callFunction("call_it", sub () {
+            call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+        });
+
+        assertRegex("SANDBOX-TIMEOUT", holder.log.errors.get(HangGuard),
+            "follow-up from grandchild thread's expired context stopped");
+        assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 800ms, "no ongoing grandchild follow-ups");
+        go = False;
+        assertEq(2, listener.calls, "thread-of-a-thread listener stopped at exactly 2 calls");
+    }
+
+    #! Case 4a: two connections whose listeners notify each other and burn wall time stop at 2 calls
+    twoConnectionsWallTimeLimitTest(HttpClientConnection c1, int id1, StreamHolder h1) {
+        string protocol = c1.getProtocol();
+        run(protocol, sub (HttpClientConnection c2, int id2, StreamHolder h2) {
+            ReadingListener a();
+            ReadingListener b();
+            bool go = True;
+            on_exit go = False;
+            int nested_in = 0;
+            code burn = sub () {
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 2000000) {
+                }
+            };
+            code<nothing(HttpClientConnection, int, HttpClientConnection, int)> act = sub (
+                    HttpClientConnection own, int own_id, HttpClientConnection other, int other_id) {
+                if (!go || !SandboxManager::isSandboxed()) {
+                    return;
+                }
+                if (nested_in == gettid()) {
+                    nested_in = 0;
+                    call_object_method(own.getPollOperation(), "onStreamData", own_id.toString());
+                    burn();
+                    return;
+                }
+                usleep(40ms);
+                nested_in = gettid();
+                call_object_method(other.getPollOperation(), "onStreamData", other_id.toString());
+            };
+            a.hook = sub (int call) { act(c1, id1, c2, id2); };
+            b.hook = sub (int call) { act(c2, id2, c1, id1); };
+
+            SandboxManager sandbox();
+            sandbox.setWallTimeLimit(150);
+            Program pgm(PO_NEW_STYLE);
+            pgm.setSandboxManager(sandbox);
+            pgm.parse("sub call_it(code c) { c(); }", "two_conn_limit");
+            register(c1, id1, a);
+            register(c2, id2, b);
+
+            Queue first_err();
+            background sub () {
+                try {
+                    pgm.callFunction("call_it", sub () {
+                        call_object_method(c1.getPollOperation(), "onStreamData", id1.toString());
+                    });
+                    first_err.push(NOTHING);
+                } catch (hash<ExceptionInfo> ex) {
+                    first_err.push(ex.err);
+                }
+            }();
+
+            assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), "initial cross-connection call timed out");
+            assertRegex("SANDBOX-TIMEOUT", h2.log.errors.get(HangGuard),
+                "follow-up on conn 2 stopped under expired context");
+            assertThrows("QUEUE-TIMEOUT", \h2.log.errors.get(), 600ms, "no further errors on conn 2");
+            assertThrows("QUEUE-TIMEOUT", \h1.log.errors.get(), 300ms, "no follow-up errors on conn 1");
+            go = False;
+            assertEq(2, a.calls + b.calls, "two-connection ping-pong stopped at exactly 2 calls");
+        });
+    }
+
+    #! Case 4b: two independent timed sandboxed calls notifying each other stay bounded by their own deadlines
+    twoSandboxedCallsWallTimeLimitTest(HttpClientConnection c1, int id1, StreamHolder h1) {
+        string protocol = c1.getProtocol();
+        run(protocol, sub (HttpClientConnection c2, int id2, StreamHolder h2) {
+            ReadingListener a();
+            ReadingListener b();
+            bool go = True;
+            on_exit go = False;
+            Counter both_entered(2);
+            a.hook = sub (int call) {
+                if (!go || !SandboxManager::isSandboxed() || call >= 12) {
+                    return;
+                }
+                if (call == 1) {
+                    both_entered.dec();
+                    both_entered.waitForZero(HangGuard);
+                }
+                call_object_method(c2.getPollOperation(), "onStreamData", id2.toString());
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 2000000) {
+                }
+            };
+            b.hook = sub (int call) {
+                if (!go || !SandboxManager::isSandboxed() || call >= 12) {
+                    return;
+                }
+                if (call == 1) {
+                    both_entered.dec();
+                    both_entered.waitForZero(HangGuard);
+                }
+                call_object_method(c1.getPollOperation(), "onStreamData", id1.toString());
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 2000000) {
+                }
+            };
+
+            SandboxManager sandbox();
+            sandbox.setWallTimeLimit(150);
+            Program pgm(PO_NEW_STYLE);
+            pgm.setSandboxManager(sandbox);
+            pgm.parse("sub call_it(code c) { c(); }", "two_calls_limit");
+            register(c1, id1, a);
+            register(c2, id2, b);
+
+            Queue err1();
+            Queue err2();
+            background sub () {
+                try {
+                    pgm.callFunction("call_it", sub () {
+                        call_object_method(c1.getPollOperation(), "onStreamData", id1.toString());
+                    });
+                    err1.push(NOTHING);
+                } catch (hash<ExceptionInfo> ex) {
+                    err1.push(ex.err);
+                }
+            }();
+            background sub () {
+                try {
+                    pgm.callFunction("call_it", sub () {
+                        call_object_method(c2.getPollOperation(), "onStreamData", id2.toString());
+                    });
+                    err2.push(NOTHING);
+                } catch (hash<ExceptionInfo> ex) {
+                    err2.push(ex.err);
+                }
+            }();
+
+            assertEq("SANDBOX-TIMEOUT", err1.get(HangGuard), "call A timed out");
+            assertEq("SANDBOX-TIMEOUT", err2.get(HangGuard), "call B timed out");
+            # Neither call can extend past the two initial deadlines (~150ms)
+            usleep(600ms);
+            int total_after_600 = a.calls + b.calls;
+            usleep(500ms);
+            int total_after_1100 = a.calls + b.calls;
+            go = False;
+            assertEq(total_after_600, total_after_1100, "two-call mutual notification stood completely still");
+            assertLe(4, total_after_1100, sprintf("two-call mutual notification bounded: %d calls (a=%d, b=%d)",
+                total_after_1100, a.calls, b.calls));
+        });
+    }
+
+    #! Case 5: opening a new stream inside a timed listener and self-notifying it gets NO fresh budget
+    newStreamInListenerWallTimeLimitTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        bool go = True;
+        on_exit go = False;
+        list<HttpClientStreamHandle> opened();
+        on_exit remove opened;
+        int new_id2 = -1;
+        listener.hook = sub (int call) {
+            if (!go || !SandboxManager::isSandboxed() || call >= 12) {
+                return;
+            }
+            if (call == 1) {
+                HttpClientStreamHandle s2 = holder.mgr.acquireStream(holder.url);
+                push opened, s2;
+                new_id2 = s2.submitAsync("GET", "/held").stream_id;
+                HttpClientConnection c2 = s2.getConnection();
+                register(c2, new_id2, listener);
+                call_object_method(c2.getPollOperation(), "onStreamData", new_id2.toString());
+                return;
+            }
+            # Call 2 on the newly opened stream notifies itself and burns the shared wall-time budget
+            HttpClientConnection c2 = opened[0].getConnection();
+            call_object_method(c2.getPollOperation(), "onStreamData", new_id2.toString());
+            int t0 = clock_get_monotonic_us();
+            while (clock_get_monotonic_us() - t0 < 10000000) {
+            }
+        };
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(1200);
+        sandbox.setNetworkDefaultPolicy(True);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "new_stream_limit");
+        register(conn, id, listener);
+
+        Queue first_err();
+        background sub () {
+            try {
+                pgm.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+
+        assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), "new-stream call timed out");
+        assertRegex("SANDBOX-TIMEOUT", holder.log.errors.get(HangGuard),
+            "follow-up on new stream stopped under expired context");
+        assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 500ms, "no further follow-ups on new stream");
+        go = False;
+        assertEq(2, listener.calls, "new stream opened in listener stopped at exactly 2 calls");
+    }
+
+    #! Case 6: releasing and re-registering a listener inside a timed call gets NO fresh budget
+    releaseAndReregisterWallTimeLimitTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        bool go = True;
+        on_exit go = False;
+        listener.hook = sub (int call) {
+            if (!go || !SandboxManager::isSandboxed() || call >= 12) {
+                return;
+            }
+            call_object_method(conn.getPollOperation(), "removeStreamListener", id);
+            register(conn, id, listener);
+            call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+            int t0 = clock_get_monotonic_us();
+            while (clock_get_monotonic_us() - t0 < 2000000) {
+            }
+        };
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(150);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "reregister_limit");
+        register(conn, id, listener);
+
+        Queue first_err();
+        background sub () {
+            try {
+                pgm.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+
+        assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), "re-registered call timed out");
+        assertRegex("SANDBOX-TIMEOUT", holder.log.errors.get(HangGuard),
+            "follow-up after re-register stopped under expired context");
+        assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 500ms, "no further follow-ups after re-register");
+        go = False;
+        assertEq(1, listener.calls, "release and re-register stopped at exactly 1 call");
+    }
+
+    #! Alternating wall-time limits and ordinary errors: self-only stops at 1 call; with 1 external notification stops at 3
+    alternatingLimitAndErrorTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        # Subcase A: self-notifying only -> 1 call
+        {
+            ReadingListener listener();
+            bool active = True;
+            on_exit active = False;
+            listener.hook = sub (int call) {
+                if (!active || !SandboxManager::isSandboxed() || call >= 12) {
+                    return;
+                }
+                call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                if (!(call % 2)) {
+                    throw "ORDINARY-ERROR", "ordinary";
+                }
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 1500000) {
+                }
+            };
+            SandboxManager sandbox();
+            sandbox.setWallTimeLimit(150);
+            Program pgm(PO_NEW_STYLE);
+            pgm.setSandboxManager(sandbox);
+            pgm.parse("sub call_it(code c) { c(); }", "alt_self_only");
+            register(conn, id, listener);
+
+            Queue first_err();
+            background sub () {
+                try {
+                    pgm.callFunction("call_it", sub () {
+                        call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                    });
+                    first_err.push(NOTHING);
+                } catch (hash<ExceptionInfo> ex) {
+                    first_err.push(ex.err);
+                }
+            }();
+            assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), "self-only call 1 timed out");
+            assertRegex("SANDBOX-TIMEOUT", holder.log.errors.get(HangGuard), "self-only follow-up stopped");
+            assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 500ms, "self-only no further calls");
+            assertEq(1, listener.calls, "self-only alternating chain stopped at exactly 1 call");
+            # Drain the pending notification left by the stopped follow-up before starting Subcase B
+            active = False;
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), "drain Subcase A pending notification");
+        }
+
+        # Subcase B: 1 external notification during call 1 -> call 2 gets fresh budget, throws ordinary error while
+        # notifying itself -> call 3 runs under call 2's budget, notifies itself & hits timeout -> stops at 3 calls
+        {
+            ReadingListener listener();
+            bool active = True;
+            on_exit active = False;
+            Counter entered1(1);
+            Counter gate1(1);
+            listener.hook = sub (int call) {
+                if (!active || !SandboxManager::isSandboxed() || call >= 12) {
+                    return;
+                }
+                if (call == 1) {
+                    entered1.dec();
+                    gate1.waitForZero();
+                } else {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                }
+                if (!(call % 2)) {
+                    throw "ORDINARY-ERROR", "ordinary";
+                }
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 1500000) {
+                }
+            };
+            SandboxManager sandbox();
+            sandbox.setWallTimeLimit(300);
+            Program pgm(PO_NEW_STYLE);
+            pgm.setSandboxManager(sandbox);
+            pgm.parse("sub call_it(code c) { c(); }", "alt_with_ext");
+            register(conn, id, listener);
+
+            Queue first_err();
+            background sub () {
+                try {
+                    pgm.callFunction("call_it", sub () {
+                        call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                    });
+                    first_err.push(NOTHING);
+                } catch (hash<ExceptionInfo> ex) {
+                    first_err.push(ex.err);
+                }
+            }();
+            {
+                on_exit gate1.dec();
+                assertEq(0, entered1.waitForZero(HangGuard), "alt call 1 entered");
+                assertEq(NOTHING, notify(conn, id).get(HangGuard), "external notification during alt call 1");
+            }
+            assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), "alt call 1 timed out");
+            assertRegex("ORDINARY-ERROR", holder.log.errors.get(HangGuard), "alt call 2 raised ordinary error");
+            assertRegex("SANDBOX-TIMEOUT", holder.log.errors.get(HangGuard), "alt call 3 timed out");
+            assertRegex("SANDBOX-TIMEOUT", holder.log.errors.get(HangGuard), "alt call 3 self-notify stopped");
+            assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 500ms, "alt no further calls");
+            assertEq(3, listener.calls, "alternating chain with 1 external notification stopped at exactly 3 calls");
+            active = False;
+            listener.data.push(88);
+            assertEq(NOTHING, notify(conn, id).get(HangGuard));
+            assertEq((88,), listener.found, "kept notification served after alternating stop");
+            assertEq(4, listener.calls);
+        }
+    }
+
+    #! Case 7a: a client created by a sandboxed Program OUTSIDE a timed call (with memory-only limit) receives real
+    #! I/O notifications that carry no time limit and therefore earn a fresh budget for a timed listener
+    sandboxClientUntimedIoTest(string protocol) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        HoldHandler handler();
+        on_exit handler.release.push(True);
+        server.setDefaultHandler("hold", handler);
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        int port;
+        if (protocol == "h3") {
+            try {
+                port = server.addQuicListener(info).port;
+            } catch (hash<ExceptionInfo> ex) {
+                testSkip(sprintf("QUIC listener not available: %s: %s", ex.err, ex.desc));
+            }
+        } else {
+            info.http_version = "2.0";
+            info.enable_h3 = False;
+            port = server.addListener(info).port;
+        }
+        server.waitForAsyncIo();
+
+        # Client created in a sandbox with ONLY a memory limit (no wall/CPU time limit)
+        SandboxManager client_sb();
+        client_sb.setMemoryLimit(128 * 1024 * 1024);
+        client_sb.setNetworkDefaultPolicy(True);
+        Program client_pgm(PO_NEW_STYLE);
+        client_pgm.setSandboxManager(client_sb);
+        client_pgm.loadModule("HttpClientIo");
+        client_pgm.loadModule("Logger");
+        client_pgm.parse("
+HttpClientConnectionManager sub make_mgr(string proto, Logger logger) {
+    return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+        \"protocol\": proto,
+        \"accept_all_certs\": True,
+        \"logger\": logger,
+    });
+}
+hash<auto> sub open_stream(HttpClientConnectionManager mgr, string url) {
+    HttpClientStreamHandle s = mgr.acquireStream(url);
+    int sid = s.startStreaming(\"GET\", \"/held\");
+    return {\"stream\": s, \"conn\": s.getConnection(), \"id\": sid};
+}", "sb_client_untimed");
+
+        TaskErrorLog log();
+        Logger logger("sb-untimed", LoggerLevel::getLevelError());
+        logger.addAppender(log);
+        HttpClientConnectionManager mgr = client_pgm.callFunction("make_mgr", protocol, logger);
+        on_exit mgr.closeAll();
+        hash<auto> res = client_pgm.callFunction("open_stream", mgr, sprintf("https://127.0.0.1:%d", port));
+        HttpClientStreamHandle stream = res.stream;
+        int id = res.id;
+        HttpClientConnection conn = res.conn;
+
+        ReadingListener listener();
+        Counter entered(1);
+        Counter gate(1);
+        Counter second_done(1);
+        listener.hook = sub (int call) {
+            if (call == 1) {
+                entered.dec();
+                gate.waitForZero();
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 10000000) {
+                }
+            } else if (call == 2) {
+                second_done.dec();
+            }
+        };
+
+        SandboxManager listener_sb();
+        listener_sb.setWallTimeLimit(1500);
+        Program listener_pgm(PO_NEW_STYLE);
+        listener_pgm.setSandboxManager(listener_sb);
+        listener_pgm.parse("sub call_it(code c) { c(); }", "sb_client_listener");
+        register(conn, id, listener);
+        if (protocol == "h2") {
+            cast<Http2ClientConnection>(conn).registerStreamQueue(id, new Queue());
+        }
+
+        Queue first_err();
+        background sub () {
+            try {
+                listener_pgm.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+        {
+            on_exit gate.dec();
+            assertEq(0, entered.waitForZero(HangGuard), "case 7a call 1 entered");
+            # Trigger a REAL I/O notification from the server while call 1 is running
+            listener.data.push(701);
+            handler.release.push(True);
+            # Give the real I/O response time to arrive on the sandboxed client's I/O worker before releasing gate
+            usleep(150ms);
+            assertTrue(first_err.empty(), "case 7a call 1 still running while real I/O arrived");
+        }
+        assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), "case 7a call 1 timed out");
+        assertEq(0, second_done.waitForZero(HangGuard),
+            "case 7a real I/O notification on untimed/memory-only sandbox client earned fresh budget");
+        assertEq((701,), listener.found, "case 7a call 2 read the data");
+        assertGe(2, listener.calls, "case 7a follow-up ran");
+    }
+
+    #! Case 7b: a client created INSIDE a timed sandboxed call shares that call's absolute deadline; after the
+    #! submitter deadline expires, no listener call runs from its I/O notifications
+    sandboxClientTimedSubmitTest(string protocol) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        HoldHandler handler();
+        on_exit handler.release.push(True);
+        server.setDefaultHandler("hold", handler);
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        int port;
+        if (protocol == "h3") {
+            try {
+                port = server.addQuicListener(info).port;
+            } catch (hash<ExceptionInfo> ex) {
+                testSkip(sprintf("QUIC listener not available: %s: %s", ex.err, ex.desc));
+            }
+        } else {
+            info.http_version = "2.0";
+            info.enable_h3 = False;
+            port = server.addListener(info).port;
+        }
+        server.waitForAsyncIo();
+
+        SandboxManager client_sb();
+        client_sb.setWallTimeLimit(1500);
+        client_sb.setNetworkDefaultPolicy(True);
+        Program client_pgm(PO_NEW_STYLE);
+        client_pgm.setSandboxManager(client_sb);
+        client_pgm.loadModule("HttpClientIo");
+        client_pgm.loadModule("Logger");
+        client_pgm.parse("
+hash<auto> sub open_timed(string proto, string url, Logger logger) {
+    HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+        \"protocol\": proto,
+        \"accept_all_certs\": True,
+        \"logger\": logger,
+    });
+    HttpClientStreamHandle s = mgr.acquireStream(url);
+    int sid = s.startStreaming(\"GET\", \"/held\");
+    return {\"mgr\": mgr, \"stream\": s, \"conn\": s.getConnection(), \"id\": sid};
+}", "sb_client_timed");
+
+        TaskErrorLog log();
+        Logger logger("sb-timed", LoggerLevel::getLevelError());
+        logger.addAppender(log);
+        int started_us = clock_get_monotonic_us();
+        hash<auto> res = client_pgm.callFunction("open_timed", protocol, sprintf("https://127.0.0.1:%d", port), logger);
+        on_exit res.mgr.closeAll();
+        HttpClientConnection conn = res.conn;
+        int id = res.id;
+
+        ReadingListener listener();
+        register(conn, id, listener);
+        if (protocol == "h2") {
+            cast<Http2ClientConnection>(conn).registerStreamQueue(id, new Queue());
+        }
+        # Wait past the 1500ms submitter deadline before releasing the server response
+        while (clock_get_monotonic_us() - started_us < 1700000) {
+            usleep(50ms);
+        }
+        handler.release.push(True);
+        usleep(400ms);
+        assertEq(0, listener.calls, "case 7b: no listener call ran after timed client submitter's deadline expired");
+    }
+
+    #! Multiple notifications during one timed-out call: own/data, data/own, and own/data/own on a host client
+    multipleNotificationsHostClientTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        foreach string order in ("own/data", "data/own", "own/data/own") {
+            multipleNotificationsOrderCase(conn, id, holder, order, sub () {
+                assertEq(NOTHING, notify(conn, id).get(HangGuard), order + ": host external notification");
+            });
+        }
+    }
+
+    #! Multiple notifications during one timed-out call: own/data, data/own, and own/data/own on an untimed sandbox client
+    multipleNotificationsSandboxClientTest(string protocol) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        HoldHandler handler();
+        on_exit handler.release.push(True);
+        server.setDefaultHandler("hold", handler);
+        hash<HttpListenerOptionInfo> info = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        int port;
+        if (protocol == "h3") {
+            try {
+                port = server.addQuicListener(info).port;
+            } catch (hash<ExceptionInfo> ex) {
+                testSkip(sprintf("QUIC listener not available: %s: %s", ex.err, ex.desc));
+            }
+        } else {
+            info.http_version = "2.0";
+            info.enable_h3 = False;
+            port = server.addListener(info).port;
+        }
+        server.waitForAsyncIo();
+
+        # Untimed sandboxed caller (simulates sandbox-created untimed client's I/O worker: restricted() == True,
+        # timeLimitRemainingUs() == NOTHING)
+        SandboxManager untimed_sb();
+        untimed_sb.setMemoryLimit(128 * 1024 * 1024);
+        untimed_sb.setNetworkDefaultPolicy(True);
+        Program untimed_pgm(PO_NEW_STYLE);
+        untimed_pgm.setSandboxManager(untimed_sb);
+        untimed_pgm.loadModule("HttpClientIo");
+        untimed_pgm.loadModule("Logger");
+        untimed_pgm.parse("
+HttpClientConnectionManager sub make_mgr(string proto, Logger logger) {
+    return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+        \"protocol\": proto,
+        \"accept_all_certs\": True,
+        \"logger\": logger,
+    });
+}
+hash<auto> sub open_stream(HttpClientConnectionManager mgr, string url) {
+    HttpClientStreamHandle s = mgr.acquireStream(url);
+    int sid = s.submitAsync(\"GET\", \"/held\").stream_id;
+    return {\"stream\": s, \"conn\": s.getConnection(), \"id\": sid};
+}
+sub do_notify(object op, string sid) {
+    call_object_method(op, \"onStreamData\", sid);
+}", "sb_untimed_multi");
+
+        StreamHolder holder();
+        Logger logger("sb-multi", LoggerLevel::getLevelError());
+        logger.addAppender(holder.log);
+        HttpClientConnectionManager mgr = untimed_pgm.callFunction("make_mgr", protocol, logger);
+        on_exit mgr.closeAll();
+        hash<auto> res = untimed_pgm.callFunction("open_stream", mgr, sprintf("https://127.0.0.1:%d", port));
+        holder.stream = res.stream;
+        int id = res.id;
+        HttpClientConnection conn = res.conn;
+
+        foreach string order in ("own/data", "data/own", "own/data/own") {
+            multipleNotificationsOrderCase(conn, id, holder, "sb-" + order, sub () {
+                Queue q();
+                background sub () {
+                    try {
+                        untimed_pgm.callFunction("do_notify", conn.getPollOperation(), id.toString());
+                        q.push(NOTHING);
+                    } catch (hash<ExceptionInfo> ex) {
+                        q.push(ex.err);
+                    }
+                }();
+                assertEq(NOTHING, q.get(HangGuard), "sb-" + order + ": untimed sandbox notification");
+            });
+        }
+    }
+
+    private multipleNotificationsOrderCase(HttpClientConnection conn, int id, StreamHolder holder,
+            string order, code send_external) {
+        ReadingListener listener();
+        Counter entered(1);
+        Counter ready_for_ext(1);
+        Counter ext_done(1);
+        Counter second_done(1);
+        bool own_first = order =~ /own\/data/;
+        bool own_after = order =~ /data\/own/;
+
+        listener.hook = sub (int call) {
+            if (call == 1) {
+                entered.dec();
+                if (own_first) {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                }
+                ready_for_ext.dec();
+                ext_done.waitForZero();
+                if (own_after) {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                }
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 10000000) {
+                }
+            } else if (call == 2) {
+                second_done.dec();
+            }
+        };
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(1500);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "multi_" + replace(order, "/", "_"));
+        register(conn, id, listener);
+
+        Queue first_err();
+        background sub () {
+            try {
+                pgm.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+
+        {
+            on_exit ext_done.dec();
+            assertEq(0, entered.waitForZero(HangGuard), order + ": call 1 entered");
+            assertEq(0, ready_for_ext.waitForZero(HangGuard), order + ": ready for external");
+            listener.data.push(order);
+            send_external();
+            assertTrue(first_err.empty(), order + ": call 1 still running when external arrived");
+        }
+        assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), order + ": call 1 timed out");
+        assertEq(0, second_done.waitForZero(HangGuard), order + ": follow-up ran to completion");
+        assertEq((order,), listener.found, order + ": follow-up read data");
+        assertEq(2, listener.calls, order + ": exactly one follow-up call");
+    }
+
+    #! Case 9a: external notification kept when timed call ends normally shortly before its limit gets a fresh budget
+    case9NormalEndNearLimitTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        case9NearLimitCase(conn, id, holder, False);
+    }
+
+    #! Case 9b: external notification kept when timed call throws an ordinary error shortly before its limit gets a fresh budget
+    case9OrdinaryErrorNearLimitTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        case9NearLimitCase(conn, id, holder, True);
+    }
+
+    private case9NearLimitCase(HttpClientConnection conn, int id, StreamHolder holder, bool throw_ordinary) {
+        string label = throw_ordinary ? "case9-ordinary-error" : "case9-normal";
+        ReadingListener listener();
+        Counter entered(1);
+        Counter gate(1);
+        Counter second_done(1);
+        listener.hook = sub (int call) {
+            if (call == 1) {
+                entered.dec();
+                gate.waitForZero();
+                # Wait until little time remains (~80ms left out of 600ms) so call 2 CANNOT finish on call 1's budget
+                CallContext cur = get_call_context();
+                while ((cur.timeLimitRemainingUs() ?? 0) > 80000) {
+                    usleep(10ms);
+                }
+                if (throw_ordinary) {
+                    throw "ORDINARY-NEAR-LIMIT", "ordinary near limit";
+                }
+                return;
+            }
+            if (call == 2) {
+                # Sleep 180ms: exceeds call 1's remaining ~80ms, succeeds easily under fresh 600ms budget
+                usleep(180ms);
+                second_done.dec();
+            }
+        };
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(600);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", label);
+        register(conn, id, listener);
+
+        Queue first_err();
+        background sub () {
+            try {
+                pgm.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+        {
+            on_exit gate.dec();
+            assertEq(0, entered.waitForZero(HangGuard), label + ": call 1 entered");
+            listener.data.push(901);
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), label + ": external notification during call 1");
+            assertTrue(first_err.empty(), label + ": call 1 still running");
+        }
+        assertEq(throw_ordinary ? "ORDINARY-NEAR-LIMIT" : NOTHING, first_err.get(HangGuard),
+            label + ": call 1 ended as expected");
+        assertEq(0, second_done.waitForZero(HangGuard),
+            label + ": call 2 ran to completion with fresh budget despite call 1 nearing its limit");
+        assertEq((901,), listener.found, label + ": data read");
+        assertEq(2, listener.calls, label + ": exactly two calls");
+    }
+
+    #! Ordinary listener errors in a sandbox without a time limit still deliver every notification
+    ordinaryErrorsSandboxedTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ordinaryErrorsCase(conn, id, holder, True);
+    }
+
+    #! Ordinary listener errors outside a sandbox still deliver every notification
+    ordinaryErrorsUnsandboxedTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ordinaryErrorsCase(conn, id, holder, False);
+    }
+
+    private ordinaryErrorsCase(HttpClientConnection conn, int id, StreamHolder holder, bool sandboxed) {
+        string label = sandboxed ? "sandboxed" : "unsandboxed";
+        ReadingListener listener();
+        Queue entered();
+        Queue gate();
+        Counter done(1);
+        listener.hook = sub (int call) {
+            if (call <= 3) {
+                entered.push(call);
+                gate.get(HangGuard);
+                throw "ORDINARY-LISTENER-ERROR", sprintf("%s error in call %d", label, call);
+            }
+            if (call == 4) {
+                done.dec();
+            }
+        };
+
+        *Program pgm;
+        if (sandboxed) {
+            SandboxManager sandbox();
+            pgm = new Program(PO_NEW_STYLE);
+            pgm.setSandboxManager(sandbox);
+            pgm.parse("sub call_it(code c) { c(); }", "ordinary_errors_sb");
+        }
+        register(conn, id, listener);
+
+        Queue first_err();
+        background sub () {
+            try {
+                if (pgm) {
+                    pgm.callFunction("call_it", sub () {
+                        call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                    });
+                } else {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                }
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+
+        for (int i = 1; i <= 3; ++i) {
+            on_exit gate.push(True);
+            assertEq(i, entered.get(HangGuard), sprintf("%s: call %d entered", label, i));
+            listener.data.push(i);
+            assertEq(NOTHING, notify(conn, id).get(HangGuard),
+                sprintf("%s: notification during call %d", label, i));
+        }
+
+        assertEq("ORDINARY-LISTENER-ERROR", first_err.get(HangGuard),
+            sprintf("%s: call 1 raised ordinary error", label));
+        assertEq(0, done.waitForZero(HangGuard),
+            sprintf("%s: call 4 ran and read every notification", label));
+        assertEq((1, 2, 3), listener.found, sprintf("%s: all three notifications read", label));
+        assertEq(4, listener.calls, sprintf("%s: four calls made", label));
+        assertRegex("ORDINARY-LISTENER-ERROR", holder.log.errors.get(HangGuard),
+            sprintf("%s: call 2 error logged", label));
+        assertRegex("ORDINARY-LISTENER-ERROR", holder.log.errors.get(HangGuard),
+            sprintf("%s: call 3 error logged", label));
+    }
+
+    #! If with_call_context() refuses a kept context (e.g. deleted application), stream is given back and pending is kept
+    refusedCallContextKeepsPendingTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        Counter entered(1);
+        Counter gate(1);
+        listener.hook = sub (int call) {
+            if (call == 1) {
+                entered.dec();
+                gate.waitForZero();
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 10000000) {
+                }
+            }
+        };
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(1500);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "refused_ctx_listener");
+        register(conn, id, listener);
+
+        # A separate application Program notifies during call 1, then is deleted BEFORE call 1 finishes
+        *Program ephemeral_app = new Program(PO_NEW_STYLE);
+        SandboxManager app_sb();
+        ephemeral_app.setSandboxManager(app_sb);
+        ephemeral_app.parse("sub do_notify(object op, string sid) { call_object_method(op, \"onStreamData\", sid); }",
+            "ephemeral_app");
+
+        Queue first_err();
+        background sub () {
+            try {
+                pgm.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+        {
+            on_exit gate.dec();
+            assertEq(0, entered.waitForZero(HangGuard), "refused-ctx call 1 entered");
+            listener.data.push(555);
+            ephemeral_app.callFunction("do_notify", conn.getPollOperation(), id.toString());
+            # Delete the application Program before call 1 finishes so with_call_context() refuses with CALL-CONTEXT-ERROR
+            delete ephemeral_app;
+            assertTrue(first_err.empty(), "refused-ctx call 1 still running");
+        }
+        assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), "refused-ctx call 1 timed out");
+        assertRegex("CALL-CONTEXT-ERROR", holder.log.errors.get(HangGuard),
+            "with_call_context refused deleted application with CALL-CONTEXT-ERROR");
+        assertEq(1, listener.calls, "no call ran under refused context");
+        # Stream was given back and pending was preserved; next notification serves the kept data
+        assertEq(NOTHING, notify(conn, id).get(HangGuard));
+        assertEq((555,), listener.found, "kept data served after refused context gave stream back");
+        assertEq(2, listener.calls);
+    }
+
+    #! Releasing the stream during a call drops the kept CallContext and runs no follow-up
+    releaseDuringCallDropsKeptContextTest(HttpClientConnection conn, int id, StreamHolder holder) {
+        ReadingListener listener();
+        Counter entered(1);
+        Counter gate(1);
+        listener.hook = sub (int call) {
+            if (call == 1) {
+                entered.dec();
+                gate.waitForZero();
+                int t0 = clock_get_monotonic_us();
+                while (clock_get_monotonic_us() - t0 < 10000000) {
+                }
+            }
+        };
+
+        SandboxManager sandbox();
+        sandbox.setWallTimeLimit(1500);
+        Program pgm(PO_NEW_STYLE);
+        pgm.setSandboxManager(sandbox);
+        pgm.parse("sub call_it(code c) { c(); }", "release_kept_ctx");
+        register(conn, id, listener);
+
+        Queue first_err();
+        background sub () {
+            try {
+                pgm.callFunction("call_it", sub () {
+                    call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                });
+                first_err.push(NOTHING);
+            } catch (hash<ExceptionInfo> ex) {
+                first_err.push(ex.err);
+            }
+        }();
+        {
+            on_exit gate.dec();
+            assertEq(0, entered.waitForZero(HangGuard), "release-during-call entered");
+            assertEq(NOTHING, notify(conn, id).get(HangGuard), "external notification kept during call");
+            # Release the stream while call 1 is still active
+            remove holder.stream;
+            call_object_method(conn.getPollOperation(), "removeStreamListener", id);
+        }
+        assertEq("SANDBOX-TIMEOUT", first_err.get(HangGuard), "release-during-call timed out");
+        assertThrows("QUEUE-TIMEOUT", \holder.log.errors.get(), 400ms, "no follow-up task after stream release");
+        assertEq(1, listener.calls, "no follow-up call ran after release");
+        # Re-registering a fresh listener sees no leftover pending notification
+        ReadingListener late();
+        register(conn, id, late);
+        assertEq(0, late.calls, "release during call left no pending notification or kept context behind");
+    }
+
+    #! If submitRest() fails (e.g. sandbox interrupted while handing off a kept external notification), pending stays
+    #! recorded so a subsequent registration or notification delivers it
+    submitFailureAfterNormalReturnKeepsPendingTest() {
+        run("h2", sub (HttpClientConnection conn, int id, StreamHolder holder) {
+            ReadingListener listener();
+            Counter entered(1);
+            Counter gate(1);
+            SandboxManager sb();
+            sb.setWallTimeLimit(600);
+            listener.hook = sub (int call) {
+                if (call == 1) {
+                    entered.dec();
+                    gate.waitForZero();
+                    # Wait near limit and interrupt the sandbox so submitRest()'s bindCall() fails and returns False
+                    CallContext cur = get_call_context();
+                    while ((cur.timeLimitRemainingUs() ?? 0) > 80000) {
+                        usleep(10ms);
+                    }
+                    sb.requestInterrupt();
+                }
+            };
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sb);
+            p.parse("sub call_it(code c) { c(); }", "submit_fail_pending");
+            register(conn, id, listener);
+
+            Queue first_err();
+            background sub () {
+                try {
+                    p.callFunction("call_it", sub () {
+                        call_object_method(conn.getPollOperation(), "onStreamData", id.toString());
+                    });
+                    first_err.push(NOTHING);
+                } catch (hash<ExceptionInfo> ex) {
+                    first_err.push(ex.err);
+                }
+            }();
+            {
+                on_exit gate.dec();
+                assertEq(0, entered.waitForZero(HangGuard), "submit-fail call 1 entered");
+                assertEq(NOTHING, notify(conn, id).get(HangGuard), "external notification kept during call 1");
+            }
+            *string err = first_err.get(HangGuard);
+            assertTrue(err == NOTHING || err == "PROGRAM-INTERRUPTED",
+                sprintf("call 1 returned normally or interrupted: %y", err));
+            # Wait for the follow-up task to fail under the interrupted sandbox and return the stream with pending
+            assertRegex("PROGRAM-INTERRUPTED", holder.log.errors.get(HangGuard),
+                "follow-up task stopped under interrupted sandbox and returned stream with pending");
+            assertEq(1, listener.calls, "no follow-up ran while sandbox was interrupted");
+            sb.clearInterrupt();
+            ReadingListener probe();
+            probe.data.push(777);
+            register(conn, id, probe);
+            assertEq((777,), probe.found, "interrupted handoff kept pending so subsequent register() fired probe");
+            assertEq(1, probe.calls, "probe called once for preserved pending notification");
+        });
     }
 
     beforeTest(HttpClientConnection conn, int id, StreamHolder holder) {

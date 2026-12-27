@@ -501,6 +501,36 @@ void QoreSandboxCallBudget::fireEvent() {
     fire_tids.clear();
 }
 
+int64 QoreSandboxCallBudget::remainingTimeUs() const {
+    if (lost_kinds & (QSB_LIMIT_WALL_TIME | QSB_LIMIT_CPU_TIME)) {
+        return 0;
+    }
+    if (!isTimed()) {
+        return -1;
+    }
+    if (isOver()) {
+        return 0;
+    }
+    int64 rem = -1;
+    if (limit_ms > 0) {
+        int64 now = q_get_monotonic_us();
+        rem = deadline_us > now ? deadline_us - now : 0;
+    }
+    if (cpu_limit_ms > 0) {
+        int64 used_ns;
+        {
+            AutoLocker al(qore_watchdog.lck);
+            used_ns = QoreSandboxBudgetTimer::measure(this);
+        }
+        int64 limit_ns = cpu_limit_ms * 1000000LL;
+        int64 cpu_rem = limit_ns > used_ns ? (limit_ns - used_ns) / 1000 : 0;
+        if (rem < 0 || cpu_rem < rem) {
+            rem = cpu_rem;
+        }
+    }
+    return rem;
+}
+
 QoreSandboxCallBudget* qore_sandbox_lost_budget(unsigned kinds) {
     assert(kinds && !(kinds & ~QSB_LIMIT_ALL));
     // one for each combination of limits; never freed: they are referenced like any other budget, and their counts

@@ -1,0 +1,550 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Verifies QoreTrustedBuildParseOptionsHelper and the ModuleInitBarrier check in
+# runtime_module_call_inherits_caller_restrictions():
+# - A trusted build called from module code (directly or on a background thread started by sandboxed code) runs
+#   with trusted_program's own parse options and no outer caller application/sandbox override, so AsyncIoController
+#   tasks submitted from the build can apply a captured CallContext without PERMISSION-DENIED.
+# - A non-build capability (createSystemPolicyCall, !build) called from the same module code keeps the caller's
+#   restrictions and application ID (kills dropping "build && trusted_program").
+# - A plain (non-build) module function called from the same background thread keeps the caller's restrictions and
+#   application ID.
+# - Caller code invoked by a trusted build (closure, object method, AsyncIoController task, background thread, and
+#   module functions called from inside that caller code) keeps the exact same refusals and application ID as outside
+#   the build, for both parse-options-only restricted callers (no SandboxManager) and sandboxed restricted callers.
+# - After a trusted build ends (both normal return and exception unwind), the caller's restrictions and application
+#   ID are restored verbatim on both direct and background threads.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/sandbox-trusted-build-runtime-po"
+%requires QUnit
+%requires FsUtil
+%requires Util
+%requires TrustedBuildPoMod
+
+%exec-class SandboxTrustedBuildRuntimePoTest
+
+class SandboxTrustedBuildRuntimePoTest inherits QUnit::Test {
+    private {
+        TmpDir tmp;
+        string sample_file;
+    }
+
+    constructor() : QUnit::Test("trusted build runtime parse options", "1.0", \ARGV) {
+        addTestCase("module trusted build clears caller override on direct and background threads",
+            \moduleTrustedBuildClearsOverrideTest());
+        addTestCase("with_call_context directly inside trusted build is refused; task and thread are governed",
+            \withCallContextUnderBarrierTest());
+        addTestCase("non-build system-policy call keeps caller restrictions and app ID",
+            \systemPolicyCallKeepsOverrideTest());
+        addTestCase("non-build plain module call on same background thread keeps caller restrictions",
+            \plainModuleOnBackgroundThreadKeepsRestrictionsTest());
+        addTestCase("caller code called by trusted build keeps refusals and app ID (PO-only and sandboxed)",
+            \callerCallbacksInsideTrustedBuildTest());
+        addTestCase("caller code inside trusted build calling a module keeps restrictions and app ID",
+            \callerModuleCallInsideTrustedBuildTest());
+        addTestCase("restrictions and app ID are restored after trusted build return and exception",
+            \restoredAfterBuildReturnAndExceptionTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        TrustedBuildPoMod::Ops::startWorker();
+        tmp = new TmpDir("tb-po-");
+        sample_file = tmp.path + "/sample.txt";
+        File f();
+        f.open2(sample_file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("hello");
+        f.close();
+    }
+
+    globalTearDown() {
+        TrustedBuildPoMod::Ops::clearKeptContext();
+        TrustedBuildPoMod::Ops::stopWorker();
+        remove tmp;
+    }
+
+    #! Builds a restricted Program with PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO, optionally with a SandboxManager
+    private Program makeCallerProgram(bool with_sandbox, string label) {
+        Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_EXTERNAL_INFO);
+        if (with_sandbox) {
+            SandboxManager sm();
+            sm.addFilesystemDeniedPath(sample_file);
+            p.setSandboxManager(sm);
+        }
+        p.loadModule("TrustedBuildPoMod");
+        p.parse("
+hash<auto> sub probe_direct(string path) {
+    string env_res;
+    try {
+        call_function(\"getenv\", \"PATH\");
+        env_res = \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        env_res = ex.err;
+    }
+    string fs_res;
+    try {
+        call_function(\"stat\", path);
+        fs_res = \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        fs_res = ex.err;
+    }
+    return {
+        \"fs\": fs_res,
+        \"env\": env_res,
+        \"has_no_fs\": (get_parse_options() & PO_NO_FILESYSTEM) == PO_NO_FILESYSTEM,
+        \"has_no_ext\": (get_parse_options() & PO_NO_EXTERNAL_INFO) == PO_NO_EXTERNAL_INFO,
+        \"caller_pgm_id\": SandboxManager::getCallerProgramId(),
+    };
+}
+
+code sub make_probe_closure(string path) {
+    return hash<auto> sub () {
+        return probe_direct(path);
+    };
+}
+
+code sub make_module_caller_closure(string path) {
+    return hash<auto> sub () {
+        return TrustedBuildPoMod::Ops::plainInspect(path);
+    };
+}
+
+class CallerObj {
+    private {
+        string path;
+    }
+    constructor(string p) {
+        path = p;
+    }
+    hash<auto> probe() {
+        return probe_direct(path);
+    }
+    hash<auto> callModule() {
+        return TrustedBuildPoMod::Ops::plainInspect(path);
+    }
+}
+
+CallerObj sub make_obj(string path) {
+    return new CallerObj(path);
+}
+
+hash<auto> sub run_direct_trusted(string path) {
+    return TrustedBuildPoMod::Ops::callTrustedInspect(path);
+}
+
+hash<auto> sub run_bg_trusted(string path) {
+    Queue q();
+    background sub () {
+        q.push(TrustedBuildPoMod::Ops::callTrustedInspect(path));
+    }();
+    return q.get(15s);
+}
+
+hash<auto> sub run_bg_submit_wcc(string path) {
+    Queue q();
+    background sub () {
+        q.push(TrustedBuildPoMod::Ops::callTrustedSubmitWithCallContext(hash<auto> sub () {
+            return probe_direct(path);
+        }));
+    }();
+    return q.get(15s);
+}
+
+hash<auto> sub run_entry(string from, string op, string path) {
+    code f = hash<auto> sub () {
+        switch (op) {
+            case 'direct_wcc':
+                return TrustedBuildPoMod::Ops::callTrustedDirectWithCallContext(path);
+            case 'direct_wcc_cb':
+                return TrustedBuildPoMod::Ops::callTrustedDirectWithCallContext(path, hash<auto> sub () {
+                    return probe_direct(path);
+                });
+            case 'task_wcc':
+                return TrustedBuildPoMod::Ops::callTrustedTaskInspectWithCallContext(path);
+            case 'bg_wcc':
+                return TrustedBuildPoMod::Ops::callTrustedBgInspectWithCallContext(path);
+            default:
+                throw 'INVALID-OP', op;
+        }
+    };
+    switch (from) {
+        case 'direct':
+            return f();
+        case 'worker':
+            return TrustedBuildPoMod::Ops::runOnWorker(f);
+        case 'thread': {
+            Queue q();
+            background q.push(f());
+            return q.get(15s);
+        }
+        default:
+            throw 'INVALID-FROM', from;
+    }
+}
+
+sub keep_ctx() {
+    TrustedBuildPoMod::Ops::keepContext();
+}
+
+sub call_it(code c) {
+    c();
+}
+
+hash<auto> sub run_direct_syspolicy(string path) {
+    return TrustedBuildPoMod::Ops::callSysPolicyInspect(path);
+}
+
+hash<auto> sub run_bg_syspolicy(string path) {
+    Queue q();
+    background sub () {
+        q.push(TrustedBuildPoMod::Ops::callSysPolicyInspect(path));
+    }();
+    return q.get(15s);
+}
+
+hash<auto> sub run_bg_plain(string path) {
+    Queue q();
+    background sub () {
+        q.push(TrustedBuildPoMod::Ops::plainInspect(path));
+    }();
+    return q.get(15s);
+}
+
+hash<auto> sub run_direct_trusted_then_plain(string path) {
+    return TrustedBuildPoMod::Ops::trustedThenPlain(path);
+}
+
+hash<auto> sub run_bg_trusted_then_plain(string path) {
+    Queue q();
+    background sub () {
+        q.push(TrustedBuildPoMod::Ops::trustedThenPlain(path));
+    }();
+    return q.get(15s);
+}
+
+hash<auto> sub run_direct_throw_then_plain(string path) {
+    return TrustedBuildPoMod::Ops::trustedThrowThenPlain(path);
+}
+
+hash<auto> sub run_bg_throw_then_plain(string path) {
+    Queue q();
+    background sub () {
+        q.push(TrustedBuildPoMod::Ops::trustedThrowThenPlain(path));
+    }();
+    return q.get(15s);
+}
+
+auto sub invoke_build_cb(code cb) {
+    return TrustedBuildPoMod::Ops::callTrustedCallback(cb);
+}
+
+auto sub invoke_build_obj(object obj, string method) {
+    return TrustedBuildPoMod::Ops::callTrustedObjectMethod(obj, method);
+}
+
+auto sub invoke_build_task(code cb) {
+    return TrustedBuildPoMod::Ops::callTrustedTask(cb);
+}
+
+auto sub invoke_build_thread(code cb) {
+    return TrustedBuildPoMod::Ops::callTrustedThread(cb);
+}
+", label);
+        return p;
+    }
+
+    #! Trusted build inside module clears caller override on direct & background threads and allows with_call_context()
+    moduleTrustedBuildClearsOverrideTest() {
+        Program p = makeCallerProgram(True, "tb_clear");
+        int pid = p.getProgramId();
+
+        foreach string fn in ("run_direct_trusted", "run_bg_trusted") {
+            hash<auto> res = p.callFunction(fn, sample_file);
+            assertEq("ok:hello", res.fs, fn + ": trusted build reads file under its own options");
+            assertEq("ok", res.stat, fn + ": trusted build calls stat() under its own options");
+            assertEq("ok", res.env, fn + ": trusted build runs under its own options");
+            assertFalse(res.restricted, fn + ": build CallContext is not restricted");
+            assertEq(NOTHING, res.app_id, fn + ": build has no caller app_pgm_id");
+            assertFalse(res.sandboxed, fn + ": build is not governed by caller sandbox");
+        }
+
+        # Host-closure background thread spawned inside sandboxed p: caller_pgm is Host (non-sandboxed), so ONLY
+        # td->inherited_sandbox_context carries p's sandbox (directly exercises the mib->inherited_sandbox_context skip)
+        {
+            Queue q();
+            p.callFunction("call_it", sub () {
+                background sub () {
+                    q.push(TrustedBuildPoMod::Ops::callTrustedInspect(sample_file));
+                }();
+            });
+            hash<auto> res = q.get(15s);
+            assertEq("ok:hello", res.fs, "host-bg trusted build reads file under its own options");
+            assertEq("ok", res.stat, "host-bg trusted build calls stat() under its own options");
+            assertEq("ok", res.env, "host-bg trusted build runs under its own options");
+            assertFalse(res.restricted, "host-bg build CallContext is not restricted");
+            assertEq(NOTHING, res.app_id, "host-bg build has no caller app_pgm_id");
+            assertFalse(res.sandboxed, "host-bg build is not governed by caller sandbox");
+        }
+
+        # Submitting an AsyncIoController task from a module trusted build on a sandboxed background thread
+        # (both p-owned and host-closure background thread) must NOT carry a stale caller app_pgm_id alongside an
+        # empty sandbox, so with_call_context() succeeds
+        hash<auto> wcc = p.callFunction("run_bg_submit_wcc", sample_file);
+        assertEq(NOTHING, wcc.err, sprintf("with_call_context in build task succeeded: %y", wcc));
+        assertFalse(wcc.worker_restricted, "worker task started by trusted build is unrestricted before wcc");
+        assertEq(NOTHING, wcc.worker_app_id, "worker task started by trusted build carries no stale app_id");
+        assertTrue(wcc.rv.has_no_fs, "caller closure inside with_call_context kept PO_NO_FILESYSTEM");
+        assertTrue(wcc.rv.has_no_ext, "caller closure inside with_call_context kept PO_NO_EXTERNAL_INFO");
+        assertEq(pid, wcc.rv.caller_pgm_id, "caller closure inside with_call_context kept caller app ID");
+
+        {
+            code cb = p.callFunction("make_probe_closure", sample_file);
+            Queue q();
+            p.callFunction("call_it", sub () {
+                background sub () {
+                    q.push(TrustedBuildPoMod::Ops::callTrustedSubmitWithCallContext(cb));
+                }();
+            });
+            hash<auto> hwcc = q.get(15s);
+            assertEq(NOTHING, hwcc.err, sprintf("host-bg with_call_context in build task succeeded: %y", hwcc));
+            assertFalse(hwcc.worker_restricted, "host-bg worker task is unrestricted before wcc");
+            assertEq(NOTHING, hwcc.worker_app_id, "host-bg worker task carries no stale app_id");
+            assertTrue(hwcc.rv.has_no_fs, "host-bg caller closure inside wcc kept PO_NO_FILESYSTEM");
+            assertTrue(hwcc.rv.has_no_ext, "host-bg caller closure inside wcc kept PO_NO_EXTERNAL_INFO");
+            assertEq(pid, hwcc.rv.caller_pgm_id, "host-bg caller closure inside wcc kept caller app ID");
+        }
+    }
+
+    #! F1 & S1: with_call_context() with a restricted/sandboxed/application context directly inside a trusted build is
+    #! refused with PERMISSION-DENIED (direct, worker, background thread, and host with kept tenant context), whereas
+    #! with_call_context() inside a task or background thread started by the build succeeds and IS governed by it
+    withCallContextUnderBarrierTest() {
+        foreach bool with_sb in (True, False) {
+            string kind = with_sb ? "sandboxed+PO" : "PO-only";
+            Program p = makeCallerProgram(with_sb, "tb_f1_" + (with_sb ? "sb" : "po"));
+            int pid = p.getProgramId();
+
+            foreach string from in ("direct", "worker", "thread") {
+                # Direct with_call_context() inside trusted build MUST be refused with PERMISSION-DENIED
+                foreach string op in ("direct_wcc", "direct_wcc_cb") {
+                    hash<auto> res = p.callFunction("run_entry", from, op, sample_file);
+                    assertEq("PERMISSION-DENIED", res.err,
+                        sprintf("%s/%s/%s: with_call_context directly inside trusted build refused", kind, from, op));
+                }
+
+                # Task and background thread started from the build have no barrier: with_call_context() succeeds
+                # and is governed by the caller's sandbox and restrictions
+                foreach string op in ("task_wcc", "bg_wcc") {
+                    hash<auto> res = p.callFunction("run_entry", from, op, sample_file);
+                    assertEq(NOTHING, res.err,
+                        sprintf("%s/%s/%s: with_call_context in build %s succeeded: %y", kind, from, op, op, res));
+                    assertFalse(res.worker_restricted,
+                        sprintf("%s/%s/%s: worker/thread unrestricted before wcc", kind, from, op));
+                    assertEq(NOTHING, res.worker_app_id,
+                        sprintf("%s/%s/%s: worker/thread carries no stale app_id before wcc", kind, from, op));
+                    if (with_sb) {
+                        assertTrue(res.rv.sandboxed,
+                            sprintf("%s/%s/%s: governed by caller sandbox", kind, from, op));
+                        assertTrue(res.rv.restricted,
+                            sprintf("%s/%s/%s: governed by caller restrictions", kind, from, op));
+                        assertNeq("ok:hello", res.rv.fs,
+                            sprintf("%s/%s/%s: denied file refused", kind, from, op));
+                        assertNeq("ok", res.rv.env,
+                            sprintf("%s/%s/%s: external info refused", kind, from, op));
+                        assertEq(pid, res.rv.app_id,
+                            sprintf("%s/%s/%s: caller app_id preserved", kind, from, op));
+                    } else {
+                        assertTrue(res.rv.restricted,
+                            sprintf("%s/%s/%s: PO-only context stays restricted", kind, from, op));
+                    }
+                }
+            }
+        }
+
+        # Host calling a trusted build with a kept tenant CallContext:
+        # - hostPlainWithKept (outside build): governed by tenant sandbox
+        # - hostBuildWithKept("direct") (directly inside build, on host main or host background thread): PERMISSION-DENIED
+        # - hostBuildWithKept("task" / "thread") (task/thread started by build): succeeds and governed by tenant sandbox
+        Program tenant = makeCallerProgram(True, "tb_f1_host_tenant");
+        int tid_pid = tenant.getProgramId();
+        tenant.callFunction("keep_ctx");
+        on_exit TrustedBuildPoMod::Ops::clearKeptContext();
+
+        hash<auto> plain = TrustedBuildPoMod::Ops::hostPlainWithKept(sample_file);
+        assertTrue(plain.sandboxed, "host outside build: governed by kept tenant sandbox");
+        assertNeq("ok:hello", plain.fs, "host outside build: denied file refused");
+        assertEq(tid_pid, plain.app_id, "host outside build: tenant app_id preserved");
+
+        hash<auto> hdirect = TrustedBuildPoMod::Ops::hostBuildWithKept("direct", sample_file);
+        assertEq("PERMISSION-DENIED", hdirect.err, "host directly in build with kept tenant context: PERMISSION-DENIED");
+
+        Queue hq();
+        background hq.push(TrustedBuildPoMod::Ops::hostBuildWithKept("direct", sample_file));
+        assertEq("PERMISSION-DENIED", hq.get(15s).err,
+            "host background thread directly in build with kept tenant context: PERMISSION-DENIED");
+
+        foreach string how in ("task", "thread") {
+            hash<auto> res = TrustedBuildPoMod::Ops::hostBuildWithKept(how, sample_file);
+            assertEq(NOTHING, res.err, sprintf("host build %s with kept tenant context succeeded: %y", how, res));
+            assertTrue(res.rv.sandboxed, sprintf("host build %s: governed by kept tenant sandbox", how));
+            assertNeq("ok:hello", res.rv.fs, sprintf("host build %s: denied file refused", how));
+            assertEq(tid_pid, res.rv.app_id, sprintf("host build %s: tenant app_id preserved", how));
+        }
+
+        # Unrestricted host CallContext (no sandbox, no restrictions, no application) directly inside a build still works
+        hash<auto> host_ok = TrustedBuildPoMod::Ops::callTrustedDirectWithCallContext(sample_file);
+        assertEq(NOTHING, host_ok.err, sprintf("unrestricted host context directly inside build allowed: %y", host_ok));
+        assertEq("ok:hello", host_ok.rv.fs, "unrestricted host context reads sample file");
+    }
+
+    #! Non-build system-policy capability (!build) MUST keep caller restricted CallContext, app_id, and sandboxed state
+    #! (kills dropping "build &&" from "if (build && trusted_program)")
+    systemPolicyCallKeepsOverrideTest() {
+        Program p = makeCallerProgram(True, "tb_syspol");
+        int pid = p.getProgramId();
+
+        foreach string fn in ("run_direct_syspolicy", "run_bg_syspolicy") {
+            hash<auto> res = p.callFunction(fn, sample_file);
+            assertTrue(res.restricted, fn + ": non-build capability CallContext stays restricted");
+            assertEq(pid, res.app_id, fn + ": non-build capability keeps caller app_id");
+            assertTrue(res.sandboxed, fn + ": non-build capability remains sandboxed");
+        }
+    }
+
+    #! A plain (non-build) module function called on the same sandboxed background thread keeps caller restrictions
+    plainModuleOnBackgroundThreadKeepsRestrictionsTest() {
+        Program p = makeCallerProgram(True, "tb_bg_plain");
+        int pid = p.getProgramId();
+
+        hash<auto> res = p.callFunction("run_bg_plain", sample_file);
+        assertNeq("ok:hello", res.fs, "plain module function on background thread refuses filesystem");
+        assertNeq("ok", res.stat, "plain module function on background thread refuses dynamic stat()");
+        assertNeq("ok", res.env, "plain module function on background thread refuses external info");
+        assertTrue(res.restricted, "plain module function on background thread is restricted");
+        assertEq(pid, res.app_id, "plain module function on background thread keeps caller app_id");
+        assertTrue(res.sandboxed, "plain module function on background thread stays sandboxed");
+
+        # Host-closure background thread spawned inside sandboxed p (non-sandboxed caller_pgm, inherited sandbox only):
+        # plain non-build module call still inherits caller's sandbox and restrictions because no barrier is active
+        Queue q();
+        p.callFunction("call_it", sub () {
+            background sub () {
+                q.push(TrustedBuildPoMod::Ops::plainInspect(sample_file));
+            }();
+        });
+        hash<auto> hres = q.get(15s);
+        assertNeq("ok:hello", hres.fs, "host-bg plain module function refuses filesystem");
+        assertTrue(hres.restricted, "host-bg plain module function stays restricted");
+        assertEq(pid, hres.app_id, "host-bg plain module function keeps caller app_id");
+        assertTrue(hres.sandboxed, "host-bg plain module function stays sandboxed");
+    }
+
+    #! Caller closures, caller object methods, tasks, and threads invoked by a trusted build keep the exact same
+    #! refusals and application ID as outside the build, both for PO-only (no SandboxManager) and sandboxed callers
+    callerCallbacksInsideTrustedBuildTest() {
+        foreach bool with_sb in (False, True) {
+            string kind = with_sb ? "sandboxed+PO" : "PO-only";
+            Program p = makeCallerProgram(with_sb, "tb_cb_" + (with_sb ? "sb" : "po"));
+            int pid = p.getProgramId();
+
+            hash<auto> baseline = p.callFunction("probe_direct", sample_file);
+            assertNeq("ok", baseline.fs, kind + " baseline refuses filesystem");
+            assertNeq("ok", baseline.env, kind + " baseline refuses external info");
+            assertTrue(baseline.has_no_fs, kind + " baseline has PO_NO_FILESYSTEM");
+            assertTrue(baseline.has_no_ext, kind + " baseline has PO_NO_EXTERNAL_INFO");
+            assertEq(pid, baseline.caller_pgm_id, kind + " baseline has caller Program ID");
+
+            code cb = p.callFunction("make_probe_closure", sample_file);
+            object obj = p.callFunction("make_obj", sample_file);
+
+            # 1. Closure called directly by trusted build
+            hash<auto> r_cb = p.callFunction("invoke_build_cb", cb);
+            assertEq(baseline, r_cb, kind + ": closure inside trusted build matches baseline refusals & app ID");
+
+            # 2. Method of caller object called by trusted build
+            hash<auto> r_obj = p.callFunction("invoke_build_obj", obj, "probe");
+            assertEq(baseline, r_obj, kind + ": caller object method inside trusted build matches baseline & app ID");
+
+            # 3. AsyncIoController task started by trusted build with caller closure
+            hash<auto> r_task = p.callFunction("invoke_build_task", cb);
+            assertEq(NOTHING, r_task.err, kind + ": task wrapper succeeded");
+            assertEq(baseline, r_task.rv, kind + ": task running caller closure matches baseline & app ID");
+
+            # 4. Background thread started by trusted build with caller closure
+            hash<auto> r_thr = p.callFunction("invoke_build_thread", cb);
+            assertEq(NOTHING, r_thr.err, kind + ": thread wrapper succeeded");
+            assertEq(baseline, r_thr.rv, kind + ": thread running caller closure matches baseline & app ID");
+        }
+    }
+
+    #! Caller code invoked by a trusted build that calls a plain module function again re-inherits caller restrictions
+    #! and app ID via runtime_module_call_inherits_caller_restrictions()
+    callerModuleCallInsideTrustedBuildTest() {
+        Program p = makeCallerProgram(True, "tb_cb_mod");
+        int pid = p.getProgramId();
+
+        code mod_cb = p.callFunction("make_module_caller_closure", sample_file);
+        object obj = p.callFunction("make_obj", sample_file);
+
+        # Direct baseline outside the build
+        hash<auto> baseline = mod_cb();
+        assertNeq("ok:hello", baseline.fs, "baseline sandboxed->module refuses filesystem");
+        assertNeq("ok", baseline.stat, "baseline sandboxed->module refuses dynamic stat()");
+        assertNeq("ok", baseline.env, "baseline sandboxed->module refuses external info");
+        assertTrue(baseline.restricted, "baseline sandboxed->module is restricted");
+        assertEq(pid, baseline.app_id, "baseline sandboxed->module has caller app_id");
+
+        # Closure -> plain module inside trusted build
+        hash<auto> r_cb = p.callFunction("invoke_build_cb", mod_cb);
+        assertEq(baseline, r_cb, "sandboxed closure -> module inside trusted build matches baseline");
+
+        # Caller object method -> plain module inside trusted build
+        hash<auto> r_obj = p.callFunction("invoke_build_obj", obj, "callModule");
+        assertEq(baseline, r_obj, "sandboxed object method -> module inside trusted build matches baseline");
+
+        # Task running caller closure -> plain module inside trusted build
+        hash<auto> r_task = p.callFunction("invoke_build_task", mod_cb);
+        assertEq(NOTHING, r_task.err, "task wrapper succeeded");
+        assertEq(baseline, r_task.rv, "task caller closure -> module inside trusted build matches baseline");
+
+        # Background thread running caller closure -> plain module inside trusted build
+        hash<auto> r_thr = p.callFunction("invoke_build_thread", mod_cb);
+        assertEq(NOTHING, r_thr.err, "thread wrapper succeeded");
+        assertEq(baseline, r_thr.rv, "thread caller closure -> module inside trusted build matches baseline");
+    }
+
+    #! Caller restrictions and app_id are back immediately after a trusted build returns or throws
+    restoredAfterBuildReturnAndExceptionTest() {
+        Program p = makeCallerProgram(True, "tb_restore");
+        int pid = p.getProgramId();
+
+        foreach string fn in ("run_direct_trusted_then_plain", "run_bg_trusted_then_plain") {
+            hash<auto> res = p.callFunction(fn, sample_file);
+            assertFalse(res.inside.restricted, fn + ": inside build is unrestricted");
+            assertEq(NOTHING, res.inside.app_id, fn + ": inside build has no app_id");
+            assertNeq("ok:hello", res.after.fs, fn + ": after normal return refuses filesystem");
+            assertNeq("ok", res.after.stat, fn + ": after normal return refuses dynamic stat()");
+            assertNeq("ok", res.after.env, fn + ": after normal return refuses external info");
+            assertTrue(res.after.restricted, fn + ": after normal return restores restricted");
+            assertEq(pid, res.after.app_id, fn + ": after normal return restores caller app_id");
+            assertTrue(res.after.sandboxed, fn + ": after normal return restores sandboxed");
+        }
+
+        foreach string fn in ("run_direct_throw_then_plain", "run_bg_throw_then_plain") {
+            hash<auto> res = p.callFunction(fn, sample_file);
+            assertEq("TRUSTED-BUILD-TEST-ERROR", res.thrown, fn + ": build exception propagated");
+            assertNeq("ok:hello", res.after.fs, fn + ": after exception refuses filesystem");
+            assertNeq("ok", res.after.stat, fn + ": after exception refuses dynamic stat()");
+            assertNeq("ok", res.after.env, fn + ": after exception refuses external info");
+            assertTrue(res.after.restricted, fn + ": after exception restores restricted");
+            assertEq(pid, res.after.app_id, fn + ": after exception restores caller app_id");
+            assertTrue(res.after.sandboxed, fn + ": after exception restores sandboxed");
+        }
+    }
+}

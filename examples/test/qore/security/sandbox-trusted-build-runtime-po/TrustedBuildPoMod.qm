@@ -1,0 +1,329 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# Fixture for sandbox-trusted-build-runtime-po.qtest: a trusted library module exposing both plain module functions,
+# a system-policy capability (non-build), and trusted build capabilities so tests can check parse-options overrides,
+# application IDs, callbacks, tasks, and background threads across the trusted build barrier.
+
+%modern
+
+module TrustedBuildPoMod {
+    version = "1.0";
+    desc = "trusted build runtime parse options test fixture";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace TrustedBuildPoMod {
+public class Ops {
+    private:internal {
+        static code trusted_inspect = SandboxManager::createTrustedBuildCall(\Ops::inspectIntern());
+        static code trusted_submit_wcc = SandboxManager::createTrustedBuildCall(\Ops::submitWccIntern());
+        static code trusted_bg_wcc = SandboxManager::createTrustedBuildCall(\Ops::bgWccIntern());
+        static code trusted_direct_wcc = SandboxManager::createTrustedBuildCall(\Ops::directWccIntern());
+        static code trusted_call_cb = SandboxManager::createTrustedBuildCall(\Ops::callCallbackIntern());
+        static code trusted_call_obj = SandboxManager::createTrustedBuildCall(\Ops::callObjectMethodIntern());
+        static code trusted_task_cb = SandboxManager::createTrustedBuildCall(\Ops::submitCallbackTaskIntern());
+        static code trusted_thread_cb = SandboxManager::createTrustedBuildCall(\Ops::startCallbackThreadIntern());
+        static code trusted_throw = SandboxManager::createTrustedBuildCall(\Ops::throwIntern());
+        # non-build system-policy capability (!build): masks sandbox policy while keeping caller override & app_id
+        static code sys_policy_net = SandboxManager::createSystemPolicyCall(\Ops::inspectIntern());
+        static Queue worker_q();
+        static *CallContext kept_ctx;
+    }
+
+    #! Starts the module's long-lived worker thread (host startup)
+    static startWorker() {
+        background Ops::workerLoop();
+    }
+
+    #! Stops the module's long-lived worker thread
+    static stopWorker() {
+        worker_q.push({"stop": True});
+    }
+
+    private:internal static workerLoop() {
+        while (True) {
+            hash<auto> r = worker_q.get();
+            if (r.stop) {
+                return;
+            }
+            code f = r.f;
+            try {
+                auto rv = r.ctx ? with_call_context(r.ctx, f) : f();
+                r.reply.push({"err": NOTHING, "rv": rv});
+            } catch (hash<ExceptionInfo> ex) {
+                r.reply.push({"err": ex.err, "desc": ex.desc});
+            }
+        }
+    }
+
+    #! Runs @p fn on the module's worker thread inside the caller's captured CallContext
+    static auto runOnWorker(code fn) {
+        CallContext ctx = get_call_context();
+        Queue reply();
+        worker_q.push({"ctx": ctx, "f": fn, "reply": reply});
+        hash<auto> res = reply.get(15s);
+        if (exists res.err) {
+            throw res.err, res.desc;
+        }
+        return res.rv;
+    }
+
+    #! Records the caller's CallContext for later host-side probes
+    static keepContext() {
+        kept_ctx = get_call_context();
+    }
+
+    #! Clears any kept CallContext
+    static clearKeptContext() {
+        remove kept_ctx;
+    }
+
+    #! Plain (non-build) host call applying the kept context
+    static hash<auto> hostPlainWithKept(string path) {
+        return with_call_context(kept_ctx, \Ops::inspectIntern(), path);
+    }
+
+    #! Host call entering a trusted build and trying with_call_context(kept_ctx, ...) directly, in a task, or in a thread
+    static hash<auto> hostBuildWithKept(string how, string path) {
+        switch (how) {
+            case "direct":
+                return call_function(trusted_direct_wcc, kept_ctx, \Ops::inspectIntern(), path);
+            case "task":
+                return call_function(trusted_submit_wcc, kept_ctx, hash<auto> sub () {
+                    return inspectIntern(path);
+                });
+            case "thread":
+                return call_function(trusted_bg_wcc, kept_ctx, hash<auto> sub () {
+                    return inspectIntern(path);
+                });
+            default:
+                throw "INVALID-OP", how;
+        }
+    }
+
+    #! Captures the caller's CallContext and tries with_call_context(ctx, ...) directly inside a trusted build
+    static hash<auto> callTrustedDirectWithCallContext(string path, *code cb) {
+        CallContext ctx = get_call_context();
+        if (cb) {
+            return call_function(trusted_direct_wcc, ctx, cb);
+        }
+        return call_function(trusted_direct_wcc, ctx, \Ops::inspectIntern(), path);
+    }
+
+    #! Captures the caller's CallContext and starts a background thread inside a trusted build that applies it
+    static hash<auto> callTrustedBgWithCallContext(code cb) {
+        CallContext ctx = get_call_context();
+        return call_function(trusted_bg_wcc, ctx, cb);
+    }
+
+    #! Captures the caller's CallContext and runs an inspect inside a task started from a trusted build
+    static hash<auto> callTrustedTaskInspectWithCallContext(string path) {
+        CallContext ctx = get_call_context();
+        return call_function(trusted_submit_wcc, ctx, hash<auto> sub () {
+            return inspectIntern(path);
+        });
+    }
+
+    #! Captures the caller's CallContext and runs an inspect inside a background thread started from a trusted build
+    static hash<auto> callTrustedBgInspectWithCallContext(string path) {
+        CallContext ctx = get_call_context();
+        return call_function(trusted_bg_wcc, ctx, hash<auto> sub () {
+            return inspectIntern(path);
+        });
+    }
+
+    #! Plain (non-build) module function: inherits a sandboxed caller's restrictions and application ID
+    static hash<auto> plainInspect(string path) {
+        return inspectIntern(path);
+    }
+
+    #! Calls a trusted build from inside the module (same module Program as the outer call)
+    static hash<auto> callTrustedInspect(string path) {
+        return call_function(trusted_inspect, path);
+    }
+
+    #! Calls a non-build system-policy capability (QDOM_NETWORK only) from inside the module
+    static hash<auto> callSysPolicyInspect(string path) {
+        return call_function(sys_policy_net, path);
+    }
+
+    #! Captures the caller's CallContext in this module and submits a task from inside a trusted build that applies it
+    static hash<auto> callTrustedSubmitWithCallContext(code cb) {
+        CallContext ctx = get_call_context();
+        return call_function(trusted_submit_wcc, ctx, cb);
+    }
+
+    #! Invokes a caller callback inside a trusted build
+    static auto callTrustedCallback(code cb) {
+        return call_function(trusted_call_cb, cb);
+    }
+
+    #! Invokes a method of a caller object inside a trusted build
+    static auto callTrustedObjectMethod(object obj, string method, *softlist<auto> args) {
+        return call_function(trusted_call_obj, obj, method, args);
+    }
+
+    #! Starts an AsyncIoController task running a caller callback from inside a trusted build
+    static auto callTrustedTask(code cb) {
+        return call_function(trusted_task_cb, cb);
+    }
+
+    #! Starts a background thread running a caller callback from inside a trusted build
+    static auto callTrustedThread(code cb) {
+        return call_function(trusted_thread_cb, cb);
+    }
+
+    #! Invokes a trusted build that throws an exception
+    static nothing callTrustedThrow() {
+        call_function(trusted_throw);
+    }
+
+    #! Calls trusted_inspect, then immediately calls plainInspect on the same thread (verifies restore on return)
+    static hash<auto> trustedThenPlain(string path) {
+        hash<auto> inside = call_function(trusted_inspect, path);
+        hash<auto> after = inspectIntern(path);
+        return {"inside": inside, "after": after};
+    }
+
+    #! Calls trusted_throw, catches the exception, then immediately calls plainInspect (verifies restore on unwind)
+    static hash<auto> trustedThrowThenPlain(string path) {
+        string thrown = "none";
+        try {
+            call_function(trusted_throw);
+        } catch (hash<ExceptionInfo> ex) {
+            thrown = ex.err;
+        }
+        hash<auto> after = inspectIntern(path);
+        return {"thrown": thrown, "after": after};
+    }
+
+    private:internal static hash<auto> inspectIntern(string path) {
+        string fs_res;
+        try {
+            ReadOnlyFile f(path);
+            fs_res = "ok:" + trim(f.read(-1));
+        } catch (hash<ExceptionInfo> ex) {
+            fs_res = ex.err;
+        }
+        string stat_res;
+        try {
+            call_function("stat", path);
+            stat_res = "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            stat_res = ex.err;
+        }
+        string env_res;
+        try {
+            call_function("getenv", "PATH");
+            env_res = "ok";
+        } catch (hash<ExceptionInfo> ex) {
+            env_res = ex.err;
+        }
+        CallContext ctx = get_call_context();
+        return {
+            "fs": fs_res,
+            "stat": stat_res,
+            "env": env_res,
+            "restricted": ctx.restricted(),
+            "app_id": ctx.applicationId(),
+            "sandboxed": SandboxManager::isSandboxed(),
+        };
+    }
+
+    private:internal static hash<auto> directWccIntern(CallContext ctx, code cb, ...) {
+        try {
+            auto rv = call_function_args(\with_call_context(), (ctx, cb) + (argv ?? ()));
+            return {"err": NOTHING, "rv": rv};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    private:internal static hash<auto> bgWccIntern(CallContext ctx, code cb) {
+        Queue q();
+        background sub () {
+            CallContext thr_ctx = get_call_context();
+            try {
+                auto rv = with_call_context(ctx, cb);
+                q.push({
+                    "err": NOTHING,
+                    "rv": rv,
+                    "worker_restricted": thr_ctx.restricted(),
+                    "worker_app_id": thr_ctx.applicationId(),
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({
+                    "err": ex.err,
+                    "desc": ex.desc,
+                    "worker_restricted": thr_ctx.restricted(),
+                    "worker_app_id": thr_ctx.applicationId(),
+                });
+            }
+        }();
+        return q.get(15s);
+    }
+
+    private:internal static hash<auto> submitWccIntern(CallContext ctx, code cb) {
+        Queue q();
+        AsyncIoController::submitTask(task: sub () {
+            CallContext worker_ctx = get_call_context();
+            try {
+                auto rv = with_call_context(ctx, cb);
+                q.push({
+                    "err": NOTHING,
+                    "rv": rv,
+                    "worker_restricted": worker_ctx.restricted(),
+                    "worker_app_id": worker_ctx.applicationId(),
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({
+                    "err": ex.err,
+                    "desc": ex.desc,
+                    "worker_restricted": worker_ctx.restricted(),
+                    "worker_app_id": worker_ctx.applicationId(),
+                });
+            }
+        });
+        return q.get(15s);
+    }
+
+    private:internal static auto callCallbackIntern(code cb) {
+        return cb();
+    }
+
+    private:internal static auto callObjectMethodIntern(object obj, string method, *softlist<auto> args) {
+        return call_object_method_args(obj, method, args);
+    }
+
+    private:internal static auto submitCallbackTaskIntern(code cb) {
+        Queue q();
+        AsyncIoController::submitTask(task: sub () {
+            try {
+                q.push({"err": NOTHING, "rv": cb()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        });
+        return q.get(15s);
+    }
+
+    private:internal static auto startCallbackThreadIntern(code cb) {
+        Queue q();
+        background sub () {
+            try {
+                q.push({"err": NOTHING, "rv": cb()});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        return q.get(15s);
+    }
+
+    private:internal static nothing throwIntern() {
+        throw "TRUSTED-BUILD-TEST-ERROR", "expected unwind";
+    }
+}
+}

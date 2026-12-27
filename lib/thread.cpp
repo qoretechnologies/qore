@@ -22199,6 +22199,20 @@ bool QoreSandboxCapture::isSandboxed() const {
     return ctx->manager || ctx->policy_manager || ctx->restricted;
 }
 
+int64 QoreSandboxCapture::timeLimitRemainingUs() const {
+    int64 min_rem = -1;
+    for (const QoreSandboxCallBudget* budget : ctx->budgets) {
+        if (!budget) {
+            continue;
+        }
+        int64 rem = budget->remainingTimeUs();
+        if (rem >= 0 && (min_rem < 0 || rem < min_rem)) {
+            min_rem = rem;
+        }
+    }
+    return min_rem;
+}
+
 bool QoreSandboxCapture::sameSandbox(const QoreSandboxCapture& other) const {
     return QoreSandboxComposition::same(ctx->manager, other.ctx->manager)
         && QoreSandboxComposition::same(ctx->policy_manager, other.ctx->policy_manager)
@@ -24031,8 +24045,14 @@ bool runtime_module_call_inherits_caller_restrictions(ThreadData* td, const Qore
     if (td->runtime_po_state.sandboxed || td->runtime_po_state.module_pgm) {
         return true;
     }
-    // a thread that runs for sandboxed code
-    for (const QoreSandboxContext* ctx : {td->sandbox_context, td->inherited_sandbox_context}) {
+    // a thread that runs for sandboxed code; contexts that the thread already had when a module initialization
+    // or trusted build barrier was set are ignored while the barrier is active, as in every other sandbox lookup
+    const ThreadData::ModuleInitBarrier* mib = qore_get_caller_module_init_barrier(td);
+    const QoreSandboxContext* continued = (mib && td->sandbox_context == mib->sandbox_context)
+        ? nullptr : td->sandbox_context;
+    const QoreSandboxContext* inherited = (mib && td->inherited_sandbox_context == mib->inherited_sandbox_context)
+        ? nullptr : td->inherited_sandbox_context;
+    for (const QoreSandboxContext* ctx : {continued, inherited}) {
         if (ctx && (ctx->manager || ctx->policy_manager)) {
             return true;
         }
@@ -25278,6 +25298,50 @@ LoadTimeParseOptionsHelper::LoadTimeParseOptionsHelper(const QoreParseOptions& p
 }
 
 LoadTimeParseOptionsHelper::~LoadTimeParseOptionsHelper() {
+    ThreadData* td = thread_data.get();
+    td->runtime_po_state.override_mask = old_mask;
+    td->runtime_po_state.override_value = old_value;
+    td->runtime_po_state.override_replace = old_replace;
+    td->runtime_po_state.caller_restrictions = old_caller_restrictions;
+    td->runtime_po_state.caller_restrictions_gen = old_caller_restrictions_gen;
+    td->runtime_po_state.module_pgm = old_module_pgm;
+    td->runtime_po_state.app_pgm_id = old_app_pgm_id;
+    td->runtime_po_state.sandboxed = old_sandboxed;
+    td->runtime_po_state.reflection_app = old_reflection_app;
+    td->runtime_po_state.override_pgm = old_override_pgm;
+    td->runtime_po_state.code_pgm = old_code_pgm;
+    td->runtime_po_state.po = old_po;
+}
+
+QoreTrustedBuildParseOptionsHelper::QoreTrustedBuildParseOptionsHelper(const QoreProgram& trusted_program) {
+    ThreadData* td = thread_data.get();
+    old_po = td->runtime_po_state.po;
+    old_mask = td->runtime_po_state.override_mask;
+    old_value = td->runtime_po_state.override_value;
+    old_replace = td->runtime_po_state.override_replace;
+    old_caller_restrictions = td->runtime_po_state.caller_restrictions;
+    old_caller_restrictions_gen = td->runtime_po_state.caller_restrictions_gen;
+    old_module_pgm = td->runtime_po_state.module_pgm;
+    old_app_pgm_id = td->runtime_po_state.app_pgm_id;
+    old_sandboxed = td->runtime_po_state.sandboxed;
+    old_reflection_app = td->runtime_po_state.reflection_app;
+    old_override_pgm = td->runtime_po_state.override_pgm;
+    old_code_pgm = td->runtime_po_state.code_pgm;
+    td->runtime_po_state.code_pgm = nullptr;
+    td->runtime_po_state.override_mask = QoreParseOptions();
+    td->runtime_po_state.override_value = QoreParseOptions();
+    td->runtime_po_state.override_replace = false;
+    td->runtime_po_state.caller_restrictions = QoreParseOptions();
+    td->runtime_po_state.caller_restrictions_gen = ++td->restriction_gen;
+    td->runtime_po_state.module_pgm = nullptr;
+    td->runtime_po_state.app_pgm_id = 0;
+    td->runtime_po_state.sandboxed = false;
+    td->runtime_po_state.reflection_app = false;
+    td->runtime_po_state.override_pgm = nullptr;
+    td->runtime_po_state.po = qore_program_private::getParseOptions(trusted_program);
+}
+
+QoreTrustedBuildParseOptionsHelper::~QoreTrustedBuildParseOptionsHelper() {
     ThreadData* td = thread_data.get();
     td->runtime_po_state.override_mask = old_mask;
     td->runtime_po_state.override_value = old_value;
