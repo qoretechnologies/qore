@@ -26,7 +26,7 @@
 
 %requires(reexport) DataProvider >= 3.27
 %requires(reexport) ConnectionProvider
-%requires(reexport) McpClient >= 1.2
+%requires(reexport) McpClient >= 1.9
 %requires HttpClientIo
 # masks the request and response data in the log
 %requires HttpServerUtil >= 1.6
@@ -36,7 +36,7 @@
 module McpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for MCP servers";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -113,6 +113,12 @@ module McpClientDataProvider {
     @endcode
 
     @section mcpclientdataprovider_relnotes Release Notes
+
+    @subsection mcpclientdataprovider_v1_2 McpClientDataProvider v1.2
+    - the event provider of sandboxed code registers its callbacks only with a client that its sandbox created; the
+      client that a data provider makes from its options belongs to the sandbox of the code that asked for the data
+      provider, if that code called this module or %DataProvider itself; no sandbox owns it if another module did, nor
+      the client of a connection of a class derived from the Mcp connection of @ref mcpclientintro "McpClient"
 
     @subsection mcpclientdataprovider_v1_1 McpClientDataProvider v1.1
     - the MCP client created from the \c url option is initialized with the server when the first request needs it;

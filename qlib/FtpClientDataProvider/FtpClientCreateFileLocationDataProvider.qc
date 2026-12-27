@@ -53,12 +53,16 @@ public class FtpClientCreateFileLocationDataProvider inherits AbstractDataProvid
 
     #! Creates the object from constructor options
     constructor(*hash<auto> options) {
+        # a borrower of the provider changes its public members only with data: the client is used for all users
+        SandboxManager::restrictBorrowedMemberChanges(self);
         checkOptions("CONSTRUCTOR-ERROR", FtpClientDataProvider::ConstructorOptions, options);
         ftp = FtpClientDataProvider::getFtpClientConnection(options);
     }
 
     #! Creates the object from an FTP connection
     constructor(FtpClient ftp) {
+        # a borrower of the provider changes its public members only with data: the client is used for all users
+        SandboxManager::restrictBorrowedMemberChanges(self);
         self.ftp = ftp;
     }
 

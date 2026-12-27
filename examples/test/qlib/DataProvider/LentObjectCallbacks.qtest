@@ -1,0 +1,351 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires DataProvider
+%requires McpClient
+%requires A2aClient
+%requires McpClientDataProvider
+%requires A2aClientDataProvider
+
+%exec-class LentObjectCallbacksTest
+
+# the host and the borrowers parse the same code; no client connects to its address
+const CommonCode = '
+%modern
+%requires DataProvider
+%requires McpClient
+%requires A2aClient
+%requires McpClientDataProvider
+%requires A2aClientDataProvider
+
+our list<string> calls;
+
+class TestMcpClient inherits McpClient::McpClient {
+    constructor() : McpClient("mcp://127.0.0.1:1/mcp") {
+    }
+
+    use() {
+        invokeCallback("onToolsChanged");
+    }
+}
+
+class TestA2aClient inherits A2aClient::A2aClient {
+    public {
+        #! the registration of this callback raises an error
+        *string failing;
+    }
+
+    code getCallbackSetter() {
+        code setter = A2aClient::getCallbackSetter();
+        return sub (string name, code cb) {
+            if (name === failing) {
+                throw "TEST-ERROR", name;
+            }
+            setter(name, cb);
+        };
+    }
+
+    constructor() : A2aClient("a2a://127.0.0.1:1/a2a") {
+    }
+
+    use() {
+        dispatchCallbacks("TaskStatusUpdateEvent", {"id": "1"});
+    }
+}
+
+# a watch provider that is not started
+class TestWatch inherits DataProvider::AbstractOrderedWatchDataProvider {
+    constructor() : AbstractOrderedWatchDataProvider(60) {
+    }
+
+    use() {
+        callBlockedHandler(<WatchItemBlockedInfo>{});
+    }
+
+    private list<hash<WatchItemInfo>> fetchWatchItems() {
+        return ();
+    }
+
+    private bool isNewWatchItem(hash<WatchItemInfo> item) {
+        return False;
+    }
+
+    private dispatchWatchItem(hash<WatchItemInfo> item, auto payload, list<hash<WatchItemInfo>> superseded) {
+    }
+
+    string getName() {
+        return "watch";
+    }
+
+    private hash<DataProvider::DataProviderInfo> getStaticInfoImpl() {
+        return <DataProvider::DataProviderInfo>{"name": "watch", "type": "TestWatch"};
+    }
+}
+
+class TestObserver inherits DataProvider::Observer {
+    update(string id, hash<auto> data_) {
+        push calls, "observer";
+    }
+}
+
+object sub make(string kind) {
+    switch (kind) {
+        case "mcp": return new TestMcpClient();
+        case "a2a": return new TestA2aClient();
+    }
+    return new TestWatch();
+}
+
+string sub set_code(object o, string kind) {
+    try {
+        switch (kind) {
+            case "mcp": o.setCallback("onToolsChanged", sub () { push calls, "callback"; }); break;
+            case "a2a": o.setCallback("onTaskStatusUpdate", sub (string k, hash<auto> d) { push calls, "callback"; });
+                break;
+            default: o.setWatchItemBlockedHandler(sub (hash<WatchItemBlockedInfo> i) { push calls, "callback"; });
+                break;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "set";
+}
+
+list<auto> sub take_calls() {
+    list<auto> rv = calls ?? ();
+    remove calls;
+    return rv;
+}
+
+# makes an event provider for a client, as an object or from the option for one
+object sub make_events(object client, string kind, bool option) {
+    if (kind == "mcp") {
+        return option
+            ? new McpClientDataProvider::McpNotificationEventDataProvider({"mcp": client})
+            : new McpClientDataProvider::McpNotificationEventDataProvider(cast<McpClient::McpClient>(client));
+    }
+    return option
+        ? new A2aClientDataProvider::A2aEventDataProvider({"a2a": client})
+        : new A2aClientDataProvider::A2aEventDataProvider(cast<A2aClient::A2aClient>(client));
+}
+
+object sub make_a2a_url_events() {
+    return new A2aClientDataProvider::A2aEventDataProvider({"url": "a2a://127.0.0.1:1/a2a"});
+}
+
+object sub make_mcp_url_events() {
+    return new McpClientDataProvider::McpNotificationEventDataProvider({"url": "mcp://127.0.0.1:1/mcp"});
+}
+
+# the event provider of a parent provider that has made its client from a URL
+object sub make_a2a_child_events() {
+    A2aClientDataProvider::A2aClientDataProvider p({"url": "a2a://127.0.0.1:1/a2a"});
+    return p.getChildProviderEx("events");
+}
+
+# the event provider that library code makes
+object sub make_a2a_factory_events() {
+    return DataProvider::DataProvider::getFactoryObject("a2aclient/events", {"url": "a2a://127.0.0.1:1/a2a"});
+}
+
+# the code of the host that makes a provider for all of its users when the first one asks for it
+object sub get_shared_events(string kind) {
+    our hash<auto> shared;
+    return shared{kind} ?? (shared{kind} = kind == "mcp" ? make_mcp_url_events() : call_function(kind));
+}
+
+object sub call_host(code get, string kind) {
+    return get(kind);
+}
+
+code sub get_shared_getter() {
+    return \get_shared_events();
+}
+
+string sub start_events(object events) {
+    events.registerObserver(new TestObserver());
+    try {
+        events.observersReady();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "started";
+}
+';
+
+#! Only the owner of a client or a watch provider sets the callbacks that it calls for all of its users
+class LentObjectCallbacksTest inherits QUnit::Test {
+    public {
+        const Kinds = ("mcp", "a2a", "watch");
+    }
+
+    constructor() : QUnit::Test("LentObjectCallbacks", "1.0", \ARGV) {
+        addTestCase("borrowers", \borrowerTest());
+        addTestCase("owners", \ownerTest());
+        addTestCase("event providers for a client that was lent", \lentEventsTest());
+        addTestCase("event providers for an own client", \ownEventsTest());
+        addTestCase("an event provider that was lent", \lentProviderTest());
+        addTestCase("an event provider whose start fails", \failedStartTest());
+        addTestCase("a provider that the host makes for its first user", \sharedProviderTest());
+        set_return_value(main());
+    }
+
+    private Program program(*bool uncontrolled, string domain = "tenant-a") {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(CommonCode, "code");
+        if (exists uncontrolled) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(uncontrolled);
+            sm.setIsolationDomain(domain);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    #! Sandboxed code does not set a callback of an object that it was lent, and the owner's stays
+    borrowerTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            foreach string kind in (Kinds) {
+                string label = sprintf("%s uncontrolled: %y", kind, uncontrolled);
+                object o = host.callFunction("make", kind);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_code", o, kind), label);
+                o.use();
+                assertEq((), tenant.callFunction("take_calls"), label);
+                assertEq("set", host.callFunction("set_code", o, kind), label);
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_code", o, kind), label);
+                o.use();
+                assertEq(("callback",), host.callFunction("take_calls"), label);
+                assertEq((), tenant.callFunction("take_calls"), label);
+            }
+        }
+    }
+
+    #! The host, and sandboxed code for an object of its own, set a callback
+    ownerTest() {
+        foreach Program p in ((program(), program(True))) {
+            foreach string kind in (Kinds) {
+                object o = p.callFunction("make", kind);
+                assertEq("set", p.callFunction("set_code", o, kind), kind);
+                o.use();
+                assertEq(("callback",), p.callFunction("take_calls"), kind);
+            }
+        }
+    }
+
+    #! An event provider of sandboxed code for a client that it was lent is refused, and its stop changes nothing
+    lentEventsTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            foreach string kind in (("mcp", "a2a")) {
+                foreach bool option in ((False, True)) {
+                    string label = sprintf("%s uncontrolled: %y option: %y", kind, uncontrolled, option);
+                    object client = host.callFunction("make", kind);
+                    assertEq("set", host.callFunction("set_code", client, kind), label);
+                    object events = tenant.callFunction("make_events", client, kind, option);
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("start_events", events), label);
+                    # also a second start, and the stop of a provider that did not start
+                    assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \events.observersReady(), NOTHING, label);
+                    events.stopEvents();
+                    client.use();
+                    assertEq(("callback",), host.callFunction("take_calls"), label);
+                    assertEq((), tenant.callFunction("take_calls"), label);
+                }
+            }
+        }
+    }
+
+    #! An event provider for a client of its creator gets the events
+    ownEventsTest() {
+        foreach Program p in ((program(), program(True))) {
+            object client = p.callFunction("make", "a2a");
+            object events = p.callFunction("make_events", client, "a2a", True);
+            assertEq("started", p.callFunction("start_events", events));
+            # the event of the start
+            assertEq(("observer",), p.callFunction("take_calls"));
+            client.use();
+            assertEq(("observer",), p.callFunction("take_calls"));
+            events.stopEvents();
+            assertEq(("observer",), p.callFunction("take_calls"));
+            client.use();
+            assertEq((), p.callFunction("take_calls"));
+
+            # a client that the provider creates from a URL belongs to the code that creates the provider
+            foreach string make in (("make_a2a_url_events", "make_a2a_child_events", "make_a2a_factory_events")) {
+                events = p.callFunction(make);
+                assertEq("started", p.callFunction("start_events", events), make);
+                assertEq(("observer",), p.callFunction("take_calls"), make);
+                events.stopEvents();
+                assertEq(("observer",), p.callFunction("take_calls"), make);
+            }
+
+            # the callbacks are registered; then the connection to the port, where nothing listens, fails
+            events = p.callFunction("make_mcp_url_events");
+            assertEq("MCP-NOTIFICATION-ERROR", p.callFunction("start_events", events));
+        }
+    }
+
+    #! An event provider that was lent with the client that it uses can be started by the borrower
+    lentProviderTest() {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            string label = sprintf("uncontrolled: %y", uncontrolled);
+            Program tenant = program(uncontrolled);
+            object client = host.callFunction("make", "a2a");
+            object events = host.callFunction("make_events", client, "a2a", False);
+            assertEq("started", tenant.callFunction("start_events", events), label);
+            assertEq(("observer",), tenant.callFunction("take_calls"), label);
+            events.stopEvents();
+
+            # the callbacks are registered; then the connection to the port, where nothing listens, fails
+            client = host.callFunction("make", "mcp");
+            events = host.callFunction("make_events", client, "mcp", False);
+            assertEq("MCP-NOTIFICATION-ERROR", tenant.callFunction("start_events", events), label);
+        }
+    }
+
+    #! An event provider that did not start leaves no callback in the client, and can be started again
+    failedStartTest() {
+        Program p = program();
+        object client = p.callFunction("make", "a2a");
+        object events = p.callFunction("make_events", client, "a2a", False);
+        client.failing = "onTaskMessageUpdate";
+        assertEq("TEST-ERROR", p.callFunction("start_events", events));
+        client.use();
+        assertEq((), p.callFunction("take_calls"));
+        delete client.failing;
+        assertEq("started", p.callFunction("start_events", events));
+        assertEq(2, p.callFunction("take_calls").size());
+        client.use();
+        assertEq(2, p.callFunction("take_calls").size());
+        events.stopEvents();
+    }
+
+    #! The client of a provider that the host makes in the call of sandboxed code, and keeps, is not that code's
+    sharedProviderTest() {
+        foreach bool uncontrolled in ((False, True)) {
+            # the host's own code can be sandboxed, too
+            foreach *string domain in ((NOTHING, "host")) {
+                Program host = domain ? program(True, domain) : program();
+                Program tenant = program(uncontrolled);
+                foreach string kind in (("mcp", "make_a2a_url_events", "make_a2a_child_events",
+                        "make_a2a_factory_events")) {
+                    string label = sprintf("%s uncontrolled: %y host: %y", kind, uncontrolled, domain);
+                    object events = tenant.callFunction("call_host", host.callFunction("get_shared_getter"), kind);
+                    object client = kind == "mcp" ? events.getMcpClient() : events.getA2aClient();
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_code", client,
+                        kind == "mcp" ? "mcp" : "a2a"), label);
+                }
+            }
+        }
+    }
+}

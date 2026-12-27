@@ -114,13 +114,17 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
         bool started;
         bool ready;
         bool callbacks_set;
+        #! registers callbacks with the client; not set if the code that created this object may not
+        *code<nothing(string, code<nothing(string, hash<auto>)>)> callback_setter;
         Mutex m();
     }
 
     constructor(A2aClient a2a) : A2aClientDataProviderBase(a2a) {
+        initCallbackSetter();
     }
 
     constructor(*hash<auto> options) : A2aClientDataProviderBase(options) {
+        initCallbackSetter();
     }
 
     destructor() {
@@ -223,6 +227,13 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
         }
     }
 
+    #! Gets the right to register callbacks from the code that creates this object, as other code can start it
+    private:internal initCallbackSetter() {
+        if (SandboxManager::isObjectOwnedByCaller(a2a)) {
+            callback_setter = a2a.getCallbackSetter();
+        }
+    }
+
     #! Starts the event provider and registers A2aClient callbacks
     private start() {
         m.lock();
@@ -231,8 +242,8 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
         if (started) {
             return;
         }
-        started = True;
         registerCallbacks();
+        started = True;
 
         notifyObservers(EVENT_A2A_CONNECTED, {
             "event": EVENT_A2A_CONNECTED,
@@ -260,14 +271,19 @@ public class A2aEventDataProvider inherits A2aClientDataProviderBase, DataProvid
         if (callbacks_set) {
             return;
         }
+        # refuses a client that the sandboxed code that created this object did not own
+        code<nothing(string, code<nothing(string, hash<auto>)>)> set_callback = callback_setter
+            ?? a2a.getCallbackSetter();
         callbacks_set = True;
-        a2a.setCallback("onTaskStatusUpdate", sub (string task_id, hash<auto> data) {
+        # a provider that did not start keeps no callback in the client
+        on_error unregisterCallbacks();
+        set_callback("onTaskStatusUpdate", sub (string task_id, hash<auto> data) {
             emitTaskStatusUpdate(task_id, data);
         });
-        a2a.setCallback("onTaskArtifactUpdate", sub (string task_id, hash<auto> data) {
+        set_callback("onTaskArtifactUpdate", sub (string task_id, hash<auto> data) {
             emitTaskArtifactUpdate(task_id, data);
         });
-        a2a.setCallback("onTaskMessageUpdate", sub (string task_id, hash<auto> data) {
+        set_callback("onTaskMessageUpdate", sub (string task_id, hash<auto> data) {
             emitTaskMessageUpdate(task_id, data);
         });
     }

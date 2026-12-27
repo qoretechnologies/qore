@@ -4349,6 +4349,9 @@ httpclient.setEventQueue(queue);
     The queue receives the events of every request made by this object, including requests still in
     flight when it is set; clearing the queue stops the events of requests in flight as well.
 
+    @note the queue receives the complete headers of every request made with this object, logins included: lend the
+    object only to code that may see them
+
     @throw QUEUE-ERROR the Queue passed has a maximum size set
 
     @see event_handling for more information

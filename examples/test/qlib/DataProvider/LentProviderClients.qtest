@@ -1,0 +1,176 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires FtpClientDataProvider
+%requires HttpClientDataProvider
+%requires ImapClient
+%requires ImapClientDataProvider
+%requires MemcachedDataProvider
+%requires Pop3Client
+%requires Pop3ClientDataProvider
+
+%exec-class LentProviderClientsTest
+
+# the host and the borrowers parse the same code; no client connects
+const CommonCode = '
+%modern
+%requires DataProvider
+%requires FtpClientDataProvider
+%requires HttpClientDataProvider
+%requires ImapClient
+%requires ImapClientDataProvider
+%requires MemcachedDataProvider
+%requires Pop3Client
+%requires Pop3ClientDataProvider
+
+object sub make_client(string kind) {
+    switch (kind) {
+        case "http": return new HTTPClient({"url": "http://127.0.0.1:1"});
+        case "imap": return new ImapClient::ImapClient("imap://user:pass@127.0.0.1:1");
+        case "memcached": return new MemcachedDataProvider::MemcachedClient({"url": "memcached://127.0.0.1:1"});
+        case "pop3": return new Pop3Client::Pop3Client("pop3://user:pass@127.0.0.1:1");
+    }
+    return new Qore::FtpClient("ftp://127.0.0.1:1");
+}
+
+object sub make_provider(string cls, object client) {
+    return create_object(cls, client);
+}
+
+object sub get_child(object parent, string name) {
+    return parent.getChildProviderEx(name);
+}
+
+object sub make_from_options(string cls, string kind) {
+    switch (kind) {
+        case "ftp": return create_object(cls, {"url": "ftp://127.0.0.1:1"});
+        case "memcached": return create_object(cls, {"memcached": make_client(kind)});
+    }
+    return create_object(cls, {"url": kind + "://127.0.0.1:1", "username": "user", "password": "pass"});
+}
+
+string sub set_member(object o, string name, auto value) {
+    try {
+        o{name} = value;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+    return "set";
+}
+';
+
+#! Sandboxed code does not replace the client that a provider that it was lent uses for all of its users
+class LentProviderClientsTest inherits QUnit::Test {
+    public {
+        #! The member with the client of each class
+        const Classes = {
+            "FtpClientDataProvider::FtpClientDataProvider": "ftp",
+            "FtpClientDataProvider::FtpClientCreateFileDataProvider": "ftp",
+            "FtpClientDataProvider::FtpClientCreateFileLocationDataProvider": "ftp",
+            "FtpClientDataProvider::FtpClientDeleteDataProvider": "ftp",
+            "FtpClientDataProvider::FtpClientGetFileDataProvider": "ftp",
+            "FtpClientDataProvider::FtpClientGetFileLocationDataProvider": "ftp",
+            "FtpClientDataProvider::FtpClientListDataProvider": "ftp",
+            "FtpClientDataProvider::FtpClientMkdirDataProvider": "ftp",
+            "FtpClientDataProvider::FtpClientMoveDataProvider": "ftp",
+            "FtpClientDataProvider::FtpClientStatDataProvider": "ftp",
+            "ImapClientDataProvider::ImapClientDataProvider": "imap",
+            "MemcachedDataProvider::MemcachedDataProvider": "memcached",
+            "Pop3ClientDataProvider::Pop3ClientDataProvider": "pop3",
+        };
+
+        #! The member with the client of each class with child providers
+        const Parents = {
+            "FtpClientDataProvider::FtpClientDataProvider": "ftp",
+            "HttpClientDataProvider::HttpClientDataProvider": "http",
+            "ImapClientDataProvider::ImapClientDataProvider": "imap",
+            "MemcachedDataProvider::MemcachedDataProvider": "memcached",
+            "Pop3ClientDataProvider::Pop3ClientDataProvider": "pop3",
+        };
+    }
+
+    constructor() : QUnit::Test("LentProviderClients", "1.0", \ARGV) {
+        map addTestCase($1.key, \clientTest(), ($1.key, $1.value)), Classes.pairIterator();
+        map addTestCase($1.key + " made from options", \optionsTest(), ($1.key, $1.value)), Classes.pairIterator();
+        map addTestCase("children of " + $1.key, \childTest(), ($1.key, $1.value)), Parents.pairIterator();
+        set_return_value(main());
+    }
+
+    private Program program(*bool uncontrolled) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(CommonCode, "code");
+        if (exists uncontrolled) {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(uncontrolled);
+            sm.setIsolationDomain("tenant-a");
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    clientTest(string cls, string member) {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            string label = sprintf("uncontrolled: %y", uncontrolled);
+            Program tenant = program(uncontrolled);
+            object client = host.callFunction("make_client", member);
+            object provider = host.callFunction("make_provider", cls, client);
+            object own = tenant.callFunction("make_provider", cls, tenant.callFunction("make_client", member));
+            checkMember(host, tenant, provider, own, member, label);
+        }
+    }
+
+    #! As clientTest() with data providers that create their client from their options
+    optionsTest(string cls, string member) {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            checkMember(host, tenant, host.callFunction("make_from_options", cls, member),
+                tenant.callFunction("make_from_options", cls, member), member,
+                sprintf("uncontrolled: %y", uncontrolled));
+        }
+    }
+
+    #! Only the owner of a data provider replaces its client
+    private checkMember(Program host, Program tenant, object provider, object own, string member, string label) {
+        string client = provider{member}.uniqueHash();
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_member", provider, member,
+            tenant.callFunction("make_client", member)), label);
+        assertEq(client, provider{member}.uniqueHash(), label);
+        # the owners replace the client
+        assertEq("set", host.callFunction("set_member", provider, member, host.callFunction("make_client", member)),
+            label);
+        assertEq("set", tenant.callFunction("set_member", own, member, tenant.callFunction("make_client", member)),
+            label);
+    }
+
+    #! Sandboxed code gets all children of a provider that it was lent; they use the client of the provider
+    childTest(string cls, string member) {
+        Program host = program();
+        foreach bool uncontrolled in ((False, True)) {
+            Program tenant = program(uncontrolled);
+            object client = host.callFunction("make_client", member);
+            object provider = host.callFunction("make_provider", cls, client);
+            list<string> names = provider.getChildProviderNames();
+            assertGt(0, names.size());
+            foreach string name in (names) {
+                string label = sprintf("%s uncontrolled: %y", name, uncontrolled);
+                object child = tenant.callFunction("get_child", provider, name);
+                assertEq(client.uniqueHash(), child{member}.uniqueHash(), label);
+                # the member of the HTTP data providers is not used for requests
+                if (member != "http") {
+                    assertEq("SANDBOX-OBJECT-ACCESS-ERROR", tenant.callFunction("set_member", child, member,
+                        tenant.callFunction("make_client", member)), label);
+                }
+            }
+        }
+    }
+}
