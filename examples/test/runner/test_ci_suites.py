@@ -58,7 +58,7 @@ SUITE_SCRIPTS = {
     DOCKER / "test-tsan.sh": ["./run_tests.sh ${TSAN_TESTS}", 'test -z "${REPORTS}"'],
     DOCKER / "check-docs.sh": ["test_module_release_notes.py", "check-module-release-notes.py",
                                "test_release_notes.py", "check-release-notes.py", "test_module_mainpage_layout.py",
-                               "check-module-mainpage.py"],
+                               "check-module-mainpage.py", "check-rendered-refs.py"],
     ROOT / "examples" / "test" / "cpp" / "run-sanitizers.sh": ['"$out/core-$name"'],
     DOCKER / "build-perf.sh": ["check-stack-usage.py", "check-hot-inlining.py"],
     DOCKER / "build.sh": ["check-stack-usage.py"],
@@ -262,9 +262,11 @@ class JobScriptTest(unittest.TestCase):
                    "examples/test/cmake/test_release_notes.py": 0,
                    "doxygen/check-release-notes.py": 0,
                    "examples/test/cmake/test_module_mainpage_layout.py": 0,
-                   "doxygen/check-module-mainpage.py": 0}
+                   "doxygen/check-module-mainpage.py": 0,
+                   "doxygen/check-rendered-refs.py": 0}
     # the checkers that check-docs.sh runs with the files of its git ls-files patterns
-    DOCS_FILE_CHECKS = ("doxygen/check-module-release-notes.py", "doxygen/check-module-mainpage.py")
+    DOCS_FILE_CHECKS = ("doxygen/check-module-release-notes.py", "doxygen/check-module-mainpage.py",
+                        "doxygen/check-rendered-refs.py")
 
     @staticmethod
     def xargs_variants(tmp):
@@ -312,7 +314,7 @@ class JobScriptTest(unittest.TestCase):
                 for path in self.DOCS_CHECKS:
                     self.assertIn(f"ran {Path(path).name}", r.stdout, f"{label}: {path}")
                 self.assertIn("FAILED: module release notes tests (exit code 1)", r.stdout, label)
-                self.assertIn("6 suites, 1 failed", r.stdout, label)
+                self.assertIn("7 suites, 1 failed", r.stdout, label)
 
     def test_check_docs_without_files(self):
         # with no file that the patterns of a checker match, the checker is not run, with GNU and BSD xargs alike (GNU
@@ -322,10 +324,11 @@ class JobScriptTest(unittest.TestCase):
                 r = self.run_check_docs(tmp, (), prefix)
                 for path in self.DOCS_FILE_CHECKS:
                     self.assertNotIn(f"ran {Path(path).name}", r.stdout, f"{label}: {path}")
-                self.assertEqual(2, r.stdout.count(": nothing to check"), label + ": " + r.stdout)
+                self.assertEqual(3, r.stdout.count(": nothing to check"), label + ": " + r.stdout)
                 self.assertIn("passed: module release notes\n", r.stdout, label)
                 self.assertIn("passed: module main pages\n", r.stdout, label)
-                self.assertIn("6 suites, 1 failed", r.stdout, label)
+                self.assertIn("passed: documentation comments\n", r.stdout, label)
+                self.assertIn("7 suites, 1 failed", r.stdout, label)
 
     def test_scripts_run_their_suites_through_the_helper(self):
         for script, suites in SUITE_SCRIPTS.items():

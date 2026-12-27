@@ -1,5 +1,13 @@
 #!/usr/bin/env python3
-"""Find unprocessed Doxygen links and Markdown markup in rendered documentation, including subpages.
+"""Find unprocessed Doxygen links and Markdown markup in rendered documentation, including subpages, and
+documentation that Doxygen leaves out.
+
+With --doxyfile, checks instead that every class, hashdecl, enum and documentation group declared in the *.dox.h files
+that the Doxyfile has as input is in the rendered documentation, whose directory must have been empty before the
+Doxygen run (Doxygen leaves the pages of earlier runs there).  With --sources, checks that no documentation comment
+of the given sources has an unpaired backtick: Doxygen takes a backtick for the start of a code span, also with
+MARKDOWN_SUPPORT = NO, reads over the end of the comment looking for its end, and silently drops the class or the
+method that the comment documents.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -23,6 +31,20 @@ BLOCK_ELEMENTS = {"address", "article", "aside", "blockquote", "dd", "div", "dl"
 VOID_ELEMENTS = {"area", "base", "br", "col", "embed", "hr", "img", "input",
                  "link", "meta", "param", "source", "track", "wbr"}
 LITERAL_ELEMENTS = {"code", "pre", "tt", "script", "style"}
+
+# C++ comments and literals; a comment starts only outside of a literal and the other way around
+CXX_COMMENT_OR_LITERAL = re.compile(
+    r"/\*.*?(?:\*/|\Z)|//[^\n]*|"
+    r'"(?:\\.|[^"\\\n])*"|' r"'(?:\\.|[^'\\\n])*'", re.DOTALL)
+DECLARATION = re.compile(r"\bnamespace\s+([\w:]+)\s*\{|(?:\btemplate\s*<[^{};]*?>\s*)?"
+                         r"\b(class|struct|enum)\s+(\w+)[^{};()]*\{|[{}]")
+GROUP = re.compile(r"[@\\]defgroup\s+(\w+)")
+PAGE_TITLE = re.compile(r"<title>[^<]*?: ([\w:]+)(?:&lt;[^<]*)? (?:Class|Struct)(?: Template)? Reference</title>")
+ENUM_LINK = re.compile(r'>enum(?:&#160;|\s)+(?:class\s+)?(?:<[^>]*>)*([\w:]+)')
+
+# documentation comments of Qore and qpp sources: "/** ... */" and runs of "#!" or "//!" lines, at the start of a line
+DOC_COMMENT = re.compile(r"^[ \t]*/\*\*.*?\*/|(?:^[ \t]*(?:#|//)![^\n]*(?:\n|\Z))+", re.DOTALL | re.MULTILINE)
+CODE_SPAN = re.compile(r"\\`|[@\\](code|verbatim|htmlonly)\b.*?[@\\]end\1\b|(?<!`)(`{1,2})(?!`)", re.DOTALL)
 
 
 class ReferenceChecker(HTMLParser):
@@ -120,13 +142,111 @@ def html_files(roots):
             yield path
 
 
+def unpaired_backticks(text):
+    """Returns the line numbers of the backticks in documentation comments that no later backtick pairs with."""
+    lines = []
+    for comment in DOC_COMMENT.finditer(text):
+        body = comment.group()
+        pos = 0
+        while (match := CODE_SPAN.search(body, pos)):
+            pos = match.end()
+            if not match.group(2):
+                continue
+            end = re.compile(rf"(?<!`){match.group(2)}(?!`)").search(body, pos)
+            if not end:
+                lines.append(text.count("\n", 0, comment.start() + match.start()) + 1)
+                break
+            pos = end.end()
+    return lines
+
+
+def doxyfile_inputs(text):
+    """Returns the *.dox.h files that the last INPUT line of a Doxyfile names."""
+    lines = re.findall(r"^INPUT[ \t]*=(.*)$", text.replace("\\\n", " "), re.MULTILINE)
+    names = re.findall(r'"([^"]*)"|(\S+)', lines[-1]) if lines else []
+    return [Path(quoted or plain) for quoted, plain in names if (quoted or plain).endswith(".dox.h")]
+
+
+def declarations(text):
+    """Returns the (kind, qualified name) of the classes, structs, enums and groups declared in a *.dox.h file."""
+    found = [("group", name) for comment in CXX_COMMENT_OR_LITERAL.findall(text) if comment.startswith("/")
+             for name in GROUP.findall(comment)]
+    code = CXX_COMMENT_OR_LITERAL.sub(lambda match: " " if match.group().startswith("/") else '""', text)
+    scope = []
+    for match in DECLARATION.finditer(code):
+        namespace, kind, name = match.groups()
+        if match.group() == "}":
+            if scope:
+                scope.pop()
+            continue
+        if kind:
+            found.append((kind, "::".join([part for part in scope if part] + [name])))
+        scope.append(namespace or name or "")
+    return found
+
+
+def group_page(name):
+    """Returns the file name of the page of a group (CASE_SENSE_NAMES = NO)."""
+    return "group__" + re.sub("[A-Z]", lambda match: "_" + match.group().lower(), name.replace("_", "__")) + ".html"
+
+
+def missing_documentation(inputs, roots):
+    """Returns the (file, kind, name) of the declarations in the inputs that the rendered documentation lacks."""
+    pages = set()
+    classes = set()
+    enums = set()
+    for path in html_files(roots):
+        pages.add(path.name)
+        html = path.read_text(encoding="utf-8", errors="replace")
+        if match := PAGE_TITLE.search(html):
+            classes.add(match.group(1))
+        enums.update(name.split("::")[-1] for name in ENUM_LINK.findall(html))
+    missing = []
+    for source in inputs:
+        for kind, name in declarations(source.read_text(encoding="utf-8", errors="replace")):
+            present = (group_page(name) in pages if kind == "group"
+                       else name.split("::")[-1] in enums if kind == "enum" else name in classes)
+            if not present:
+                missing.append((source, kind, name))
+    return missing
+
+
+def check_sources(paths):
+    failures = 0
+    for path in paths:
+        for line in unpaired_backticks(path.read_text(encoding="utf-8", errors="replace")):
+            print(f"{path}:{line}: unpaired backtick in a documentation comment: Doxygen drops the documented "
+                  "declaration; name the character in words", file=sys.stderr)
+            failures += 1
+    print(f"Checked {len(paths)} source files; {failures} unpaired backticks in documentation comments")
+    return 1 if failures else 0
+
+
+def check_declarations(parser, doxyfile, roots):
+    inputs = doxyfile_inputs(doxyfile.read_text(encoding="utf-8"))
+    if not inputs:
+        parser.error(f"no *.dox.h input in {doxyfile}")
+    missing = missing_documentation(inputs, roots)
+    for source, kind, name in missing:
+        print(f"{source}: {kind} {name} is not in the rendered documentation", file=sys.stderr)
+    print(f"Checked the declarations of {len(inputs)} files; {len(missing)} missing in the documentation")
+    return 1 if missing else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("paths", type=Path, nargs="+", help="HTML files or documentation roots")
+    parser.add_argument("paths", type=Path, nargs="+", help="HTML files or documentation roots, or source files")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--doxyfile", type=Path, help="check that the declarations in its input are documented")
+    mode.add_argument("--sources", action="store_true", help="check the documentation comments of source files")
     args = parser.parse_args()
     for path in args.paths:
         if not path.exists():
             parser.error(f"documentation path does not exist: {path}")
+    if args.sources:
+        return check_sources(args.paths)
+    if args.doxyfile:
+        return check_declarations(parser, args.doxyfile, args.paths)
     count = failures = 0
     for path in html_files(args.paths):
         count += 1

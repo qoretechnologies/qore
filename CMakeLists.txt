@@ -4273,6 +4273,16 @@ if (DOXYGEN_FOUND)
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if (Python3_Interpreter_FOUND)
         set(QORE_DOC_PRUNE_SEARCH ${Python3_EXECUTABLE} -I "${CMAKE_SOURCE_DIR}/doxygen/prune-module-search.py")
+        # Doxygen drops a class without an error when it misreads its documentation comment: each lang docs run fails
+        # when a class, hashdecl, enum or group of its *.dox.h input is not in the HTML output.  Doxygen never removes a
+        # file, so each run empties its HTML directory first: a page of an earlier run would hide the dropped class, and
+        # be published
+        set(QORE_DOC_CHECK_DECLARATIONS COMMAND ${Python3_EXECUTABLE} -I
+            ${CMAKE_SOURCE_DIR}/doxygen/check-rendered-refs.py ${CMAKE_BINARY_DIR}/docs/lang/html --doxyfile)
+        set(QORE_DOC_CHECK_DECLARATIONS_INITIAL ${QORE_DOC_CHECK_DECLARATIONS}
+            ${CMAKE_BINARY_DIR}/doxygen/Doxyfile.lang.initial)
+        set(QORE_DOC_CHECK_DECLARATIONS_FINAL ${QORE_DOC_CHECK_DECLARATIONS}
+            ${CMAKE_BINARY_DIR}/doxygen/Doxyfile.lang.final)
         add_custom_target(check-release-notes
             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/doxygen/check-release-notes.py
                 ${CMAKE_SOURCE_DIR}/doxygen/lang/900_release_notes.dox.tmpl
@@ -4292,8 +4302,10 @@ if (DOXYGEN_FOUND)
     # Suppress doc error warnings in initial pass (no module TAGFILES available yet)
     file(APPEND ${CMAKE_BINARY_DIR}/doxygen/Doxyfile.lang.initial "\n# Suppress warnings for initial pass (no module TAGFILES available)\nWARN_IF_DOC_ERROR = NO\n")
     add_custom_target(docs-lang
+        COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/docs/lang/html
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/docs/lang/html
         COMMAND ${DOXYGEN_EXECUTABLE} ${CMAKE_BINARY_DIR}/doxygen/Doxyfile.lang.initial
+        ${QORE_DOC_CHECK_DECLARATIONS_INITIAL}
         COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post ${CMAKE_BINARY_DIR}/docs/lang/html/*.html ${CMAKE_BINARY_DIR}/docs/lang/html/*.js
         COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post ${CMAKE_BINARY_DIR}/docs/lang/html/search/*.html ${CMAKE_BINARY_DIR}/docs/lang/html/search/*.js
         DEPENDS QORE_DOX_FILES QPP_GENERATED_FILES
@@ -5301,8 +5313,10 @@ endif()
     # docs-lang-final: rebuilds lang docs after all modules are built, with module tagfiles
     # This enables @ref links from lang docs to module symbols
     add_custom_target(docs-lang-final
+        COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/docs/lang/html
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/docs/lang/html
         COMMAND ${DOXYGEN_EXECUTABLE} ${CMAKE_BINARY_DIR}/doxygen/Doxyfile.lang.final
+        ${QORE_DOC_CHECK_DECLARATIONS_FINAL}
         COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post ${CMAKE_BINARY_DIR}/docs/lang/html/*.html ${CMAKE_BINARY_DIR}/docs/lang/html/*.js
         COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post ${CMAKE_BINARY_DIR}/docs/lang/html/search/*.html ${CMAKE_BINARY_DIR}/docs/lang/html/search/*.js
         COMMENT "Generating API documentation with Doxygen for: lang (final pass with module cross-references)"
@@ -5313,8 +5327,10 @@ endif()
     # docs-lang-final-fast: same as docs-lang-final but without module dependencies
     # Use this for quick testing when module docs are already built manually
     add_custom_target(docs-lang-final-fast
+        COMMAND ${CMAKE_COMMAND} -E remove_directory ${CMAKE_BINARY_DIR}/docs/lang/html
         COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/docs/lang/html
         COMMAND ${DOXYGEN_EXECUTABLE} ${CMAKE_BINARY_DIR}/doxygen/Doxyfile.lang.final
+        ${QORE_DOC_CHECK_DECLARATIONS_FINAL}
         COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post ${CMAKE_BINARY_DIR}/docs/lang/html/*.html ${CMAKE_BINARY_DIR}/docs/lang/html/*.js
         COMMAND ${CMAKE_COMMAND} -E env ${QORE_DOCS_ENV} ${QORE_QDX_COMMAND} --post ${CMAKE_BINARY_DIR}/docs/lang/html/search/*.html ${CMAKE_BINARY_DIR}/docs/lang/html/search/*.js
         COMMENT "Generating API documentation with Doxygen for: lang (final pass, no module deps)"

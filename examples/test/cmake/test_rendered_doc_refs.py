@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for silent Doxygen link rendering failures.
+"""Regression tests for silent Doxygen link rendering failures and for declarations that Doxygen drops.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -7,6 +7,7 @@ Copyright (C) 2026 Qore Technologies, s.r.o.
 import importlib.util
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -16,6 +17,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[3]
+QPP = Path(os.environ.get("QORE_QPP_EXECUTABLE", ROOT / "build/qpp")).resolve()
 CHECKER = ROOT / "doxygen/check-rendered-refs.py"
 spec = importlib.util.spec_from_file_location("rendered_refs", CHECKER)
 refs = importlib.util.module_from_spec(spec)
@@ -194,6 +196,264 @@ Directory separator: "\" or "/". @ref peerintro "After backslashes"
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
             self.assertEqual('', result.stderr)
             self.assertTrue(refs.check_html((root / 'output/html/guide.html').read_text()))
+
+    def test_unpaired_backticks(self):
+        # each comment documents a class; the lines are where Doxygen finds the start of an unfinished code span
+        for comment, lines in (
+                ('text', []), ('<tt>^_`|~</tt>', [1]), (r'\c "`", a', [1]), ('a\n(<tt>``</tt>)', [2]),
+                ('a `b` c', []), ('a `b\nc` d', []), ('`a``b', [1]), ('``a`b', [1]), ('``a`b``', []), (r'\`', []),
+                ('a <tt>```</tt> b', []), ('``` a ` b', [1]), ('@code\n`\n@endcode', []),
+                ('@verbatim ` @endverbatim', []), ('@htmlonly ` @endhtmlonly', []), ('@code\n`\n@endcode\n`', [4])):
+            with self.subTest(comment=comment):
+                self.assertEqual(lines, refs.unpaired_backticks(f'/** {comment}\n*/\nclass A {{\n}}\n'))
+        # only documentation comments count, each on its own
+        self.assertEqual([], refs.unpaired_backticks('/* ` */\n# `\nstring s = "`";\n'))
+        self.assertEqual([1, 3], refs.unpaired_backticks('#! a `\nint i;\n    #! b `\nint j;\n'))
+        self.assertEqual([], refs.unpaired_backticks('#! a `b\n#! c`\nint i;\n'))
+
+    def test_declarations(self):
+        self.assertEqual([
+            ('group', 'my_group'), ('class', 'Qore::A'), ('struct', 'Qore::Thread::S'), ('class', 'Qore::T'),
+            ('enum', 'Qore::E'), ('class', 'Other::B')], refs.declarations('''//! class Comment {
+namespace Qore {
+/** @defgroup my_group My Group
+    class InComment { }; it's "text
+*/
+class A : public X {
+public:
+    const C = "class InString { /*";
+    const D = ("}": '"');
+    hash<auto> f(hash<auto> h = {});
+};
+namespace Thread {
+struct S { int i; };
+}
+template <typename V, typename W> class T : public A<V> {
+};
+enum E : string { X = "}", };
+}
+namespace Other { class B { }; }
+class Forward;
+'''))
+
+    def test_doxyfile_inputs(self):
+        self.assertEqual([Path('a b/x.dox.h'), Path('y.dox.h')], refs.doxyfile_inputs(
+            'INPUT = old.dox.h\nINPUT_ENCODING = UTF-8\nINPUT = p.dox "a b/x.dox.h" \\\n  y.dox.h\n'))
+        self.assertEqual([], refs.doxyfile_inputs('QUIET = YES\n'))
+
+    def write_doxyfile(self, path, inputs, output):
+        """Writes a Doxyfile with the configuration of the language manual; returns the Doxygen executable"""
+        doxygen = os.environ.get('DOXYGEN_EXECUTABLE') or shutil.which('doxygen')
+        if not doxygen:
+            self.skipTest('Doxygen is required for the rendered documentation test')
+        text = (ROOT / 'doxygen/lang/Doxyfile.in').read_text()
+        text = re.sub(r'^(HTML_HEADER|HTML_FOOTER|HTML_EXTRA\w*|PROJECT_LOGO)\b.*$', '', text, flags=re.M)
+        text = re.sub(r'@[A-Z_]+@', '', text)
+        files = ' '.join(f'"{path}"' for path in inputs)
+        path.write_text(f'''{text}
+INPUT = {files}
+OUTPUT_DIRECTORY = "{output}"
+STRIP_FROM_PATH = "{path.parent}"
+GENERATE_TAGFILE =
+HAVE_DOT = NO
+SEARCHENGINE = NO
+''')
+        return doxygen
+
+    def run_doxygen(self, root, inputs):
+        """Runs Doxygen with the configuration of the language manual; returns its HTML directory and its warnings"""
+        doxygen = self.write_doxyfile(root / 'Doxyfile', inputs, root / 'docs')
+        result = subprocess.run([doxygen, str(root / 'Doxyfile')], cwd=root, text=True, capture_output=True,
+                                timeout=600)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return root / 'docs/html', result.stderr
+
+    def check_doxyfile(self, root):
+        return subprocess.run([sys.executable, '-I', str(CHECKER), '--doxyfile', str(root / 'Doxyfile'),
+                               str(root / 'docs/html')], text=True, capture_output=True, timeout=300)
+
+    def test_dropped_class_fails_the_check(self):
+        with tempfile.TemporaryDirectory(prefix='qore-doxygen-dropped-') as directory:
+            root = Path(directory)
+            source = root / 'a.dox.h'
+            template = '''//! main namespace
+namespace Qore {
+/** @defgroup my_Group My Group
+*/
+//! first
+/** Allowed: <tt>^_%s|~</tt>
+*/
+class FirstClass {
+};
+//! template
+/** text */
+template <typename T> class Second {
+};
+//! info
+/** text */
+struct my_Info {
+    //! member
+    int i;
+};
+//! codes
+/** text */
+enum Codes {
+    A = 1,
+};
+}
+'''
+            source.write_text(template % '')
+            _, warnings = self.run_doxygen(root, [source])
+            result = self.check_doxyfile(root)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr + warnings)
+            self.assertIn('Checked the declarations of 1 files; 0 missing', result.stdout)
+
+            shutil.rmtree(root / 'docs')
+            source.write_text(template % '`')
+            self.run_doxygen(root, [source])
+            result = self.check_doxyfile(root)
+            self.assertEqual(1, result.returncode, result.stdout + result.stderr)
+            self.assertIn(f'{source}: class Qore::FirstClass is not in the rendered documentation', result.stderr)
+
+            # each kind of declaration is looked for
+            html = root / 'docs/html'
+            for path in html.glob('*.html'):
+                path.unlink()
+            (html / 'index.html').write_text('<p>empty</p>')
+            result = self.check_doxyfile(root)
+            for name in ('group my_Group', 'class Qore::FirstClass', 'class Qore::Second', 'struct Qore::my_Info',
+                         'enum Qore::Codes'):
+                self.assertIn(f'{source}: {name} is not in', result.stderr)
+            self.assertIn('5 missing', result.stdout)
+
+            (root / 'Doxyfile').write_text('INPUT = pages.dox\n')
+            result = self.check_doxyfile(root)
+            self.assertEqual(2, result.returncode)
+            self.assertIn('no *.dox.h input', result.stderr)
+
+    def test_docs_targets_check_their_own_run(self):
+        # The docs-lang* targets of CMakeLists.txt, with the real Doxygen, several times in one build directory: Doxygen
+        # leaves the pages of an earlier run in place, and they must not stand for a class that this run dropped.
+        cmake = shutil.which('cmake')
+        if not cmake:
+            self.skipTest('CMake is required for the test of the documentation targets')
+        text = (ROOT / 'CMakeLists.txt').read_text()
+        setup = re.search(r'^ *set\(QORE_DOC_CHECK_DECLARATIONS COMMAND.*?(?=^ *add_custom_target)', text, re.M | re.S)
+        targets = re.findall(r'^ *add_custom_target\((docs-lang[\w-]*)\n(.*?)^    \)\n', text, re.M | re.S)
+        self.assertIsNotNone(setup)
+        self.assertEqual(['docs-lang', 'docs-lang-final', 'docs-lang-final-fast'], [name for name, _ in targets])
+        good = ''.join(f'//! brief\n/** text */\nclass {name} {{\n}};\n' for name in ('Kept', 'Dropped'))
+        dropped = good.replace('/** text */\nclass Dropped', '/** a ` character */\nclass Dropped')
+        self.assertNotEqual(good, dropped)
+        with tempfile.TemporaryDirectory(prefix='qore-doxygen-targets-') as directory:
+            root = Path(directory)
+            source, build = root / 'source', root / 'build'
+            (source / 'doxygen').mkdir(parents=True)
+            (build / 'doxygen').mkdir(parents=True)
+            shutil.copy(CHECKER, source / 'doxygen')
+            header = build / 'a.dox.h'
+            for name in ('initial', 'final'):
+                doxygen = self.write_doxyfile(build / f'doxygen/Doxyfile.lang.{name}', [header], build / 'docs/lang')
+            (source / 'qdx.py').write_text('')
+            # a run that is stopped half way has written some of the pages when it ends
+            stop = root / 'stop'
+            (source / 'doxygen.py').write_text(f'''import pathlib, subprocess, sys
+subprocess.run([{doxygen!r}, *sys.argv[1:]], check=True)
+if pathlib.Path({str(stop)!r}).exists():
+    pathlib.Path({str(build / 'docs/lang/html/annotated.html')!r}).unlink()
+    sys.exit("stopped")
+''')
+            python = Path(sys.executable).as_posix()
+            commands = '\n'.join(f'add_custom_target({name}\n{body})' for name, body in targets)
+            commands = re.sub(r'^ *DEPENDS .*$', '', commands, flags=re.M)
+            (source / 'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.14...3.31)
+project(DocsTargets NONE)
+set(Python3_EXECUTABLE "{python}")
+set(DOXYGEN_EXECUTABLE "{python}" "${{CMAKE_SOURCE_DIR}}/doxygen.py")
+set(QORE_QDX_COMMAND "{python}" "${{CMAKE_SOURCE_DIR}}/qdx.py")
+{setup.group()}
+{commands}
+''')
+            result = subprocess.run([cmake, '-S', str(source), '-B', str(build)], text=True, capture_output=True,
+                                    timeout=120)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+            def render(target, text, stopped=False):
+                header.write_text('//! main namespace\nnamespace Qore {\n' + text + '}\n')
+                if stopped:
+                    stop.touch()
+                result = subprocess.run([cmake, '--build', str(build), '--target', target], text=True,
+                                        capture_output=True, timeout=120)
+                stop.unlink(missing_ok=True)
+                output = result.stdout + result.stderr
+                pages = sorted(path.name for path in (build / 'docs/lang/html').glob('class_qore_1_1_*.html'))
+                return result.returncode, output, pages
+
+            page, kept = 'class_qore_1_1_dropped.html', 'class_qore_1_1_kept.html'
+
+            def passes(target):
+                code, output, pages = render(target, good)
+                self.assertEqual(0, code, output)
+                self.assertIn('; 0 missing in the documentation', output)
+                self.assertEqual([page, kept], pages)
+
+            def fails(target):
+                code, output, pages = render(target, dropped)
+                self.assertNotEqual(0, code, output)
+                self.assertIn('class Qore::Dropped is not in the rendered documentation', output)
+                self.assertIn('; 1 missing in the documentation', output)
+                self.assertEqual([kept], pages)
+
+            def stops(target, text):
+                code, output, pages = render(target, text, stopped=True)
+                self.assertNotEqual(0, code, output)
+                self.assertIn('stopped', output)
+                self.assertNotIn('missing in the documentation', output)
+                self.assertIn(kept, pages)
+
+            for target, _ in targets:
+                with self.subTest(target=target):
+                    passes(target)
+                    fails(target)
+                    passes(target)
+                    stops(target, good)
+                    fails(target)
+                    stops(target, dropped)
+                    passes(target)
+            # the final pass after the first one, in the same directory
+            passes('docs-lang')
+            fails('docs-lang-final')
+
+    def test_every_builtin_declaration_is_documented(self):
+        # the classes of the C++ sources of the library and the bundled modules, as qpp writes them for Doxygen
+        if not QPP.is_file():
+            self.skipTest('Build qpp or set QORE_QPP_EXECUTABLE to check the documentation of the builtin classes')
+        sources = sorted([*ROOT.glob('lib/*.qpp'), *ROOT.glob('modules/*/src/*.qpp')])
+        with tempfile.TemporaryDirectory(prefix='qore-doxygen-builtin-') as directory:
+            root = Path(directory)
+            inputs = []
+            for source in sources:
+                output = root / source.relative_to(ROOT).parent / f'{source.stem}.dox.h'
+                output.parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run([str(QPP), f'--output={root / "out.cpp"}', f'--dox-output={output}',
+                                f'--metadata={root / "out.json"}', f'--javadoc={root / "java"}', str(source)],
+                               check=True, capture_output=True, timeout=60)
+                inputs.append(output)
+            _, warnings = self.run_doxygen(root, inputs)
+            result = self.check_doxyfile(root)
+            self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+            self.assertIn(f'Checked the declarations of {len(sources)} files; 0 missing', result.stdout)
+            # the warning that Doxygen gives when it reads over the end of a comment
+            self.assertEqual([], [line for line in warnings.splitlines() if 'Found end of C comment inside' in line])
+
+    def test_documentation_comments_of_the_sources(self):
+        paths = [path for pattern in ('lib/*.qpp', 'modules/**/*.qpp', 'qlib/**/*.qm', 'qlib/**/*.qc',
+                                      'modules/**/*.qm', 'modules/**/*.qc', 'doxygen/**/*.dox.tmpl',
+                                      'modules/**/*.dox.tmpl') for path in ROOT.glob(pattern)]
+        self.assertGreater(len(paths), 1000)
+        failures = [f'{path.relative_to(ROOT)}:{line}' for path in paths
+                    for line in refs.unpaired_backticks(path.read_text(encoding='utf-8', errors='replace'))]
+        self.assertEqual([], failures)
 
 
 if __name__ == '__main__':
