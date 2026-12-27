@@ -666,7 +666,7 @@ class PipelineQueue {
         *code governed_start;
 
         #! Makes a call under the sandbox of the submission whose record the queue's thread processes, if there was one
-        /** Used only by the queue's thread; not set for data that is flushed
+        /** Used only by the queue's thread; not set for data that is flushed, nor when the thread has ended
         */
         *code record_caller;
 
@@ -1307,6 +1307,9 @@ class PipelineQueue {
         on_exit releasePipeline();
 
         try {
+            # an exception that ends the thread while it processes a record leaves the caller of the record set: the
+            # queue's next thread must start without it (not in runIntern(): code there costs time for every record)
+            on_exit remove record_caller;
             runIntern();
         } catch (hash<ExceptionInfo> ex) {
             # the thread has been cancelled; the run fails, as with an error of a processor

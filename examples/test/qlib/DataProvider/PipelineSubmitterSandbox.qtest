@@ -26,6 +26,8 @@ class Recorder {
         int threads = 0;
         #! a processor that waits continues when this reaches zero
         Counter release(1);
+        #! the thread of the last processor that waited
+        int waiting_tid = 0;
         #! the messages of the pipeline's error log
         list<string> errors = ();
     }
@@ -124,6 +126,9 @@ class RecordingProcessor inherits DataProvider::AbstractDataProcessor {
             # one of the two is over the limit
             background rec.release.waitForZero(HangGuard);
             background rec.release.waitForZero(HangGuard);
+        }
+        if (wait) {
+            rec.waiting_tid = gettid();
         }
         # with the bulk API the data is a hash of lists
         rec.add(sprintf("%s %s", name, _data.typeCode() == NT_HASH
@@ -262,6 +267,7 @@ public class PipelineSubmitterSandboxTest inherits QUnit::Test {
         addTestCase("the sandbox of the submitter", \submitterSandboxTest());
         addTestCase("limits of the submitter", \submitterLimitTest());
         addTestCase("the stack and thread limits of the submitter", \submitterResourceTest());
+        addTestCase("a run after a cancelled thread", \cancelledThreadTest());
         addTestCase("a stopped record in several branches", \stoppedBranchTest());
         addTestCase("errors that abort the pipeline", \abortTest());
         addTestCase("a pipeline without threads", \synchronousTest());
@@ -451,6 +457,42 @@ public class PipelineSubmitterSandboxTest inherits QUnit::Test {
                 q.get(HangGuard);
                 assertThrows("PIPELINE-FAILED", \p.waitDone());
                 assertEq(0, p.getInfo().stopped_record_count);
+            }
+        }
+    }
+
+    #! the thread of a queue is cancelled while it processes a sandbox's record: the next run doesn't use that sandbox
+    cancelledThreadTest() {
+        foreach hash<auto> opts in (
+            {"wait": True},
+            {"wait": True, "metrics": True},
+            {"wait": True, "bulk": True},
+            {"wait_child": True, "fan_out": True},
+            {"wait_child": True, "fan_out": True, "metrics": True},
+        ) {
+            foreach bool interrupt in ((False, True)) {
+                string label = sprintf("%y, interrupt: %y", opts, interrupt);
+                Recorder rec();
+                Tenant t();
+                DataProviderPipeline p = make_pipeline(rec, opts);
+                t.submit(p, {"v": "tenant"});
+                assertTrue(rec.waitFor((opts.fan_out ? "child" : "first") + " tenant"), label);
+                cancel_thread(rec.waiting_tid);
+                assertThrows("PIPELINE-FAILED", \p.waitDone(), NOTHING, label);
+                p.reset();
+                rec.release.dec();
+                assertTrue(rec.take(){"first tenant"}, label);
+                if (interrupt) {
+                    t.sm.requestInterrupt();
+                }
+                submit_record(p, {"v": "host"});
+                p.waitDone();
+                hash<string, bool> seen = rec.take();
+                assertTrue(seen.hasKey("first host"), label);
+                assertTrue(seen.hasKey("output host"), label);
+                # no call of the new run is made under the sandbox
+                assertEq((), (map $1.key, seen.pairIterator(), $1.value) ?? (), label);
+                assertEq(0, p.getInfo().stopped_record_count, label);
             }
         }
     }
