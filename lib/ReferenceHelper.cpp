@@ -103,8 +103,8 @@ QORE_INTERN_NOINLINE QORE_INTERN_COLD int qore_type_safe_ref_helper_priv_t::reso
         lvalue.finishForCallback();
         return -1;
     }
-    // the path is the one of the removal: each receiver is notified once
-    qore_auto_vlock_ops(&lvalue.vl).dropRepeatedMemberNotifications();
+    // the path is the one of the removal, whose notifications are noted already: each receiver is notified once (see
+    // qore_avl_private::add())
     removal = Removal::None;
     return 0;
 }

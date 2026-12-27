@@ -7886,6 +7886,10 @@
     - every object on the path of an assignment to a nested value that is still used is notified (see
       @ref memberNotification_methods), also when the notification of another one changes the path
       (<a href="https://github.com/qoretechnologies/qore/issues/9791">issue 9791</a>)
+    - an assignment that passes through several members of the same object now reports each of them once, also the
+      changed one (see @ref memberNotification_methods); for the first object on the path, only the first of its
+      members was reported before, and twice if the path passed through it twice
+      (<a href="https://github.com/qoretechnologies/qore/issues/10105">issue 10105</a>)
     - the cleanup of a @ref thread_resources "thread resource" can remove and set other thread resources and call the
       cleanup functions, and an exception in one no longer keeps the others from being run (see
       @ref thread_resource_cleanup_changes)

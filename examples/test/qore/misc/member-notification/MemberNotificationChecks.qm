@@ -364,6 +364,190 @@ public namespace MemberNotificationChecks {
         return events == ("destroyed",) && !h.next ? 1 : 0;
     }
 
+    #! an object that an assignment can pass through several times
+    class Ring {
+        public {
+            auto a = 1;
+            auto b = 2;
+            hash<auto> h = {"x": 1, "y": 2};
+            list<auto> l = ();
+            *Ring me;
+            *Ring other;
+        }
+        private {
+            int hidden = 1;
+            list<string> events = ();
+            code action = sub (string member) { };
+        }
+
+        memberNotification(string member) {
+            push events, member;
+            action(member);
+        }
+
+        list<string> take() {
+            list<string> rv = events;
+            events = ();
+            return rv;
+        }
+
+        setAction(code action) { self.action = action; }
+        unlink() { me = other = NOTHING; h = {}; l = (); }
+    }
+
+    #! each member that an assignment passes through or changes is reported once for each object (qore#10105)
+    int sub check_same_object() {
+        Ring r();
+        on_exit r.unlink();
+        r.me = r;
+        r.other = r;
+        r.take();
+        bool ok = True;
+        r.me.b = 1;
+        ok = r.take() == ("me", "b") && ok;
+        r.me.me.b = 2;
+        ok = r.take() == ("me", "b") && ok;
+        r.me.other.me.b += 2;
+        ok = r.take() == ("me", "other", "b") && r.b == 4 && ok;
+        # the names are compared by their text
+        string m = "m";
+        string e = "e";
+        r{m + e}.me.a = 5;
+        ok = r.take() == ("me", "a") && r.a == 5 && ok;
+        r.me.h.x = 6;
+        ok = r.take() == ("me", "h") && ok;
+        r.me.me = r;
+        ok = r.take() == ("me",) && ok;
+        # each assignment reports the member again
+        r.me.b = 7;
+        r.me.b = 8;
+        ok = r.take() == ("me", "b", "me", "b") && ok;
+        return ok ? 1 : 0;
+    }
+
+    #! two objects that refer to each other: once for each object, in the order of the path
+    int sub check_two_objects() {
+        Ring r();
+        Ring s();
+        on_exit { r.unlink(); s.unlink(); }
+        r.other = s;
+        s.other = r;
+        list<string> order = ();
+        r.setAction(sub (string member) { push order, "r." + member; });
+        s.setAction(sub (string member) { push order, "s." + member; });
+        r.other.other.other.a = 3;
+        return order == ("r.other", "s.other", "s.a") && s.a == 3 ? 1 : 0;
+    }
+
+    #! the same object reached through a hash, a list and a reference
+    int sub check_same_object_containers() {
+        Ring r();
+        on_exit r.unlink();
+        r.me = r;
+        r.h = {"o": r};
+        r.l = (r,);
+        r.take();
+        r.h.o.b = 3;
+        bool ok = r.take() == ("h", "b") && r.b == 3;
+        r.l[0].b = 4;
+        ok = r.take() == ("l", "b") && r.b == 4 && ok;
+        r.h.o.l[0].me.b = 5;
+        ok = r.take() == ("h", "l", "me", "b") && r.b == 5 && ok;
+        reference<auto> ref = \r.me.b;
+        ok = r.take() == () && ok;
+        ref = 6;
+        ok = r.take() == ("me", "b") && r.b == 6 && ok;
+        ref += 1;
+        ok = r.take() == ("me", "b") && r.b == 7 && ok;
+        return ok ? 1 : 0;
+    }
+
+    #! a removal or merge reports the members that it passes through, each once, and not the removed or merged ones
+    int sub check_same_object_removal() {
+        Ring r();
+        on_exit r.unlink();
+        r.me = r;
+        r.take();
+        remove r.me.b;
+        bool ok = r.take() == ("me",) && r.b === NOTHING;
+        delete r.me.me.a;
+        ok = r.take() == ("me",) && r.a === NOTHING && ok;
+        r.me.me += {"a": 1, "b": 2};
+        ok = r.take() == ("me",) && r.a == 1 && r.b == 2 && ok;
+        r.me.me -= "a";
+        ok = r.take() == ("me",) && r.a === NOTHING && ok;
+        remove r.me.me{"a", "b"};
+        ok = r.take() == ("me",) && r.b === NOTHING && ok;
+        remove r{"h", "l"};
+        ok = r.take() == () && r.h === NOTHING && ok;
+        return ok ? 1 : 0;
+    }
+
+    #! an exception of the notification of a later member, and a write that is refused at the end of the path
+    int sub check_same_object_exceptions() {
+        Ring r();
+        on_exit { r.setAction(sub (string member) { }); r.unlink(); }
+        r.me = r;
+        r.take();
+        r.setAction(sub (string member) { if (member == "b") { throw "NOTIFY-ERROR", member; } });
+        string err;
+        try {
+            r.me.b = 5;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err + ":" + ex.desc;
+        }
+        bool ok = err == "NOTIFY-ERROR:b" && r.take() == ("me", "b") && r.b == 5;
+        r.setAction(sub (string member) { });
+        auto v = r;
+        try {
+            v.me.hidden = 3;
+            err = "";
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        return ok && err == "PRIVATE-MEMBER" ? 1 : 0;
+    }
+
+    #! a notification changes the object, or deletes it: the rest of the notifications sees that
+    int sub check_same_object_action() {
+        Ring r();
+        r.me = r;
+        r.take();
+        list<string> seen = ();
+        r.setAction(sub (string member) { push seen, sprintf("%s=%d", member, r.b); if (r.b < 20) { r.b = 20; } });
+        r.me.b = 11;
+        # the inner assignment is reported before the rest of the outer one
+        bool ok = seen == ("me=11", "b=20", "b=20") && r.b == 20;
+        r.unlink();
+
+        Ring d();
+        d.me = d;
+        seen = ();
+        d.setAction(sub (string member) { push seen, member; delete d; });
+        string err;
+        try {
+            d.me.b = 11;
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        return ok && seen == ("me",) && err == "OBJECT-ALREADY-DELETED" ? 1 : 0;
+    }
+
+    #! the forms that remove a member of the object or merge members into it as a whole do not report these members
+    int sub check_whole_object() {
+        Ring r();
+        r += {"a": 5};
+        r -= "a";
+        remove r.b;
+        delete r.h;
+        bool ok = r.take() == () && r.a === NOTHING && r.b === NOTHING && r.h === NOTHING;
+        r.a = 1;
+        r.a = NOTHING;
+        r.h = {"x": 1};
+        remove r.h.x;
+        return ok && r.take() == ("a", "a", "h", "h") ? 1 : 0;
+    }
+
     #! returns the outcome of each check
     public hash<string, int> sub get_results() {
         return {"typed": check_typed(), "object": check_object(), "auto": check_auto(new Target()),
@@ -371,6 +555,10 @@ public namespace MemberNotificationChecks {
             "pathexceptions": check_path_exceptions(), "repeatedstore": check_repeated_store(),
             "deleted": check_deleted(), "otherthread": check_other_thread(), "recursion": check_recursion(),
             "dropped": check_dropped(), "replacedused": check_replaced_used(), "cycle": check_cycle(),
-            "races": check_other_thread_races()};
+            "races": check_other_thread_races(), "sameobject": check_same_object(),
+            "twoobjects": check_two_objects(), "sameobjectaction": check_same_object_action(),
+            "wholeobject": check_whole_object(), "sameobjectcontainers": check_same_object_containers(),
+            "sameobjectremoval": check_same_object_removal(),
+            "sameobjectexceptions": check_same_object_exceptions()};
     }
 }

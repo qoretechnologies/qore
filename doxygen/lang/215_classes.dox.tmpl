@@ -1060,6 +1060,14 @@ while (i.next) {}  # parse exception: the call is i.next()
     \c OBJECT-ALREADY-DELETED exception.  After an exception, also of a notification, the notifications that are left
     are not guaranteed to run.
 
+    Each member that an assignment changes or passes through is reported once for each object: if \c a.me is \c a
+    itself, \c a.me.b \c = \c 1 reports \c "me" and then \c "b" to \c a.
+
+    The method is not called for a member that is removed from the object (\c remove \c a.b, \c delete \c a.b or
+    \c a \c -= \c "b") or that is merged into it (\c a \c += \c hash), only for the members on the path to it:
+    \c remove \c a.next.b reports \c "next" to \c a, but not \c "b" to \c a.next.  Assigning @ref nothing to a
+    member reports it.
+
     @note Since %Qore 3.0, \c memberNotification() methods are inherited by subclasses (see @ref gate_inheritance)
 
     @subsection member_initialization Member Initialization
