@@ -794,10 +794,15 @@ public class SharePointEventsDataProvider inherits SharePointDataProviderBase {
         if (!cls) {
             return;
         }
+        # an event that is started through the path of its action has the values of the action's options in the data
+        # context; the options of the connection are never taken from there
+        hash<auto> event_options = cls.getConstant("ProviderInfo").getValue().constructor_options
+            - (keys OneDriveDataProvider::OneDriveDataProviderBase::ConstructorOptions);
+        *hash<auto> ctx = DataProviderDataContextHelper::getHash(){keys event_options};
         return cls.newObject(rest, {
             "site_id": default_site_id,
             "drive_id": default_drive_id,
-        });
+        } + (map {$1.key: $1.value}, ctx.pairIterator(), exists $1.value));
     }
 }
 

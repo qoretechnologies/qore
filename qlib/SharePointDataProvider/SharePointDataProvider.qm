@@ -792,7 +792,9 @@ module SharePointDataProvider {
       @ref SharePointDataProvider::SharePointDriveWatchDataProviderBase "SharePointDriveWatchDataProviderBase"
       (<a href="https://github.com/qoretechnologies/qore/issues/10284">issue 10284</a>)
     - the four event actions declare their options and the types of their data, and the event providers accept all of
-      their options when they are created from options instead of a REST client
+      their options when they are created from options instead of a REST client, and take them from the data context
+      (@ref DataProvider::DataProviderDataContextHelper "DataProviderDataContextHelper") when they are created as
+      children of the \c events provider
     - the event for new folders is raised; it was never raised before, as it asked for a path that Microsoft Graph does
       not give
     - an item that Microsoft Graph reports more than once in a poll is judged by its last entry only, and raises at most
