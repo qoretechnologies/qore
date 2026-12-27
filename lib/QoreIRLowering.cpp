@@ -9306,11 +9306,19 @@ QoreIRValue QoreIRLowering::lowerExpression(const QoreValue& expr, std::string& 
                     // a local whose type admits a reference (an untyped local, which can hold the reference that a
                     // caller gave or that the function created) can be read through it, and the value read through a
                     // reference lives to the end of the statement (ReferenceReadLifetime.qtest)
-                    // the release of a value that holds no object cannot be observed: it costs only instructions
+                    // the release of a value that holds no object cannot be observed: it costs only instructions;
+                    // except for a variable that is assigned with := or @=, or whose container a weak reference
+                    // designates: a second holder of its list makes a change of the variable copy the list, which a
+                    // weak reference then no longer sees; such a variable of the top level of the program is released
+                    // as well, as the AST interpreter does not hold its value either
                     if (last->opcode == QoreIROpcode::LoadLocal && last->result.id == rv.id) {
                         const auto* load = static_cast<const QoreIRLocalInstruction*>(last);
-                        if (qore_ir_is_plain_local_read(*load)
-                                && !qore_ir_type_holds_only_immediates(load->local->getTypeInfo())) {
+                        bool weak = load->local && (load->local->isWeakAssigned() || load->local->isWeakSource());
+                        if ((qore_ir_is_plain_local_read(*load)
+                                    || (weak && load->local->isTopLevel() && !load->is_ref && !load->is_closure
+                                        && !load->local->closureUse()
+                                        && !QoreTypeInfo::isReference(load->local->getTypeInfo())))
+                                && (weak || !qore_ir_type_holds_only_immediates(load->local->getTypeInfo()))) {
                             capture.value = rv;
                             capture.may_read_reference = qore_ir_local_may_hold_reference(load->local);
                         }

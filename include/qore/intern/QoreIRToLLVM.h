@@ -2433,6 +2433,17 @@ private:
     //! (usesReferenceFlag()); every lowering of a function's body, and a standard entry that calls the function's fast
     //! entry (qore#8304), which must load each parameter as the fast entry's body reads it, record them with this
     void recordWeakOrElementStore(const QoreIRInstruction* inst);
+    //! Records the locals that the block exit handlers of \a func, and theirs, give a weak reference (qore#9848)
+    /** A handler that runs out of line assigns the local where it is stored: the function and its other handlers then
+        read a local that holds a weak reference, as if they had assigned it.  For the function of a handler, the locals
+        that the function it belongs to and the other handlers give one are recorded too (enclosing_weak_locals)
+    */
+    void recordHandlerWeakStores(const QoreIRFunction& func);
+    //! The function of a handler: the locals that can hold a weak reference in the function that it belongs to
+    /** These are the weak_assigned_locals of that function, which are read from the runtime stack on every access; the
+        variables of foreach loops that are on the runtime stack are among them.
+    */
+    std::unordered_set<const void*> enclosing_weak_locals;
 
     //! The flags of the typed variables in ir_only_element_locals: whether the cache holds a weak reference
     /** Only a foreach store assigns a typed variable of a foreach loop a weak reference (any other store assigns its
@@ -2456,6 +2467,8 @@ private:
     // The values of weak_load_result_ids whose read always took a reference to the value (qore_rt_load_local()): the
     // reads of a variable that a closure uses as well, except for the receivers of calls
     std::unordered_set<uint32_t> owned_weak_load_ids;
+    //! Whether a load of weak_load_result_ids is used in a loop that it is not part of (weakLoadUsedInLoop()), by value
+    std::unordered_map<uint32_t, bool> weak_load_loop_use;
     // The values that are the receiver of a dot-eval call (a method call through an expression) or the called value
     // of a call through a call reference or closure (see qore_ir_call_receiver_id()): they live until the end of the
     // statement (DiscardTemps), as in the AST interpreter, also the value of a load of a weak-assigned local, which
@@ -4575,6 +4588,25 @@ private:
     // Drop the cleanup entry for a ref-counted temporary result immediately.
     // Handles both alloca-backed and SSA-direct cleanup tracking.
     void releaseCleanupForValueId(uint32_t value_id, llvm::Module& module);
+
+    //! Returns true if the value of a load of a weak-assigned local is used in a loop that does not run the load again
+    /** Such a use is not its last one, whatever the order of the instructions: the loop runs it again with the same
+        value, which the load's reference keeps (ex: the list that map iterates, while the code that it calls can
+        assign or remove the variable), so the reference is not released at that use: the operator or the foreach
+        statement that runs the loop releases it when it ends (ReleaseOwnedTemp, see weakLoadReleasedByOwner()), on
+        each path out of it.
+
+        The answer is given for each value: a load whose value is not used in such a loop is released at its last use,
+        as before.  Holding every load of such a variable to the end of its statement would not be the AST
+        interpreter's order either, which does not hold a local's value that it reads, and it is not only the time of
+        a destructor that shows the difference: a second holder makes a change of the variable copy its list or hash,
+        and a weak reference to the variable's container then no longer sees the change.
+    */
+    bool weakLoadUsedInLoop(uint32_t value_id);
+
+    //! Returns true if the value is the load of a weak-assigned local that ReleaseOwnedTemp releases (not the receiver
+    //! of a call, which lives until the end of its statement), as it releases other temporaries
+    bool weakLoadReleasedByOwner(uint32_t value_id);
 
     // Mark a lowered IR value use as consumed.  If it is the last use of a
     // weak-local load, drop the temporary strong reference immediately.

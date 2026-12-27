@@ -5085,8 +5085,12 @@ void QoreIRToLLVM::preCreateLocalAllocas(llvm::Module& module, llvm::Function* l
         // native cache (see readsThroughReference()): loading it here would read the referenced lvalue when the
         // function is entered, outside the try block of the read, whose exception (the lvalue is gone, as a member
         // of a deleted object, or reading it raises) no check then sees (issue #5908)
+        // A local that can hold a weak reference in the function of a handler (enclosing_weak_locals: assigned weakly,
+        // or the variable of a foreach loop) is read there on every load too: loaded here, the target would be held
+        // until the handler ends, and an element assigned to the target's own local would copy it, away from the weak
+        // reference (qore#9848)
         bool skip_pre_inst_load = (aot_mode && (var->closureUse() || is_aot_body_local))
-            || readsThroughReference(var) || readsTopLevelFromRuntime(var);
+            || readsThroughReference(var) || readsTopLevelFromRuntime(var) || enclosing_weak_locals.count(key);
         if (pre_instantiated_locals && pre_instantiated_locals->count(key)
                 && !ir_only_body_locals.count(key) && !skip_pre_inst_load) {
             // Pre-instantiated and NOT IR-only: initialize from runtime stack
@@ -12771,13 +12775,14 @@ void QoreIRToLLVM::recordWeakOrElementStore(const QoreIRInstruction* inst) {
             }
         }
     }
-    // a local assigned with := through an lvalue path whose only step is the local itself (a softlist
-    // variable: see QoreIRLowering::lowerAssignment()) holds a weak reference as a local assigned with a
-    // StoreLocal does: it is not reloaded into its cache, which would read the reference's target and keep
-    // it after the statement (qore#7142)
+    // a local assigned with := or @= through an lvalue path whose only step is the local itself (a softlist
+    // variable: see QoreIRLowering::lowerAssignment()) holds a weak or an opaque reference as a local assigned with
+    // a StoreLocal does: it is not reloaded into its cache, which would read the reference's target and keep
+    // it after the statement (qore#7142); every mode but Normal counts, as for a StoreLocal and in the analysis of a
+    // split function (aotOutlineForEachLocalRef())
     if (inst->opcode == QoreIROpcode::LValuePathAssign) {
         const auto* path_inst = static_cast<const QoreIRLValuePathInstruction*>(inst);
-        if (path_inst->mode == AssignmentMode::Weak && path_inst->path.size() == 1
+        if (path_inst->mode != AssignmentMode::Normal && path_inst->path.size() == 1
                 && path_inst->path[0].kind == LVPathStepKind::LocalVar && path_inst->path[0].ref_ptr) {
             weak_assigned_locals.insert(path_inst->path[0].ref_ptr);
         }
@@ -12790,6 +12795,75 @@ void QoreIRToLLVM::recordWeakOrElementStore(const QoreIRInstruction* inst) {
         const auto* local_inst = static_cast<const QoreIRLocalInstruction*>(inst);
         if (local_inst->local && local_inst->local->isWeakAssigned()) {
             weak_assigned_locals.insert(reinterpret_cast<const void*>(local_inst->local));
+        }
+    }
+    // a store with := or @= in an expression that the AST interpreter evaluates (that of find or context, the lvalue
+    // of a foreach loop over a reference) has no instruction either: the parse records it too, and such a local is on
+    // the runtime stack, where the AST interpreter's store puts the weak reference, as the expression references it.
+    // A local that only the IR stores (IR-only) can hold no weak reference without a store above: one with the mark
+    // is not taken.  The instructions are those that give a local that is not closure-bound its native cache
+    // (collectLocals()): LoadLocal and StoreLocal (a declaration loads or stores its local) and the fused int
+    // instructions; a local without a cache is never reloaded from the runtime stack
+    auto record_marked = [this](const LocalVar* local) {
+        const void* key = reinterpret_cast<const void*>(local);
+        if (local && local->isWeakAssigned()
+                && !(ir_only_locals_set && ir_only_locals_set->count(key)) && !ir_only_element_locals.count(key)) {
+            weak_assigned_locals.insert(key);
+        }
+    };
+    switch (inst->opcode) {
+        case QoreIROpcode::LoadLocal:
+        case QoreIROpcode::StoreLocal:
+            record_marked(static_cast<const QoreIRLocalInstruction*>(inst)->local);
+            break;
+        // the fused int instructions name their locals themselves; their reads take the runtime path for a local
+        // of the set (load_local_int_for_fused())
+        case QoreIROpcode::AddAssignLocalInt: {
+            const auto* add = static_cast<const QoreIRAddAssignLocalIntInstruction*>(inst);
+            record_marked(add->target);
+            record_marked(add->source);
+            break;
+        }
+        case QoreIROpcode::IncrementLocalInt:
+            record_marked(static_cast<const QoreIRIncrementLocalIntInstruction*>(inst)->local);
+            break;
+        case QoreIROpcode::BranchIfLtLocalInt: {
+            const auto* br = static_cast<const QoreIRBranchIfLtLocalIntInstruction*>(inst);
+            record_marked(br->lhs);
+            record_marked(br->rhs);
+            break;
+        }
+        default:
+            break;
+    }
+}
+
+// documented in QoreIRToLLVM.h
+void QoreIRToLLVM::recordHandlerWeakStores(const QoreIRFunction& func) {
+    for (const void* key : enclosing_weak_locals) {
+        // not a local that the handler declares itself
+        if (func.pre_instantiated_locals.count(key)) {
+            weak_assigned_locals.insert(key);
+        }
+    }
+    std::vector<const QoreIRFunction*> pending{&func};
+    // each handler function once: they can be shared (#6087)
+    std::unordered_set<const QoreIRFunction*> visited;
+    while (!pending.empty()) {
+        const QoreIRFunction* f = pending.back();
+        pending.pop_back();
+        for (const auto& block : f->blocks) {
+            for (const auto& inst : block->instructions) {
+                if (f != &func) {
+                    recordWeakOrElementStore(inst.get());
+                }
+                if (inst->opcode == QoreIROpcode::OnBlockExit) {
+                    const auto* obe = static_cast<const QoreIROnBlockExitInstruction*>(inst.get());
+                    if (obe->handler_ir && visited.insert(obe->handler_ir.get()).second) {
+                        pending.push_back(obe->handler_ir.get());
+                    }
+                }
+            }
         }
     }
 }
@@ -13411,6 +13485,9 @@ llvm::Value* QoreIRToLLVM::loadLocalCacheValue(const void* key, const LocalCache
         llvm::IRBuilder<>* load_builder, const char* name, llvm::AllocaInst** reference_read_slot,
         llvm::AllocaInst* receiver_slot, llvm::AllocaInst* receiver_flag) {
     assert(!receiver_flag || (!load_builder && receiver_slot));
+    // the boxed reads of a local's native cache: a local that holds a weak or an opaque reference is read from the
+    // runtime stack on every access, never from its cache
+    assert(!weak_assigned_locals.count(key));
     llvm::IRBuilder<>& b = load_builder ? *load_builder : *builder;
     if (reference_read_slot) {
         *reference_read_slot = nullptr;
@@ -13766,7 +13843,8 @@ void QoreIRToLLVM::consumeValueUse(uint32_t value_id, llvm::Module& module,
         --uses_it->second;
     }
 
-    if (!release_weak_load || !weak_load_result_ids.count(value_id) || receiver_value_ids.count(value_id)) {
+    if (!release_weak_load || !weak_load_result_ids.count(value_id) || receiver_value_ids.count(value_id)
+            || weakLoadUsedInLoop(value_id)) {
         return;
     }
 
@@ -13774,6 +13852,81 @@ void QoreIRToLLVM::consumeValueUse(uint32_t value_id, llvm::Module& module,
         releaseCleanupForValueId(value_id, module);
         weak_load_result_ids.erase(value_id);
     }
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::weakLoadReleasedByOwner(uint32_t value_id) {
+    return weak_load_result_ids.count(value_id) && !receiver_value_ids.count(value_id);
+}
+
+// documented in QoreIRToLLVM.h
+bool QoreIRToLLVM::weakLoadUsedInLoop(uint32_t value_id) {
+    auto cached = weak_load_loop_use.find(value_id);
+    if (cached != weak_load_loop_use.end()) {
+        return cached->second;
+    }
+    bool rv = false;
+    auto def_it = value_def_block.find(value_id);
+    if (current_ir_func && def_it != value_def_block.end() && def_it->second) {
+        const QoreIRBasicBlock* def_block = def_it->second;
+        // whether a block can be reached again from its end without passing through the load's block, through the
+        // terminators and the exception targets of the instructions
+        auto in_cycle_without_load = [def_block](const QoreIRBasicBlock* start) {
+            std::unordered_set<const QoreIRBasicBlock*> seen;
+            std::vector<const QoreIRBasicBlock*> work;
+            auto add_successors = [&work](const QoreIRBasicBlock* block) {
+                for (const auto& inst : block->instructions) {
+                    if (inst->exception_target) {
+                        work.push_back(inst->exception_target);
+                    }
+                    if (isTerminator(inst->opcode)) {
+                        qore_ir_visit_successors(*inst, [&work](QoreIRBasicBlock* succ) {
+                            work.push_back(succ);
+                        });
+                    }
+                }
+            };
+            add_successors(start);
+            while (!work.empty()) {
+                const QoreIRBasicBlock* block = work.back();
+                work.pop_back();
+                if (block == start) {
+                    return true;
+                }
+                if (block && block != def_block && seen.insert(block).second) {
+                    add_successors(block);
+                }
+            }
+            return false;
+        };
+        for (const auto& block : current_ir_func->blocks) {
+            if (block.get() == def_block) {
+                continue;
+            }
+            bool used = false;
+            for (const auto& inst : block->instructions) {
+                for (const auto& op : inst->operands) {
+                    if (op.id == value_id) {
+                        used = true;
+                        break;
+                    }
+                }
+                if (used) {
+                    break;
+                }
+            }
+            if (!used) {
+                continue;
+            }
+            // a use in a cycle that does not pass through the load
+            if (in_cycle_without_load(block.get())) {
+                rv = true;
+                break;
+            }
+        }
+    }
+    weak_load_loop_use.emplace(value_id, rv);
+    return rv;
 }
 
 void QoreIRToLLVM::setWeakLoadCleanup(uint32_t result_id, llvm::Value* result, llvm::AllocaInst* owned_flag,
@@ -21921,6 +22074,9 @@ llvm::Function* QoreIRToLLVM::lowerNestedFunction(const QoreIRFunction& func, co
     nested_lowering.setSymbolName(name);
     // the body of a handler: the handlers of its own blocks forward the values that they hand over (#6074)
     nested_lowering.handler_function = handler;
+    if (handler) {
+        nested_lowering.enclosing_weak_locals = weak_assigned_locals;
+    }
     // the native functions of the handlers are shared with the nested function's handlers (#6087)
     nested_lowering.shared_obe_handler_fns = &getObeHandlerFns();
     if (aot_mode) {
@@ -24207,6 +24363,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                 recordWeakOrElementStore(inst.get());
             }
         }
+        recordHandlerWeakStores(func);
         if (!emitStandardEntryWrapper(module, llvm_func, error)) {
             return false;
         }
@@ -24868,6 +25025,7 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
     element_local_read_flags.clear();
     weak_load_result_ids.clear();
     owned_weak_load_ids.clear();
+    weak_load_loop_use.clear();
     receiver_value_ids.clear();
     weak_receiver_holds.clear();
     conditional_weak_receiver_holds.clear();
@@ -25219,6 +25377,27 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
             }
         }
     }
+#ifdef DEBUG
+    // the raw reads of a native copy (a native int, float or bool) and of the cache of an IR-only local have no check
+    // of their own: a local that the function's own instructions put in the set is never one of them.  A weak or
+    // opaque StoreLocal keeps its local on the runtime stack (QoreIRLocalAccess::WeakStore), an element store of an
+    // IR-only local and the parse mark of an IR-only local do not put it in the set, the root of an lvalue path is not
+    // IR-only, and native copies are made of IR-only locals and of the arguments of a fast entry only: a parameter
+    // there is IR-only or unused.  The exception is a captured local that a closure's fast entry receives as an
+    // argument: the parse mark puts it in the set (LoadClosure), and LoadClosure reads the argument in its fast-entry
+    // branch before any weak read.  The locals that recordHandlerWeakStores() adds are not checked: a weak store in a
+    // handler keeps its local on the runtime stack as well (collectLocalsFromIRFunction()), but the locals of the
+    // enclosing function that a handler takes over (enclosing_weak_locals) are classified by its own lowering
+    for (const void* key : weak_assigned_locals) {
+        const LocalVar* lv = reinterpret_cast<const LocalVar*>(key);
+        if (fast_entry_args && fast_entry_args->count(key) && lv->closureUse()) {
+            continue;
+        }
+        assert(!native_int_locals.count(key) && !native_float_locals.count(key) && !native_bool_locals.count(key));
+        assert(!ir_only_locals_set || !ir_only_locals_set->count(key));
+    }
+#endif
+    recordHandlerWeakStores(func);
     // a string constant that only names the method of a PinMemberCallTarget (directly or as an Invoke) is not made:
     // the pin gets the name and its length as constants (qore#8419, qore#8536).  Also record each pin's original
     // receiver for the borrowed no-pin protocol and pair each CheckCallTarget with its immediately following pin.
@@ -26995,7 +27174,8 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     && !qoreGetTerminator(builder->GetInsertBlock())) {
                 // a receiver lives until the end of its statement (receiver_value_ids)
                 for (const auto& op : inst->operands) {
-                    if (!weak_load_result_ids.count(op.id) || receiver_value_ids.count(op.id)) {
+                    if (!weak_load_result_ids.count(op.id) || receiver_value_ids.count(op.id)
+                            || weakLoadUsedInLoop(op.id)) {
                         continue;
                     }
                     auto uses_it = operand_remaining_uses.find(op.id);
@@ -28199,7 +28379,12 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
         }
 
         bool is_native = native_int_locals.count(key) > 0;
-        if (alloca_it != local_allocas.end() && !readsTopLevelFromRuntime(local)) {
+        // a local of weak_assigned_locals is read from the runtime stack below: its cache is not refreshed
+        // (canReloadLocalFromRuntime()), and code of the AST interpreter can have assigned it.  A native copy (an
+        // IR-only local) has no other place
+        const bool native_copy = is_native || native_float_locals.count(key) || native_bool_locals.count(key);
+        if (alloca_it != local_allocas.end() && !readsTopLevelFromRuntime(local)
+                && (native_copy || !weak_assigned_locals.count(key))) {
             ensureLocalCacheFresh(key, module, llvm_func);
             // a native float or bool is never a reference; it is converted as getAsBigInt() converts it
             if (native_float_locals.count(key)) {
@@ -29526,9 +29711,15 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 // the receiver of a call keeps the object of a weak reference until the call returns, as the AST
                 // interpreter keeps the object of a method call (qore_rt_load_local_weak_receiver(), qore#6590)
                 const bool receiver_hold = receiver_value_ids.count(inst->result.id) > 0;
+                // a load that owns its value (auto_ref) takes a reference to a value that the local holds itself, as
+                // the owned load of any other local does: an expression that keeps the value while it runs other code
+                // (ex: the list that map iterates while it calls its expression) keeps it also when that code assigns
+                // or removes the variable; a load for a change in place (no auto_ref) keeps the borrow (qore#5832)
+                const bool owned_load = !receiver_hold && linst->auto_ref;
                 if (aot_mode) {
                     auto load_fn = module.getOrInsertFunction(receiver_hold
-                            ? "qore_rt_load_local_weak_receiver_aot" : "qore_rt_load_local_weak_aot",
+                            ? "qore_rt_load_local_weak_receiver_aot"
+                            : (owned_load ? "qore_rt_load_local_weak_owned_aot" : "qore_rt_load_local_weak_aot"),
                         llvm::FunctionType::get(i64_type,
                             {ptr_type, i32_type, ptr_type, ptr_type}, false));
                     int32_t slot = const_cast<AOTSlotMap*>(aot_slots)->getLocalSlot(key);
@@ -29541,7 +29732,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                     // the borrowed target and reports through owned_flag whether an owning value had
                     // to be returned instead (the local did not hold a weak reference).
                     auto load_fn = module.getOrInsertFunction(receiver_hold
-                            ? "qore_rt_load_local_weak_receiver" : "qore_rt_load_local_weak",
+                            ? "qore_rt_load_local_weak_receiver"
+                            : (owned_load ? "qore_rt_load_local_weak_owned" : "qore_rt_load_local_weak"),
                         llvm::FunctionType::get(i64_type, {ptr_type, ptr_type, ptr_type}, false));
                     llvm::Value* var_ptr = llvm::ConstantInt::get(i64_type,
                         reinterpret_cast<uint64_t>(linst->local));
@@ -50127,8 +50319,8 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                 return true;
             } else {
                 auto alloca_it = invoke_alloca_map.find(value_id);
-                if (inst->opcode == QoreIROpcode::ReleaseCallArgSource && alloca_it != invoke_alloca_map.end()
-                        && !alloca_it->second) {
+                if ((inst->opcode == QoreIROpcode::ReleaseCallArgSource || weakLoadReleasedByOwner(value_id))
+                        && alloca_it != invoke_alloca_map.end() && !alloca_it->second) {
                     promoteSsaEntryToAlloca(value_id, module, llvm_func);
                     alloca_it = invoke_alloca_map.find(value_id);
                 }
@@ -50146,8 +50338,25 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
                         phi_slot = true;
                     }
                 }
+                // the read of a weak-assigned local is released here too, when the operator or the statement that
+                // owns it ends on this path (a return out of a foreach releases its list before the loop's last
+                // ReleaseOwnedTemp is lowered), as well as at its last use (consumeValueUse()), which then finds the
+                // slot empty; a read that a loop uses in every round (weakLoadUsedInLoop()) is released only here.  Its
+                // slot holds the value only if the read owns it; a receiver lives until the end of its statement.
+                // No path uses the value after this release without running the load again, which stores a new value
+                // in the slot: the lowering emits the release only where the value's life ends on that path (after
+                // the operator's loop, on a return out of a foreach, in the exception cleanup that leaves the
+                // statement), as for every other read of a local that it releases; a block exit handler (on_exit),
+                // whether it is a function of its own or lowered inline, loads the variable again; and a load with a
+                // release is not moved out of a loop by either pass of QoreIRAnalysis.cpp that moves loads: the
+                // loop-invariant code motion moves a value only if all of its uses are reads in the loop
+                // (qore_ir_is_nonconsuming_scalar_use(), which a release is not), and the hoist of a bounded loop's
+                // list size moves only the read of the loop's condition, whose one use is the size.  The code that
+                // reads the slot afterwards (the release at the last use, the block's and the frame's cleanup) only
+                // releases what it holds, which is nothing then
                 if (alloca_it == invoke_alloca_map.end() || !alloca_it->second
-                        || (!phi_slot && (!nanboxed_values.count(value_id) || weak_load_result_ids.count(value_id)))) {
+                        || (!phi_slot && (!nanboxed_values.count(value_id)
+                            || (weak_load_result_ids.count(value_id) && !weakLoadReleasedByOwner(value_id))))) {
                     return true;
                 }
                 slot = alloca_it->second;
@@ -51376,7 +51585,9 @@ bool QoreIRToLLVM::lowerInstruction(const QoreIRInstruction* inst, llvm::Functio
             if (inst->opcode == QoreIROpcode::LValuePathUnary && path_inst->unary_op == LVUnaryOp::EnsureUnique
                     && local_key && !direct_self_mutation && path_inst->path.size() == 1
                     && path_inst->path[0].kind == LVPathStepKind::LocalVar
-                    && current_ir_func->hasIRStorage(local_key)
+                    // the set of the native code, not that of the IR: a large function keeps the locals that its
+                    // handlers use, which run with the table protocol, on the runtime stack (qore#9917)
+                    && ir_only_locals_set && ir_only_locals_set->count(local_key)
                     && (!aot_mode || !aot_body_locals.count(local_key)
                         || (current_ir_func->aot_private_root_scope && ir_only_body_locals.count(local_key)))
                     && !native_int_locals.count(local_key) && !native_float_locals.count(local_key)

@@ -4468,6 +4468,39 @@ struct AOTFnOutlineRegion {
     uint32_t catch_depth = 0;
 };
 
+//! Collects the locals that the handler function \a handler and the handlers of its own blocks store in a mode other
+//! than the normal one (:=, @=, the element store of a foreach loop), each handler function once (they can be shared,
+//! #6087)
+/** The analysis of a function sees such a store in the function's own instructions only (LocalInfo::weak_store), but
+    a handler runs out of line and assigns the function's local where it is stored, so the local must not be shared
+    by the parts of a split function either: the part that does not hold the handler would read its own copy of the
+    local, which the store does not change (see QoreIRToLLVM::recordHandlerWeakStores())
+*/
+static void aotOutlineCollectHandlerWeakStores(const QoreIRFunction& handler,
+        std::unordered_set<const void*>& weak_stores, std::unordered_set<const QoreIRFunction*>& visited) {
+    std::vector<const QoreIRFunction*> pending{&handler};
+    visited.insert(&handler);
+    while (!pending.empty()) {
+        const QoreIRFunction* f = pending.back();
+        pending.pop_back();
+        for (const auto& block : f->blocks) {
+            for (const auto& inst : block->instructions) {
+                aotOutlineForEachLocalRef(inst.get(), [&](const AOTOutlineLocalRef& ref) {
+                    if (ref.weak_store && ref.local) {
+                        weak_stores.insert(ref.local);
+                    }
+                });
+                if (inst->opcode == QoreIROpcode::OnBlockExit) {
+                    const auto* obe = static_cast<const QoreIROnBlockExitInstruction*>(inst.get());
+                    if (obe->handler_ir && visited.insert(obe->handler_ir.get()).second) {
+                        pending.push_back(obe->handler_ir.get());
+                    }
+                }
+            }
+        }
+    }
+}
+
 //! Whole-function analysis state for outline-region discovery.
 class AOTFnOutlineAnalysis {
 public:
@@ -4554,12 +4587,26 @@ public:
                 // handler is declared: the helper that holds the block runs the handler, which can assign them
                 // (qore#6545); a region cannot hold a handler whose locals cannot be collected (see validateRegion())
                 if (inst->opcode == QoreIROpcode::OnBlockExit) {
+                    const auto* obe = static_cast<const QoreIROnBlockExitInstruction*>(inst);
                     std::unordered_set<const void*> locals;
-                    if (!QoreIRFunction::collectOnBlockExitLocals(
-                            *static_cast<const QoreIROnBlockExitInstruction*>(inst), locals)) {
+                    // the walk of the handler's code gives up at a node that it does not know: the locals found are
+                    // then only a part of those that the handler uses
+                    bool complete = QoreIRFunction::collectOnBlockExitLocals(*obe, locals);
+                    if (!complete) {
                         unknown_handler_locals.insert(inst);
-                    } else if (!locals.empty()) {
-                        handler_refs.push_back({inst, i, std::move(locals)});
+                    }
+                    if (!locals.empty() || !complete) {
+                        // the locals that the handler, or a handler of its own blocks, stores weakly, taken from
+                        // their IR, which is complete also when the walk of their code is not; without the handler's
+                        // function, every local that it references counts so
+                        std::unordered_set<const void*> weak_stores;
+                        bool all_weak = !obe->handler_ir;
+                        if (obe->handler_ir) {
+                            std::unordered_set<const QoreIRFunction*> visited;
+                            aotOutlineCollectHandlerWeakStores(*obe->handler_ir, weak_stores, visited);
+                        }
+                        handler_refs.push_back({inst, i, std::move(locals), std::move(weak_stores), all_weak,
+                            !complete});
                     }
                 }
                 if (inst->exception_target) {
@@ -4649,7 +4696,26 @@ public:
                 auto& info = local_info[lv];
                 info.min_ref = std::min(info.min_ref, refs.idx);
                 info.max_ref = std::max(info.max_ref, refs.idx);
+                // a local that the handler stores weakly is not shared by the parts of the function, as for a weak
+                // store of the function's own (see aotOutlineCollectHandlerWeakStores())
+                info.weak_store |= refs.all_weak || refs.weak_stores.count(key);
                 handler_locals[refs.inst].push_back(lv);
+            }
+        }
+        // a handler whose locals are known only in part can use any local of the function: no local is shared by
+        // the parts of the function or contained in one of them without the handler (the region that holds the
+        // handler is refused in validateRegion()), so each counts as referenced where the handler is declared
+        for (const HandlerRefs& refs : handler_refs) {
+            if (!refs.incomplete) {
+                continue;
+            }
+            for (auto& [lv, info] : local_info) {
+                if (lv->closureUse()) {
+                    continue;
+                }
+                info.min_ref = std::min(info.min_ref, refs.idx);
+                info.max_ref = std::max(info.max_ref, refs.idx);
+                info.unknown_handler = true;
             }
         }
         if (poisoned) {
@@ -4815,6 +4881,8 @@ private:
         size_t max_ref = 0;
         bool weak_store = false;
         bool parse_reference = false;
+        //! a handler whose locals are known only in part can use the local
+        bool unknown_handler = false;
     };
 
     std::unordered_map<const QoreIRBasicBlock*, size_t> block_idx;
@@ -4825,6 +4893,12 @@ private:
         const QoreIRInstruction* inst;
         size_t idx;
         std::unordered_set<const void*> locals;
+        //! the locals that the handler, or a handler of its own blocks, stores weakly
+        std::unordered_set<const void*> weak_stores;
+        //! the handler has no function: every local that it references counts as stored weakly
+        bool all_weak = false;
+        //! the locals of the handler are known only in part (QoreIRFunction::collectOnBlockExitLocals())
+        bool incomplete = false;
     };
     std::vector<HandlerRefs> handler_refs;
     //! the locals of the function that the handler of each on-block-exit instruction references (see analyze())
@@ -5345,6 +5419,17 @@ private:
                 }
                 return false;
             };
+            // a store with := or @= in code that the AST interpreter evaluates (the expressions of find and context,
+            // the lvalue of a foreach loop over a reference) has no instruction, so that it is not in the range of the
+            // local's references either: the parse records every such store of the local
+            // (LocalVar::isWeakAssigned()), and the local is neither shared nor kept in a part when such code
+            // references it.  A part that holds such code but no instruction of the local reads it from the runtime
+            // stack, where the JIT reads such a local on every load (see QoreIRToLLVM::recordWeakOrElementStore()).
+            // The store of a foreach loop's variable is weak only in the IR, which the scans above see
+            if (lv->isWeakAssigned() && (fn.has_opaque_ast_local_access
+                    || fn.non_structured_ast_referenced_locals.count(reinterpret_cast<const void*>(lv)))) {
+                return fail_local("weak-assigned local that code of the AST interpreter references is in the region");
+            }
             if (outside_refs || !is_body) {
                 // Shared with the coordinator (or lifecycle-owned outside).
                 // Reference-promoted closure-use locals are allowed through
@@ -5367,6 +5452,9 @@ private:
                 }
                 if (info.weak_store) {
                     return fail_local("weak-assigned local crosses region boundary");
+                }
+                if (info.unknown_handler) {
+                    return fail_local("local of a handler whose locals are not all known crosses region boundary");
                 }
                 // Fused int ops (increment.local.int, add.assign.local.int,
                 // br.if.lt.local.int) on shared locals are safe: their loads
@@ -5610,6 +5698,17 @@ public:
             fprintf(stderr,
                 "AOT-OUTLINE-FN: '%s' outlined %zu regions (coordinator now %zu blocks)\n",
                 fn->getDisplayName().c_str(), regions.size(), fn->blocks.size());
+            // the locals that each part shares with the others, and those that it keeps as its own
+            for (const AOTFnOutlineRegion& region : regions) {
+                for (const LocalVar* lv : region.shared_locals) {
+                    fprintf(stderr, "AOT-OUTLINE-FN:   region [%zu..%zu] shares '%s'\n", region.first, region.last,
+                        lv->getName());
+                }
+                for (const LocalVar* lv : region.contained_locals) {
+                    fprintf(stderr, "AOT-OUTLINE-FN:   region [%zu..%zu] contains '%s'\n", region.first, region.last,
+                        lv->getName());
+                }
+            }
         }
         return true;
     }

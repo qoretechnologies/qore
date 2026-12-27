@@ -651,6 +651,8 @@ static const QoreJITRuntimeSymbolInfo qore_jit_runtime_symbols[] = {
     { "qore_rt_pop_closure_var", reinterpret_cast<void*>(&qore_rt_pop_closure_var) },
     { "qore_rt_load_local_weak", reinterpret_cast<void*>(&qore_rt_load_local_weak) },
     { "qore_rt_load_local_weak_aot", reinterpret_cast<void*>(&qore_rt_load_local_weak_aot) },
+    { "qore_rt_load_local_weak_owned", reinterpret_cast<void*>(&qore_rt_load_local_weak_owned) },
+    { "qore_rt_load_local_weak_owned_aot", reinterpret_cast<void*>(&qore_rt_load_local_weak_owned_aot) },
     { "qore_rt_load_local_weak_receiver", reinterpret_cast<void*>(&qore_rt_load_local_weak_receiver) },
     { "qore_rt_load_local_weak_receiver_aot", reinterpret_cast<void*>(&qore_rt_load_local_weak_receiver_aot) },
     { "qore_rt_end_weak_receiver_call", reinterpret_cast<void*>(&qore_rt_end_weak_receiver_call) },
@@ -4052,6 +4054,20 @@ extern "C" DLLEXPORT void qore_rt_sync_local(LocalVar* var, uint64_t value) {
         return;
     }
 
+    // a list or hash that a weak reference designates: an assignment gives a new holder a copy of its own (qore#7342),
+    // but the variable here is the same local, whose native storage gives its reference up after this: with a copy in
+    // the variable, the weak reference would read as empty (qore#9848)
+    if (lvv && qore_weak_shared(val)) [[unlikely]] {
+        if (lvv->val.type == QV_Node && lvv->val.v.n == val.getInternalNode()) {
+            return;
+        }
+        lvv->syncValue(val.refSelf(), &xsink);
+        if (xsink) {
+            xsink.clear();
+        }
+        return;
+    }
+
     LValueHelper helper(&xsink);
     if (!var->getLValue(helper, false, true)) {
         QoreValue stored = val.needsRef() ? val.refSelf() : val;
@@ -4227,6 +4243,27 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_receiver(LocalVar* var, in
         if (val.getType() == NT_OBJECT) {
             val.refSelf();
             *owned_out = 2;
+        }
+    }
+    return rv;
+}
+
+//! Loads a weak-assigned local for a use that owns the value read (a load with a reference of its own)
+/** As qore_rt_load_local_weak(), except that a value that the local holds itself, not through a weak reference to an
+    object, is returned with a reference of its own and \a owned_out set to 1, as the owned load of any other local
+    returns it: an expression that keeps the value while it runs other code (ex: the list or the iterator that map
+    iterates while it calls the code of its expression) then keeps it also when that code assigns or removes the
+    variable.  The object of a weak reference is still borrowed (see qore_rt_load_local_weak()).
+*/
+// documented in JITRuntime.h
+extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_owned(LocalVar* var, int8_t* owned_out,
+        ExceptionSink* xsink) {
+    uint64_t rv = qore_rt_load_local_weak(var, owned_out, xsink);
+    if (!*owned_out) {
+        QoreValue val = fromBits(rv);
+        if (val.needsRef() && (val.getType() != NT_OBJECT || !var->isWeakObjectRef())) {
+            val.refSelf();
+            *owned_out = 1;
         }
     }
     return rv;
@@ -22023,6 +22060,12 @@ extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_aot(QoreAOTContext* ctx, i
         int8_t* owned_out, ExceptionSink* xsink) {
     assert(ctx && idx >= 0 && idx < ctx->num_locals);
     return qore_rt_load_local_weak(ctx->locals[idx], owned_out, xsink);
+}
+
+extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_owned_aot(QoreAOTContext* ctx, int32_t idx,
+        int8_t* owned_out, ExceptionSink* xsink) {
+    assert(ctx && idx >= 0 && idx < ctx->num_locals);
+    return qore_rt_load_local_weak_owned(ctx->locals[idx], owned_out, xsink);
 }
 
 extern "C" DLLEXPORT uint64_t qore_rt_load_local_weak_receiver_aot(QoreAOTContext* ctx, int32_t idx,

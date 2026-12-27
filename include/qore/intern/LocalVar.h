@@ -186,6 +186,11 @@ public:
         return val.getType() == NT_REFERENCE;
     }
 
+    //! Returns true if the variable holds a weak reference to an object
+    DLLLOCAL bool isWeakObjectRef() const {
+        return val.getType() == NT_WEAKREF;
+    }
+
     DLLLOCAL QoreValue finalize() {
         if (finalized)
             return QoreValue();
@@ -1320,6 +1325,16 @@ public:
         }
         ClosureVarValue* val = findClosureVarValue();
         return val ? val->isRef() : false;
+    }
+
+    //! Returns true if the variable holds a weak reference to an object on the current thread
+    DLLLOCAL bool isWeakObjectRef() const {
+        if (!closure_use) {
+            LocalVarValue* val = get_var();
+            return val && val->isWeakObjectRef();
+        }
+        ClosureVarValue* val = findClosureVarValue();
+        return val && val->isWeakObjectRef();
     }
 
     //! Binds the variable's value on the current thread to @a lvh; raises an exception if it has none

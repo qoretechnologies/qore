@@ -129,6 +129,50 @@ A debug build checks at the end of the lowering of a function that every IR-only
 native storage (`finalizeHandlerSites()`), which a pass that removed the local's stores and loads without the question
 would leave it without.
 
+### Weak assignments
+
+A local that holds a weak or an opaque reference (`:=`, `@=`) has no native copy: it is read from the runtime stack on
+every access (`weak_assigned_locals`). Two functions add a local to that set. `recordWeakOrElementStore()` takes an
+instruction of the function; `recordHandlerWeakStores()` calls it for each instruction of the block exit handlers nested
+in the function (at any depth), and, when the function is itself a handler, adds the locals of the set of the function
+that encloses it (`enclosing_weak_locals`) that the handler does not declare. `recordWeakOrElementStore()` takes the
+stores (StoreLocal and StoreClosure in any mode but Normal, and an lvalue path whose only step is the local in any mode
+but Normal), and also every local that the parser marks as assigned with `:=` or `@=` (`LocalVar::isWeakAssigned()`) and
+that gets a native cache (LoadLocal and StoreLocal, which a declaration makes, and the fused int instructions,
+AddAssignLocalInt, IncrementLocalInt and BranchIfLtLocalInt; see `collectLocals()`), unless it is IR-only: code that the
+AST interpreter evaluates for the native code (the expressions of find and context, the lvalue of a foreach loop over a
+reference) stores without an instruction, and puts the reference on the runtime stack. qcc compiles no such store. A new
+instruction that assigns a local weakly, or that gives a local a native cache, must be added there.
+
+Every read of a local of the set goes to the runtime stack: LoadLocal reads it weakly, the fused int instructions read
+it as an int (`load_local_int_for_fused()`), and the cache is not reloaded for it (`canReloadLocalFromRuntime()`). A
+debug build checks that no boxed read of a cache (`loadLocalCacheValue()`) is made for such a local, and that none of
+the locals that the function's own instructions put in the set is IR-only or has a native int, float or bool copy,
+whose raw reads have no check of their own, except a captured local that a closure's fast entry receives as an
+argument, whose LoadClosure reads that argument first; the locals that the stores of handlers add are not checked
+(a weak store in a handler keeps its local on the runtime stack too, but a handler takes over the set of the function
+that encloses it). With handlers
+(#9848):
+
+- a store in a handler counts for the function and for its other handlers, and a store in the function counts for its
+  handlers and theirs (`recordHandlerWeakStores()`, `enclosing_weak_locals`);
+- a handler does not load such a local when it starts: the loaded value would be a second holder of the container until
+  the handler ends, and a container that a weak reference designates is copied for a second holder (#7342), so that a
+  change through the source local would not be seen through the weak one;
+- for the same reason, a container that a weak reference designates is put on the runtime stack for the handlers as it
+  is, not as a copy (`qore_rt_sync_local()`): the variable is the same local, whose native storage gives up its
+  reference.
+
+The parts of a function that qcc or the JIT splits (`QoreAOT.cpp`, the analysis of the regions) do not share a local
+that is assigned weakly: the stores of the function's handlers are taken from their IR
+(`aotOutlineCollectHandlerWeakStores()`), a local that the parser marks as weakly assigned and that code of the AST
+interpreter references is refused in any part that names it, and a handler whose locals are known only in part counts
+as using every local of the function.
+
+A weak store through a reference (`r := x`, where `r` refers to `w`, also in a called function) marks `r`, not `w`;
+`w` is then bound to a closure variable, so every access reads it from the variable and no stale value is possible,
+but a read keeps the target until the end of its statement, not only until its last use.
+
 ## History
 
 AOT-compiled code used to run these handlers with the IR interpreter: each function record carried a statement slot
@@ -148,4 +192,5 @@ with statement slots from an older version is refused.
 - `examples/test/ir/handler-local-changes`: changes of a handler to locals of its function (#9848).
 - `examples/test/ir/handler-literal-containers`, `handler-scalar-locals` and `handler-local-rows`: locals that the
   optimizer keeps out of their storage, and what handlers give back (a lock, a counter, a saved value) (#9875).
+- `examples/test/ir/handler-weak-locals`: weak assignments in handlers and in the functions that have them (#9848).
 - The many `examples/test/ir` tests with handlers in compiled code.
