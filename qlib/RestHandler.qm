@@ -378,6 +378,9 @@ class WorkflowOrderInstanceRestClass inherits AbstractRestClass {
     can add subclasses by calling @ref RestHandler::RestHandler::addClass() "RestHandler::addClass()" as well; the
     value of the @ref RestHandler::AbstractRestClass::name() "AbstractRestClass::name()" method provides the name of
     the subclass.
+
+    @note Code of a sandboxed %Program can add classes only to objects of its own; see
+    @ref RestHandler::AbstractRestClass::addClass() "AbstractRestClass::addClass()".
 */
 /** @page restargs Argument and Message Body Handling
 
@@ -1292,26 +1295,208 @@ public namespace RestHandler {
     #! the base abstract class for REST handler classes
     public class AbstractRestClass {
         public {
-            #! class hash: name -> AbstractRestClass
+            #! class hash: name -> AbstractRestClass; the classes added with addClass()
+            /** Only a class that was added with @ref addClass() serves requests, and only while this hash has it under
+                its name: a class that is removed here is taken out of service and can be added again with
+                @ref addClass(); a class that is stored here directly does not serve requests, and neither does the
+                class that it replaces.  Any code that holds the object can change this hash, so no decision about
+                access may be based on it.
+
+                The object keeps a reference to a class that is removed here until a class with the same name is added
+                again or the object is deleted.
+
+                @see
+                - @ref addClass() to add a class
+                - @ref registeredClassNames() for the names of the classes that were added
+            */
             hash<string, AbstractRestClass> class_hash;
 
             #! set of REST class method names based on basic HTTP methods
             const RestBasicMethodSet = map {$1: True}, RestHandler::Methods.iterator();
         }
 
+        private:internal {
+            #! the classes added with addClass(): name -> AbstractRestClass; see getServedClass()
+            *hash<string, AbstractRestClass> rest_classes;
+
+            #! the ID of the Program of the code that created the object, if it is known; see checkAddClassCaller()
+            *int creator_program_id;
+
+            #! True if a sandbox restricted that code and it was the code of a sandboxed Program
+            *bool creator_sandboxed;
+
+            #! the isolation domain of that Program, if a sandbox governed the creation of the object
+            *string creator_domain;
+
+            #! True for a copy that restricted code made of an object that is not its own
+            *bool copy_of_other;
+        }
+
         constructor() {
+            # many REST classes are created for a single request: only what checkAddClassCaller() cannot find out later
+            creator_program_id = SandboxManager::getCallerProgramId();
+            if (SandboxManager::isRestricted()) {
+                recordRestrictedCreator();
+            }
+        }
+
+        #! A copy that restricted code makes of an object of other code stays an object of that code for addClass()
+        copy(AbstractRestClass old) {
+            if (!SandboxManager::isRestricted()) {
+                creator_program_id = SandboxManager::getCallerProgramId();
+                remove creator_sandboxed;
+                remove creator_domain;
+                remove copy_of_other;
+            } else if (!SandboxManager::isObjectOwnedByCaller(old)) {
+                # the sandbox owns the copy, but the copy runs with the rights of the original
+                copy_of_other = True;
+            }
         }
 
         #! this provides the name of the REST class
         abstract string name();
 
         #! adds a REST class to the handler
+        /** Code of a sandboxed %Program (see
+            @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") can add a class only to an
+            object of its own: one that its sandbox created (see
+            @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), that a
+            %Program of its @ref sandbox_isolation_domains "isolation domain" created, or whose class its %Program
+            declares.  Other code can add a class to any object, except in a thread or task that code of a sandboxed
+            %Program started: there it can add only its own classes to its own objects, and a class of a sandboxed
+            %Program must be added to an object of the host in a thread of the host.  The caller is checked before any
+            code of \a cls is called.
+
+            A copy that code of a sandboxed %Program makes of an object that is not its own is not its own either.  Code
+            of a module that is loaded by its path and that runs for a sandboxed %Program can add a class only to an
+            object of a class of its own module, also if trusted code loaded the module.
+
+            If code of a sandboxed %Program calls this method of an object of the host through a call reference that the
+            host created, the call is refused as well.
+
+            A class that is added runs under the sandbox that governs its own object and under that of the code that
+            hands it the request.  Code that must know the %Program that it runs for must not rely on
+            @ref Qore::SandboxManager::isCallingCodeSandboxed() "SandboxManager::isCallingCodeSandboxed()" there.
+
+            @param cls the class to add; its @ref name() method gives the name
+
+            @throw PERMISSION-DENIED the calling code is that of a sandboxed %Program and the object is not its own
+            @throw RESTHANDLER-ERROR a class with this name has been added already
+        */
         addClass(AbstractRestClass cls) {
+            if (SandboxManager::isRestricted()) {
+                checkAddClassCaller(cls);
+            }
             string name = cls.name();
-            if (class_hash{name}) {
+            if (rest_classes{name} && getServedClass(name)) {
                 throw "RESTHANDLER-ERROR", sprintf("class %y has already been registered with this handler", name);
             }
+            rest_classes{name} = cls;
             class_hash{name} = cls;
+        }
+
+        #! Returns the names of the classes added with @ref addClass() that are in service, in their order
+        /** @return the names only, as the objects belong to the code that added them; an empty list if there are none
+
+            @since RestHandler 1.19
+        */
+        final list<string> registeredClassNames() {
+            return (keys getServedClasses()) ?? ();
+        }
+
+        #! Returns the class that was added with @ref addClass() under the given name, if it is in service
+        /** It is out of service if @ref class_hash does not have the same object any more: the name alone is not
+            enough, as any code that holds the object can store another one there
+
+            @since RestHandler 1.19
+        */
+        private final *AbstractRestClass getServedClass(string name) {
+            # NOTE: subClass() has the same comparison: a change here must be made there too
+            *AbstractRestClass cls = rest_classes{name};
+            return cls && class_hash{name} === cls ? cls : NOTHING;
+        }
+
+        #! Returns the classes that were added with @ref addClass() and are in service
+        /** Private, as the objects belong to the code that added them: code of a sandboxed %Program cannot call it
+
+            @since RestHandler 1.19
+        */
+        private final *hash<string, AbstractRestClass> getServedClasses() {
+            # the usual case: both have the same objects under the same names.  A class object that was deleted while it
+            # was registered is still named here, as it always was, and not by the loop below; subClass() does not serve
+            # it
+            if (rest_classes === class_hash) {
+                return rest_classes;
+            }
+            *hash<string, AbstractRestClass> rv;
+            foreach string name in (keys rest_classes) {
+                if (*AbstractRestClass cls = getServedClass(name)) {
+                    rv{name} = cls;
+                }
+            }
+            return rv;
+        }
+
+        #! Records more about the code that creates the object, if a sandbox restricts it
+        private:internal recordRestrictedCreator() {
+            creator_sandboxed = SandboxManager::isCallingCodeSandboxed();
+            creator_domain = AbstractRestClass::getCallerDomain();
+        }
+
+        #! Returns the isolation domain of the %Program of the calling code, if it has exactly one
+        private:internal static *string getCallerDomain() {
+            try {
+                return SandboxManager::getCallerProgramIsolationDomain();
+            } catch (hash<ExceptionInfo> ex) {
+                # the sandboxes of different tenants govern the code: it belongs to none of them
+                if (ex.err != "SANDBOX-ISOLATION-ERROR") {
+                    rethrow;
+                }
+            }
+        }
+
+        #! Refuses code of a sandboxed Program that adds a class to an object that is not its own
+        /** Called only if a sandbox restricts the calling code.  A class that restricted code adds to an object of
+            other code would answer the requests of that object without the sandbox of the code that added it
+        */
+        private:internal checkAddClassCaller(AbstractRestClass cls) {
+            # the sandbox that governs the calling code created the object: this needs no Program of a caller, which is
+            # not known for all code that is not written in Qore
+            if (!copy_of_other && SandboxManager::isObjectOwnedByCaller(self)) {
+                return;
+            }
+            *int caller = SandboxManager::getCallerProgramId();
+            if (SandboxManager::isCallingCodeSandboxed()) {
+                # an object that other code created from a class of the calling code, or that library code made for it
+                if (exists caller && (caller === SandboxManager::getSandboxedProgramId(self)
+                    || (creator_sandboxed && caller === creator_program_id))) {
+                    return;
+                }
+                if (exists creator_domain && creator_domain === AbstractRestClass::getCallerDomain()) {
+                    return;
+                }
+            } else {
+                *hash<ImmediateCallerInfo> info = SandboxManager::getImmediateCaller();
+                # the code of a module that is no library code, which a sandboxed Program can have loaded for itself:
+                # its caller's ID is that of the code that calls it, so it counts only for an object of a class of
+                # its own
+                bool own_module = info.module && !info.library;
+                if (own_module) {
+                    if (info.program_id === SandboxManager::getSandboxedProgramId(self)) {
+                        return;
+                    }
+                } else if (info && !info.restricted && !info.library) {
+                    # trusted code that restricted code calls, such as a closure of the host, acts for itself
+                    return;
+                } else if (exists caller && caller === creator_program_id && caller === cls.creator_program_id
+                    && !SandboxManager::isFromRestrictedProgram(cls)) {
+                    # trusted code in a thread or task that restricted code started, which cannot be told from a call
+                    # that the restricted code prepared: it can add its own classes to its own objects
+                    return;
+                }
+            }
+            throw "PERMISSION-DENIED", sprintf("cannot add a REST class to an object of class %y: the calling code is "
+                "restricted by a sandbox that did not create the object", get_class_name(self));
         }
 
         #! this method will be called to find a sub-class
@@ -1327,14 +1512,17 @@ public namespace RestHandler {
 
             @return an object corresponding to the \c name argument or @ref nothing if none can be matched
 
-            This method first looks for a static subclass in the \a class_hash member (as populated by @ref addClass()
-            for example), and then if no match is found calls @ref subClassImpl() for a potential dynamic lookup.
+            This method first looks for a static subclass added with @ref addClass(), and then if no match is found
+            calls @ref subClassImpl() for a potential dynamic lookup.
 
             @note it's recommended to reimplement subClassImpl() instead of this method to leave the static subclass
             lookup in place
          */
         *AbstractRestClass subClass(string name, hash<auto> cx, *hash<auto> args) {
-            return class_hash{name} ?? subClassImpl(name, cx, args);
+            # NOTE: the comparison of getServedClass(), written out as this runs for each segment of a request's path: a
+            # change here must be made there too
+            *AbstractRestClass cls = rest_classes{name};
+            return cls && class_hash{name} === cls ? cls : subClassImpl(name, cx, args);
         }
 
         #! this method will be called to find a sub-class
@@ -1352,7 +1540,11 @@ public namespace RestHandler {
             class method returns @ref nothing by default; override in subclasses to provide programmatic support for
             REST subclasses
 
-            @note Use addClass() for fast static subclass lookups
+            @note
+            - Use addClass() for fast static subclass lookups
+            - A class that is returned runs under the sandbox of the object that returns it and under that of its own
+              object.  Code that must know the %Program that it runs for must not rely on
+              @ref Qore::SandboxManager::isCallingCodeSandboxed() "SandboxManager::isCallingCodeSandboxed()" there.
          */
         *AbstractRestClass subClassImpl(string name, hash<auto> cx, *hash<auto> args) {
         }
@@ -1802,7 +1994,7 @@ public namespace RestHandler {
         */
         private *hash<string, bool> doGetPossibleSubClasses(hash<auto> cx, *hash<auto> ah) {
             # set of subclass names
-            *hash<string, bool> name_set = map {$1 : True}, keys class_hash;
+            *hash<string, bool> name_set = map {$1 : True}, keys getServedClasses();
 
             # add any direct action methods for the HTTP method
             string http_method = cx.hdr.method.lwr();
@@ -1882,7 +2074,8 @@ public namespace RestHandler {
             HTTP/1.x request (see @ref httpserver_handler_socket)
         */
         private list<object> hostedObjects() {
-            return (class_hash ? class_hash.values() : ()) + (validator ? (validator,) : ());
+            *hash<string, AbstractRestClass> classes = getServedClasses();
+            return (classes ? classes.values() : ()) + (validator ? (validator,) : ());
         }
 
         #! create the object optionally with the given HttpServer::AbstractAuthenticator
@@ -2793,7 +2986,7 @@ public namespace RestHandler {
 
         #! default get handler for the base handler class
         hash<auto> get(hash<auto> cx, *hash<auto> ah) {
-            return RestHandler::makeResponse(200, keys class_hash);
+            return RestHandler::makeResponse(200, keys getServedClasses());
         }
 
         #! default implementation is empty

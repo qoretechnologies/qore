@@ -1,0 +1,436 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  Code of a sandboxed Program adds REST classes only to objects of its own; other code adds them as before, also when
+    sandboxed code calls it, and only classes that were added so are served.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires RestHandler
+%requires reflection
+
+# library code of this test
+%append-module-path "${SCRIPT_DIR}/add-class-caller"
+%requires AddClassLibrary
+
+%exec-class RestHandlerAddClassCallerTest
+
+#! a REST class of the host
+class HostClass inherits AbstractRestClass {
+    private {
+        string n;
+    }
+
+    constructor(string n) {
+        self.n = n;
+    }
+
+    string name() {
+        return n;
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::makeResponse(200, "host " + n);
+    }
+
+    #! a class of the host reads the list as before
+    list<string> readList() {
+        return keys class_hash;
+    }
+
+    #! as the static method of a class of the host does for another object
+    static bool has(AbstractRestClass cls, string name) {
+        return exists cls.class_hash{name};
+    }
+}
+
+#! a REST class of the host that adds its own subclass in its constructor
+class HostTree inherits HostClass {
+    constructor() : HostClass("tree") {
+        addClass(new HostClass("leaf"));
+    }
+}
+
+public class RestHandlerAddClassCallerTest inherits QUnit::Test {
+    private {
+        const SandboxCode = "
+class Asked {
+    public {
+        static int names = 0;
+    }
+}
+
+class TenantClass inherits RestHandler::AbstractRestClass {
+    private {
+        string n;
+    }
+
+    constructor(string n) {
+        self.n = n;
+    }
+
+    string name() {
+        ++Asked::names;
+        return n;
+    }
+
+    hash<HttpServer::HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        return RestHandler::RestHandler::makeResponse(200, 'tenant ' + n);
+    }
+
+    # the call comes from a class that inherits the class with the method
+    nothing addTo(object to, object cls) {
+        to.addClass(cls);
+    }
+}
+
+# no constructor: the code that creates the object is the only caller of the base class
+class PlainClass inherits RestHandler::AbstractRestClass {
+    string name() {
+        return 'plain';
+    }
+
+    nothing addOwn(object cls) {
+        addClass(cls);
+    }
+}
+
+object sub make(string n) { return new TenantClass(n); }
+object sub handler() { return new RestHandler::RestHandler(); }
+nothing sub add(object to, object cls) { to.addClass(cls); }
+nothing sub add_inherited(object to, object cls) { new TenantClass('caller').addTo(to, cls); }
+int sub asked() { return Asked::names; }
+code sub ref(object to) { return \\to.addClass(); }
+auto sub call(code c) { return c(); }
+bool sub add_in_task(object to, object cls) {
+    AddClassLibrary::Adder adder(to, cls);
+    AddClassLibrary::Task task(\\adder.run());
+    return task.run();
+}
+auto sub call_in_task(code c) {
+    AddClassLibrary::Task task(c);
+    return task.run();
+}
+object sub library_handler() { return AddClassLibrary::make_handler(); }
+object sub copy_of(object o) { return o.copy(); }
+nothing sub give(object to) { to.importClass('TenantClass'); }
+nothing sub write_list(object o, string name, object cls) { o.class_hash{name} = cls; }
+auto sub names(object o) { return o.registeredClassNames(); }
+";
+    }
+
+    constructor() : Test("RestHandlerAddClassCallerTest", "1.0", \ARGV) {
+        addTestCase("whose object it is", \ownerTest());
+        addTestCase("the host's objects", \hostObjectTest());
+        addTestCase("the sandbox's own objects", \ownObjectTest());
+        addTestCase("the host's code", \hostCodeTest());
+        addTestCase("the host's code in a task of the sandbox", \hostTaskTest());
+        addTestCase("the host's code and a sandbox with restrictions", \restrictedOptionTest());
+        addTestCase("a class of the sandbox in a Program of the host", \importedClassTest());
+        addTestCase("a module that the sandbox loads by its path", \pathModuleTest());
+        addTestCase("a handler that library code creates", \libraryHandlerTest());
+        addTestCase("a copy", \copyTest());
+        addTestCase("isolation domains", \domainTest());
+        addTestCase("a sandbox that trusts its code", \trustedTest());
+        addTestCase("the list of the classes", \listTest());
+        set_return_value(main());
+    }
+
+    #! Returns a sandboxed Program
+    private Program sandbox(*string domain, bool trusted = False, int options = 0, *string path) {
+        Program p(PO_NEW_STYLE | options);
+        p.loadModule("RestHandler");
+        p.loadModule("AddClassLibrary");
+        p.parse(SandboxCode, "sandboxed");
+        SandboxManager sm();
+        if (exists domain) {
+            sm.setIsolationDomain(domain);
+        }
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        if (path) {
+            sm.setFilesystemDefaultPolicy(True);
+        }
+        p.setSandboxManager(sm);
+        if (path) {
+            p.loadModule(path);
+        }
+        return p;
+    }
+
+    #! Returns the error of the code, or "none"
+    private static string error(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "none";
+    }
+
+    #! objects of the own Program, of the same isolation domain, of the host and of another domain, each with a direct
+    #! call to a handler and with a call from a class that inherits to an object of a class that inherits
+    ownerTest() {
+        Program p = sandbox("a");
+        Program same = sandbox("a");
+        Program other = sandbox("b");
+        list<hash<auto>> rows = (
+            {"what": "own Program", "handler": p.callFunction("handler"), "cls": p.callFunction("make", "o"),
+                "err": "none"},
+            {"what": "same domain", "handler": same.callFunction("handler"), "cls": same.callFunction("make", "o"),
+                "err": "none"},
+            {"what": "host", "handler": new RestHandler(), "cls": new HostClass("o"), "err": "PERMISSION-DENIED"},
+            {"what": "another domain", "handler": other.callFunction("handler"),
+                "cls": other.callFunction("make", "o"), "err": "PERMISSION-DENIED"},
+        );
+        foreach hash<auto> row in (rows) {
+            list<string> expected = row.err == "none" ? ("t",) : ();
+            object handler = row.handler;
+            assertEq(row.err, error(sub () { p.callFunction("add", handler, p.callFunction("make", "t")); }),
+                row.what + ": direct");
+            assertEq(expected, handler.registeredClassNames(), row.what + ": direct: the names");
+            object cls = row.cls;
+            assertEq(row.err, error(sub () { p.callFunction("add_inherited", cls, p.callFunction("make", "t")); }),
+                row.what + ": through a class that inherits");
+            assertEq(expected, cls.registeredClassNames(), row.what + ": through a class that inherits: the names");
+        }
+    }
+
+    #! the sandbox's code cannot add a class to an object of the host, whatever way it calls; the host's code can add
+    #! the same class to the same object
+    hostObjectTest() {
+        Program p = sandbox();
+        RestHandler rest();
+        HostClass cls("h");
+        rest.addClass(cls);
+
+        foreach AbstractRestClass to in ((rest, cls)) {
+            string what = to.className();
+            object own = p.callFunction("make", "t");
+            int asked = p.callFunction("asked");
+            assertEq("PERMISSION-DENIED", error(sub () { p.callFunction("add", to, own); }), what);
+            assertEq("PERMISSION-DENIED", error(sub () { p.callFunction("add_in_task", to, own); }), what + ": task");
+            code ref = p.callFunction("ref", to);
+            assertEq("PERMISSION-DENIED", error(sub () { ref(own); }), what + ": reference that the host calls");
+            assertEq(asked, p.callFunction("asked"), what + ": the class was not asked for its name");
+            assertFalse(inlist("t", to.registeredClassNames()), what + ": the class was not added");
+
+            # the control: the host's code
+            to.addClass(own);
+            assertEq(asked + 1, p.callFunction("asked"), what + ": the host's call asks the class for its name");
+            assertTrue(inlist("t", to.registeredClassNames()), what + ": the host's code added the class");
+        }
+        assertEq(("h", "t"), rest.registeredClassNames());
+        assertEq(("t",), cls.registeredClassNames());
+
+        # an object that the host's code creates while it serves the sandbox is the host's
+        object made = p.callFunction("call", object sub () { return new RestHandler(); });
+        assertEq("PERMISSION-DENIED", error(sub () { p.callFunction("add", made, p.callFunction("make", "t")); }));
+    }
+
+    #! a service that builds its own handler and adds its own classes
+    ownObjectTest() {
+        Program p = sandbox();
+        object rest = p.callFunction("handler");
+        object cls = p.callFunction("make", "a");
+        p.callFunction("add", rest, cls);
+        p.callFunction("add", cls, p.callFunction("make", "b"));
+        p.callFunction("add_in_task", rest, p.callFunction("make", "c"));
+        assertEq(("a", "c"), rest.registeredClassNames());
+        assertEq("tenant a", rest.handleExternalRequest("GET", "a"));
+        assertEq("tenant b", rest.handleExternalRequest("GET", "a/b"));
+
+        # the host creates the object of the sandbox's class
+        object plain = Reflection::Class::forName(p, "PlainClass").newObject();
+        plain.addOwn(p.callFunction("make", "d"));
+        assertEq(("d",), plain.registeredClassNames());
+
+        # another sandbox does not add to it
+        Program other = sandbox();
+        assertEq("PERMISSION-DENIED",
+            error(sub () { other.callFunction("add", rest, other.callFunction("make", "x")); }));
+        assertEq(("a", "c"), rest.registeredClassNames());
+    }
+
+    #! the host adds classes as before
+    hostCodeTest() {
+        Program p = sandbox();
+        RestHandler rest();
+        rest.addClass(p.callFunction("make", "direct"));
+        # the host's code that the sandbox calls
+        p.callFunction("call", sub () { rest.addClass(new HostClass("called")); });
+        # to an object of the sandbox
+        object own = p.callFunction("handler");
+        own.addClass(new HostClass("given"));
+        p.callFunction("call", sub () { own.addClass(new HostClass("given2")); });
+        assertEq(("direct", "called"), rest.registeredClassNames());
+        assertEq(("given", "given2"), own.registeredClassNames());
+        assertEq("tenant direct", rest.handleExternalRequest("GET", "direct"));
+        assertEq("host called", rest.handleExternalRequest("GET", "called"));
+        assertEq("RESTHANDLER-ERROR", error(sub () { rest.addClass(new HostClass("called")); }), "the same name");
+    }
+
+    #! in a task that the sandbox started, the host's code adds its own classes to its own objects only
+    hostTaskTest() {
+        Program p = sandbox();
+        object tree = p.callFunction("call_in_task", object sub () { return new HostTree(); });
+        assertEq(("leaf",), tree.registeredClassNames(), "a constructor of the host");
+
+        RestHandler rest();
+        p.callFunction("call_in_task", bool sub () { rest.addClass(new HostClass("host")); return True; });
+        object own = p.callFunction("make", "t");
+        code add = bool sub () { rest.addClass(own); return True; };
+        assertEq("PERMISSION-DENIED", error(sub () { p.callFunction("call_in_task", add); }), "the sandbox's class");
+        assertEq(("host",), rest.registeredClassNames());
+        # the control: the same call in a thread of the host
+        add();
+        assertEq(("host", "t"), rest.registeredClassNames());
+    }
+
+    #! the restrictions of the sandbox's Program do not count for the host's code that uses its object
+    restrictedOptionTest() {
+        Program p = sandbox(NOTHING, False, PO_NO_FILESYSTEM);
+        object own = p.callFunction("handler");
+        own.addClass(new HostClass("given"));
+        p.callFunction("add", own, p.callFunction("make", "t"));
+        assertEq(("given", "t"), own.registeredClassNames());
+    }
+
+    #! the code of the sandbox's class runs for the sandbox in every Program
+    importedClassTest() {
+        Program p = sandbox();
+        Program host(PO_NEW_STYLE);
+        host.loadModule("RestHandler");
+        p.callFunction("give", host);
+        host.parse("
+object sub handler() { return new RestHandler::RestHandler(); }
+object sub make(string n) { return new TenantClass(n); }
+", "host");
+        object rest = host.callFunction("handler");
+        object imported = host.callFunction("make", "i");
+        assertEq("PERMISSION-DENIED", error(sub () { imported.addTo(rest, p.callFunction("make", "t")); }));
+        assertEq((), rest.registeredClassNames());
+        rest.addClass(imported);
+        assertEq(("i",), rest.registeredClassNames(), "the host's call");
+    }
+
+    #! the code of the module is the sandbox's, also when the host calls it
+    pathModuleTest() {
+        Program p = sandbox(NOTHING, False, 0, get_script_dir() + "/add-class-caller/path/AddClassPath.qm");
+        Reflection::Class cls = Reflection::Class::forName(p, "AddClassPath::PathClass");
+        object path = cls.newObject();
+        RestHandler rest();
+        assertEq("PERMISSION-DENIED", error(sub () { path.addTo(rest, p.callFunction("make", "t")); }),
+            "to the host's object");
+        assertEq((), rest.registeredClassNames());
+        rest.addClass(path);
+        assertEq(("path",), rest.registeredClassNames(), "the host's call");
+
+        # the host creates an object whose constructor adds to itself
+        object tree = Reflection::Class::forName(p, "AddClassPath::PathTree").newObject();
+        assertEq(("path",), tree.registeredClassNames(), "a constructor of the module");
+    }
+
+    #! an object that library code creates for the sandbox is the sandbox's
+    libraryHandlerTest() {
+        Program p = sandbox();
+        object rest = p.callFunction("library_handler");
+        p.callFunction("add", rest, p.callFunction("make", "t"));
+        assertEq(("t",), rest.registeredClassNames());
+
+        # the same function called by the host
+        object host_rest = AddClassLibrary::make_handler();
+        assertEq("PERMISSION-DENIED",
+            error(sub () { p.callFunction("add", host_rest, p.callFunction("make", "t")); }));
+    }
+
+    #! a copy of an object of the host is not the sandbox's; a copy of its own object is
+    copyTest() {
+        Program p = sandbox();
+        RestHandler rest();
+        object copied = p.callFunction("copy_of", rest);
+        assertEq("PERMISSION-DENIED", error(sub () { p.callFunction("add", copied, p.callFunction("make", "t")); }),
+            "a copy of the host's object");
+        assertEq((), copied.registeredClassNames());
+
+        object own = p.callFunction("copy_of", p.callFunction("handler"));
+        p.callFunction("add", own, p.callFunction("make", "t"));
+        assertEq(("t",), own.registeredClassNames(), "a copy of its own object");
+
+        # the host copies its object
+        object host_copy = rest.copy();
+        host_copy.addClass(new HostClass("h"));
+        assertEq(("h",), host_copy.registeredClassNames(), "the host's copy");
+        assertEq((), rest.registeredClassNames(), "the original");
+    }
+
+    #! Programs of one isolation domain share their objects
+    domainTest() {
+        Program a1 = sandbox("a");
+        Program a2 = sandbox("a");
+        Program b = sandbox("b");
+        object rest = a1.callFunction("handler");
+        a2.callFunction("add", rest, a2.callFunction("make", "a2"));
+        assertEq("PERMISSION-DENIED", error(sub () { b.callFunction("add", rest, b.callFunction("make", "b")); }));
+        assertEq(("a2",), rest.registeredClassNames());
+    }
+
+    #! a sandbox for limits only does not change what its code can do
+    trustedTest() {
+        Program p = sandbox(NOTHING, True);
+        RestHandler rest();
+        p.callFunction("add", rest, p.callFunction("make", "t"));
+        assertEq(("t",), rest.registeredClassNames());
+    }
+
+    #! only a class that addClass() added is served, and only while the public hash has it
+    listTest() {
+        Program p = sandbox();
+        RestHandler rest();
+        HostClass cls("h");
+        rest.addClass(cls);
+        cls.addClass(new HostClass("sub"));
+
+        # the sandbox stores its class under a free name
+        p.callFunction("write_list", rest, "direct", p.callFunction("make", "direct"));
+        assertNothing(rest.subClass("direct", {}), "a class that is stored directly");
+        assertTrue(rest.subClass("h", {}) === cls, "the host's class is served");
+        assertEq(("h",), rest.registeredClassNames(), "the names");
+        assertEq(("h",), p.callFunction("names", rest), "the names for the sandbox");
+        rest.addClass(new HostClass("direct"));
+        assertEq("host direct", rest.handleExternalRequest("GET", "direct"), "the host adds a class with the name");
+
+        # the host removes a class
+        remove rest.class_hash.h;
+        assertNothing(rest.subClass("h", {}), "removed");
+        assertEq(("direct",), rest.registeredClassNames(), "removed: the names");
+        # the sandbox cannot put the host's class or its own in service under the name
+        p.callFunction("write_list", rest, "h", p.callFunction("make", "h"));
+        assertNothing(rest.subClass("h", {}), "stored by the sandbox after the removal");
+        # the host adds a new class with the name
+        HostClass again("h");
+        rest.addClass(again);
+        assertTrue(rest.subClass("h", {}) === again, "added again");
+
+        # the host replaces a class directly: neither is served
+        rest.class_hash.h = cls;
+        assertNothing(rest.subClass("h", {}), "replaced directly");
+        # subClass() makes the decision by itself: the methods that ask for all classes must agree with it
+        assertEq(("direct",), rest.registeredClassNames(), "replaced directly: the names");
+        rest.class_hash.free = cls;
+        assertNothing(rest.subClass("free", {}), "stored directly by the host");
+        assertEq(("direct",), rest.registeredClassNames(), "stored directly by the host: the names");
+
+        # code of another class reads the hash
+        assertEq(("sub",), cls.readList());
+        assertTrue(HostClass::has(rest, "direct"));
+        assertFalse(HostClass::has(rest, "x"));
+    }
+}

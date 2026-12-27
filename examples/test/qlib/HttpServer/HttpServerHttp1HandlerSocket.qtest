@@ -758,11 +758,6 @@ AbstractRestClass sub get_class_rest() {
     return new TenantClassRest();
 }
 
-#! adds the tenant's REST class to a RestHandler that the tenant holds
-nothing sub add_class_rest(RestHandler rest) {
-    rest.class_hash.sockclass = new TenantClassRest();
-}
-
 #! a RestHandler declared by the tenant, which does not ask for the socket of its requests
 RestHandler sub get_rest_handler() {
     RestHandler rest();
@@ -2334,7 +2329,7 @@ class NoView inherits AbstractHttpRequestHandler {
 
     #! a trusted RestHandler that has the connection's socket does not hand the request to a REST class of a sandboxed
     #! Program anywhere on its dispatch path: below a trusted container class, returned by a trusted class's
-    #! subClassImpl(), or added by the tenant after the server decided the socket of the request; the request is
+    #! subClassImpl(), or added by the host after the server decided the socket of the request; the request is
     #! refused and the connection closed
     restDispatchTest() {
         Program p = getTenantProgram();
@@ -2352,11 +2347,11 @@ class NoView inherits AbstractHttpRequestHandler {
         dynamic.addClass(new DynamicRestClass(auto sub () { return p.callFunction("get_class_rest"); }));
         restRefused(dynamic, "/d/sockclass", "returned by subClassImpl()");
 
-        # added by the tenant between the server's decision and the dispatch
+        # added by the host between the server's decision and the dispatch: the tenant's code cannot add it itself
         GateAuthenticator gate();
         RestHandler late(gate);
         restRefused(late, "/sockclass", "added after the server's decision", sub () {
-            p.callFunction("add_class_rest", late);
+            late.addClass(p.callFunction("get_class_rest"));
         }, gate);
     }
 
