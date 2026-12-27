@@ -635,6 +635,12 @@
     \c ssl_ca_cert_data options of FTP connections, \c ftps file locations and the FTP poller give the CA certificates
     of an \c ftps server (<a href="https://github.com/qoretechnologies/qore/issues/10227">issue 10227</a>).
 
+    @par CA Certificates of FTPS Downloads and the FTP Data Provider
+    The TLS options of the @ref urldownloaderintro "UrlDownloader" module and \c qget also apply to \c ftps URLs, which
+    are verified by default whatever the process-wide mode is, and the @ref ftpclientdataproviderintro
+    "FtpClientDataProvider" module takes CA certificates
+    (<a href="https://github.com/qoretechnologies/qore/issues/10268">issue 10268</a>).
+
     @par TLS Certificate Pinning Option
     The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate
     pinning is available (<a href="https://github.com/qoretechnologies/qore/issues/9223">issue 9223</a>).

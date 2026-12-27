@@ -32,11 +32,12 @@
 
 %requires(reexport) DataProvider >= 3.27
 %requires FileLocationHandler >= 3.10
+%requires HttpClientIo >= 1.6
 
 module FtpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.3";
+    version = "2.4";
     desc = "user module providing a data provider API for FTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -147,6 +148,11 @@ module FtpClientDataProvider {
     - @ref FtpClientDataProvider::FtpClientStatResponseDataType "FtpClientStatResponseDataType"
 
     @section ftpclientdataprovider_relnotes Release Notes
+
+    @subsection ftpclientdataprovider_v2_4 FtpClientDataProvider v2.4
+    - the constructor options \c ssl_ca_file, \c ssl_ca_cert_data and \c ssl_verify_cert give the CA certificates that
+      an \c ftps server is verified against, and the verification of the server, as those of an FTP connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/10268">issue 10268</a>)
 
     @subsection ftpclientdataprovider_v2_3 FtpClientDataProvider v2.3
     - sandboxed code that a data provider was lent to changes the public members of the provider only with data and not
