@@ -718,22 +718,34 @@ public namespace Hl7v2Util {
         }
 
         #! Generates an HL7 v2 segment schema from StructureDefinition resource hashes
+        /** @param resources the resources, as plain or typed hashes
+            @param opts the options \c version, \c source, \c license and \c note, as a plain or a typed hash; without
+            \c version, the version of the first resource that has one is used
+
+            @return the schema with the segments that the resources define
+
+            @throw HL7V2-SCHEMA-ERROR no version was given and no resource has one
+        */
         Hl7v2Schema generateSchema(list<hash<auto>> resources, *hash<auto> opts = NOTHING) {
-            string version = opts.version ?? inferVersion(resources);
+            # plain copies without a hashdecl, as reading a member that a typed hash does not declare raises an
+            # exception (qore#10245)
+            hash<auto> h += opts;
+            list<hash<auto>> plain_resources = map cast<hash>($1), resources;
+            string version = h.version ?? inferVersion(plain_resources);
             Hl7v2Schema schema(<Hl7v2SchemaData>{
                 "version": version,
                 "meta": <Hl7v2SchemaMeta>{
                     "version": version,
-                    "source": opts.source,
+                    "source": h.source,
                     "generated_from": "HL7 v2+ FHIR StructureDefinition",
                     "generator": "Hl7v2StructureDefinitionSchemaGenerator",
-                    "license": opts.license,
-                    "note": opts.note,
+                    "license": h.license,
+                    "note": h.note,
                 },
                 "segments": {},
             });
 
-            foreach hash<auto> resource in (resources) {
+            foreach hash<auto> resource in (plain_resources) {
                 *hash<Hl7v2SegmentDef> segment = convertSegment(resource);
                 if (segment) {
                     schema.segments{segment.tag} = segment;
@@ -890,6 +902,9 @@ public namespace Hl7v2Util {
             if (!files) {
                 throw "HL7V2-SCHEMA-GEN-ERROR", "no HL7 v2 XML schema files supplied";
             }
+            # a plain copy without a hashdecl, as reading a member that a typed hash does not declare raises an
+            # exception (qore#10245)
+            hash<auto> h += opts;
 
             hash<string, hash<auto>> element_map;
             hash<string, hash<auto>> complex_types;
@@ -909,7 +924,7 @@ public namespace Hl7v2Util {
                 throw "HL7V2-SCHEMA-GEN-ERROR", "no top-level XML schema elements found in supplied files";
             }
 
-            string version = opts.version ?? inferVersion(opts.source ?? "");
+            string version = h.version ?? inferVersion(h.source ?? "");
             hash<string, hash<Hl7v2SegmentDef>> segments;
             foreach string name in (sort(keys element_map)) {
                 if (name !~ /^[A-Z0-9]{3}$/) {
@@ -929,11 +944,11 @@ public namespace Hl7v2Util {
                 "version": version,
                 "meta": <Hl7v2SchemaMeta>{
                     "version": version,
-                    "source": opts.source,
+                    "source": h.source,
                     "generated_from": GeneratedFrom,
                     "generator": GeneratorName,
-                    "license": opts.license,
-                    "note": opts.note ?? DefaultNote,
+                    "license": h.license,
+                    "note": h.note ?? DefaultNote,
                 },
                 "segments": segments,
             });
@@ -966,7 +981,10 @@ public namespace Hl7v2Util {
 %endif
 
         private hash<auto> makeSourceOptions(*hash<auto> opts, string source) {
-            hash<auto> rv = opts ?? {};
+            # a plain copy: a typed hash of the caller may not declare "source" (qore#10245), and the values of a
+            # caller's hash may all have the same type
+            hash<auto!> rv = {};
+            rv += opts;
             if (!rv.source) {
                 rv.source = source;
             }

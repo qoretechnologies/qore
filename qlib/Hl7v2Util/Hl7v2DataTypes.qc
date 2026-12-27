@@ -186,8 +186,16 @@ public namespace Hl7v2Util {
                 "segments": {
                     "display_name": "Segments",
                     "short_desc": "Parsed segments to serialize",
-                    "desc": "Parsed HL7 v2 segments to serialize with default delimiters.",
+                    "desc": "Parsed HL7 v2 segments to serialize, with `delimiters` if they are given and otherwise "
+                        "with the default delimiters.",
                     "type": new ListDataType(Hl7v2SegmentDataType),
+                },
+                "delimiters": {
+                    "display_name": "Delimiters",
+                    "short_desc": "Delimiters for `segments`",
+                    "desc": "Delimiter settings to serialize `segments` with. A parsed message can be given as the "
+                        "record itself with `delimiters` and `segments`.",
+                    "type": Hl7v2DelimiterInfoDataType.getOrNothingType(),
                 },
                 "tag": {
                     "display_name": "Segment tag",

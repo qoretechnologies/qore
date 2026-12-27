@@ -66,6 +66,7 @@ public class Hl7v2WriteTypedRecordTest inherits QUnit::Test {
         addTestCase("records read and written", \roundTripTest());
         addTestCase("the bulk API", \bulkTest());
         addTestCase("the record given is not changed", \unchangedTest());
+        addTestCase("the record type", \recordTypeTest());
         addTestCase("records that are refused", \negativeTest());
         set_return_value(main());
     }
@@ -217,6 +218,18 @@ public class Hl7v2WriteTypedRecordTest inherits QUnit::Test {
         checkWrite(Custom, 3, message, "message");
         assertEq("hash<Hl7v2MessageInfo>", message.fullType());
         assertEq(before, message);
+    }
+
+    recordTypeTest() {
+        hash<string, AbstractDataField> fields = new Hl7v2WriteDataProvider({"path": path}).getCreateRecordType();
+        assertEq(("delimiters", "fields", "message", "segments", "tag"), sort(keys fields));
+        AbstractDataField field = fields.delimiters;
+        assertFalse(field.isMandatory());
+        hash<Hl7v2DelimiterInfo> info = Hl7v2WriteTypedRecordTest::parse(Custom).delimiters;
+        assertEq(sort(keys info), sort(keys field.getType().getFields()));
+        assertEq({} + info, {} + field.acceptsValue(info));
+        assertNothing(field.acceptsValue(NOTHING));
+        assertThrows("TYPE-VALUE-ERROR", \field.acceptsValue(), "|");
     }
 
     negativeTest() {
