@@ -193,7 +193,7 @@ int ContextStatement::parseInitImpl(QoreParseContext& parse_context) {
     struct ContextHeadMarker {
         LVList*& lvars;
 
-        DLLLOCAL ~ContextHeadMarker() {
+        ~ContextHeadMarker() {
             if (lvars) {
                 for (LocalVar* lv : lvars->lv) {
                     lv->parseSetContextHead();
