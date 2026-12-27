@@ -2902,18 +2902,22 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
 
     #! Returns True if a request header value is sent as its text: a scalar value, or a list of them for a field given
     #! more than once (qore#9020)
+    /** An object can have a method of its own with the name of the pseudo-method \c typeCode(): type() calls no method
+        of the value
+    */
     bool sub http_header_value_is_text(auto v, bool in_list = False) {
-        switch (v.typeCode()) {
-            case NT_STRING:
-            case NT_INT:
-            case NT_FLOAT:
-            case NT_NUMBER:
-            case NT_BOOLEAN:
-            case NT_DATE:
-            case NT_NOTHING:
-            case NT_NULL:
+        switch (type(v)) {
+            case "string":
+            case "integer":
+            case "float":
+            case "number":
+            case "bool":
+            case "date":
+            case "nothing":
+            case "NULL":
                 return True;
-            case NT_LIST:
+            case "list":
+            case "weak list reference":
                 if (in_list) {
                     return False;
                 }
@@ -2962,7 +2966,7 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             # a hash, binary value or object would be sent as an empty field
             if (!http_header_value_is_text(headers{key})) {
                 throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request header field %y has a value that is not "
-                    "sent as text (type %y, or a list with one), and is refused", key, headers{key}.type());
+                    "sent as text (type %y, or a list with one), and is refused", key, type(headers{key}));
             }
             string lkey = key.lwr();
             # a server that maps other characters of a name to "-" (as CGI and WSGI map "_") would read a variant of
