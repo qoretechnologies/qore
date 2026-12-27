@@ -1684,7 +1684,7 @@ public class FtpPoller {
 
     #! Returns @ref True if the argument is a plain file name
     /** A plain file name is valid in its encoding, is not empty, is not \c "." or \c "..", and contains no \c "/"
-        and no NUL character; on Windows, it also contains no \c "\\" and no \c ":".
+        and no NUL character; on Windows, it also contains no <tt>\\</tt> and no \c ":".
 
         @param name the name to check
 
