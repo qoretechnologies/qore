@@ -27,7 +27,10 @@ class WeakSourceNativeCallsTest inherits QUnit::Test {
         #! the calls of each large function
         const LargeCalls = 20000;
         #! the environment of a run with the default thresholds and the compilation trace
-        const DefaultEnv = "QORE_JIT_TIMING=1";
+        /** The thread that reaches the threshold of the JIT compiles the function itself: with a compilation in the
+            background, a fast program can end before the native code is ready
+        */
+        const DefaultEnv = "QORE_JIT_TIMING=1 QORE_JIT_SYNC_COMPILE=1";
     }
 
     private {
