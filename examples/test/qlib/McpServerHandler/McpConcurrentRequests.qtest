@@ -60,6 +60,8 @@ class ConcurrentHandler inherits McpServerHandler {
         *hash<auto> nested_response;
         #! the number of calls of createTask()
         int create_task_calls = 0;
+        #! the number of runs of the tool "loading_routed"
+        int loading_runs = 0;
         #! the IDs of the tasks of sessions that have their result
         Queue session_done();
     }
@@ -79,6 +81,19 @@ class ConcurrentHandler inherits McpServerHandler {
             task_meta, NOTHING);
         user_tools.alice.routed_mine = getTool("routed_mine", "runs in a region", new RoutedInput(),
             \whoTool(), NOTHING, NOTHING, NOTHING);
+        # its lookup raises the first time, as the lookup of a list of tools that is being loaded
+        user_tools.alice.loading_routed = getTool("loading_routed", "runs in a region", new RoutedInput(),
+            \loadingTool(), NOTHING, NOTHING, NOTHING);
+    }
+
+    #! counts its runs
+    hash<auto> loadingTool(*hash<auto> args) {
+        {
+            ids_lock.lock();
+            on_exit ids_lock.unlock();
+            ++loading_runs;
+        }
+        return whoTool(args);
     }
 
     hash<auto> whoTool(*hash<auto> args) {
@@ -118,7 +133,7 @@ class ConcurrentHandler inherits McpServerHandler {
             on_exit ids_lock.unlock();
             ++lookups{name};
         }
-        if (name == "starting") {
+        if (name == "starting" || (name == "loading_routed" && lookups{name} == 1)) {
             throw "TEST-TOOLS-STARTING", "the tools are not ready";
         }
         return user_tools{cx.user ?? ""}{name} ?? McpServerHandler::findToolForCall(cx, name);
@@ -265,6 +280,7 @@ public class McpConcurrentRequestsTest inherits QUnit::Test {
         addTestCase("a resumed task finds the tool of its caller", \resumeUserToolTest());
         addTestCase("the headers of a call of a tool of the caller", \userToolHeaderTest());
         addTestCase("a tool lookup that raises in the check of the headers", \headerLookupRaisesTest());
+        addTestCase("a call whose header check could not find its tool does not run", \headerLookupRaisedOnceTest());
         addTestCase("the tool of a call is looked up as often as before the header check", \lookupCountTest());
         addTestCase("a task that the key lookup refuses is not given to the request", \refusedKeyTest());
         addTestCase("a request handled inside initialize() gets no session of the outer one", \nestedInitTest());
@@ -484,7 +500,28 @@ public class McpConcurrentRequestsTest inherits QUnit::Test {
         assertEq(1, r.body.id, "the answer has the ID of the request");
         assertTrue(r.body.result.isError, "the call reports the error of the lookup");
         assertRegex("TEST-TOOLS-STARTING", r.body.result.content[0].text, "the answer has the error of the lookup");
-        assertEq(2, h.lookups.starting, "the call looked the tool up again");
+        assertEq(1, h.lookups.starting, "the call raised the exception of the lookup again");
+    }
+
+    #! a call whose tool lookup raised in the check of the headers does not run when a lookup after it would find
+    #! the tool: its headers were not checked
+    headerLookupRaisedOnceTest() {
+        ConcurrentHandler h(logger);
+        string to = startServer(h);
+        hash<auto> args = {"region": "us-west1"};
+        hash<auto> r = post(to, "tools/call", {"name": "loading_routed", "arguments": args}, "alice", NOTHING,
+            {"Mcp-Param-Region": "eu-central1"});
+        assertEq(0, h.loading_runs, "the tool did not run with a header that was not checked");
+        assertEq(200, r.status, "the call is answered with JSON-RPC");
+        assertTrue(r.body.result.isError, "the call reports the error of the lookup");
+        assertRegex("TEST-TOOLS-STARTING", r.body.result.content[0].text, "the answer has the error of the lookup");
+        assertEq(1, h.lookups.loading_routed, "the tool was looked up once");
+
+        hash<auto> bad = post(to, "tools/call", {"name": "loading_routed", "arguments": args}, "alice", NOTHING,
+            {"Mcp-Param-Region": "eu-central1"});
+        assertEq(400, bad.status, "once the tool is found, the mismatched header is rejected");
+        assertEq(McpClient::MCP_Err_HeaderMismatch, bad.body.error.code, "the error is HeaderMismatch");
+        assertEq(0, h.loading_runs, "the tool did not run");
     }
 
     #! the check of the headers hands the tool that it found on to the call
