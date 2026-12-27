@@ -46,6 +46,12 @@ public hashdecl DataProviderConditionTerm {
     #! Options for \c "regex"
     int regex_options = 0;
 
+    #! @ref True if \c "startsWith", \c "endsWith" or \c "contains" ignores case; \c arg is then in upper case
+    bool ignore_case = False;
+
+    #! The locale options for \c "startsWith", \c "endsWith" or \c "contains", if any
+    *hash<auto> locale_options;
+
     #! The operands of a logical operator
     *list<hash<DataProviderConditionTerm>> parts;
 }
@@ -86,6 +92,11 @@ private int deleteRecordsImpl(*hash<auto> where_cond, *hash<auto> search_options
       another type if the type of the field is not known.  Empty text in a record is not equal to a number or a date
     - \c "<", \c "<=", \c ">", \c ">=", \c "between", \c "in" and \c "regex" do not fit a field that has no value; the
       negation of \c "in" and \c "regex" (including @ref dp_op_like()) with \c "not" does not fit it either
+    - an expression can also have the operators \c "notIn", which is \c "in" with \c "not", \c "isNull" and
+      \c "isNotNull", which ask if the field has a value, \c "like", \c "startsWith", \c "endsWith" and
+      \c "contains"; the last four compare text, and neither they nor their negation fit a field that has no value.
+      \c "startsWith", \c "endsWith" and \c "contains" take the option to ignore case or the locale options as in a
+      search; an empty text, which each text contains, is refused in an update or a delete
     - \c "between" includes both bounds; if the first one is greater than the second one, the condition is refused
     - \c "in" compares with each element of its list; an empty list is refused in an update or a delete: skip the
       operation if the selection is empty.  In a search, it fits no record
@@ -119,6 +130,17 @@ public final class DataProviderCondition {
             DP_SEARCH_OP_LE: True,
             DP_SEARCH_OP_GT: True,
             DP_SEARCH_OP_GE: True,
+        };
+
+        #! Operators that only an expression can have
+        const ExpressionOps = {
+            DP_OP_NOT_IN: True,
+            DP_OP_IS_NULL: True,
+            DP_OP_IS_NOT_NULL: True,
+            DP_OP_LIKE: True,
+            DP_OP_STARTS_WITH: True,
+            DP_OP_ENDS_WITH: True,
+            DP_OP_CONTAINS: True,
         };
 
         #! The keys of an operator hash
@@ -255,6 +277,7 @@ public final class DataProviderCondition {
         }
         string canon = DataProviderCondition::canonicalOp(op);
         return DefaultGenericSearchOpMap{canon} || OperatorAliasMap{op} || canon == DP_OP_AND || canon == DP_OP_OR
+            || ExpressionOps{canon}
             ? sprintf("operator %y", op)
             : "an unknown operator";
     }
@@ -614,11 +637,7 @@ public final class DataProviderCondition {
                     throw "WHERE-ERROR", sprintf("field %y: operator %y needs integer or list options; got %s",
                         field, op, DataProviderCondition::getArgType(arg));
                 }
-                hash<string, bool> codes = DataProviderCondition::getTypeCodes(type);
-                if (!codes{NT_STRING} && !codes{NT_ALL}) {
-                    throw "WHERE-ERROR", sprintf("field %y of type %y is not text and cannot be used with operator %y",
-                        field, type.getName(), op);
-                }
+                DataProviderCondition::checkTextField(field, op, type);
                 string optimized = dp_optimize_like_regex(pattern, options);
                 try {
                     bool valid = regex("", optimized, options);
@@ -695,6 +714,9 @@ public final class DataProviderCondition {
                     "values only", field, DataProviderCondition::getOpName(exp.exp));
             }
         }
+        if (ExpressionOps{op}) {
+            return DataProviderCondition::getExpressionOnlyTerm(field, path, op, args, type, search);
+        }
         auto arg;
         switch (op) {
             case DP_SEARCH_OP_BETWEEN:
@@ -717,6 +739,92 @@ public final class DataProviderCondition {
                 break;
         }
         return DataProviderCondition::getComparisonTerm(field, path, op, arg, type, search);
+    }
+
+    #! Returns the term for an operator that only an expression can have
+    private static hash<DataProviderConditionTerm> getExpressionOnlyTerm(string field, list<string> path, string op,
+            list<auto> args, *AbstractDataProviderType type, bool search) {
+        switch (op) {
+            case DP_OP_NOT_IN: {
+                if (!args) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y needs a list of values", field, op);
+                }
+                # as with "in", one list or the values as separate arguments
+                return <DataProviderConditionTerm>{
+                    "op": DP_SEARCH_OP_NOT,
+                    "field": field,
+                    "parts": (DataProviderCondition::getComparisonTerm(field, path, DP_SEARCH_OP_IN,
+                        args.size() == 1 && args[0].typeCode() == NT_LIST ? args[0] : args, type, search),),
+                };
+            }
+            case DP_OP_IS_NULL:
+            case DP_OP_IS_NOT_NULL:
+                if (args) {
+                    throw "WHERE-ERROR", sprintf("field %y: operator %y takes no value; got %d", field, op,
+                        args.size());
+                }
+                return DataProviderCondition::getComparisonTerm(field, path,
+                    op == DP_OP_IS_NULL ? DP_SEARCH_OP_EQ : DP_SEARCH_OP_NE, NOTHING, type, search);
+        }
+
+        if (!args || args.size() > 2) {
+            throw "WHERE-ERROR", sprintf("field %y: operator %y needs a text and an optional option; got %d values",
+                field, op, args.size());
+        }
+        DataProviderCondition::checkTextField(field, op, type);
+        auto text = args[0];
+        if (DataProviderCondition::isNumeric(text)) {
+            text = DataProviderCondition::getNumericText(text);
+        }
+        if (text.typeCode() != NT_STRING || !text.isEncodingValid()) {
+            throw "WHERE-ERROR", sprintf("field %y: operator %y needs a valid text; got type %y", field, op,
+                args[0].type());
+        }
+        auto option = args[1];
+        if (DataProviderCondition::isUnset(option)) {
+            option = False;
+        }
+        if (option.typeCode() != NT_BOOLEAN && (op == DP_OP_LIKE || option.typeCode() != NT_HASH)) {
+            throw "WHERE-ERROR", sprintf("field %y: the option of operator %y must be %s; got type %y", field, op,
+                op == DP_OP_LIKE ? "a boolean value" : "a boolean value or a hash with a locale", option.type());
+        }
+        if (op == DP_OP_LIKE) {
+            return DataProviderCondition::getComparisonTerm(field, path, DP_SEARCH_OP_REGEX,
+                (dp_get_like_regex(text), DpLikeRegexOptions | (option ? RE_Caseless : 0)), type, search);
+        }
+        if (!text.val() && !search) {
+            throw "WHERE-ERROR", sprintf("field %y: operator %y needs a text that is not empty", field, op);
+        }
+        hash<DataProviderConditionTerm> rv = <DataProviderConditionTerm>{
+            "op": op,
+            "field": field,
+            "path": path,
+            "value_types": type ? type.getDirectTypeHash() : NOTHING,
+        };
+        if (option.typeCode() == NT_BOOLEAN) {
+            rv.ignore_case = option;
+            rv.arg = option ? text.upr() : text;
+            return rv;
+        }
+        try {
+            rv.locale_options = dp_get_string_predicate_locale_options(option, op);
+            # wrong options are found here, and not when the first record is compared
+            dp_eval_locale_string_predicate("", op, text, rv.locale_options);
+        } catch (hash<ExceptionInfo> ex) {
+            throw dp_is_sandbox_denial_error(ex.err) ? ex.err : "WHERE-ERROR", sprintf("field %y: operator %y has "
+                "locale options that cannot be used: %s", field, op, ex.err);
+        }
+        rv.arg = text;
+        return rv;
+    }
+
+    #! Checks that a field can have text
+    private static checkTextField(string field, string op, *AbstractDataProviderType type) {
+        hash<string, bool> codes = DataProviderCondition::getTypeCodes(type);
+        if (!codes{NT_STRING} && !codes{NT_ALL}) {
+            throw "WHERE-ERROR", sprintf("field %y of type %y is not text and cannot be used with operator %y",
+                field, type.getName(), op);
+        }
     }
 
     #! Checks a value that is compared for its order
@@ -882,7 +990,42 @@ public final class DataProviderCondition {
         return rv;
     }
 
-    #! Evaluates a term; returns @ref nothing (unknown) when \c in, \c regex or \c like is evaluated on an unset field
+    #! Returns a value of a record as the text that is compared
+    private static string getRecordText(string field, auto val) {
+        switch (val.typeCode()) {
+            case NT_STRING:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER: {
+                string text = DataProviderCondition::getNumericText(val);
+                if (!text.isEncodingValid()) {
+                    throw "WHERE-ERROR", sprintf("field %y: the record has text with an invalid encoding", field);
+                }
+                return text;
+            }
+        }
+        throw "WHERE-ERROR", sprintf("field %y: the record has a value of type %y, which is not text", field,
+            val.type());
+    }
+
+    #! Returns if a text starts with, ends with or contains the text of a term
+    private static bool evalTextTerm(hash<DataProviderConditionTerm> term, string text) {
+        if (term.locale_options) {
+            return dp_eval_locale_string_predicate(text, term.op, term.arg, term.locale_options);
+        }
+        if (term.ignore_case) {
+            text = text.upr();
+        }
+        switch (term.op) {
+            case DP_OP_STARTS_WITH:
+                return text.startsWith(term.arg);
+            case DP_OP_ENDS_WITH:
+                return text.endsWith(term.arg);
+        }
+        return text.contains(term.arg);
+    }
+
+    #! Evaluates a term; returns @ref nothing (unknown) if a field without a value is compared with \c in or as text
     private static *bool evalTerm(hash<auto> record, hash<DataProviderConditionTerm> term) {
         switch (term.op) {
             case DP_SEARCH_OP_EQ:
@@ -923,7 +1066,9 @@ public final class DataProviderCondition {
 
         auto val = DataProviderCondition::getRecordValue(record, term);
         if (DataProviderCondition::isUnset(val)) {
-            return term.op == DP_SEARCH_OP_REGEX || term.op == DP_SEARCH_OP_IN ? NOTHING : False;
+            return term.op == DP_SEARCH_OP_REGEX || term.op == DP_SEARCH_OP_IN || ExpressionOps{term.op}
+                ? NOTHING
+                : False;
         }
         switch (term.op) {
             case DP_SEARCH_OP_BETWEEN:
@@ -932,21 +1077,12 @@ public final class DataProviderCondition {
             case DP_SEARCH_OP_IN:
                 return DataProviderCondition::isAnyEqual(term, val, term.arg);
             case DP_SEARCH_OP_REGEX:
-                switch (val.typeCode()) {
-                    case NT_STRING:
-                    case NT_INT:
-                    case NT_FLOAT:
-                    case NT_NUMBER: {
-                        string text = DataProviderCondition::getNumericText(val);
-                        if (!text.isEncodingValid()) {
-                            throw "WHERE-ERROR", sprintf("field %y: the record has text with an invalid encoding",
-                                term.field);
-                        }
-                        return regex(text, term.arg, term.regex_options);
-                    }
-                }
-                throw "WHERE-ERROR", sprintf("field %y: the record has a value of type %y, which is not text",
-                    term.field, val.type());
+                return regex(DataProviderCondition::getRecordText(term.field, val), term.arg, term.regex_options);
+            case DP_OP_STARTS_WITH:
+            case DP_OP_ENDS_WITH:
+            case DP_OP_CONTAINS:
+                return DataProviderCondition::evalTextTerm(term,
+                    DataProviderCondition::getRecordText(term.field, val));
         }
         @assert(OrderOps{term.op}, "unexpected operator");
         return DataProviderCondition::isInOrder(term.op, term.field, val, term.arg);

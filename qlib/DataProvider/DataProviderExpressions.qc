@@ -325,6 +325,36 @@ auto sub dp_find_in_value(auto value, list<hash<auto>> steps, *reference<bool> e
     return value;
 }
 
+#! The regular expression options for a pattern from dp_get_like_regex(): as with \c LIKE in SQL, a wildcard also
+#! matches a line end, and the end of the pattern is the end of the text
+const DpLikeRegexOptions = RE_DotAll | RE_DollarEndOnly;
+
+#! Returns the regular expression for a pattern of the expression operator @ref DP_OP_LIKE "like"
+/** @param pattern the pattern; \c "%" matches any sequence of characters and \c "_" any single character
+
+    @return a regular expression to be used with @ref DpLikeRegexOptions
+*/
+string sub dp_get_like_regex(string pattern) {
+    # escape all characters with a meaning in a regular expression except % and _
+    string re = regex_subst(pattern, "([.*^$+?{}\\[\\]|()\\\\])", "\\\\$1", RE_Global);
+    re = regex_subst(re, "_", ".", RE_Global);
+    # the empty part after a wildcard at the end is needed too
+    list<string> parts = re.split("%", False, True);
+    int last = parts.size() - 1;
+    if (last < 1) {
+        return "^" + re + "$";
+    }
+    string rv = "^" + parts[0];
+    # a part between two wildcards is looked for once, from the end of the one before it: another place for it cannot
+    # make the rest match, and trying them all can take exponential time
+    for (int i = 1; i < last; ++i) {
+        if (parts[i].val()) {
+            rv += "(?>.*?" + parts[i] + ")";
+        }
+    }
+    return rv + ".*" + parts[last] + "$";
+}
+
 #! Evaluates a locale-sensitive string predicate with an on-demand i18n dependency
 #! Returns an operand of a binary operation for arithmetic or comparison with the other operand
 /** A float operand is converted to a number with @ref DataProvider::floatToNumber() when the other operand is a
@@ -2824,19 +2854,11 @@ public const hash<auto> ExtendedExpressionImplementations = {
         "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
             string str = dp_eval_arg(rec, exp, 0, tc);
             string pattern = dp_eval_arg(rec, exp, 1, tc);
-            # Convert LIKE pattern to regex: escape regex metacharacters, then convert % and _
-            # First escape all regex-special chars except % and _
-            string re = regex_subst(pattern, "([.^$+?{}\\[\\]|()\\\\])", "\\\\$1", RE_Global);
-            # Convert LIKE wildcards to regex equivalents
-            re = regex_subst(re, "%", ".*", RE_Global);
-            re = regex_subst(re, "_", ".", RE_Global);
-            # Anchor the pattern
-            re = "^" + re + "$";
-            int opts;
+            int opts = DpLikeRegexOptions;
             if (dp_eval_arg(rec, exp, 2, tc)) {
-                opts = RE_Caseless;
+                opts |= RE_Caseless;
             }
-            return regex(str, re, opts);
+            return regex(str, dp_get_like_regex(pattern), opts);
         },
     },
 
