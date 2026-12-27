@@ -395,8 +395,8 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
     In @ref exec_mode_ast "ast" mode the frame includes all local variables in scope.  In
     @ref exec_mode_ir "ir", @ref exec_mode_jit "jit" and @ref exec_mode_tiered "tiered" modes a function
     can keep a local variable in its own storage if only its own code uses the variable, no closure captures
-    it and no reference is taken to it.  Which variables appear on the stack can depend on how the function
-    was called.
+    it and no reference is taken to it.  Such a variable has no entry in the hash that \c get_local_vars()
+    returns.  Which variables appear on the stack can depend on how the function was called.
 
     A call can also have no frame of its own on the stack of local variables.  A frame number obtained by
     counting calls can then select a different call.  In that case \c get_local_vars() can show another call's
