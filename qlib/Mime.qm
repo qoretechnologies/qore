@@ -138,7 +138,7 @@ printf("%y: header word b: %y\n", mime_decode_header(mime_encode_header_word_b(s
       \c INVALID-ENCODING (<a href="https://github.com/qoretechnologies/qore/issues/6326">issue 6326</a>)
     - <b>changes that can affect backwards compatibility</b>: @ref Mime::MimeTypeYaml "MimeTypeYaml" is the RFC 9512
       type \c "application/yaml"; it was \c "text/x-yaml", which peers of %Qore releases before 3.0 require (see
-      @ref qore_3_0_0_compatibility "Changes That Can Affect Backwards-Compatibility")
+      @ref porting_3_0_yaml_mime_type "Mime::MimeTypeYaml Is the RFC 9512 Type application/yaml")
     - added @ref Mime::mime_parse_header_value() "mime_parse_header_value()" for parsing header values with
       parameters, such as \c Content-Type and \c Content-Disposition values, including extended parameters
     - added @ref Mime::mime_decode_ext_value() "mime_decode_ext_value()" for decoding

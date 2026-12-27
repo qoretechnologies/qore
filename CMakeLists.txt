@@ -567,6 +567,10 @@ set(QORE_DOX_TMPL_SRC
     doxygen/lang/255_keywords.dox.tmpl
     doxygen/lang/258_common_pitfalls.dox.tmpl
     doxygen/lang/900_release_notes.dox.tmpl
+    doxygen/lang/901_porting_3_0.dox.tmpl
+    doxygen/lang/902_new_features_3_0.dox.tmpl
+    doxygen/lang/903_module_changes_3_0.dox.tmpl
+    doxygen/lang/904_bug_fixes_3_0.dox.tmpl
 )
 
 # qore interpreter
@@ -4285,7 +4289,6 @@ if (DOXYGEN_FOUND)
             ${CMAKE_BINARY_DIR}/doxygen/Doxyfile.lang.final)
         add_custom_target(check-release-notes
             COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/doxygen/check-release-notes.py
-                ${CMAKE_SOURCE_DIR}/doxygen/lang/900_release_notes.dox.tmpl
             COMMENT "Checking the structure of the language release notes"
             VERBATIM
         )

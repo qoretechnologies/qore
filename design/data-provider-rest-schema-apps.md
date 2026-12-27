@@ -91,7 +91,7 @@ each vendor's API worked, because none of these is on the path a `%requires` tak
 | Provider factory | `qlib/DataProvider/DataProvider.qc` → `FactoryMap` | the module loads but the app never appears in the apps list |
 | Presentation catalog | `qlib/<Module>/i18n/data-provider.<base64 app name>/root.json` | `Presentation-3.qtest` fails; the app has no translatable strings |
 | Module list | `doxygen/lang/120_modules.dox.tmpl` | the module is missing from the published module index |
-| Release note | `doxygen/lang/900_release_notes.dox.tmpl` | the new module is unannounced |
+| Release note | the language release notes (`design/release-notes.md`) | the new module is unannounced |
 
 Both `doxygen/lang/` lists are maintained in **alphabetical order**; insert in place rather than
 appending. The presentation catalog is generated, never hand-written - see the checklist for the
