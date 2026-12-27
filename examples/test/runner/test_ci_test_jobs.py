@@ -126,6 +126,11 @@ class CiTestJobsTest(unittest.TestCase):
                 jobs[name] = int(parallel[1])
                 if name.endswith("-arm64"):
                     self.assertIn('    QORE_CI_MAX_TEST_JOBS: "6"', block)
+                    # part 2/2 runs when the macOS jobs on the same host have usually ended; the export comes before the
+                    # tests
+                    export = "    - if [ \"$CI_NODE_INDEX\" = 2 ]; then export QORE_CI_MAX_TEST_JOBS=8; fi\n"
+                    self.assertIn(export, block)
+                    self.assertLess(block.index(export), block.index("    - test/docker_test/test-"))
         self.assertEqual({"test-ubuntu-amd64": 4, "test-alpine-amd64": 4, "test-tiered-ubuntu-amd64": 2,
                           "test-jit-ubuntu-amd64": 2, "test-ir-ubuntu-amd64": 2,
                           "test-ubuntu-arm64": 2, "test-alpine-arm64": 2}, jobs)

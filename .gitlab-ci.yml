@@ -623,12 +623,14 @@ test-ubuntu-arm64:
     - k8s
     - arm64
   variables:
-    # The ARM VMs share their host with both macOS jobs.
+    # The ARM VMs share their host with both macOS jobs, which usually run during part 1/2 (see the script for 2/2).
     QORE_CI_MAX_TEST_JOBS: "6"
     TEST_TIMEOUT: "600"
     # the compiler of build-ubuntu-arm64: qcc links with it, and the release build of the performance tests uses it
     QORE_CI_COMPILER: "clang"
   script:
+    # part 2/2 starts when part 1/2 has ended; the macOS jobs have usually ended by then
+    - if [ "$CI_NODE_INDEX" = 2 ]; then export QORE_CI_MAX_TEST_JOBS=8; fi
     - test/docker_test/test-ubuntu.sh
   artifacts:
     when: on_failure
@@ -669,10 +671,12 @@ test-alpine-arm64:
     - k8s
     - arm64
   variables:
-    # The ARM VMs share their host with both macOS jobs.
+    # The ARM VMs share their host with both macOS jobs, which usually run during part 1/2 (see the script for 2/2).
     QORE_CI_MAX_TEST_JOBS: "6"
     TEST_TIMEOUT: "600"
   script:
+    # part 2/2 starts when part 1/2 has ended; the macOS jobs have usually ended by then
+    - if [ "$CI_NODE_INDEX" = 2 ]; then export QORE_CI_MAX_TEST_JOBS=8; fi
     - test/docker_test/test-alpine.sh
   artifacts:
     when: on_failure
