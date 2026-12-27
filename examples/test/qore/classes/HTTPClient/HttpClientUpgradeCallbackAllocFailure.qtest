@@ -741,19 +741,26 @@ sub setup() {
                     on_exit stop_done.dec();
                     tp.stop();
                 }();
-                # Wait until tp.stop() has marked the pool stopping before releasing task 1 so task 2 is canceled.
-                while (True) {
-                    try {
-                        tp.submit(sub () {});
-                        usleep(1ms);
-                    } catch (hash<ExceptionInfo> ex) {
-                        if (ex.err == "THREADPOOL-ERROR") {
-                            break;
+                # Wait until tp.stop() has marked the pool stopping before releasing task 1 so task 2 is canceled;
+                # bound the wait so the test fails cleanly instead of hanging if stop() never starts.
+                bool stopping = False;
+                date stop_deadline = now_us() + 5s;
+                {
+                    on_exit task_release.dec();
+                    while (now_us() < stop_deadline) {
+                        try {
+                            tp.submit(sub () {});
+                            usleep(1ms);
+                        } catch (hash<ExceptionInfo> ex) {
+                            if (ex.err == "THREADPOOL-ERROR") {
+                                stopping = True;
+                                break;
+                            }
+                            rethrow;
                         }
-                        rethrow;
                     }
                 }
-                task_release.dec();
+                assertTrue(stopping, "ThreadPool::stop() entered stopping state within 5s");
                 assertEq(0, stop_done.waitForZero(5s), "ThreadPool::stop() returned");
                 assertTrue(cancel_ran, "queued task cancel callback ran");
                 assertFalse(task2_ran, "queued task did not run");
@@ -915,6 +922,68 @@ sub setup() {
                 h2_with_listener.notifyStreamListenersClosed();
                 assertEq(2, listener.notified, "notifyStreamListenersClosed() notifies registered stream listener");
             }
+        }
+
+        # 4c. Plain HTTP/3 listener stop (no stream listeners, no watched responses) must not spawn an untracked
+        # startStreamsClosed() background thread via notifyH3StreamsEnded() that holds HttpAsyncSocketIoController
+        # + Http3ServerPollOperation + Logger past srv.stop() and server destruction (qore#10250).
+        {
+            int streams_closed_calls = 0;
+            Mutex sc_lck();
+            Counter sc_gate(1);
+            call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStreamsClosedHook", sub () {
+                {
+                    AutoLock al(sc_lck);
+                    ++streams_closed_calls;
+                }
+                sc_gate.waitForZero();
+            });
+            on_exit {
+                sc_gate.dec();
+                call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetStreamsClosedHook");
+            }
+            Counter logger_destroyed(1);
+            HashAllocFailureSweep::settleIo();
+            assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
+                "prior background threads joined before HTTP/3 streams-closed check");
+            int h0 = call_function("dbg_live_hash_count");
+            {
+                HttpServer srv(<HttpServerOptionInfo>{
+                    "logger": new TrackedLogger("h3-no-streams-closed", logger_destroyed),
+                });
+                srv.setDefaultHandler("plain", new PlainAllocHandler());
+                on_exit srv.stop();
+                int port = srv.addQuicListener(<HttpListenerOptionInfo>{
+                    "node": "127.0.0.1",
+                    "cert": new SSLCertificate(TestCertificates::CertPem),
+                    "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                }).port;
+                srv.waitForAsyncIo();
+                HTTPClient c({
+                    "url": sprintf("https://127.0.0.1:%d", port),
+                    "http_version": "3.0",
+                    "ssl_verify_cert": False,
+                    "timeout": 10s,
+                });
+                c.connect();
+                AbstractPollOperation op = c.startPollSendRecv("GET", "/plain");
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 10s);
+                }
+                assertEq(200, op.getOutput().code, "plain HTTP/3 request before stop succeeds");
+                # Stop immediately while the HTTP/3 listener is active so notifyH3StreamsEnded() runs
+                # deterministically on the live Http3ServerPollOperation.
+                srv.stopImmediate();
+            }
+            HashAllocFailureSweep::settleIo();
+            assertEq(0, streams_closed_calls,
+                "plain HTTP/3 stop spawns no background startStreamsClosed thread");
+            assertEq(0, logger_destroyed.getCount(),
+                "server Logger is destroyed once plain HTTP/3 server is stopped and destroyed");
+            int h1 = call_function("dbg_live_hash_count");
+            assertLe(h0, h1, sprintf("plain HTTP/3 stop leaves no hashes (before=%d after=%d)", h0, h1));
+            assertTrue(call_function("dbg_wait_thread_counter_at_most", 0, 10000),
+                "background threads joined after plain HTTP/3 stop");
         }
 
         # 5. HttpAsyncSocketIoController::getPoolStopWait() must still wake waitPoolStop() even when the logger's
