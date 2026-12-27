@@ -138,6 +138,8 @@ DLLLOCAL const QoreStackLocation* qore_dbg_foreign_call_reference_frame();
 DLLLOCAL size_t qore_dbg_close_stack();
 //! restores the stack limit that qore_dbg_close_stack() returned
 DLLLOCAL void qore_dbg_restore_stack(size_t limit);
+//! returns the number of bytes from the start of the thread's stack to the stack limit in force, or 0 without one
+DLLLOCAL size_t qore_dbg_stack_limit();
 #endif
 
 //! called by ConstantEntry::setRuntimeValue() at the point where a thread copying the entry can run

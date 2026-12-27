@@ -1060,6 +1060,11 @@
     @ref call_reference_deleted_object "call references to deleted objects"; <a
     href="https://github.com/qoretechnologies/qore/issues/6083">issue 6083</a>).
 
+    @par A Function with an Exit Block Needs 32 KB of Free Stack
+    An \c on_exit, \c on_success or \c on_error statement raises \c STACK-LIMIT-EXCEEDED if less than 32 KB of stack are
+    left when it is reached, and its code still runs, so that what it releases is released wherever the stack limit is
+    reached (see @ref on_exit_stack "Handlers and the Stack Limit").
+
     @section porting_3_0_http HTTP, Sockets and Network Clients
 
     @par HTTP Message Bodies Are Decoded by the Media Type

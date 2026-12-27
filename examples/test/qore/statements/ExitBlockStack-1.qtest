@@ -1,0 +1,25 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - stack limits and the stack guard of threads in every execution mode and in AOT code
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%include ExitBlockStack.qc
+
+%exec-class ExitBlockStackPart1
+
+#! runs part 1 of 5 of the cases of ExitBlockStackBase: the programs in the ast and ir modes
+class ExitBlockStackPart1 inherits ExitBlockStackBase {
+    constructor() : ExitBlockStackBase("ExitBlockStackPart1", 1) {
+    }
+}

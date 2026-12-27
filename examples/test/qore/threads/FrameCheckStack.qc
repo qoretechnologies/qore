@@ -39,6 +39,9 @@ public class FrameCheckStackBase inherits QUnit::Test {
         #! the most bytes of frame per entry of the hash literal: the arrays of the entries' constructions share
         #! the stack (qore#6415: about 96 bytes per entry on x86_64; 184 with qcc and 328 with the JIT before)
         const MaxFrameBytesPerEntry = 150;
+
+        #! the number of entries of the list literal of the function whose frame is nearly all one array
+        const ArrayEntries = 2000;
     }
 
     private {
@@ -232,6 +235,22 @@ public class FrameCheckStackBase inherits QUnit::Test {
         list<string> compiled = select r.trace, $1 =~ /^\[BG-JIT\] compiled 'big@/;
         assertFalse(compiled.empty(), "JIT: big() was compiled to native code: " + r.trace.join("\n"));
         checkCalls("JIT", r.out, r.rc, stacks);
+
+        # code can run below the stack limit on the step of an exit block and the slice of a destructor that the block
+        # runs, which leave 28KB of the stack guard: a frame of about 16KB, which is nearly all one array, is checked
+        # before it is allocated, too
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        string values = (map $1.toString(), xrange(ArrayEntries - 1)).join(", ");
+        f.write("list<auto> sub big(string x) {\n    return (x, " + values
+            + ");\n}\nstring sub run() { return sprintf(\"%d\", big(\"z\").size()); }\n");
+        f.close();
+        r = runFixture(env, (file, "jit", "call", "1024"));
+        assertEq(0, r.rc, r.out);
+        assertRegex("\n1024: ok: " + ArrayEntries + "\n", r.out);
+        *list<*string> frame = (r.out =~ x/frame check: [^\n]*big[^\n:]*: ([0-9]+) bytes: thunk/);
+        assertTrue(exists frame, "JIT: a thunk was made for the frame with an array: " + r.out);
+        assertGt(ArrayEntries * 8, frame[0].toInt(), "JIT: the size of the frame with an array");
+        assertLt(28 * 1024, frame[0].toInt(), "JIT: the size of the frame with an array");
     }
 
     private aotTest() {
