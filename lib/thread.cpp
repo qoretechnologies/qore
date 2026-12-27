@@ -16630,7 +16630,48 @@ bool qore_caller_may_read_external_info() {
 
 static const QoreProgram* qore_stack_loc_code_program(const QoreStackLocation* w);
 
-QoreCallerCodeMark::QoreCallerCodeMark() noexcept {
+//! returns the number of the program context helpers on the thread's chain
+static size_t qore_program_context_count(const ThreadData* t) {
+    size_t n = 0;
+    for (const ProgramThreadCountContextHelper* ch = t->current_pgm_ctx; ch; ch = ch->getOldContext()) {
+        ++n;
+    }
+    return n;
+}
+
+//! returns a count for a bit-field of \a bits bits, whose largest value stands for a count that does not fit
+static constexpr size_t qore_mark_count(size_t n, unsigned bits) {
+    const size_t max = (static_cast<size_t>(1) << bits) - 1;
+    return n < max ? n : max;
+}
+
+static constexpr unsigned QORE_MARK_LENT_BITS = 16;
+static constexpr unsigned QORE_MARK_CONTEXT_BITS = 18;
+static constexpr unsigned QORE_MARK_SWITCH_BITS = 14;
+
+namespace {
+//! the layout of QoreCallerCodeMark that modules are compiled with; see the comment of its counts
+struct QoreCallerCodeMarkLayout {
+    const void* td;
+    const QoreStackLocation* stack_loc;
+    const void* provenance;
+    size_t lent;
+    unsigned lent_failed;
+    size_t foreign_entries;
+    const QoreProgram* code_pgm;
+    const void* sandbox_context;
+    const void* inherited_sandbox_context;
+};
+}
+
+QoreCallerCodeMark::QoreCallerCodeMark() noexcept : lent(0), lent_failed(0), pgm_contexts(0), pgm_switches(0) {
+    static_assert(sizeof(QoreCallerCodeMark) == sizeof(QoreCallerCodeMarkLayout)
+        && alignof(QoreCallerCodeMark) == alignof(QoreCallerCodeMarkLayout)
+        && offsetof(QoreCallerCodeMark, provenance) == offsetof(QoreCallerCodeMarkLayout, provenance)
+        && offsetof(QoreCallerCodeMark, foreign_entries) == offsetof(QoreCallerCodeMarkLayout, foreign_entries)
+        && offsetof(QoreCallerCodeMark, inherited_sandbox_context)
+            == offsetof(QoreCallerCodeMarkLayout, inherited_sandbox_context),
+        "a change of the layout of QoreCallerCodeMark requires a new module API version");
     ThreadData* t = thread_data.get();
     if (!t) {
         return;
@@ -16638,8 +16679,10 @@ QoreCallerCodeMark::QoreCallerCodeMark() noexcept {
     td = t;
     stack_loc = t->current_stack_location.load(std::memory_order_relaxed);
     provenance = t->sandbox_provenance;
-    lent = t->lent_program_info.size();
-    lent_failed = t->lent_program_info_failed;
+    lent = qore_mark_count(t->lent_program_info.size(), QORE_MARK_LENT_BITS);
+    lent_failed = qore_mark_count(t->lent_program_info_failed, QORE_MARK_LENT_BITS);
+    pgm_contexts = qore_mark_count(qore_program_context_count(t), QORE_MARK_CONTEXT_BITS);
+    pgm_switches = qore_mark_count(t->programContextSaveCount(), QORE_MARK_SWITCH_BITS);
     foreign_entries = t->foreign_code_entries.size();
     code_pgm = t->runtime_po_state.code_pgm;
     sandbox_context = t->sandbox_context;
@@ -16674,6 +16717,58 @@ static bool qore_mark_context_counts(const QoreSandboxContext* ctx, bool externa
     return !external_info || !!(ctx->origin_restrictions & PO_NO_EXTERNAL_INFO);
 }
 
+//! returns true if the thread entered a Program whose code counts after the point where \a contexts program context
+//! helpers and \a switches switches without one were active (see qore_mark_program_counts())
+/** The current Program and the Programs that later entries replaced count, also when their code has no frame: a default
+    value or an initializer, for example.  The Program that the first entry after that point replaced was current there
+    and does not count, unless \a whole_stack; it counts if it was entered again.  Fails closed
+*/
+static bool qore_mark_program_entered(const ThreadData* t, size_t contexts, size_t switches, bool external_info,
+        bool whole_stack) {
+    size_t save = t->programContextSaveCount();
+    const size_t active = qore_program_context_count(t);
+    // a count that did not fit, or entries that were active have been left
+    if (contexts == qore_mark_count(SIZE_MAX, QORE_MARK_CONTEXT_BITS)
+            || switches == qore_mark_count(SIZE_MAX, QORE_MARK_SWITCH_BITS) || active < contexts || save < switches) {
+        return true;
+    }
+    size_t entries = (active - contexts) + (save - switches);
+    if (!entries && !whole_stack) {
+        return false;
+    }
+    if (t->current_pgm && qore_mark_program_counts(t->current_pgm, external_info)) {
+        return true;
+    }
+    // the Programs replaced, innermost first; the switches made while a helper was current are inside of its entry (see
+    // qore_find_caller_program())
+    for (const ProgramThreadCountContextHelper* ch = t->current_pgm_ctx; entries; ch = ch->getOldContext()) {
+        while (entries && save && t->programContextSave(save - 1).ctx == ch) {
+            const QoreProgram* pgm = t->programContextSave(--save).pgm;
+            if (!--entries && !whole_stack) {
+                return false;
+            }
+            if (pgm && qore_mark_program_counts(pgm, external_info)) {
+                return true;
+            }
+        }
+        if (!entries) {
+            break;
+        }
+        // a switch whose helper is not on the chain
+        if (!ch) {
+            return true;
+        }
+        const QoreProgram* pgm = ch->getOldProgram();
+        if (!--entries && !whole_stack) {
+            return false;
+        }
+        if (pgm && qore_mark_program_counts(pgm, external_info)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 #ifdef DEBUG
 //! the number of the next evaluations of a QoreCallerCodeMark that fail as if the state could not be resolved
 static thread_local int qore_dbg_mark_fail_next = 0;
@@ -16684,12 +16779,12 @@ static thread_local int qore_dbg_mark_fail_next = 0;
 /** The sources of sandboxed code are those of qore_caller_may_read_external_info() and qore_caller_is_sandboxed()
     that apply to code entered after a point of the thread: keep them in step (qore#9613).  With \a whole_stack (and
     the state of a mark made at the bottom of the stack: no frame, no provenance frame, no entry, no context and no
-    lent call), the whole stack counts, and also the sandboxed Programs whose code called into another Program (the
-    top-level code of a Program has no frame) and a sandboxed caller that a parse or a module load hid
+    lent call), the whole stack counts, and also a sandboxed caller that a parse or a module load hid
 */
 static bool qore_mark_code_entered(const void* td, const QoreStackLocation* stack_loc, const void* provenance,
-        size_t lent, unsigned lent_failed, size_t foreign_entries, const QoreProgram* code_pgm,
-        const void* sandbox_context, const void* inherited_sandbox_context, bool external_info,
+        size_t lent, size_t lent_failed, size_t pgm_contexts, size_t pgm_switches, size_t foreign_entries,
+        const QoreProgram* code_pgm, const void* sandbox_context, const void* inherited_sandbox_context,
+        bool external_info,
         bool whole_stack = false) noexcept {
     ThreadData* t = thread_data.get();
     // no Qore thread: no Qore code ran after the mark
@@ -16733,6 +16828,11 @@ static bool qore_mark_code_entered(const void* td, const QoreStackLocation* stac
                 return true;
             }
         }
+        // the Programs entered after the mark, also those whose code has no frame of its own, such as a default value,
+        // an initializer or the top-level code of a sandboxed Program
+        if (qore_mark_program_entered(t, pgm_contexts, pgm_switches, external_info, whole_stack)) {
+            return true;
+        }
         // code compiled in another Program than the one it runs in (an imported class, qore#7202), entered after the
         // mark: the frames of the interpreter name the Program that the code runs in
         const std::vector<const QoreProgram*>& entries = t->foreign_code_entries;
@@ -16772,14 +16872,6 @@ static bool qore_mark_code_entered(const void* td, const QoreStackLocation* stac
             return true;
         }
         if (whole_stack) {
-            // the Programs whose code called into another Program: also code with no frame of its own, such as the
-            // top-level code of a sandboxed Program that called the library
-            for (const ProgramThreadCountContextHelper* ch = t->current_pgm_ctx; ch; ch = ch->getOldContext()) {
-                const QoreProgram* old_pgm = ch->getOldProgram();
-                if (old_pgm && qore_mark_program_counts(old_pgm, external_info)) {
-                    return true;
-                }
-            }
             // a sandboxed caller that a parse or a module load hid
             for (const QoreCallerSandboxHelper* h = t->sandboxed_caller; h; h = h->getPrevious()) {
                 if (!external_info || !!(h->getCallerRestrictions() & QoreParseOptions(PO_NO_EXTERNAL_INFO))) {
@@ -16795,19 +16887,19 @@ static bool qore_mark_code_entered(const void* td, const QoreStackLocation* stac
 }
 
 bool QoreCallerCodeMark::mayReadExternalInfo() const noexcept {
-    return !qore_mark_code_entered(td, stack_loc, provenance, lent, lent_failed, foreign_entries, code_pgm,
-        sandbox_context, inherited_sandbox_context, true);
+    return !qore_mark_code_entered(td, stack_loc, provenance, lent, lent_failed, pgm_contexts, pgm_switches,
+        foreign_entries, code_pgm, sandbox_context, inherited_sandbox_context, true);
 }
 
 bool QoreCallerCodeMark::sandboxedCodeEntered() const noexcept {
-    return qore_mark_code_entered(td, stack_loc, provenance, lent, lent_failed, foreign_entries, code_pgm,
-        sandbox_context, inherited_sandbox_context, false);
+    return qore_mark_code_entered(td, stack_loc, provenance, lent, lent_failed, pgm_contexts, pgm_switches,
+        foreign_entries, code_pgm, sandbox_context, inherited_sandbox_context, false);
 }
 
 bool QoreCallerCodeMark::stackMayReadExternalInfo() noexcept {
     // the state of a mark made at the bottom of the thread's stack
-    return !qore_mark_code_entered(thread_data.get(), nullptr, nullptr, 0, 0, 0, nullptr, nullptr, nullptr, true,
-        true);
+    return !qore_mark_code_entered(thread_data.get(), nullptr, nullptr, 0, 0, 0, 0, 0, nullptr, nullptr, nullptr,
+        true, true);
 }
 
 #ifdef DEBUG
@@ -16846,6 +16938,8 @@ QoreHashNode* qore_dbg_caller_code_mark_fail_closed(ExceptionSink* xsink) {
     const void* prov = t->sandbox_provenance;
     size_t lent = t->lent_program_info.size();
     unsigned lent_failed = t->lent_program_info_failed;
+    size_t contexts = qore_program_context_count(t);
+    size_t switches = t->programContextSaveCount();
     size_t foreign = t->foreign_code_entries.size();
     const QoreProgram* code_pgm = t->runtime_po_state.code_pgm;
     const void* ctx = t->sandbox_context;
@@ -16853,7 +16947,7 @@ QoreHashNode* qore_dbg_caller_code_mark_fail_closed(ExceptionSink* xsink) {
     // a frame and a provenance frame that are not on the thread's stack
     static const int not_on_stack = 0;
     auto entered = [&] (const void* td, const QoreStackLocation* l, const void* p, size_t fe) -> bool {
-        return qore_mark_code_entered(td, l, p, lent, lent_failed, fe, code_pgm, ctx, ictx, true);
+        return qore_mark_code_entered(td, l, p, lent, lent_failed, contexts, switches, fe, code_pgm, ctx, ictx, true);
     };
     ReferenceHolder<QoreHashNode> rv(new QoreHashNode(boolTypeInfo), xsink);
     rv->setKeyValue("premise", entered(t, loc, prov, foreign), xsink);
@@ -16862,6 +16956,16 @@ QoreHashNode* qore_dbg_caller_code_mark_fail_closed(ExceptionSink* xsink) {
         entered(t, reinterpret_cast<const QoreStackLocation*>(&not_on_stack), prov, foreign), xsink);
     rv->setKeyValue("provenance-off-stack", entered(t, loc, &not_on_stack, foreign), xsink);
     rv->setKeyValue("foreign-entries-shrank", entered(t, loc, prov, foreign + 1), xsink);
+    // entries that have been left, and counts that did not fit in a mark
+    auto counts = [&] (size_t c, size_t s) -> bool {
+        return qore_mark_code_entered(t, loc, prov, lent, lent_failed, c, s, foreign, code_pgm, ctx, ictx, true);
+    };
+    rv->setKeyValue("program-entries-shrank", counts(contexts + 1, switches), xsink);
+    rv->setKeyValue("program-switches-shrank", counts(contexts, switches + 1), xsink);
+    rv->setKeyValue("program-entries-unknown", counts(qore_mark_count(SIZE_MAX, QORE_MARK_CONTEXT_BITS), switches),
+        xsink);
+    rv->setKeyValue("program-switches-unknown", counts(contexts, qore_mark_count(SIZE_MAX, QORE_MARK_SWITCH_BITS)),
+        xsink);
     qore_dbg_mark_fail_next = 1;
     rv->setKeyValue("unresolved", entered(t, loc, prov, foreign), xsink);
     qore_dbg_mark_fail_next = 0;

@@ -102,10 +102,11 @@ class CallerCodeMarkTest inherits QUnit::Test {
         assertFalse(h.premise, "premise: the mark's own state");
         # every state that the thread no longer has, or that cannot be resolved, counts as sandboxed code entered
         foreach string key in ("other-thread", "frame-off-stack", "provenance-off-stack", "foreign-entries-shrank",
-                "unresolved", "frame-without-program") {
+                "program-entries-shrank", "program-switches-shrank", "program-entries-unknown",
+                "program-switches-unknown", "unresolved", "frame-without-program") {
             assertTrue(h{key}, key);
         }
-        assertEq(7, h.size(), "every branch is reported");
+        assertEq(11, h.size(), "every branch is reported");
         # the decision for the whole stack fails closed as well
         assertTrue(getState().'stack-may-read', "premise: the host's code");
         call_function("dbg_caller_code_mark_fail_next", 1);
