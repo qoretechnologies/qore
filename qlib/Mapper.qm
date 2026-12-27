@@ -939,6 +939,7 @@ Mapper mapv(DataMap);
         @param opts an optional hash of options for the mapper; see @ref mapperoptions for a description of valid mapper options
 
         @throw MAP-ERROR the map hash has a logical error (ex: \c "trunc" key given without \c "maxlen", invalid map key)
+        @throw TZINFO-ERROR a time zone option is an integer UTC offset of a day or more in either direction
     */
     constructor(hash<auto> mapv, *hash<auto> opts) {
         setup(mapv, opts);
@@ -2041,6 +2042,8 @@ Mapper mapv(DataMap);
     }
 
     #! verifies a timezone constructor option
+    /** @throw TZINFO-ERROR the value is an integer UTC offset of a day or more in either direction
+    */
     private checkTimezoneOption(string rn) {
         auto val = global_transform_opts{rn};
         if (!exists val)
@@ -3536,6 +3539,7 @@ public class MapperIterator inherits Mapper::AbstractMapperIterator<hash<auto>> 
         @param opts an optional hash of options for the mapper; see @ref mapperoptions for a description of valid mapper options
 
         @throw MAP-ERROR the map hash has a logical error (ex: \c "trunc" key given without \c "maxlen", invalid map key)
+        @throw TZINFO-ERROR a time zone option is an integer UTC offset of a day or more in either direction
         */
     constructor(Qore::AbstractIterator i, hash<auto> mapv, *hash<auto> opts) : Mapper::AbstractMapperIterator(i) {
         mapc = new Mapper(mapv, opts);

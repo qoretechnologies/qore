@@ -261,7 +261,8 @@ hashdecl ListSerializationInfo {
     name or UTC offset.  When they are deserialized, the name is data and never opens a file: it is a time zone region
     (see @ref sandbox_fs_tz_regions), the name of the local time zone (the local zone, also when its name is a path)
     or a UTC offset.  A UTC offset in the data can have at most 362439 seconds in either direction, the offset of a
-    date written with \c "+99:99:99"; a larger one raises \c DESERIALIZATION-ERROR.  Exactly the name
+    date written with \c "+99:99:99"; a larger one, or an offset of a @ref Qore::TimeZone "TimeZone"
+    object that is not an integer, raises \c DESERIALIZATION-ERROR.  Exactly the name
     <tt>/etc/localtime</tt>, which %Qore 2.2 wrote for the local time zone of a host without a named zone, is the local
     time zone of the reading process (without file access, whatever the local zone is); any other name, such as the
     path of a zone that was loaded from a zoneinfo file given as a path or another spelling of <tt>/etc/localtime</tt>,

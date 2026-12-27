@@ -160,6 +160,8 @@ TimeZone tz(seconds_east: 3600);
     @endcode
 
     @throw TZINFO-ERROR the offset is a day or more in either direction (since %Qore 3.0)
+
+    @note An offset written as text, such as in the text of a date, keeps its wider range: up to \c "+99:99:99"
  */
 TimeZone::constructor(softint seconds_east) [flags=NAMED_ARGS] {
     const AbstractQoreZoneInfo* zone = QTZM.findCreateCheckedOffsetZone(seconds_east, xsink);

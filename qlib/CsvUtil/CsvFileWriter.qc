@@ -43,6 +43,7 @@ public namespace CsvUtil {
             The file is created with @ref Qore::O_CREAT "O_CREAT", @ref Qore::O_TRUNC "O_TRUNC", @ref Qore::O_WRONLY "O_WRONLY" and \c 0644 access.
 
             @throw CSVFILEITER-ERROR in the case of incorrect options
+            @throw TZINFO-ERROR a field's \c "timezone" attribute is an integer UTC offset of a day or more
 
             @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
                 from the file system cannot create the object; an object that unrestricted code created works for the
@@ -62,6 +63,7 @@ public namespace CsvUtil {
             The file is created with @ref Qore::O_CREAT "O_CREAT", @ref Qore::O_TRUNC "O_TRUNC", @ref Qore::O_WRONLY "O_WRONLY" and \c 0644 access.
 
             @throw CSVFILEITER-ERROR in the case of incorrect options
+            @throw TZINFO-ERROR a field's \c "timezone" attribute is an integer UTC offset of a day or more
 
             @note The constructor is in the @ref Qore::DOM_FILESYSTEM "FILESYSTEM" functional domain: code restricted
                 from the file system cannot create the object; an object that unrestricted code created works for the

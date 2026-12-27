@@ -243,6 +243,7 @@ public namespace CsvUtil {
             @throw ABSTRACTCSVITERATOR-ERROR invalid or unknown option; invalid data type for option;
             \c "header-names" is @ref True "True" \c "headers" is also present; unknown field type; a header name
             given with the \c "headers" option has a NUL character
+            @throw TZINFO-ERROR a \c "timezone" option or field attribute is an integer UTC offset of a day or more
          */
         constructor(AbstractLineIterator li, *hash<auto> opts): CsvHelper("ABSTRACTCSVITERATOR-ERROR") {
             lineIterator = li;
@@ -265,6 +266,8 @@ public namespace CsvUtil {
             @param li source line iterator
             @param spec a hash of field and type definition; see @ref abstractcsviterator_option_field_hash for more information
             @param opts a hash of optional options; see @ref abstractcsviterator_options for more information
+
+            @throw TZINFO-ERROR a \c "timezone" option or field attribute is an integer UTC offset of a day or more
          */
         # NOTE: when declared as *hash then always calls this constructor
         constructor(AbstractLineIterator li, hash<auto> spec, hash<auto> opts): CsvHelper("ABSTRACTCSVITERATOR-ERROR") {
