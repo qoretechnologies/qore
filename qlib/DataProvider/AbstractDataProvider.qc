@@ -5431,9 +5431,9 @@ if (provider.supportsRequestObservation()) {
         the generic API call child builder registered via @ref setGenericApiCallChildBuilder().
 
         @return the REST client object that backs the generic API call action, or @ref NOTHING if this
-        provider is not REST-based, or if the caller is restricted, or acts for restricted code, whose sandbox did
-        not create this provider: such code gets the generic API call child of the provider and makes its calls with
-        it, but not the client itself
+        provider is not REST-based, or if a sandbox (see @ref Qore::SandboxManager "SandboxManager") governs the
+        caller and did not create this provider: such code gets the generic API call child of the provider and makes its
+        calls with it, but not the client itself; parse options alone do not restrict the caller in this sense
 
         @since DataProvider 3.5
     */
@@ -9806,7 +9806,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         if (SandboxManager::isObjectOwnedByCaller(self)) {
             return AbstractDataProvider::readGenericApiCallMember(self, name);
         }
-        # not for an object that a sandbox made, or whose class is a tenant's: only the host lends its objects
+        # not for an object that a sandbox made, or whose class is a tenant's: only the host lends its objects.  The
+        # last check is a second barrier: reflection already refuses the class of a sandboxed Program to the capability
         if (!read_host_member || SandboxManager::isGovernedObject(self)
             || SandboxManager::isFromSandboxedProgram(self)) {
             return;
@@ -9839,7 +9840,10 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             return call_static_method("SandboxManager", "createTrustedBuildCall",
                 \AbstractDataProvider::readGenericApiCallMember());
         } catch (hash<ExceptionInfo> ex) {
-            # as without the capability
+            # only the rights of the loading code are a reason to go on without the capability
+            if (ex.err != "SANDBOX-CAPABILITY-ERROR" && ex.err != "INVALID-FUNCTION-ACCESS") {
+                rethrow;
+            }
         }
     }
 
