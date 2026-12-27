@@ -1213,7 +1213,7 @@
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.ZGVjaXNpb25Qcm9tcHQ.desc": {
           "source": "Guidance applied to every question, such as which company the questions are about or which sources count as evidence. At most 5,000 characters.",
-          "message": "Vorgabe für alle Fragen, etwa auf welches Unternehmen sie sich beziehen oder welche Quellen als Belege gelten. Höchstens 5,000 Zeichen."
+          "message": "Vorgabe für alle Fragen, etwa auf welches Unternehmen sie sich beziehen oder welche Quellen als Belege gelten. Höchstens 5 000 Zeichen."
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.cXVlc3Rpb25z.display_name": {
           "source": "Questions",
@@ -1225,7 +1225,7 @@
         },
         "app.RXhh.action.c2VhcmNo.option.ZGVjaXNpb25z.field.cXVlc3Rpb25z.desc": {
           "source": "1 to 100 named questions. Each answer is returned under the question's name. Names are 1 to 64 letters, digits, underscores or hyphens. A question's name, instructions and criteria together are at most 5,000 characters, and all questions' together at most 15,000.",
-          "message": "1 bis 100 benannte Fragen. Jede Antwort wird unter dem Namen der Frage zurückgegeben. Namen umfassen 1 bis 64 Buchstaben, Ziffern, Unterstriche oder Bindestriche. Name, Anweisungen und Kriterien einer Frage dürfen zusammen höchstens 5,000 Zeichen umfassen, über alle Fragen hinweg höchstens 15,000."
+          "message": "1 bis 100 benannte Fragen. Jede Antwort wird unter dem Namen der Frage zurückgegeben. Namen umfassen 1 bis 64 Buchstaben, Ziffern, Unterstriche oder Bindestriche. Name, Anweisungen und Kriterien einer Frage dürfen zusammen höchstens 5 000 Zeichen umfassen, über alle Fragen hinweg höchstens 15 000."
         },
         "app.RXhh.action.c2VhcmNo.option.c3RyZWFt.display_name": {
           "source": "Stream",
@@ -1577,7 +1577,7 @@
         },
         "app.RXhh.action.Y29udGVudHM.option.dGV4dA.union.KnRleHRBbnlPZk9uZU9mIzI5ZTM5NTcxMTI0NjM3ZDAwYWIzYWFkNDdmOWExYTY0ZGViNjhiYjM3NTIzZTJlYTg4YTc5MjUyOWEwYjcyYzg.field.bWF4Q2hhcmFjdGVycw.desc": {
           "source": "Maximum character limit for the full page text. Useful for controlling response size and API costs. Defaults to 5,000,000.",
-          "message": "Maximale Zeichenzahl für den vollständigen Seitentext. Standardwert: 5,000,000."
+          "message": "Maximale Zeichenzahl für den vollständigen Seitentext. Damit lassen sich Antwortgröße und API-Kosten begrenzen. Standardwert: 5 000 000."
         },
         "app.RXhh.action.Y29udGVudHM.option.dGV4dA.union.KnRleHRBbnlPZk9uZU9mIzI5ZTM5NTcxMTI0NjM3ZDAwYWIzYWFkNDdmOWExYTY0ZGViNjhiYjM3NTIzZTJlYTg4YTc5MjUyOWEwYjcyYzg.field.dmVyYm9zaXR5.display_name": {
           "source": "Verbosity",
@@ -2781,7 +2781,7 @@
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.YnVkZ2V0.field.bWF4RHVyYXRpb25TZWNvbmRz.desc": {
           "source": "Soft wall-clock ceiling for the run in seconds. Accepts 300–10,800 (5 minutes to 3 hours) and applies only to `ultra`. As the run approaches the limit, the agent stops starting new work and returns what it has found with `stopReason: \"time_limit_reached\"`.",
-          "message": "Ungefähre Obergrenze der verstrichenen Zeit in Sekunden. Akzeptiert 300–10,800 (5 Minuten bis 3 Stunden) und gilt nur für `ultra`. Kurz vor Ablauf beginnt der Agent keine neuen Arbeitsschritte mehr und gibt die bisherigen Ergebnisse mit `stopReason: \"time_limit_reached\"` zurück."
+          "message": "Ungefähre Obergrenze der verstrichenen Zeit in Sekunden. Akzeptiert 300–10 800 (5 Minuten bis 3 Stunden) und gilt nur für `ultra`. Kurz vor Ablauf beginnt der Agent keine neuen Arbeitsschritte mehr und gibt die bisherigen Ergebnisse mit `stopReason: \"time_limit_reached\"` zurück."
         },
         "app.RXhh.action.Y3JlYXRlLWFnZW50LXJ1bg.option.dXNlcklkZW50aWZpZXI.display_name": {
           "source": "User identifier",

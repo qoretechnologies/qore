@@ -3213,7 +3213,7 @@
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.Y29uZmln.union.VGVyYWRhdGFTb3VyY2VDb25uZWN0b3JDb25maWdJbnB1dCM0MjNiYjczMjY5ZDg3NThhZmFjYTE0YzVjYTM1ZTM3ZjVkNDc5NTg1NGNlYjUwYzExOWM0OGM1YTk2NmFjM2Fk.field.dXNlX3NpZ25lZF9pbl91c2Vy.desc": {
           "source": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential.",
-          "message": "Увійдіть у базу даних від імені користувача з активним сеансом Unstructured, використовуючи його токен від постачальника ідентифікації. Інші облікові дані не потрібні."
+          "message": "Увійдіть у базу даних від імені користувача з активним сеансом Unstructured, використовуючи його токен від постачальника ідентифікації. Інші облікові дані не приймаються."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLXNvdXJjZQ.option.Y29uZmln.union.VGVyYWRhdGFTb3VyY2VDb25uZWN0b3JDb25maWdJbnB1dCM0MjNiYjczMjY5ZDg3NThhZmFjYTE0YzVjYTM1ZTM3ZjVkNDc5NTg1NGNlYjUwYzExOWM0OGM1YTk2NmFjM2Fk.field.dXNlcg.display_name": {
           "source": "User",
@@ -4057,7 +4057,7 @@
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.Y29uZmln.union.VGVyYWRhdGFTb3VyY2VDb25uZWN0b3JDb25maWdJbnB1dCM0MjNiYjczMjY5ZDg3NThhZmFjYTE0YzVjYTM1ZTM3ZjVkNDc5NTg1NGNlYjUwYzExOWM0OGM1YTk2NmFjM2Fk.field.dXNlX3NpZ25lZF9pbl91c2Vy.desc": {
           "source": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential.",
-          "message": "Увійдіть у базу даних від імені користувача з активним сеансом Unstructured, використовуючи його токен від постачальника ідентифікації. Інші облікові дані не потрібні."
+          "message": "Увійдіть у базу даних від імені користувача з активним сеансом Unstructured, використовуючи його токен від постачальника ідентифікації. Інші облікові дані не приймаються."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLXNvdXJjZQ.option.Y29uZmln.union.VGVyYWRhdGFTb3VyY2VDb25uZWN0b3JDb25maWdJbnB1dCM0MjNiYjczMjY5ZDg3NThhZmFjYTE0YzVjYTM1ZTM3ZjVkNDc5NTg1NGNlYjUwYzExOWM0OGM1YTk2NmFjM2Fk.field.dXNlcg.display_name": {
           "source": "User",
@@ -5165,7 +5165,7 @@
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.Y29uZmln.union.VGVyYWRhdGFEZXN0aW5hdGlvbkNvbm5lY3RvckNvbmZpZ0lucHV0IzE1ZjM0NDM1NzBmZWNlNzE5YWVmYmMxMDgzNmExYTA4ZGQ2ZTkxOTVmZTBiMmI0OGI3N2FhOTFkZmQ4M2E4NDE.field.dXNlX3NpZ25lZF9pbl91c2Vy.desc": {
           "source": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential.",
-          "message": "Увійдіть у базу даних від імені користувача з активним сеансом Unstructured, використовуючи його токен від постачальника ідентифікації. Інші облікові дані не потрібні."
+          "message": "Увійдіть у базу даних від імені користувача з активним сеансом Unstructured, використовуючи його токен від постачальника ідентифікації. Інші облікові дані не приймаються."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.Y3JlYXRlLWRlc3RpbmF0aW9u.option.Y29uZmln.union.VGVyYWRhdGFEZXN0aW5hdGlvbkNvbm5lY3RvckNvbmZpZ0lucHV0IzE1ZjM0NDM1NzBmZWNlNzE5YWVmYmMxMDgzNmExYTA4ZGQ2ZTkxOTVmZTBiMmI0OGI3N2FhOTFkZmQ4M2E4NDE.field.dXNlcg.display_name": {
           "source": "User",
@@ -5933,7 +5933,7 @@
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.Y29uZmln.union.VGVyYWRhdGFEZXN0aW5hdGlvbkNvbm5lY3RvckNvbmZpZ0lucHV0IzE1ZjM0NDM1NzBmZWNlNzE5YWVmYmMxMDgzNmExYTA4ZGQ2ZTkxOTVmZTBiMmI0OGI3N2FhOTFkZmQ4M2E4NDE.field.dXNlX3NpZ25lZF9pbl91c2Vy.desc": {
           "source": "Log on to the database as the signed-in Unstructured user, with that user's identity provider token. Takes no other credential.",
-          "message": "Увійдіть у базу даних від імені користувача з активним сеансом Unstructured, використовуючи його токен від постачальника ідентифікації. Інші облікові дані не потрібні."
+          "message": "Увійдіть у базу даних від імені користувача з активним сеансом Unstructured, використовуючи його токен від постачальника ідентифікації. Інші облікові дані не приймаються."
         },
         "app.VW5zdHJ1Y3R1cmVkSW8.action.dXBkYXRlLWRlc3RpbmF0aW9u.option.Y29uZmln.union.VGVyYWRhdGFEZXN0aW5hdGlvbkNvbm5lY3RvckNvbmZpZ0lucHV0IzE1ZjM0NDM1NzBmZWNlNzE5YWVmYmMxMDgzNmExYTA4ZGQ2ZTkxOTVmZTBiMmI0OGI3N2FhOTFkZmQ4M2E4NDE.field.dXNlcg.display_name": {
           "source": "User",
