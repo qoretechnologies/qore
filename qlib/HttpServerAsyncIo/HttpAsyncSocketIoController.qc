@@ -7686,7 +7686,8 @@ public class HttpAsyncSocketIoController {
     /** A subclass can override this method; it must start the producer, or raise an exception if it cannot
 
         @param producer the producer of the body; the headers of the response were submitted already
-        @param at_end to be given to the producer: called when the body has been read
+        @param at_end to be given to the producer: called when the body has been read; an override must pass it on, as
+        the request otherwise counts as one that is being handled until its connection ends
 
         @since %HttpServerAsyncIo 1.16
     */
