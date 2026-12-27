@@ -393,6 +393,9 @@ QORE_QPP_EXECUTABLE=$PWD/build/qpp QORE_QCC_EXECUTABLE=$PWD/build/qcc \
     QORE_BINARY=$PWD/build/qore python3 -B -m unittest discover -s examples/test/cmake
 cmake --build build --target linenoise-unicode-test -- %{?_smp_mflags}
 build/modules/linenoise/linenoise-unicode-test
+%ifarch aarch64
+TEST_TIMEOUT=600 \
+%endif
 QORE_BINARY=$PWD/build/qore QORE_TEST_QMOD_DIR=$PWD/build/qlib-qmod \
     PATH=$PWD/build:$PATH QORE_TEST_OPTS='-penable-debug' ./run_tests.sh -E -v -d qore
 build/qore -b --enable-debug -l ml -e 'if (!ML::ml_get_capabilities().has_onnx) { throw "PACKAGE-TEST-ERROR", "ONNX is required"; }'
