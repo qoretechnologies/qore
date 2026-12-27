@@ -4908,14 +4908,36 @@ handler.setCloseTimeout(2s);
         }
         # a startImpl() of a subclass that does not call this class's does not take it; only this call's entry is
         # removed
-        on_exit {
-            Mutex request_poll_ops_lock_pin = request_poll_ops_lock;
-            AutoLock al(request_poll_ops_lock_pin);
-            if (request_poll_ops{cid} == ws_poll_op) {
-                remove request_poll_ops{cid};
+        on_exit WebSocketHandler::endRequestPollOp(self, cid, ws_poll_op);
+        return start(lid, cx, hdr, sock);
+    }
+
+    #! Removes the entry of startAsyncWebSocketForRequest() for the connection if it is that of the given operation
+    /** Static, as the application can delete the handler while the connection is started; there is no entry any more
+
+        @param handler the handler; @ref nothing if the application has deleted it
+    */
+    private:internal static endRequestPollOp(*WebSocketHandler handler, string cid,
+            HttpServer::HttpWebSocketPollOperationHandle ws_poll_op) {
+        try {
+            if (handler) {
+                handler.removeRequestPollOp(cid, ws_poll_op);
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # deleted meanwhile
+            if (handler) {
+                rethrow;
             }
         }
-        return start(lid, cx, hdr, sock);
+    }
+
+    #! Removes the poll operation that the server keeps for the connection if it is the given one
+    private:internal removeRequestPollOp(string cid, HttpServer::HttpWebSocketPollOperationHandle ws_poll_op) {
+        Mutex request_poll_ops_lock_pin = request_poll_ops_lock;
+        AutoLock al(request_poll_ops_lock_pin);
+        if (request_poll_ops{cid} == ws_poll_op) {
+            remove request_poll_ops{cid};
+        }
     }
 
     #! Releases what handleRequest() reserved for a WebSocket connection whose handoff the server abandoned
