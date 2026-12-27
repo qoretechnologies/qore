@@ -5370,6 +5370,15 @@ Var* qore_root_ns_private::parseCheckImplicitGlobalVarIntern(const QoreProgramLo
         }
 
         assert(!tns->var_list.parseFindVar(vname.getIdentifier()));
+        // an expression adds nothing to its Program, not even until its parse ends: an implicit global variable in it
+        // is a parse error (issue #6524).  The variable is in no namespace and no index: it is kept for the code that
+        // refers to it until the expression's parse is rolled back
+        if (qore_program_private::get(*getProgram())->expression_mode) {
+            parse_error(*loc, "global variable '%s' cannot be declared in the code of an expression", vname.ostr);
+            rv = new Var(loc, vname.getIdentifier(), typeInfo);
+            pend_gvlist.push_back(GVEntry(tns, vname, rv));
+            return rv;
+        }
         rv = tns->var_list.parseCreatePendingVar(loc, vname.getIdentifier(), typeInfo);
         // track the new variable name for rollback support; also with an error above, as the variable is made then too,
         // but not in a closure that is committed already and initialized after its commit has cleared the names
@@ -5378,11 +5387,6 @@ Var* qore_root_ns_private::parseCheckImplicitGlobalVarIntern(const QoreProgramLo
         }
         // the index names the namespace that the variable is in
         varmap.update(rv->getName(), tns, rv);
-        // an expression adds no code to its Program: an implicit global variable in it is a parse error, and the
-        // variable is removed when the expression's parse is rolled back (issue #6524)
-        if (qore_program_private::get(*getProgram())->expression_mode) {
-            parse_error(*loc, "global variable '%s' cannot be declared in the code of an expression", vname.ostr);
-        }
     } else
         rv->checkAssignType(loc, typeInfo);
 

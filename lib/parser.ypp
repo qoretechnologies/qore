@@ -1068,7 +1068,8 @@ struct GVarListDecl : public GVarDecl {
                 parse_error(*loc, "element %d in list following '%s' is not a variable reference (%s)", i,
                     type == VT_GLOBAL ? "our" : "thread_local", n.getTypeName());
         }
-        // the variables are added with the error and rolled back with the expression's parse (issue #6524)
+        // the variables get into no namespace: they stay in the parse's list of pending variables, for the code that
+        // refers to them, until the expression's parse is rolled back (issue #6524)
         if (qore_program_private::get(*getProgram())->expression_mode) {
             parse_error(*loc, "%s variables cannot be declared in the code of an expression",
                 type == VT_GLOBAL ? "global" : "thread_local");
@@ -2442,9 +2443,8 @@ static void make_readonly_untyped_local_error(const QoreProgramLocation* loc, co
 //! Refuses a declaration in the code of an expression (issue #6524)
 /** The code of an expression (Expression, Program::parseExpression()) is parsed as \c "return (<code>);", so code
     that closes the parenthesis and the statement can declare functions, classes, constants and the like after the
-    return statement.  An expression adds no code to its Program: a declaration in it is a parse error, and the
-    declarations added before the error is raised are rolled back with the expression's parse
-    (qore_program_private::parseExpression()).
+    return statement.  An expression adds nothing to its Program, not even until its parse ends: a declaration in it is
+    a parse error, and the caller releases it.
 
     @return -1 if the code is the code of an expression (a parse error has been raised), 0 if not
 */
@@ -3692,83 +3692,107 @@ top_level_commands:
 
 top_level_command:
     sub_def {
-        // a declaration in an expression is added with an error and rolled back with the expression's parse
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a function");
-        $1->add(*(qore_ns_private::get(*(getRootNS()))));
+        // a declaration in an expression is refused and released: it is never added to the Program
+        if (check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a function")) {
+            delete $1;
+        } else {
+            $1->add(*(qore_ns_private::get(*(getRootNS()))));
+        }
     }
     | scoped_sub_def {
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a function");
-        // see if strong encapsulation is enabled
-        check_strong_encapsulation($1->loc, "function", $1->name.ostr);
-        $1->add(*(qore_ns_private::get(*(getRootNS()))));
+        if (check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a function")) {
+            delete $1;
+        } else {
+            // see if strong encapsulation is enabled
+            check_strong_encapsulation($1->loc, "function", $1->name.ostr);
+            $1->add(*(qore_ns_private::get(*(getRootNS()))));
+        }
     }
     | class_def {
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a class");
-        if (parse_check_restriction(QoreParseOptions::NO_CLASS_DEFS)) {
-            parse_error(*$1->loc, "class '%s' cannot be defined with parse option NO_CLASS_DEFS set",
-                $1->name->ostr);
+        if (check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a class")) {
+            // the declaration does not own its class
+            qore_class_private_holder och($1->oc);
+        } else {
+            if (parse_check_restriction(QoreParseOptions::NO_CLASS_DEFS)) {
+                parse_error(*$1->loc, "class '%s' cannot be defined with parse option NO_CLASS_DEFS set",
+                    $1->name->ostr);
+            }
+            qore_root_ns_private::parseAddClass($1->loc, *($1->name), $1->oc);
         }
-        qore_root_ns_private::parseAddClass($1->loc, *($1->name), $1->oc);
 
         delete $1;
     }
     | hashdecl_def {
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a hashdecl");
-        qore_root_ns_private::parseAddHashDecl($1->loc, *($1->name), $1->takeHashDecl());
+        if (!check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a hashdecl")) {
+            qore_root_ns_private::parseAddHashDecl($1->loc, *($1->name), $1->takeHashDecl());
+        }
         delete $1;
     }
     | enum_def {
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "an enum");
-        if ($1->enumdecl) {
+        if (!check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "an enum")
+                && $1->enumdecl) {
             qore_root_ns_private::parseAddEnum($1->loc, *($1->name), $1->takeEnumDecl());
         }
         delete $1;
     }
     | typedef_decl {
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a typedef");
-        NamedScope ns($1->getName());
-        qore_root_ns_private::parseAddTypedef($1->loc, ns, $1->getTypeInfo(), $1->takeParseTypeInfo(), $1->isPublic());
+        if (!check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a typedef")) {
+            NamedScope ns($1->getName());
+            qore_root_ns_private::parseAddTypedef($1->loc, ns, $1->getTypeInfo(), $1->takeParseTypeInfo(), $1->isPublic());
+        }
         delete $1;
     }
     | scoped_typedef_decl {
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a typedef");
-        // see if strong encapsulation is enabled
-        check_strong_encapsulation($1->loc, "typedef", $1->name.ostr);
-        qore_root_ns_private::parseAddTypedef($1->loc, $1->name, $1->getTypeInfo(), $1->takeParseTypeInfo(), $1->isPublic());
+        if (!check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a typedef")) {
+            // see if strong encapsulation is enabled
+            check_strong_encapsulation($1->loc, "typedef", $1->name.ostr);
+            qore_root_ns_private::parseAddTypedef($1->loc, $1->name, $1->getTypeInfo(), $1->takeParseTypeInfo(), $1->isPublic());
+        }
         delete $1;
     }
     | scoped_const_decl {
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a constant");
-        if (parse_check_restriction(QoreParseOptions::NO_CONSTANT_DEFS)) {
-            parse_error(*$1->loc, "constant '%s' cannot be defined with parse option NO_CONSTANT_DEFS set",
-                $1->name.ostr);
+        if (check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a constant")) {
+            // the declaration does not own its value
+            $1->takeValue().discard(nullptr);
+        } else {
+            if (parse_check_restriction(QoreParseOptions::NO_CONSTANT_DEFS)) {
+                parse_error(*$1->loc, "constant '%s' cannot be defined with parse option NO_CONSTANT_DEFS set",
+                    $1->name.ostr);
+            }
+            // see if strong encapsulation is enabled
+            check_strong_encapsulation($1->loc, "constant", $1->name.ostr);
+            LexicalParsePolicyHelper policy($1->semantic_policy);
+            qore_root_ns_private::parseAddConstant($1->loc, *getRootNS(), $1->name, $1->value, $1->pub,
+                $1->typeInfo, $1->takeParseTypeInfo());
         }
-        // see if strong encapsulation is enabled
-        check_strong_encapsulation($1->loc, "constant", $1->name.ostr);
-        LexicalParsePolicyHelper policy($1->semantic_policy);
-        qore_root_ns_private::parseAddConstant($1->loc, *getRootNS(), $1->name, $1->value, $1->pub,
-            $1->typeInfo, $1->takeParseTypeInfo());
         delete $1;
     }
     | unscoped_const_decl {
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a constant");
-        if (parse_check_restriction(QoreParseOptions::NO_CONSTANT_DEFS)) {
-            parse_error(*$1->loc, "constant '%s' cannot be defined with parse option NO_CONSTANT_DEFS set",
-                $1->name.ostr);
+        if (check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a constant")) {
+            // the declaration does not own its value
+            $1->takeValue().discard(nullptr);
+        } else {
+            if (parse_check_restriction(QoreParseOptions::NO_CONSTANT_DEFS)) {
+                parse_error(*$1->loc, "constant '%s' cannot be defined with parse option NO_CONSTANT_DEFS set",
+                    $1->name.ostr);
+            }
+            LexicalParsePolicyHelper policy($1->semantic_policy);
+            qore_root_ns_private::parseAddConstant($1->loc, *getRootNS(), $1->name, $1->value, $1->pub,
+                $1->typeInfo, $1->takeParseTypeInfo());
         }
-        LexicalParsePolicyHelper policy($1->semantic_policy);
-        qore_root_ns_private::parseAddConstant($1->loc, *getRootNS(), $1->name, $1->value, $1->pub,
-            $1->typeInfo, $1->takeParseTypeInfo());
         delete $1;
     }
     | outofline_methoddef {
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a method");
-        // see if strong encapsulation is enabled; an unqualified name has already been reported as a function
-        // declaration without "sub"
-        if ($1->name.size() > 1) {
-            check_strong_encapsulation($1->loc, "method", $1->name.ostr);
+        if (check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a method")) {
+            delete $1;
+        } else {
+            // see if strong encapsulation is enabled; an unqualified name has already been reported as a function
+            // declaration without "sub"
+            if ($1->name.size() > 1) {
+                check_strong_encapsulation($1->loc, "method", $1->name.ostr);
+            }
+            $1->parseAddToClassAndDel();
         }
-        $1->parseAddToClassAndDel();
     }
     | statement {
         if ($1) {
@@ -3784,22 +3808,27 @@ top_level_command:
         qore_program_private::addStatement(*(getProgram()), $2, @2.native_parse_info);
     }
     | top_namespace_decl {
-        check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a namespace");
-        if (parse_check_restriction(QoreParseOptions::NO_NAMESPACE_DEFS)) {
-            const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @1.last_line, @1.first_col, @1.last_col);
-            parse_error(*loc, "namespace definitions cannot be made with parse option NO_NAMESPACE_DEFS set");
+        if (check_expression_declaration(@1.first_line, @1.last_line, @1.first_col, @1.last_col, "a namespace")) {
+            // with everything that it declares
+            delete $1;
+        } else {
+            if (parse_check_restriction(QoreParseOptions::NO_NAMESPACE_DEFS)) {
+                const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @1.last_line, @1.first_col, @1.last_col);
+                parse_error(*loc, "namespace definitions cannot be made with parse option NO_NAMESPACE_DEFS set");
+            }
+            qore_root_ns_private::parseAddNamespace($1);
         }
-        qore_root_ns_private::parseAddNamespace($1);
     }
     | TOK_MODULE '{' module_decls '}' {
-        check_expression_declaration(@1.first_line, @4.last_line, @1.first_col, @4.last_col,
-            "a module definition");
-        QoreModuleDefContext* qmd = get_module_def_context();
-        if (!qmd)
-            qore_program_private::makeParseWarning(getProgram(), *qore_program_private::get(*getProgram())->getLocation(@1.first_line, @4.last_line, @1.first_col, @4.last_col), QP_WARN_MODULE_ONLY, "MODULE-ONLY", "module definitions are ignored when not defining a module");
-        else {
-            QoreUserModuleDefContextHelper* uqmd = static_cast<QoreUserModuleDefContextHelper*>(qmd);
-            uqmd->close();
+        if (!check_expression_declaration(@1.first_line, @4.last_line, @1.first_col, @4.last_col,
+            "a module definition")) {
+            QoreModuleDefContext* qmd = get_module_def_context();
+            if (!qmd)
+                qore_program_private::makeParseWarning(getProgram(), *qore_program_private::get(*getProgram())->getLocation(@1.first_line, @4.last_line, @1.first_col, @4.last_col), QP_WARN_MODULE_ONLY, "MODULE-ONLY", "module definitions are ignored when not defining a module");
+            else {
+                QoreUserModuleDefContextHelper* uqmd = static_cast<QoreUserModuleDefContextHelper*>(qmd);
+                uqmd->close();
+            }
         }
         // registered internally
     }
@@ -3844,10 +3873,13 @@ module_decl:
     identifier '=' exp ';' {
         QoreModuleDefContext* qmd = get_module_def_context();
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @3.last_line, @1.first_col, @3.last_col);
-        if (!qmd)
-            qore_program_private::makeParseWarning(getProgram(), *loc, QP_WARN_MODULE_ONLY, "MODULE-ONLY", "cannot add module tag '%s' = <%s> when not defining a module", $1, QoreValue($3).getTypeName());
-        else
-            qmd->set(loc, $1, $3);
+        // a module definition in the code of an expression is refused when it is complete: it sets nothing
+        if (!qore_program_private::get(*getProgram())->expression_mode) {
+            if (!qmd)
+                qore_program_private::makeParseWarning(getProgram(), *loc, QP_WARN_MODULE_ONLY, "MODULE-ONLY", "cannot add module tag '%s' = <%s> when not defining a module", $1, QoreValue($3).getTypeName());
+            else
+                qmd->set(loc, $1, $3);
+        }
 
         free($1);
         QoreValue($3).discard(nullptr);
