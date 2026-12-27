@@ -6663,7 +6663,7 @@ public:
             // the Program had no code pending: what its namespaces have pending was added by the failed expression,
             // such as a declaration after the expression in its code, which is a parse error (issue #6524); it is
             // rolled back, so that a later parse does not find it and a later commit does not commit it
-            qore_root_ns_private::get(*RootNS)->parseRollback(xsink, true);
+            qore_root_ns_private::get(*RootNS)->parseRollback(xsink);
             parsing_in_progress = false;
         }
         addExceptionDiagnostics(xsink);

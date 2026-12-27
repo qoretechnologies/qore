@@ -1234,7 +1234,10 @@ public:
 
     //! Calls parseCheckConstantRedeclarations() in this namespace and in its subnamespaces
     DLLLOCAL int parseCheckConstantRedeclarationTree();
-    DLLLOCAL void parseRollback(ExceptionSink* xsink, bool atomic_rollback = false);
+    //! Removes what the pending parse added to the namespace and its subnamespaces; what was committed before stays
+    DLLLOCAL void parseRollback(ExceptionSink* xsink);
+    //! Deletes everything in a namespace that is deleted afterwards (QoreNamespaceList::parseRemove())
+    DLLLOCAL void parseReset(ExceptionSink* xsink);
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* xsink);
 
@@ -3919,7 +3922,8 @@ public:
         }
     }
 
-    DLLLOCAL void parseRollback(ExceptionSink* xsink, bool atomic_rollback = false) {
+    //! Rolls back the pending parse: only what it added is removed
+    DLLLOCAL void parseRollback(ExceptionSink* xsink) {
         // other threads can be resolving names in this Program while a parse into it is rolled back
         RuntimeNamespaceWriteGuard wg(*this);
         // roll back pending function lookup entries
@@ -3934,10 +3938,8 @@ public:
         // release the calls whose methods were to be bound after the abstract methods are resolved (qore#7411)
         parseClearDeferredMethodBinds();
 
-        // With atomic_rollback (PO_ALLOW_REPARSE), preserve committed items and only remove pending items.
-        // Without it, do a full destructive reset for backward compatibility.
         pending_root_redecls.clear();
-        qore_ns_private::parseRollback(xsink, atomic_rollback);
+        qore_ns_private::parseRollback(xsink);
 
         // clear all lookup indices
         fmap.clear();
@@ -3949,10 +3951,7 @@ public:
         tdmap.clear();
         nsmap.clear();
 
-        // Only rebuild indexes for atomic rollback - with full reset, the program is unusable anyway
-        if (atomic_rollback) {
-            rebuildAllIndexes();
-        }
+        rebuildAllIndexes();
     }
 
     DLLLOCAL TypedHashDecl* parseFindHashDecl(const QoreProgramLocation* loc, const NamedScope& name);

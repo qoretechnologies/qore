@@ -2137,8 +2137,8 @@ void QoreNamespaceList::reset() {
 void QoreNamespaceList::parseRemove(const char* name, ExceptionSink* xsink) {
     nsmap_t::iterator i = nsmap.find(name);
     if (i != nsmap.end()) {
-        // Roll back the namespace contents first
-        i->second->priv->parseRollback(xsink);
+        // Reset the namespace contents first
+        i->second->priv->parseReset(xsink);
         // Then delete the namespace
         delete i->second;
         nsmap.erase(i);
@@ -2441,9 +2441,15 @@ void QoreNamespaceList::parseCommitRuntimeInit(ExceptionSink* xsink) {
     }
 }
 
-void QoreNamespaceList::parseRollback(ExceptionSink* xsink, bool atomic_rollback) {
+void QoreNamespaceList::parseRollback(ExceptionSink* xsink) {
     for (auto& i : nsmap) {
-        i.second->priv->parseRollback(xsink, atomic_rollback);
+        i.second->priv->parseRollback(xsink);
+    }
+}
+
+void QoreNamespaceList::parseReset(ExceptionSink* xsink) {
+    for (auto& i : nsmap) {
+        i.second->priv->parseReset(xsink);
     }
 }
 
@@ -5905,9 +5911,8 @@ void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
     nsl.parseCommitRuntimeInit(xsink);
 }
 
-void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) {
-    //printd(5, "qore_ns_private::parseRollback() '::%s' this: %p ns: %p atomic: %d\n", name.c_str(), this, ns,
-    //    atomic_rollback);
+void qore_ns_private::parseRollback(ExceptionSink* xsink) {
+    //printd(5, "qore_ns_private::parseRollback() '::%s' this: %p ns: %p\n", name.c_str(), this, ns);
 
     // delete pending global variable declarations
     pend_gvblist.clear();
@@ -5919,120 +5924,126 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
     // the redeclarations of inherited typedefs that were not compared with them (qore#8975)
     pending_typedef_redecls.clear();
 
-    if (atomic_rollback) {
-        // Atomic rollback: only remove items tracked in pending_*_names (items committed in prior transactions are
-        // preserved)
+    // only remove items tracked in pending_*_names (items committed in prior transactions are
+    // preserved)
 
-        // remove only global variables added in this pending transaction
-        for (const auto& name : pending_var_names) {
-            var_list.parseRemove(name.c_str(), xsink);
-        }
-        pending_var_names.clear();
-
-        // roll back pending function variants (also removes entirely new functions)
-        func_list.parseRollback();
-        pending_func_names.clear();
-
-        // roll back pending class members/methods
-        classList.parseRollback(xsink);
-
-        // remove only classes added in this pending transaction
-        for (const auto& name : pending_class_names) {
-            classList.parseRemove(name.c_str(), xsink);
-        }
-        pending_class_names.clear();
-
-        // remove only constants added in this pending transaction
-        for (const auto& name : pending_const_names) {
-            constant.parseRemove(name.c_str(), xsink);
-        }
-        pending_const_names.clear();
-
-        // remove only hashdecls added in this pending transaction
-        for (const auto& name : pending_hashdecl_names) {
-            hashDeclList.parseRemove(name.c_str());
-        }
-        pending_hashdecl_names.clear();
-
-        // remove only enums added in this pending transaction
-        for (const auto& name : pending_enum_names) {
-            enumList.parseRemove(name.c_str());
-        }
-        pending_enum_names.clear();
-
-        // the inherited declarations that the transaction declared too are no longer exported (qore#8948)
-        for (const auto& name : pending_class_exports) {
-            classList.setExported(name.c_str(), false);
-        }
-        pending_class_exports.clear();
-        for (const auto& name : pending_const_exports) {
-            constant.setInheritedExported(name.c_str(), false);
-        }
-        pending_const_exports.clear();
-        for (const auto& name : pending_enum_exports) {
-            if (QoreEnumDecl* ed = enumList.find(name.c_str())) {
-                qore_enum_decl_private::get(*ed)->setModuleImported(true);
-            }
-        }
-        pending_enum_exports.clear();
-        for (const auto& name : pending_typedef_exports) {
-            typedef_map_t::iterator i = typedefMap.find(name);
-            if (i != typedefMap.end()) {
-                i->second->redeclared_export = false;
-            }
-        }
-        pending_typedef_exports.clear();
-
-        // remove only typedefs added in this pending transaction
-        for (const auto& name : pending_typedef_names) {
-            typedef_map_t::iterator i = typedefMap.find(name);
-            if (i != typedefMap.end()) {
-                delete i->second;
-                typedefMap.erase(i);
-            }
-        }
-        pending_typedef_names.clear();
-
-        // remove only namespaces added in this pending transaction
-        for (const auto& name : pending_ns_names) {
-            nsl.parseRemove(name.c_str(), xsink);
-        }
-        pending_ns_names.clear();
-
-        // recursively rollback child namespaces that existed before this transaction
-        nsl.parseRollback(xsink, atomic_rollback);
-    } else {
-        // Full destructive reset: clear ALL state, for a namespace added by a failed parse that is deleted
-        // (QoreNamespaceList::parseRemove()); a Program's rollback is always atomic (see
-        // qore_program_private::internParseRollback())
-
-        // delete global variables
-        var_list.reset();
-
-        // delete pending user functions
-        func_list.parseRollback();
-
-        // clear all constants
-        constant.deleteAll(xsink);
-        classList.clearConstants(xsink);
-        // clear all static class vars
-        classList.deleteClassData(getProgram(), xsink);
-
-        // delete pending constant list
-        constant.reset();
-
-        // delete classes
-        classList.reset();
-
-        // delete hashdecls
-        hashDeclList.reset();
-
-        // delete enums
-        enumList.reset();
-
-        // rollback namespaces
-        nsl.parseRollback(xsink, atomic_rollback);
+    // remove only global variables added in this pending transaction
+    for (const auto& name : pending_var_names) {
+        var_list.parseRemove(name.c_str(), xsink);
     }
+    pending_var_names.clear();
+
+    // roll back pending function variants (also removes entirely new functions)
+    func_list.parseRollback();
+    pending_func_names.clear();
+
+    // roll back pending class members/methods
+    classList.parseRollback(xsink);
+
+    // remove only classes added in this pending transaction
+    for (const auto& name : pending_class_names) {
+        classList.parseRemove(name.c_str(), xsink);
+    }
+    pending_class_names.clear();
+
+    // remove only constants added in this pending transaction
+    for (const auto& name : pending_const_names) {
+        constant.parseRemove(name.c_str(), xsink);
+    }
+    pending_const_names.clear();
+
+    // remove only hashdecls added in this pending transaction
+    for (const auto& name : pending_hashdecl_names) {
+        hashDeclList.parseRemove(name.c_str());
+    }
+    pending_hashdecl_names.clear();
+
+    // remove only enums added in this pending transaction
+    for (const auto& name : pending_enum_names) {
+        enumList.parseRemove(name.c_str());
+    }
+    pending_enum_names.clear();
+
+    // the inherited declarations that the transaction declared too are no longer exported (qore#8948)
+    for (const auto& name : pending_class_exports) {
+        classList.setExported(name.c_str(), false);
+    }
+    pending_class_exports.clear();
+    for (const auto& name : pending_const_exports) {
+        constant.setInheritedExported(name.c_str(), false);
+    }
+    pending_const_exports.clear();
+    for (const auto& name : pending_enum_exports) {
+        if (QoreEnumDecl* ed = enumList.find(name.c_str())) {
+            qore_enum_decl_private::get(*ed)->setModuleImported(true);
+        }
+    }
+    pending_enum_exports.clear();
+    for (const auto& name : pending_typedef_exports) {
+        typedef_map_t::iterator i = typedefMap.find(name);
+        if (i != typedefMap.end()) {
+            i->second->redeclared_export = false;
+        }
+    }
+    pending_typedef_exports.clear();
+
+    // remove only typedefs added in this pending transaction
+    for (const auto& name : pending_typedef_names) {
+        typedef_map_t::iterator i = typedefMap.find(name);
+        if (i != typedefMap.end()) {
+            delete i->second;
+            typedefMap.erase(i);
+        }
+    }
+    pending_typedef_names.clear();
+
+    // remove only namespaces added in this pending transaction
+    for (const auto& name : pending_ns_names) {
+        nsl.parseRemove(name.c_str(), xsink);
+    }
+    pending_ns_names.clear();
+
+    // recursively rollback child namespaces that existed before this transaction
+    nsl.parseRollback(xsink);
+}
+
+void qore_ns_private::parseReset(ExceptionSink* xsink) {
+    // delete pending global variable declarations
+    pend_gvblist.clear();
+
+    // the redeclarations of constants of other modules that were not compared with them (qore#9159)
+    pending_const_redecls.clear(xsink);
+    // the redeclarations of enums of other modules that were not compared with them (qore#9159)
+    pending_enum_redecls.clear();
+    // the redeclarations of inherited typedefs that were not compared with them (qore#8975)
+    pending_typedef_redecls.clear();
+
+    // delete global variables
+    var_list.reset();
+
+    // delete pending user functions
+    func_list.parseRollback();
+
+    // clear all constants
+    constant.deleteAll(xsink);
+    classList.clearConstants(xsink);
+    // clear all static class vars
+    classList.deleteClassData(getProgram(), xsink);
+
+    // delete pending constant list
+    constant.reset();
+
+    // delete classes
+    classList.reset();
+
+    // delete hashdecls
+    hashDeclList.reset();
+
+    // delete enums
+    enumList.reset();
+
+    // reset the subnamespaces
+    nsl.parseReset(xsink);
 }
 
 bool qore_ns_private::addGlobalVars(qore_root_ns_private& rns) {

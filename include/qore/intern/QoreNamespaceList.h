@@ -172,7 +172,9 @@ public:
     DLLLOCAL void parseResolveAbstract();
     DLLLOCAL void parseCommit();
     DLLLOCAL void parseCommitRuntimeInit(ExceptionSink* sink);
-    DLLLOCAL void parseRollback(ExceptionSink* sink, bool atomic_rollback = false);
+    DLLLOCAL void parseRollback(ExceptionSink* sink);
+    //! Resets the namespaces; see qore_ns_private::parseReset()
+    DLLLOCAL void parseReset(ExceptionSink* sink);
     //! Removes a specific namespace by name (for selective rollback support)
     DLLLOCAL void parseRemove(const char* name, ExceptionSink* xsink);
     DLLLOCAL void deleteAllConstants(ExceptionSink *xsink);

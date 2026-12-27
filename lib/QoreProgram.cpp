@@ -3620,7 +3620,7 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
         std::vector<QoreTypeOwner*> owners;
         qore_root_ns_private::get(*RootNS)->getRollbackTypeOwners(owners);
         QoreTypeOwnerBatch type_owner_batch(owners);
-        qore_root_ns_private::get(*RootNS)->parseRollback(xsink, true);
+        qore_root_ns_private::get(*RootNS)->parseRollback(xsink);
     }
 
     // no parse is in progress and no code is pending: the statements, strings and locations that the Program holds are
