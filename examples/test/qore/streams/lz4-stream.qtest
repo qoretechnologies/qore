@@ -44,6 +44,7 @@ class Lz4StreamTest inherits QUnit::Test {
         addTestCase("extra data", \extraDataTest());
         addTestCase("skippable frames", \skippableFrameTest());
         addTestCase("maximum size", \maxSizeTest());
+        addTestCase("a buffer that cannot be allocated", \allocationTest());
         addTestCase("end of the stream", \endTest());
         addTestCase("compression and encryption", \encryptionTest());
 
@@ -218,6 +219,20 @@ class Lz4StreamTest inherits QUnit::Test {
             assertThrows("LZ4-ERROR", "Unexpected extra bytes", \read(), (get_decompressor(COMPRESSION_ALG_LZ4),
                 data));
         }
+    }
+
+    #! An exception is raised, and the next stream works
+    allocationTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is only in debug builds of the library");
+        }
+        {
+            # the first allocation of 64 KB or more is that of the buffer
+            on_exit call_function("dbg_fail_allocation", 0, 0);
+            call_function("dbg_fail_allocation", 1, 65536);
+            assertThrows("MEMORY-ALLOCATION-ERROR", "LZ4 stream", \get_compressor(), COMPRESSION_ALG_LZ4);
+        }
+        assertEq(binary("some data"), decompressOutput(compressOutput(binary("some data"))));
     }
 
     maxSizeTest() {

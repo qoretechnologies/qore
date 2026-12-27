@@ -41,6 +41,7 @@
 
 #include "qore/Qore.h"
 #include "qore/intern/CompressionTransforms.h"
+#include "qore/intern/QoreAllocFailure.h"
 #include "qore/intern/ql_compression.h"
 
 #include <memory>
@@ -649,6 +650,21 @@ private:
     bool finished;
 };
 
+//! Allocates a buffer; returns nullptr if MEMORY-ALLOCATION-ERROR was raised
+static std::unique_ptr<char[]> alloc_buffer(size_t size, const char* context, ExceptionSink* xsink) {
+    std::unique_ptr<char[]> rv;
+#ifdef DEBUG
+    if (!qore_dbg_allocation_fails(size))
+#endif
+    {
+        rv.reset(new (std::nothrow) char[size]);
+    }
+    if (!rv) {
+        qore_raise_allocation_failure(xsink, context);
+    }
+    return rv;
+}
+
 //! Compresses data in the LZ4 frame format
 /** The LZ4 library needs an output buffer with room for all that it can hold back, so its output goes to a buffer of
     this object first, from which it is written to the destination buffers of the calls of apply() as they have room.
@@ -674,9 +690,8 @@ public:
 
         // room for the header, for the output of a part of the input with all data held back before, or for the end
         buf_size = QORE_MAX(LZ4F_compressBound(PART_SIZE, &prefs), static_cast<size_t>(LZ4F_HEADER_SIZE_MAX));
-        buf.reset(new (std::nothrow) char[buf_size]);
+        buf = alloc_buffer(buf_size, "the buffer of an LZ4 stream", xsink);
         if (!buf) {
-            xsink->outOfMemory();
             return;
         }
 
@@ -965,10 +980,7 @@ StreamDecoder::StreamDecoder(const char* alg, ExceptionSink* xsink) : alg(alg) {
     if (!buf_size) {
         buf_size = 4096;
     }
-    buf.reset(new (std::nothrow) char[buf_size]);
-    if (!buf) {
-        xsink->outOfMemory();
-    }
+    buf = alloc_buffer(buf_size, "the buffer of a compressed stream", xsink);
 }
 
 int StreamDecoder::next(ExceptionSink* xsink) {
