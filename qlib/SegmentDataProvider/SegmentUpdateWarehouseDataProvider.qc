@@ -96,7 +96,7 @@ public class SegmentUpdateWarehouseDataProvider inherits SegmentDataProviderBase
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string warehouseId = remove req.warehouseId;
-        hash<auto> body = {
+        hash<auto!> body = {
             "settings": req.settings,
         };
         if (exists req.enabled) {

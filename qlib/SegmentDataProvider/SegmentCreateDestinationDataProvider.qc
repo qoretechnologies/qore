@@ -110,7 +110,7 @@ public class SegmentCreateDestinationDataProvider inherits SegmentDataProviderBa
     }
 
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        hash<auto> body = {
+        hash<auto!> body = {
             "sourceId": req.sourceId,
             "metadataId": req.metadataId,
         };

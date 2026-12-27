@@ -40,7 +40,7 @@
 module ShipStationDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.4";
+    version = "1.4.1";
     desc = "User module providing a data provider API for ShipStation shipping and logistics services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1077,6 +1077,10 @@ printf("Created order: %d\n", result.orderId);
     @endcode
 
     @section shipstationdataproviderrelnotes Release Notes
+
+    @subsection shipstationdataproviderv1_4_1 ShipStationDataProvider v1.4.1
+    - the events have the numeric members of the order or shipment; no event was sent for them
+      (<a href="https://github.com/qoretechnologies/qore/issues/10235">issue 10235</a>)
 
     @subsection shipstationdataproviderv1_4 ShipStationDataProvider v1.4
     - the data types of products, shipments, customers, fulfillments, marketplaces, users, tags, services and

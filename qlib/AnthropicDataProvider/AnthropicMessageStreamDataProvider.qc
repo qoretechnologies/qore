@@ -290,7 +290,7 @@ public class AnthropicMessageStreamDataProvider inherits AnthropicDataProviderCo
             return;
         }
         # build context from messages + assistant response
-        hash<auto> new_ctx = {
+        hash<auto!> new_ctx = {
             "messages": (ctx_info.messages ?? ()) + req.messages + (
                 {"role": "assistant", "content": full_message.content ?? ()},
             ),

@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.25";
+    version = "1.26";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -250,6 +250,12 @@ resp = rc.restGet("/api/data");
     @endcode
 
     @section restclientio_relnotes Release Notes
+
+    @subsection restclientio_v1_26 Version 1.26
+    - fixed logging in and refreshing a token at the server given with \c oauth2_alt_token_url with
+      \c oauth2_alt_token_use_basic_auth or \c oauth2_alt_token_only_secret, which raised a \c RUNTIME-TYPE-ERROR
+      exception
+      (<a href="https://github.com/qoretechnologies/qore/issues/10235">issue 10235</a>)
 
     @subsection restclientio_v1_25 Version 1.25
     - added the \c raw_response option of @ref RestClientIo::RestClientIo::restDoRequestWithOptions()
@@ -8489,7 +8495,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 use_basic_auth = oauth2_token_use_basic_auth;
                 auth_secret_only = oauth2_token_auth_secret_only;
             }
-            hash<auto> login = {
+            hash<auto!> login = {
                 "client_id": client_id,
                 "grant_type": grant_type,
             } + token_args;
@@ -8545,7 +8551,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 use_basic_auth = oauth2_token_use_basic_auth;
                 auth_secret_only = oauth2_token_auth_secret_only;
             }
-            hash<auto> rv = {
+            hash<auto!> rv = {
                 "client_id": client_id,
                 "grant_type": "refresh_token",
                 "refresh_token": ref_token,

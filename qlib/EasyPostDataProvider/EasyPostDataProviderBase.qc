@@ -145,7 +145,7 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
 
     #! Makes a POST request with a wrapped body (e.g. {"address": {...}})
     auto doPostWrapped(string path, string wrapper_key, *hash<auto> inner, *hash<auto> extra) {
-        hash<auto> body = {wrapper_key: inner ?? {}};
+        hash<auto!> body = {wrapper_key: inner ?? {}};
         if (extra) {
             body += extra;
         }
@@ -164,7 +164,7 @@ public class EasyPostDataProviderBase inherits DataProvider::AbstractDataProvide
 
     #! Makes a PATCH request with a wrapped body
     auto doPatchWrapped(string path, string wrapper_key, *hash<auto> inner, *hash<auto> extra) {
-        hash<auto> body = {wrapper_key: inner ?? {}};
+        hash<auto!> body = {wrapper_key: inner ?? {}};
         if (extra) {
             body += extra;
         }

@@ -270,7 +270,7 @@ public class BaseLinkerInventoryProductsDataProvider inherits BaseLinkerDataProv
             list<hash<auto>> page_records = ();
             foreach string pid in (keys products) {
                 auto p = products{pid};
-                hash<auto> rec = {"product_id": pid};
+                hash<auto!> rec = {"product_id": pid};
                 if (p.typeCode() == NT_HASH) {
                     rec += p;
                 }

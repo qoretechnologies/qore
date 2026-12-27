@@ -138,7 +138,7 @@ public hash<auto> sub a2aSignAgentCard(hash<auto> card, string signing_key, stri
             "supported algorithms: %y", algorithm, keys A2aCardSignatureAlgorithms);
     }
 
-    hash<auto> protected_header = {
+    hash<auto!> protected_header = {
         "alg": algorithm,
         "typ": A2aCardSignatureType,
         "kid": kid,
