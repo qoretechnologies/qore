@@ -1732,13 +1732,14 @@ struct qore_ftp_private {
             return -1;
         }
 
-        // 9. Get received data
+        // 9. Get received data; the caller gets it only if the final reply is a success
+        SimpleRefHolder<BinaryNode> received;
         if (recv_output) {
             ValueHolder result(data_op->getOutput(), xsink);
             if (result->getType() == NT_BINARY) {
-                *recv_output = result.release().get<BinaryNode>();
+                received = result.release().get<BinaryNode>();
             } else {
-                *recv_output = new BinaryNode;
+                received = new BinaryNode;
             }
         }
 
@@ -1752,6 +1753,9 @@ struct qore_ftp_private {
             xsink->raiseException("FTP-DATA-ERROR",
                 "transfer completion failed: %s", qore_ftp_reply_text(*mr).c_str());
             return -1;
+        }
+        if (recv_output) {
+            *recv_output = received.release();
         }
         return 0;
     }
