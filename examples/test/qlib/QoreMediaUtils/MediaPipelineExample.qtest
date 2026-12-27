@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires HttpServer
+%requires Mime
+%requires ../../TestInterpreter.qm
+%try-module json
+%define NoJson
+%endtry
+
+%exec-class MediaPipelineExampleTest
+
+%ifndef NoJson
+#! Stands in for the image service and the video service that the example calls
+class MediaServices inherits AbstractHttpRequestHandler {
+    public {
+        #! An image of one pixel
+        const Png = parse_base64_string("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAA"
+            "AABJRU5ErkJggg==");
+
+        #! The video that is made
+        binary video;
+
+        #! The address of the server
+        string origin;
+
+        #! The requests: \c path and \c body
+        list<hash<auto>> requests = ();
+    }
+
+    private {
+        Mutex m();
+    }
+
+    constructor(binary video) {
+        self.video = video;
+    }
+
+    #! Returns the bodies of the requests to a path
+    list<auto> sent(string path) {
+        AutoLock al(m);
+        return map $1.body, requests, $1.path == path;
+    }
+
+    hash<HttpHandlerResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        AutoLock al(m);
+        string path = "/" + cx.raw_path;
+        path =~ s/^\/+/\//;
+        push requests, {"path": path, "body": body};
+        switch (path) {
+            case "/v2beta/stable-image/generate/ultra":
+                return reply(200, "image/png", Png);
+
+            case "/v1/flux-3-video":
+                return reply(200, MimeTypeJson, make_json({
+                    "id": "job-1",
+                    "polling_url": origin + "/v1/get_result?id=job-1",
+                }));
+
+            case "/v1/get_result?id=job-1":
+                return reply(200, MimeTypeJson, make_json({
+                    "id": "job-1",
+                    "status": "Ready",
+                    "result": {"sample": origin + "/video.mp4"},
+                }));
+
+            case "/video.mp4":
+                return reply(200, "video/mp4", video);
+        }
+        return reply(404, MimeTypeJson, make_json({"message": "unknown path " + path}));
+    }
+
+    private hash<HttpHandlerResponseInfo> reply(int code, string type, data body) {
+        return <HttpHandlerResponseInfo>{"code": code, "hdr": {"Content-Type": type}, "body": body};
+    }
+}
+%endif
+
+#! Runs the example program examples/media-pipeline-e2e.qr against a server that stands in for the services
+/** The example's clients are the real ones; MediaPipelineExampleStandIns.qm leads them to the server.
+*/
+class MediaPipelineExampleTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MediaPipelineExampleTest", "1.0", \ARGV) {
+        addTestCase("the image and the video", \testPipeline());
+        set_return_value(main());
+    }
+
+    private static string quote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    testPipeline() {
+%ifdef NoJson
+        testSkip("the json module is not available");
+%else
+        string root = realpath(get_script_dir() + "/../../../..");
+        string dir = realpath(get_script_dir());
+        MediaServices services(parse_base64_string(
+            File::readTextFile(dir + "/fixtures/one-second-blue-mp4.base64")));
+        HttpServer server(<HttpServerOptionInfo>{"idle_threads": 1});
+        on_exit server.stop();
+        server.setDefaultHandler("services", services);
+        services.origin = sprintf("http://127.0.0.1:%d",
+            server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port);
+
+        # the program as it is, but for the module that leads its clients to the server, and the download, which takes
+        # only addresses of the service
+        string src = File::readTextFile(root + "/examples/media-pipeline-e2e.qr");
+        hash<string, string> changes = {
+            "%exec-class MediaPipelineE2E\n":
+                sprintf("%%requires %s/MediaPipelineExampleStandIns.qm\n%%exec-class MediaPipelineE2E\n", dir),
+            " BflRestClient::fetchBytes(": " MediaPipelineExampleStandIns::fetchBytes(",
+        };
+        foreach hash<auto> i in (changes.pairIterator()) {
+            # without the change, the program would call the service itself
+            if (src.split(i.key).size() != 2) {
+                throw "EXAMPLE-ERROR", sprintf("the example must have %y once", i.key);
+            }
+            src = replace(src, i.key, i.value);
+        }
+        TmpDir tmp();
+        string program = tmp.path + "/media-pipeline-e2e.qr";
+        File f();
+        f.open2(program, O_CREAT | O_EXCL | O_WRONLY, 0600);
+        f.write(src);
+        f.close();
+
+        # the example uses the modules of this source tree, and the binary modules that the test run was given
+        string module_dir = root + "/qlib";
+        if (ENV.QORE_MODULE_DIR) {
+            module_dir += ":" + ENV.QORE_MODULE_DIR;
+        }
+        hash<string, string> settings = {
+            "STABILITY_AI_API_KEY": "stability-test",
+            "BFL_API_KEY": "bfl-test",
+            "PROMPT": "a blue square",
+            "OUTPUT_DIR": tmp.path,
+            "MEDIA_PIPELINE_STAND_IN_URL": services.origin,
+            "QORE_MODULE_DIR": module_dir,
+        };
+        int rc = system(sprintf("%s %s %s %s > %s 2> %s",
+            (map $1.key + "=" + quote($1.value), settings.pairIterator()).join(" "),
+            quote(realpath(TestInterpreter::qore_interpreter())),
+            TestInterpreter::quoted_child_interpreter_options(get_script_path()), quote(program),
+            quote(tmp.path + "/out"), quote(tmp.path + "/err")));
+        assertEq(0, rc, File::readTextFile(tmp.path + "/err"));
+        assertRegex("\nDone.\n$", File::readTextFile(tmp.path + "/out"));
+
+        # both services got the prompt, and the files have what they made
+        assertRegex("a blue square", services.sent("/v2beta/stable-image/generate/ultra")[0].toString());
+        hash<auto> req = parse_json(services.sent("/v1/flux-3-video")[0].toString());
+        assertEq("a blue square", req.prompt);
+        assertEq("16:9", req.aspect_ratio);
+        assertEq(MediaServices::Png, File::readBinaryFile(tmp.path + "/stability-image.png"));
+        assertEq(services.video, File::readBinaryFile(tmp.path + "/bfl-video.mp4"));
+%endif
+    }
+}
