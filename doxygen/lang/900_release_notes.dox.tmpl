@@ -4959,6 +4959,9 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref sqlutilintro "SqlUtil" module
+      - fixed the default value of a column's data field, which was the SQL text of the default and so was stored with
+        its quotes by @ref tablemapperintro "TableMapper" (see @ref sqlutilv3_35;
+        <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
       - fixed the data types of columns in a sandboxed Program that cannot use reflection
         (see @ref sqlutilv3_33; <a href="https://github.com/qoretechnologies/qore/issues/9939">issue 9939</a>)
       - @ref sqlutilv3_31_0 "DPQL substr()" counts from zero in SQL and supports offsets from the end

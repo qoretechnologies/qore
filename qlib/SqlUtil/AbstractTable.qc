@@ -17401,7 +17401,8 @@ string sql = table.getAlignSqlString(table2);
             desc += "; " + append_desc;
         }
 
-        return new SqlUtilColumnField(column.name.lwr(), desc, type, column.def_val);
+        # the value of the default, not its SQL text; the database evaluates a default that is an expression
+        return new SqlUtilColumnField(column.name.lwr(), desc, type, column.getDefaultLiteral());
     }
 
     #! returns the data type for the given column

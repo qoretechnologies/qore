@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.33";
+    version = "3.35";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -814,6 +814,15 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_35 SqlUtil v3.35
+    - the default value of a data field for a column (@ref SqlUtil::AbstractTable::getColumnDataField()
+      "AbstractTable::getColumnDataField()") is the value of the column's default if it is a literal of a string,
+      numeric or boolean column; it was the SQL text with its quotes and casts (ex: \c 'abc'::text), which a
+      @ref tablemapperintro "TableMapper" mapping stored in rows without the column. A default that the database
+      evaluates (ex: \c now()) and the default of a column of another type are not given as a default value; schema
+      descriptions and alignment use the SQL text as before (@ref SqlUtil::AbstractColumn::getDefaultLiteral()
+      "AbstractColumn::getDefaultLiteral()"; <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
 
     @section sqlutilv3_33 SqlUtil v3.33
     - fixed the data types of columns in a sandboxed Program that cannot use reflection
@@ -13369,6 +13378,13 @@ column.setDdlName("order");
             const DefaultVarcharSize = 80;
         }
 
+        private {
+            #! The value of the default given by the driver; see @ref getDefaultLiteral()
+            auto default_literal;
+            #! @ref True "True" if the driver gave the value, or that there is none
+            bool has_default_literal = False;
+        }
+
         #! empty constructor for subclasses
         private constructor() {
         }
@@ -13382,6 +13398,93 @@ column.setDdlName("order");
             def_val = dv;
             comment = c;
             self.scale = scale;
+        }
+
+        #! Returns the value of the column's default if it is a literal of a string, numeric or boolean column
+        /** @ref def_val is the SQL text of the default, with the quotes and casts of the database; this method gives the
+            value that the text stands for.
+
+            @return the value, or @ref nothing if the column has no default, if the default is an expression that the
+            database evaluates (ex: \c now()), or if the column has another type (ex: a date)
+
+            @since SqlUtil 3.35
+        */
+        auto getDefaultLiteral() {
+            return has_default_literal ? default_literal : AbstractColumn::parseDefaultLiteral(def_val, qore_type);
+        }
+
+        #! Sets the value that @ref getDefaultLiteral() returns
+        /** For drivers whose catalog does not give defaults as SQL text, or that change the text.
+
+            @param value the value of the default, or @ref nothing if it is not a literal
+
+            @since SqlUtil 3.35
+        */
+        setDefaultLiteral(auto value) {
+            default_literal = value;
+            has_default_literal = True;
+        }
+
+        #! Returns the value of an SQL literal for a column of the given type
+        /** @param sql the SQL text of the default
+            @param qore_type the Qore type of the column
+
+            @return the value, or @ref nothing if the text is not a literal, or not one for this type
+
+            @since SqlUtil 3.35
+        */
+        static auto parseDefaultLiteral(*string sql, *string qore_type) {
+            if (!sql.val()) {
+                return;
+            }
+            # a cast with a length can change the value, so it is not accepted here
+            *string text = (sql =~ x/^\s*[nN]?'([^']*(?:''[^']*)*)'(?:::[a-zA-Z_][a-zA-Z0-9_ ]*)?\s*$/)[0];
+            bool quoted = exists text;
+            if (quoted) {
+                text = replace(text, "''", "'");
+            } else if (exists (text = (sql =~ x/^\s*E'([^'\\]*(?:(?:''|\\\\)[^'\\]*)*)'(?:::[a-zA-Z_][a-zA-Z0-9_ ]*)?\s*$/)[0])) {
+                # PostgreSQL gives a string with a backslash in this form
+                quoted = True;
+                text = replace(replace(text, "''", "'"), "\\\\", "\\");
+            } else {
+                text = (sql =~ x/^\s*(\([^()]*\)|[^()]*?)(?:::[a-zA-Z_][a-zA-Z0-9_ ]*)?\s*$/)[0];
+                if (!exists text) {
+                    return;
+                }
+                if (text =~ /^\(/) {
+                    text = text.substr(1, -1);
+                }
+                trim text;
+            }
+
+            switch (qore_type) {
+                case Type::String:
+                    # the database gives a number another form when it stores it as text (ex: 1.50, 007)
+                    return quoted || text =~ /^-?(?:0|[1-9][0-9]*)$/ ? text : NOTHING;
+
+                case Type::Int: {
+                    if (text !~ /^[+-]?[0-9]+$/) {
+                        return;
+                    }
+                    number n = text.toNumber();
+                    return n >= -9223372036854775808n && n <= 9223372036854775807n ? text.toInt() : NOTHING;
+                }
+
+                case Type::Float:
+                case Type::Number:
+                    if (text !~ /^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/) {
+                        return;
+                    }
+                    return qore_type == Type::Float ? text.toFloat() : text.toNumber();
+
+                case Type::Boolean:
+                    switch (text) {
+                        case /^(?:true|t|1)$/i: return True;
+                        case /^(?:false|f|0)$/i: return False;
+                    }
+                    return;
+            }
+            return;
         }
 
         #! Records identity settings from a column declaration or from the database catalog

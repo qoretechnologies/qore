@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.29.0
+%requires SqlUtil >= 3.35
 
 # requires the DataProvider module, for the description of a value that is not valid in its encoding
 %requires DataProvider >= 3.14
@@ -341,6 +341,8 @@ $function$
     - a single value given for all rows of a bulk insert is converted to the type of its column as the values of a
       list are; PostgreSQL refused a string for a column of a type such as \c uuid, \c jsonb, \c numeric or \c inet
       (<a href="https://github.com/qoretechnologies/qore/issues/10275">issue 10275</a>)
+    - the default value of a data field for a column is the value of the default, not its SQL text
+      (see @ref sqlutilv3_35; <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
 
     @section pgsqlsqlutilbasev1_30 PgsqlSqlUtilBase v1.30
     - the regular expression operators also take \c RE_Caseless as the option for a comparison without regard to upper
@@ -4667,6 +4669,19 @@ public class PgsqlColumn inherits SqlUtil::AbstractColumn {
             return pgsql_supports_non_temporal_zone_target(src_type, dst_type, old_is_array, new_is_array);
         }
         return supportsTimestampSourceZone(t, zone);
+    }
+
+    #! Returns the value of the column's default if it is a literal that a statement can give as a value
+    /** PostgreSQL does not convert text to types such as \c inet or \c xml by itself, so a column of such a type has no
+        value here, as one of a type without a Qore type (ex: \c uuid).
+
+        @since PgsqlSqlUtilBase 1.31
+    */
+    auto getDefaultLiteral() {
+        if (qore_type == Type::String && native_type !~ /^(?:"?char"?|bpchar|character|character varying|varchar|text|jsonb?)$/i) {
+            return;
+        }
+        return AbstractColumn::getDefaultLiteral();
     }
 
     private int countTimestampValues(AbstractTable t) {

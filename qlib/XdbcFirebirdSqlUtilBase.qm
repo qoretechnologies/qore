@@ -26,7 +26,7 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.25
+%requires SqlUtil >= 3.35
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -2994,6 +2994,7 @@ string sql = db.getSqlIdentifier("Order Date");
                     ? row.default_value
                     : NOTHING;
                 *hash<auto> th = XdbcFirebirdTypeMap{typename};
+                *string default_sql = defval.typeCode() == NT_STRING ? defval : NOTHING;
                 if (exists defval) {
                     # process default value according to column type
                     switch (th.qore) {
@@ -3025,6 +3026,8 @@ string sql = db.getSqlIdentifier("Order Date");
 
                 XdbcFirebirdColumn c(row.name, typename, th.qore, row.length ?? 0, !row.null_flag, defval, row.comment,
                     row.scale);
+                # "defval" does not tell an expression from a string
+                c.setDefaultLiteral(AbstractColumn::parseDefaultLiteral(default_sql, th.qore));
                 if (exists row.identity_type && row.identity_type !== NULL) {
                     c.setIdentity("firebird", row.identity_start + (major == 3 ? 1 : 0), row.identity_increment,
                         row.identity_type == 0 ? "always" : "by default");

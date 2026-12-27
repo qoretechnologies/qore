@@ -26,7 +26,7 @@
 %requires qore >= 1.0
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.32
+%requires SqlUtil >= 3.35
 
 # don't use "$" signs for variables and class members, assume local variable scope
 %modern
@@ -39,7 +39,7 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.11";
+    version = "1.12";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -205,6 +205,10 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv112 MysqlSqlUtil v1.12
+    - the default value of a data field for a column is the value of the default, not its SQL text
+      (see @ref sqlutilv3_35; <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
 
     @section mysqlsqlutilv111 MysqlSqlUtil v1.11
     - regular expressions in conditions use the options \c "s" (@ref Qore::RE_DotAll "RE_DotAll"), which was ignored, so
@@ -3271,6 +3275,7 @@ end";
                 auto defval = exists row.column_default && row.column_default !== NULL && row.column_default != "NULL"
                     ? row.column_default
                     : NOTHING;
+                auto default_literal = MysqlTable::getDefaultLiteral(defval, row.extra, th.qore, ds.getServerVersion());
                 if (exists defval) {
                     # process default value according to column type
                     switch (th.qore) {
@@ -3319,10 +3324,37 @@ end";
                         row.character_octet_length);
                 }
 
+                c.setDefaultLiteral(default_literal);
                 rv.(row.column_name) = c;
             }
 
             return new Columns(rv);
+        }
+
+        #! Returns the value of a column default of the catalog, or @ref nothing if it is an expression
+        /** MySQL gives the text of a string without quotes and marks an expression in the \c extra column; MariaDB
+            10.2.7 and later give an SQL literal or expression
+
+            @param catalog_default the default as the catalog gives it
+            @param extra the \c extra column of the catalog
+            @param qore_type the Qore type of the column
+            @param server_version the version of the server
+
+            @since MysqlSqlUtil 1.12
+        */
+        static auto getDefaultLiteral(*string catalog_default, *string extra, *string qore_type, int server_version) {
+            if (!exists catalog_default || extra =~ /DEFAULT_GENERATED/i) {
+                return;
+            }
+            if (qore_type == Type::String) {
+                if (server_version < 100207) {
+                    return catalog_default;
+                }
+                if (catalog_default =~ /^'[^'\\]*(?:(?:''|\\.)[^'\\]*)*'$/s) {
+                    return MysqlTable::unescapeCatalogString(catalog_default.substr(1, -1));
+                }
+            }
+            return AbstractColumn::parseDefaultLiteral(catalog_default, qore_type);
         }
 
         private *string getCreatePrimaryKeySqlUnlocked(*hash opt, bool cache = True) {

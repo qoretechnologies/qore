@@ -1,0 +1,229 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# the default value of a data field for a column is the value of the default, not its SQL text (issue #10274)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires SqlUtil
+%requires MssqlSqlUtilBase
+%requires MysqlSqlUtil
+%requires OracleSqlUtilBase
+%requires PgsqlSqlUtilBase
+%requires TableMapper
+%requires ./PgsqlTestIsolation.qm
+
+%exec-class ColumnDefaultLiteralsTest
+
+public class ColumnDefaultLiteralsTest inherits QUnit::Test {
+    private {
+        const MyOpts = Opts + {
+            "connstr": "c,conn=s",
+        };
+
+        const OptionColumn = 22;
+    }
+
+    constructor() : Test("ColumnDefaultLiterals", "1.0", \ARGV, MyOpts) {
+        addTestCase("SQL literals", \literalTest());
+        addTestCase("text that is not a literal", \notLiteralTest());
+        addTestCase("MySQL and MariaDB catalog defaults", \mysqlTest());
+        addTestCase("column classes", \columnTest());
+        addTestCase("SQLite", \sqliteTest());
+        addTestCase("PostgreSQL", \pgsqlTest());
+        set_return_value(main());
+    }
+
+    private usageIntern() {
+        TestReporter::usageIntern(OptionColumn);
+        printOption("-c,--conn=ARG", "the PostgreSQL connection string", OptionColumn);
+    }
+
+    private check(auto expected, *string sql, *string type, string label = "") {
+        auto v = AbstractColumn::parseDefaultLiteral(sql, type);
+        assertEq(expected, v, sprintf("%s%y as %y", label, sql, type));
+        assertEq(expected.type(), v.type(), sprintf("%stype of %y as %y", label, sql, type));
+    }
+
+    literalTest() {
+        check("abc", "'abc'", Type::String);
+        check("abc", " 'abc'\n", Type::String);
+        check("", "''", Type::String);
+        check("'", "''''", Type::String);
+        check("it's", "'it''s'::character varying", Type::String);
+        check("abc", "N'abc'", Type::String);
+        check("a::text", "'a::text'", Type::String);
+        check("line\nč", "'line\nč'::text", Type::String);
+        check("a\\b'c", "E'a\\\\b''c'::text", Type::String);
+        check("5", "5", Type::String);
+        check(5, "5", Type::Int);
+        check(-5, "'-5'::integer", Type::Int);
+        check(-5, "(-5)", Type::Int);
+        check(9223372036854775807, "9223372036854775807", Type::Int);
+        check(1.5n, "1.50", Type::Number);
+        check(-1.5n, "(-1.5)::numeric", Type::Number);
+        check(1.5, "'1.5'::double precision", Type::Float);
+        check(1000.0, "1e3", Type::Float);
+        check(True, "true", Type::Boolean);
+        check(False, "FALSE", Type::Boolean);
+        check(True, "1", Type::Boolean);
+        # a long string is read once
+        string str = strmul("a'", 100000);
+        check(str, "'" + replace(str, "'", "''") + "'", Type::String);
+    }
+
+    notLiteralTest() {
+        foreach string sql in ("now()", "upper('abc'::text)", "('a'::text || 'b'::text)", "'a' || 'b'", "'a' + 'b'",
+                "current_user", "nextval('s'::regclass)", "'abcdef'::character(3)", "'abc", "abc'", "null", "1.50",
+                "007", "E'a\\n'", "'a'::text; x", "") {
+            check(NOTHING, sql, Type::String);
+        }
+        foreach string sql in ("2 + 3", "1.5", "'x'", "abs(5)", "9223372036854775808", "-9223372036854775809", "",
+                "nextval('s'::regclass)", "0x10") {
+            check(NOTHING, sql, Type::Int);
+        }
+        foreach string sql in ("'NaN'::numeric", "'Infinity'::real", ".", "1 / 2", "random()") {
+            check(NOTHING, sql, Type::Number);
+            check(NOTHING, sql, Type::Float);
+        }
+        check(NOTHING, "not true", Type::Boolean);
+        check(NOTHING, "2", Type::Boolean);
+        # other types
+        check(NOTHING, "'2001-02-03'::date", Type::Date);
+        check(NOTHING, "'\\xabcd'::bytea", Type::Binary);
+        check(NOTHING, "'abc'", NOTHING);
+        check(NOTHING, NOTHING, Type::String);
+    }
+
+    mysqlTest() {
+        # MySQL: the text of a string without quotes, and an expression with a mark
+        assertEq("abc", MysqlTable::getDefaultLiteral("abc", "", Type::String, 80035));
+        assertEq("now()", MysqlTable::getDefaultLiteral("now()", "", Type::String, 80035));
+        assertNothing(MysqlTable::getDefaultLiteral("upper('a')", "DEFAULT_GENERATED", Type::String, 80035));
+        assertEq(5, MysqlTable::getDefaultLiteral("5", "", Type::Int, 80035));
+        assertEq(1.5n, MysqlTable::getDefaultLiteral("1.50", "", Type::Number, 80035));
+        # MariaDB: SQL text
+        assertEq("abc", MysqlTable::getDefaultLiteral("'abc'", "", Type::String, 101106));
+        assertEq("it's", MysqlTable::getDefaultLiteral("'it''s'", "", Type::String, 101106));
+        assertEq("a\\b\nc'", MysqlTable::getDefaultLiteral("'a\\\\b\\nc\\''", NOTHING, Type::String, 101106));
+        assertNothing(MysqlTable::getDefaultLiteral("ucase('a')", "", Type::String, 101106));
+        assertNothing(MysqlTable::getDefaultLiteral("concat('a','b')", "", Type::String, 101106));
+        assertEq(-5, MysqlTable::getDefaultLiteral("-5", "", Type::Int, 101106));
+        assertNothing(MysqlTable::getDefaultLiteral("current_timestamp()", "", Type::Date, 101106));
+        assertNothing(MysqlTable::getDefaultLiteral(NOTHING, "", Type::String, 101106));
+    }
+
+    columnTest() {
+        # the SQL text stays as it was for schema alignment
+        MssqlColumn ms("c", "varchar", "string", 80, False, "'old'");
+        assertEq("old", ms.getDefaultLiteral());
+        assertEq("'old'", ms.def_val);
+        assertNothing((new MssqlColumn("c", "varchar", "string", 80, False, "suser_name()")).getDefaultLiteral());
+        OracleColumn ora("C", "VARCHAR2", "string", 80, True, "'abc'", NOTHING, True, False, 80);
+        assertEq("abc", ora.getDefaultLiteral());
+        PgsqlColumn pg("c", "text", "string", 0, True, "'abc'::text", NOTHING, 0);
+        assertEq("abc", pg.getDefaultLiteral());
+        assertEq("'abc'::text", pg.def_val);
+        # PostgreSQL does not convert text to this type by itself
+        assertNothing((new PgsqlColumn("c", "inet", "string", 0, True, "'10.0.0.1'::inet", NOTHING, 0))
+            .getDefaultLiteral());
+        # the value of a driver, and that there is none
+        pg.setDefaultLiteral("x");
+        assertEq("x", pg.getDefaultLiteral());
+        pg.setDefaultLiteral(NOTHING);
+        assertNothing(pg.getDefaultLiteral());
+    }
+
+    #! checks the field, the SQL text of the column, and rows written by a mapper without the column
+    private checkColumn(AbstractDatasource ds, string type, string sql_default, auto expected, string text) {
+        string label = sprintf("%s default %s", type, sql_default);
+        ds.exec("create table column_defaults (id integer, v " + type + " default " + sql_default + ")");
+        on_exit ds.exec("drop table column_defaults");
+        AbstractTable t = (new Table(ds, "column_defaults")).getTable();
+        AbstractDataField field = t.getColumnDataField("v");
+        assertEq(expected, field.getDefaultValue(), label);
+        assertTrue(t.describe().v.def_val.val(), label + ": the SQL text is kept");
+
+        ds.exec("insert into column_defaults (id) values (0)");
+        {
+            InboundTableMapper mapper(t, {"id": True, "v": True});
+            mapper.insertRow({"id": 1});
+        }
+        {
+            InboundTableMapper mapper(t, {"id": True, "v": True}, {"insert_block": 10});
+            on_exit mapper.discard();
+            mapper.queueData({"id": (2, 3)});
+            mapper.flush();
+        }
+        list<auto> rows = ds.selectRows("select cast(v as " + text + ") as v from column_defaults order by id");
+        assertEq(4, rows.size(), label);
+        if (exists expected) {
+            # the same as in the row that the database completed
+            assertEq((map rows[0].v, xrange(0, 4)), (map $1.v, rows), label + ": rows");
+        } else {
+            assertEq((NULL, NULL, NULL), (map $1.v, rows[1..]), label + ": rows");
+        }
+    }
+
+    sqliteTest() {
+        TmpDir tmp();
+        *Datasource ds;
+        try {
+            ds = new Datasource("sqlite3:@" + tmp.path + "/defaults.db");
+            ds.open();
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("no SQLite driver: %s", ex.err));
+        }
+        on_exit {
+            ds.rollback();
+            ds.close();
+        }
+        checkColumn(ds, "text", "'abc'", "abc", "text");
+        checkColumn(ds, "text", "'it''s'", "it's", "text");
+        checkColumn(ds, "varchar(20)", "'it''s'", "it's", "text");
+        checkColumn(ds, "varchar(20)", "7", 7, "text");
+        checkColumn(ds, "integer", "-5", -5, "text");
+        checkColumn(ds, "text", "(upper('abc'))", NOTHING, "text");
+        checkColumn(ds, "integer", "(2 + 3)", NOTHING, "text");
+        checkColumn(ds, "varchar(20)", "(upper('abc'))", NOTHING, "text");
+        checkColumn(ds, "timestamp", "current_timestamp", NOTHING, "text");
+    }
+
+    pgsqlTest() {
+        *string connstr = m_options.connstr ?? ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!connstr) {
+            testSkip("no PostgreSQL connection; set QORE_DB_CONNSTR_PGSQL or use --conn");
+        }
+        PgsqlRunSchema::setup(connstr, "ColumnDefaultLiterals");
+        on_exit PgsqlRunSchema::teardown();
+        Datasource ds(connstr);
+        on_exit {
+            ds.rollback();
+            ds.close();
+        }
+        checkColumn(ds, "text", "'abc'", "abc", "text");
+        checkColumn(ds, "text", "''", "", "text");
+        checkColumn(ds, "text", "E'a\\\\b''c'", "a\\b'c", "text");
+        # the SQL text is longer than the column
+        checkColumn(ds, "varchar(4)", "'it''s'", "it's", "text");
+        checkColumn(ds, "char(2)", "'ab'", "ab", "text");
+        checkColumn(ds, "integer", "5", 5, "text");
+        checkColumn(ds, "integer", "-5", -5, "text");
+        checkColumn(ds, "bigint", "'7'", 7, "text");
+        checkColumn(ds, "numeric(10,2)", "1.5", 1.5n, "text");
+        checkColumn(ds, "real", "-1.5", -1.5, "text");
+        checkColumn(ds, "boolean", "true", True, "text");
+        checkColumn(ds, "jsonb", "'{\"a\": 1}'", "{\"a\": 1}", "text");
+        foreach list<string> l in (("text", "upper('abc')"), ("text", "'a' || 'b'"), ("integer", "2 + 3"),
+                ("timestamp", "now()"), ("date", "'2001-02-03'"), ("uuid", "'00000000-0000-0000-0000-000000000001'"),
+                ("inet", "'10.0.0.1'"), ("bytea", "'\\xabcd'"))  {
+            checkColumn(ds, l[0], l[1], NOTHING, "text");
+        }
+    }
+}

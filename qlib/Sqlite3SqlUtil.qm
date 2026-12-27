@@ -26,7 +26,7 @@
 %requires qore >= 1.8
 
 # requires the SqlUtil module
-%requires SqlUtil >= 3.32
+%requires SqlUtil >= 3.35
 
 # compare_version()
 %requires Util >= 1.0
@@ -42,7 +42,7 @@
 # enable all warnings
 
 module Sqlite3SqlUtil {
-    version = "1.9";
+    version = "1.10";
     desc = "user module for working with Sqlite3 SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -260,6 +260,10 @@ hash<auto> desc = {
     See @subpage sqlite3_relnotes "Release Notes" for the changes in each version.
 */
 /** @page sqlite3_relnotes Release Notes
+
+    @section sqlite3sqlutilv110 Sqlite3SqlUtil_1_10 Sqlite3SqlUtil Module v1.10
+    - the default value of a data field for a column is the value of the default, not its SQL text
+      (see @ref sqlutilv3_35; <a href="https://github.com/qoretechnologies/qore/issues/10274">issue 10274</a>)
 
     @section sqlite3sqlutilv19 Sqlite3SqlUtil_1_9 Sqlite3SqlUtil Module v1.9
     - regular expressions in conditions use the option \c "D" (@ref Qore::RE_DollarEndOnly "RE_DollarEndOnly")
@@ -1997,6 +2001,7 @@ string sql = pk.getTableConstraintSql();
                     ? row.dflt_value
                     : NOTHING;
                 *hash<auto> th = Sqlite3TypeMap{row.type} ?? Sqlite3DeclaredTypeMap{row.type};
+                *string default_sql = defval;
                 if (exists defval) {
                     # process default value according to column type
                     switch (th.qore) {
@@ -2028,6 +2033,15 @@ string sql = pk.getTableConstraintSql();
                 }
 
                 Sqlite3Column c(row.name, row.type, th.qore, !row.notnull, defval, auto_increment, primary_key);
+                # "defval" does not tell an expression from a string
+                # a type that is not described (ex: varchar(20)) takes a string or a number; SQLite converts the number
+                # to the affinity of the column
+                c.setDefaultLiteral(th.qore
+                    ? AbstractColumn::parseDefaultLiteral(default_sql, th.qore)
+                    : (AbstractColumn::parseDefaultLiteral(default_sql =~ /^'/ ? default_sql : NOTHING, Type::String)
+                        ?? AbstractColumn::parseDefaultLiteral(default_sql =~ /^'/ ? NOTHING : default_sql, Type::Int)
+                        ?? AbstractColumn::parseDefaultLiteral(default_sql =~ /^'/ ? NOTHING : default_sql,
+                            Type::Float)));
                 if (has_identity && row.pk && row.type == "integer") {
                     c.setIdentity("sqlite3");
                     c.nullable = False;
