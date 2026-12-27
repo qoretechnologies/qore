@@ -1,0 +1,364 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Mapper
+
+%exec-class MapperBulkFlushTest
+
+class BulkTestProvider inherits AbstractDataProvider {
+    public {
+        list<hash<auto>> created = ();
+        list<hash<auto>> upserted = ();
+        *int fail_on_create_at;
+    }
+
+    string getName() {
+        return "bulk-test-out";
+    }
+
+    private *hash<auto> createRecordImpl(hash<auto> rec, *hash<auto> o) {
+        if (exists fail_on_create_at && created.size() >= fail_on_create_at) {
+            throw "TEST-CREATE-ERROR", sprintf("simulated create failure at record %d", created.size());
+        }
+        push created, rec;
+        return rec;
+    }
+
+    private string upsertRecordImpl(hash<auto> rec, *hash<auto> o) {
+        push upserted, rec;
+        return UpsertResultInserted;
+    }
+
+    private *hash<string, AbstractDataField> getRecordTypeImpl(*hash<auto> o) {
+        return {
+            "a": new QoreDataField("a", "a", AbstractDataProviderType::get("int")),
+        };
+    }
+
+    private hash<DataProviderInfo> getStaticInfoImpl() {
+        return <DataProviderInfo>{
+            "type": "BulkTestProvider",
+            "has_record": True,
+            "supports_create": True,
+            "supports_upsert": True,
+        };
+    }
+}
+
+class FailingProcessor inherits AbstractDataProcessor {
+    private {
+        int fail_at;
+        int seen = 0;
+    }
+
+    constructor(int fail_at) {
+        self.fail_at = fail_at;
+    }
+
+    private submitImpl(code enqueue, auto _data) {
+        ++seen;
+        if (seen == fail_at) {
+            throw "DOWNSTREAM-ERROR", sprintf("failed at record %d", seen);
+        }
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! Tests Mapper output_provider_bulk flushing and discarding in DataProviderPipeline and submappers (qore#10321)
+class MapperBulkFlushTest inherits QUnit::Test {
+    constructor() : QUnit::Test("MapperBulkFlushTest", "1.0", \ARGV) {
+        addTestCase("pipeline bulk sizes below, at, and above block size (async and sync)", \pipelineBulkSizesTest());
+        addTestCase("two bulk mappers in one pipeline", \twoMappersInPipelineTest());
+        addTestCase("pipeline error in middle and abort discard buffered bulk output",
+            \pipelineErrorAndAbortDiscardTest());
+        addTestCase("bulk upsert in pipeline and submapper", \upsertBulkTest());
+        addTestCase("submapper bulk flush, reuse, double-flush idempotency, and error discard", \submapperBulkTest());
+        addTestCase("direct submit caught error preserves earlier records; pipeline discards them",
+            \directSubmitCaughtErrorTest());
+        set_return_value(main());
+    }
+
+    pipelineBulkSizesTest() {
+        foreach bool sync in (False, True) {
+            foreach bool bulk in (False, True) {
+                foreach int size in (3, 1000, 1500) {
+                    BulkTestProvider out();
+                    Mapper m({"a": {"type": "int"}}, {
+                        "output_provider": out,
+                        "output_provider_bulk": bulk,
+                    });
+                    DataProviderPipeline p(<PipelineOptionInfo>{
+                        "name": sprintf("t_%y_%y_%d", sync, bulk, size),
+                        "synchronous": sync,
+                    });
+                    p.append(0, m);
+                    map p.submit({"a": $1}), xrange(size);
+                    p.waitDone();
+                    assertEq(size, out.created.size(),
+                        sprintf("sync=%y bulk=%y size=%d", sync, bulk, size));
+                    if (bulk) {
+                        # A second flush must be a no-op and write nothing twice
+                        m.flushOutput();
+                        assertEq(size, out.created.size(),
+                            sprintf("second flush is no-op (sync=%y size=%d)", sync, size));
+                    }
+                }
+            }
+        }
+    }
+
+    twoMappersInPipelineTest() {
+        foreach bool sync in (False, True) {
+            foreach int size in (3, 1000, 1500) {
+                BulkTestProvider out1();
+                BulkTestProvider out2();
+                Mapper m1({"a": {"type": "int"}}, {
+                    "output_provider": out1,
+                    "output_provider_bulk": True,
+                });
+                Mapper m2({"a": {"type": "int", "code": int sub (auto v, hash<auto> rec) { return v * 2; }}}, {
+                    "output_provider": out2,
+                    "output_provider_bulk": True,
+                });
+                DataProviderPipeline p(<PipelineOptionInfo>{
+                    "name": sprintf("two_%y_%d", sync, size),
+                    "synchronous": sync,
+                });
+                p.append(0, m1);
+                p.append(0, m2);
+                map p.submit({"a": $1}), xrange(size);
+                p.waitDone();
+                assertEq(size, out1.created.size(), sprintf("m1 out (sync=%y size=%d)", sync, size));
+                assertEq(size, out2.created.size(), sprintf("m2 out (sync=%y size=%d)", sync, size));
+                assertEq(0, out2.created[0].a);
+                assertEq((size - 1) * 2, out2.created[size - 1].a);
+            }
+        }
+    }
+
+    pipelineErrorAndAbortDiscardTest() {
+        # 1. Error in the middle of a single bulk mapper (async and sync)
+        foreach bool sync in (False, True) {
+            BulkTestProvider out();
+            Mapper m({"a": {"type": "int", "code": int sub (auto v, hash<auto> rec) {
+                if (v == 5) {
+                    throw "MAP-FAIL", "boom at 5";
+                }
+                return v;
+            }}}, {
+                "output_provider": out,
+                "output_provider_bulk": True,
+            });
+            DataProviderPipeline p(<PipelineOptionInfo>{
+                "name": sprintf("err_single_%y", sync),
+                "synchronous": sync,
+            });
+            p.append(0, m);
+            try {
+                map p.submit({"a": $1}), xrange(10);
+            } catch (hash<ExceptionInfo> ex) {
+                # async pipeline may reject later submissions with PIPELINE-SUBMISSION-ABORTED
+            }
+            assertThrows("PIPELINE-FAILED", \p.waitDone());
+            assertEq(0, out.created.size(), sprintf("unflushed records not written on error (sync=%y)", sync));
+            # Explicit flushOutput() afterwards must write nothing because buffer was discarded
+            m.flushOutput();
+            assertEq(0, out.created.size(), sprintf("buffer discarded on error (sync=%y)", sync));
+        }
+
+        # 2. Error in second processor of a 2-stage pipeline discards upstream bulk mapper's buffer
+        foreach bool sync in (False, True) {
+            BulkTestProvider out1();
+            Mapper m1({"a": {"type": "int"}}, {
+                "output_provider": out1,
+                "output_provider_bulk": True,
+            });
+            FailingProcessor fp(4);
+            DataProviderPipeline p(<PipelineOptionInfo>{
+                "name": sprintf("err_downstream_%y", sync),
+                "synchronous": sync,
+            });
+            p.append(0, m1);
+            p.append(0, fp);
+            try {
+                map p.submit({"a": $1}), xrange(10);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            assertThrows("PIPELINE-FAILED", \p.waitDone());
+            assertEq(0, out1.created.size(), sprintf("upstream m1 not flushed on downstream error (sync=%y)", sync));
+            m1.flushOutput();
+            assertEq(0, out1.created.size(), sprintf("upstream m1 buffer discarded on downstream error (sync=%y)", sync));
+        }
+
+        # 3. Explicit abort() discards buffered bulk output
+        {
+            BulkTestProvider out();
+            Mapper m({"a": {"type": "int"}}, {
+                "output_provider": out,
+                "output_provider_bulk": True,
+            });
+            DataProviderPipeline p(<PipelineOptionInfo>{"name": "abort_test"});
+            p.append(0, m);
+            map p.submit({"a": $1}), xrange(5);
+            p.abort();
+            assertEq(0, out.created.size(), "aborted pipeline does not flush bulk output");
+            m.flushOutput();
+            assertEq(0, out.created.size(), "aborted pipeline discards buffered bulk output");
+        }
+    }
+
+    upsertBulkTest() {
+        # 1. Pipeline bulk upsert (below, at, above block size)
+        foreach int size in (3, 1000, 1500) {
+            BulkTestProvider out();
+            Mapper m({"a": {"type": "int"}}, {
+                "output_provider": out,
+                "output_provider_bulk": True,
+                "output_provider_upsert": True,
+            });
+            DataProviderPipeline p(<PipelineOptionInfo>{"name": sprintf("upsert_pipe_%d", size)});
+            p.append(0, m);
+            map p.submit({"a": $1}), xrange(size);
+            p.waitDone();
+            assertEq(size, out.upserted.size(), sprintf("pipeline bulk upsert size=%d", size));
+            m.flushOutput();
+            assertEq(size, out.upserted.size(), sprintf("pipeline bulk upsert double flush size=%d", size));
+        }
+
+        # 2. Submapper bulk upsert (below, at, above block size)
+        foreach int size in (2, 1000, 1500) {
+            BulkTestProvider out();
+            Mapper sub1({"a": {"type": "int"}}, {
+                "output_provider": out,
+                "output_provider_bulk": True,
+                "output_provider_upsert": True,
+            });
+            Mapper m({"b": {"name": "c", "submapper": "s"}}, {
+                "submapper_get": Mapper sub (string n, *hash<auto> o) { return sub1; },
+            });
+            list<hash<auto>> recs = (); for (int i = 0; i < size; ++i) { push recs, {"a": i}; }
+            m.mapData({"c": recs});
+            assertEq(size, out.upserted.size(), sprintf("submapper bulk upsert size=%d", size));
+            sub1.flushOutput();
+            assertEq(size, out.upserted.size(), sprintf("submapper bulk upsert double flush size=%d", size));
+        }
+    }
+
+    submapperBulkTest() {
+        # 1. Sizes below, at, above block size + same submapper reused across multiple parent records + caller flush
+        foreach int size in (2, 1000, 1500) {
+            BulkTestProvider out();
+            Mapper sub1({"a": {"type": "int"}}, {
+                "output_provider": out,
+                "output_provider_bulk": True,
+            });
+            Mapper m({"b": {"name": "c", "submapper": "s"}}, {
+                "submapper_get": Mapper sub (string n, *hash<auto> o) { return sub1; },
+            });
+            list<hash<auto>> recs = (); for (int i = 0; i < size; ++i) { push recs, {"a": i}; }
+            m.mapData({"c": recs});
+            assertEq(size, out.created.size(), sprintf("submapper first call size=%d", size));
+            # Second call returning the SAME submapper must write only the new records (nothing written twice)
+            m.mapData({"c": ({"a": 9999},)});
+            assertEq(size + 1, out.created.size(), sprintf("submapper reused instance size=%d", size));
+            # Caller flushing afterwards must be a no-op
+            sub1.flushOutput();
+            assertEq(size + 1, out.created.size(), sprintf("submapper caller flush is no-op size=%d", size));
+        }
+
+        # 2. Error in the middle of submapper mapAll() discards buffered records
+        {
+            BulkTestProvider out();
+            Mapper sub1({"a": {"type": "int", "code": int sub (auto v, hash<auto> rec) {
+                if (v == 2) {
+                    throw "SUB-FAIL", "boom at 2";
+                }
+                return v;
+            }}}, {
+                "output_provider": out,
+                "output_provider_bulk": True,
+            });
+            Mapper m({"b": {"name": "c", "submapper": "s"}}, {
+                "submapper_get": Mapper sub (string n, *hash<auto> o) { return sub1; },
+            });
+            assertThrows("SUB-FAIL", \m.mapData(), ({"c": ({"a": 1}, {"a": 2}, {"a": 3})}));
+            assertEq(0, out.created.size(), "failed submapper did not write buffered records");
+            # Buffer must have been discarded: flushing now writes 0, and next valid call writes only its own records
+            sub1.flushOutput();
+            assertEq(0, out.created.size(), "failed submapper discarded buffered records");
+            m.mapData({"c": ({"a": 10}, {"a": 11})});
+            assertEq(2, out.created.size(), "submapper usable after error without leaked records");
+        }
+    }
+
+    directSubmitCaughtErrorTest() {
+        # 1. Direct submit() of 5 records where the 3rd fails and is caught, then flush(): 4 written
+        {
+            BulkTestProvider out();
+            Mapper m({"a": {"type": "int", "code": int sub (auto v, hash<auto> rec) {
+                if (v == 2) {
+                    throw "REC-FAIL", "boom at record 3";
+                }
+                return v;
+            }}}, {
+                "output_provider": out,
+                "output_provider_bulk": True,
+            });
+            list<auto> emitted = ();
+            code enqueue = sub (auto x) { push emitted, x; };
+            int caught = 0;
+            for (int i = 0; i < 5; ++i) {
+                try {
+                    m.submit(enqueue, {"a": i});
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err == "REC-FAIL") {
+                        ++caught;
+                    } else {
+                        rethrow;
+                    }
+                }
+            }
+            assertEq(1, caught, "direct submit caught 3rd record error");
+            m.flush(enqueue);
+            assertEq(4, out.created.size(), "direct submit caught error preserves 4 good records");
+            assertEq((0, 1, 3, 4), (map $1.a, out.created), "direct submit wrote records 0, 1, 3, 4");
+        }
+
+        # 2. The same 5-record 3rd-fails mapper in synchronous and asynchronous pipelines: nothing written
+        foreach bool sync in (False, True) {
+            BulkTestProvider out();
+            Mapper m({"a": {"type": "int", "code": int sub (auto v, hash<auto> rec) {
+                if (v == 2) {
+                    throw "REC-FAIL", "boom at record 3";
+                }
+                return v;
+            }}}, {
+                "output_provider": out,
+                "output_provider_bulk": True,
+            });
+            DataProviderPipeline p(<PipelineOptionInfo>{"synchronous": sync});
+            p.append(m);
+            try {
+                for (int i = 0; i < 5; ++i) {
+                    p.submit({"a": i});
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # async may throw PIPELINE-SUBMISSION-ABORTED after worker fails
+            }
+            assertThrows("PIPELINE-FAILED", \p.waitDone());
+            assertEq(0, out.created.size(), sprintf("pipeline wrote nothing after 3rd-record error (sync=%y)", sync));
+            m.flushOutput();
+            assertEq(0, out.created.size(), sprintf("pipeline discarded buffer after 3rd-record error (sync=%y)", sync));
+        }
+    }
+}

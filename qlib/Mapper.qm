@@ -40,7 +40,7 @@
 %requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.11.1";
+    version = "1.12";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -350,6 +350,12 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
 */
 /** @page mapperrelnotes Release Notes
 
+    @section mapperv1_12 Mapper v1.12
+    - fixed @ref Mapper::Mapper "Mapper" with \c output_provider_bulk losing the last block of records in a
+      @ref DataProvider::DataProviderPipeline "DataProviderPipeline" (implemented \c flushImpl() and
+      \c discardPendingImpl() to flush on completion and discard on error or abort) and when used as a field
+      \c submapper (flushing after \c mapAll() and discarding on error)
+      (<a href="https://github.com/qoretechnologies/qore/issues/10321">issue 10321</a>)
 
     @section mapperv1_11_1 Mapper v1.11.1
     - fixed mappers with field types and input or output definitions in a sandboxed Program that cannot use reflection
@@ -974,6 +980,28 @@ Mapper mapv(DataMap);
     */
     private submitImpl(code enqueue, auto _data) {
         enqueue(mapAuto(_data));
+    }
+
+    #! Flushes any buffered bulk output data when the processor is flushed
+    private flushImpl(code enqueue) {
+        if (output_provider_bulk_operation && !output_suppress_data_provider) {
+            on_error {
+                output_provider_bulk_operation.discard();
+            }
+            output_provider_bulk_operation.flush();
+        }
+    }
+
+    #! Discards any buffered bulk output data when a pipeline aborts or fails
+    private discardPendingImpl() {
+        if (output_provider_bulk_operation && !output_suppress_data_provider) {
+            output_provider_bulk_operation.discard();
+        }
+    }
+
+    #! Returns @ref True if the mapper has an active output bulk operation
+    private bool hasOutputBulk() {
+        return exists output_provider_bulk_operation && !output_suppress_data_provider;
     }
 
     #! Returns @ref True if the record processor supports bulk operation
@@ -2338,7 +2366,15 @@ Mapper mapv(DataMap);
             }
 
             auto response = input_provider.doRequest(input_request, input_request_options);
-            mapData(response);
+            if (output_provider_bulk_operation) {
+                on_error {
+                    output_provider_bulk_operation.discard();
+                }
+                mapData(response);
+                output_provider_bulk_operation.flush();
+            } else {
+                mapData(response);
+            }
             return;
         }
 
@@ -2408,6 +2444,14 @@ Mapper mapv(DataMap);
             }
 
             auto response = input_provider.doRequest(input_request, input_request_options);
+            if (output_provider_bulk_operation && !output_suppress_data_provider) {
+                on_error {
+                    output_provider_bulk_operation.discard();
+                }
+                auto rv = mapData(response);
+                output_provider_bulk_operation.flush();
+                return rv;
+            }
             return mapData(response);
         }
 
@@ -3039,6 +3083,12 @@ Mapper mapv(DataMap);
             Mapper submapper = submapper_get(m.submapper, submapper_options);
             if (m.submapper_auto_input) {
                 v = submapper.mapAutoInput();
+            } else if (submapper.hasOutputBulk()) {
+                on_error {
+                    submapper.discardOutput();
+                }
+                v = submapper.mapAll(v);
+                submapper.flushOutput();
             } else {
                 v = submapper.mapAll(v);
             }
